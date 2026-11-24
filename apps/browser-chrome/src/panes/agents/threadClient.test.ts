@@ -161,4 +161,42 @@ describe("thread client reducer", () => {
     });
     expect(turnItems(s, "t1").map((i) => i.itemId)).toEqual(["i2"]);
   });
+
+  it("lazy history: turns older than the window aren't pushed in; pages merge (a split turn's parts by id); newer turns are", () => {
+    let s = reduceThread(emptyThreadState(), {
+      kind: "subscribe",
+      result: snap({
+        turns: [{ turnId: "t9", ordinal: 9, status: "completed" }],
+        items: [item("i50", "tail of t9", { turnId: "t9" })],
+        historyCursor: "tt9~50",
+      }),
+    });
+    // An import writes history below the window: not applied.
+    s = reduceThread(s, { kind: "event", seq: 11, event: ev(11, { type: "turn.upserted", turn: { turnId: "t2", ordinal: 2, status: "completed" } }) });
+    expect(s.turns.t2).toBeUndefined();
+    expect(s.seq).toBe(11);
+    // A new turn at the end is.
+    s = reduceThread(s, { kind: "event", seq: 12, event: ev(12, { type: "turn.upserted", turn: { turnId: "t10", ordinal: 10, status: "running" } }) });
+    expect(s.turns.t10).toBeDefined();
+    // The rest of t9, then the turn before it.
+    s = reduceThread(s, { kind: "history", turns: [{ turnId: "t9", ordinal: 9, status: "completed" }], items: [item("i3", "head of t9", { turnId: "t9" })], cursor: "tt9" });
+    s = reduceThread(s, { kind: "history", turns: [{ turnId: "t8", ordinal: 8, status: "completed" }], items: [item("i1", "t8", { turnId: "t8" })], cursor: null });
+    expect(turnItems(s, "t9").map((i) => i.itemId)).toEqual(["i3", "i50"]);
+    expect(orderedTurns(s).timeline.map((t) => t.turnId)).toEqual(["t8", "t9", "t10"]);
+    expect(s.historyCursor).toBeNull();
+    // With everything loaded, an older turn (a reconcile) is taken.
+    s = reduceThread(s, { kind: "event", seq: 13, event: ev(13, { type: "turn.upserted", turn: { turnId: "t1", ordinal: 1, status: "completed" } }) });
+    expect(s.turns.t1).toBeDefined();
+  });
+
+  it("drafts: from the snapshot, then by rev (an older one never undoes a newer one)", () => {
+    let s = reduceThread(emptyThreadState(), { kind: "subscribe", result: snap({ draft: { text: "hi", rev: 3 } }) });
+    expect(s.draft).toEqual({ text: "hi", rev: 3 });
+    s = reduceThread(s, { kind: "draft", draft: { text: "old", rev: 2 } });
+    expect(s.draft?.text).toBe("hi");
+    s = reduceThread(s, { kind: "draft", draft: { text: "", rev: 4 } });
+    expect(s.draft).toEqual({ text: "", rev: 4 });
+    // An older Core: no draft field at all.
+    expect(start().draft).toBeUndefined();
+  });
 });

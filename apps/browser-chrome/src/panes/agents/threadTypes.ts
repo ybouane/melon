@@ -100,6 +100,15 @@ export interface ViewSnapshot {
   live?: ThreadLive | null;
   queue?: ThreadTurn[];
   historyCursor?: string | null;
+  /** The shared composer draft (absent from older Cores). */
+  draft?: ViewDraft | null;
+}
+
+/** A thread's shared draft as the pane holds it (`agent.draft` events, the snapshot's `draft`). */
+export interface ViewDraft {
+  text: string;
+  rev: number;
+  deviceId?: string;
 }
 
 export type { AvailabilityState as AvailabilityInfo };

@@ -37,6 +37,8 @@ export interface ThreadSubscription {
   subscribeOutput: (itemId: string, onChunk: (chunk: string) => void) => () => void;
   /** Load older turns (§11.2). */
   loadEarlier: () => void;
+  /** A page of older turns is on its way. */
+  loadingEarlier: boolean;
 }
 
 export function useThreadSubscription(
@@ -69,6 +71,13 @@ export function useThreadSubscription(
         setMode("v2");
         dispatch({ kind: "subscribe", result: result as never });
         ready.current = true;
+        // A replay doesn't carry the shared draft: ask for it (a snapshot has it).
+        if (result.kind === "replay")
+          void (client.call as unknown as AnyCall)("agents.draft", { threadId: id })
+            .then((d) => {
+              if (threadRef.current === id) dispatch({ kind: "draft", draft: (d as never) ?? null });
+            })
+            .catch(() => {});
         // What arrived while the snapshot was on its way: the seq dedupe drops what it already covers.
         for (const a of buffer.current.splice(0)) dispatch(a);
       } catch (e) {
@@ -110,6 +119,14 @@ export function useThreadSubscription(
       client.on("agent.live", (p) => {
         if (p?.threadId === threadRef.current) route({ kind: "live", frame: p.frame });
       }),
+      // The shared composer draft changed (here or on another device).
+      (client.on as unknown as (e: string, f: (p: { threadId?: string; text?: string; rev?: number; deviceId?: string }) => void) => () => void)(
+        "agent.draft",
+        (p) => {
+          if (p?.threadId === threadRef.current && typeof p.text === "string" && typeof p.rev === "number")
+            route({ kind: "draft", draft: { text: p.text, rev: p.rev, ...(p.deviceId ? { deviceId: p.deviceId } : {}) } });
+        },
+      ),
       // The Core dropped this subscription (it fell too far behind): start over from a snapshot.
       client.on("agent.resync", (p) => {
         if (p?.threadId !== threadRef.current) return;
@@ -183,24 +200,44 @@ export function useThreadSubscription(
     [client, mode, sub],
   );
 
+  // Older history, one page at a time. A page that brings nothing new (an import still writing the history) stops
+  // the automatic paging until the thread changes.
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const loadingRef = useRef(false);
+  const dryCursor = useRef<string | null>(null);
+  const importing = state.thread?.importProgress?.bytesDone;
+  useEffect(() => {
+    dryCursor.current = null;
+  }, [threadId, importing]);
+  const cursorRef = useRef(state.historyCursor);
+  cursorRef.current = state.historyCursor;
   const loadEarlier = useCallback(() => {
     const id = threadRef.current as AgentRunId | null;
-    if (!id || mode !== "v2" || !state.historyCursor) return;
+    const before = cursorRef.current;
+    if (!id || mode !== "v2" || !before || loadingRef.current || dryCursor.current === before) return;
+    loadingRef.current = true;
+    setLoadingEarlier(true);
     void client
-      .call("agents.historyPage", { threadId: id, before: state.historyCursor, maxTurns: 10 })
-      .then(
-        (r) =>
-          r &&
-          dispatch({
-            kind: "history",
-            turns: r.turns ?? [],
-            items: (r.items ?? []) as ThreadItem[],
-            requests: r.requests,
-            cursor: r.cursor ?? null,
-          }),
-      )
-      .catch(() => {});
-  }, [client, mode, state.historyCursor]);
+      .call("agents.historyPage", { threadId: id, before, maxTurns: 10 })
+      .then((r) => {
+        if (!r || threadRef.current !== id) return;
+        if (!(r.turns ?? []).length && !(r.items ?? []).length) dryCursor.current = before;
+        dispatch({
+          kind: "history",
+          turns: r.turns ?? [],
+          items: (r.items ?? []) as ThreadItem[],
+          requests: r.requests,
+          cursor: r.cursor ?? null,
+        });
+      })
+      .catch(() => {
+        dryCursor.current = before; // tried; the next scroll after a change retries
+      })
+      .finally(() => {
+        loadingRef.current = false;
+        setLoadingEarlier(false);
+      });
+  }, [client, mode]);
 
-  return { mode: mode === "pending" && v2Known === false ? "legacy" : mode, state, subscribeOutput, loadEarlier };
+  return { mode: mode === "pending" && v2Known === false ? "legacy" : mode, state, subscribeOutput, loadEarlier, loadingEarlier };
 }

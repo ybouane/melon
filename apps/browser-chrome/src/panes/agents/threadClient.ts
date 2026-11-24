@@ -16,6 +16,7 @@ import type {
   ThreadReplay,
   ThreadRequest,
   ThreadTurn,
+  ViewDraft,
   ViewSnapshot,
 } from "./threadTypes.js";
 
@@ -33,8 +34,10 @@ export interface ThreadState {
   stale: string[];
   /** Live elapsed time per running tool item. */
   progress: Record<string, number>;
-  /** Older history exists (§11.2). */
+  /** Older history exists (§11.2): pass this to `agents.historyPage`. */
   historyCursor?: string | null;
+  /** The shared composer draft: undefined = this Core doesn't share drafts; null = none. */
+  draft?: ViewDraft | null;
   deleted?: boolean;
 }
 
@@ -58,7 +61,8 @@ export type ThreadAction =
   | { kind: "event"; seq: number; event: ThreadEvent }
   | { kind: "live"; frame: ThreadLiveFrame }
   | { kind: "items"; items: ThreadItem[] }
-  | { kind: "history"; turns: ThreadTurn[]; items: ThreadItem[]; requests?: ThreadRequest[]; cursor: string | null };
+  | { kind: "history"; turns: ThreadTurn[]; items: ThreadItem[]; requests?: ThreadRequest[]; cursor: string | null }
+  | { kind: "draft"; draft: ViewDraft | null };
 
 const byId = <T, K extends keyof T>(list: T[] | undefined, key: K): Record<string, T> => {
   const out: Record<string, T> = {};
@@ -84,7 +88,15 @@ function applySnapshot(s: ViewSnapshot): ThreadState {
     requests: byId(s.requests, "requestId"),
     live: s.live ?? null,
     historyCursor: s.historyCursor ?? null,
+    ...(s.draft !== undefined ? { draft: s.draft } : {}),
   };
+}
+
+/** The oldest turn the view holds (queued ones aside): history below it is paged, never pushed. */
+export function oldestLoadedOrdinal(state: Pick<ThreadState, "turns">): number | null {
+  let min: number | null = null;
+  for (const t of Object.values(state.turns)) if (t.status !== "queued" && (min === null || t.ordinal < min)) min = t.ordinal;
+  return min;
 }
 
 function upsertItem(state: ThreadState, item: ThreadItem): ThreadState {
@@ -101,8 +113,15 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
   switch (ev.type) {
     case "thread.upserted":
       return { ...state, thread: { ...state.thread, ...ev.thread } };
-    case "turn.upserted":
+    case "turn.upserted": {
+      // A turn older than the loaded window (an import writing history below it, a replay carrying it): it comes in
+      // with its page instead, or the view would fill with the whole session.
+      if (!state.turns[ev.turn.turnId] && state.historyCursor && ev.turn.status !== "queued") {
+        const oldest = oldestLoadedOrdinal(state);
+        if (oldest !== null && ev.turn.ordinal < oldest) return state;
+      }
       return { ...state, turns: { ...state.turns, [ev.turn.turnId]: ev.turn } };
+    }
     case "item.upserted":
       return upsertItem(state, ev.item as ThreadItem);
     case "request.upserted":
@@ -177,6 +196,10 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
       for (const r of action.requests ?? []) requests[r.requestId] ??= r;
       return { ...state, turns, items, requests, historyCursor: action.cursor };
     }
+    case "draft":
+      // Older revs (a late snapshot, a replayed event) never undo a newer draft.
+      if (action.draft && state.draft && action.draft.rev < state.draft.rev) return state;
+      return { ...state, draft: action.draft };
     default:
       return state;
   }
