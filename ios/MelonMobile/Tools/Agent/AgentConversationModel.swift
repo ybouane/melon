@@ -36,9 +36,13 @@ final class AgentConversationModel {
         didSet { UserDefaults.standard.set(followUp, forKey: "agent.followUp") }
     }
 
-    init(ctx: ToolContext, runId: String, client: AgentThreadClient? = nil) {
+    /// The models and the new-thread defaults (what a thread that doesn't say its model or effort uses).
+    let catalog: AgentCatalog?
+
+    init(ctx: ToolContext, runId: String, client: AgentThreadClient? = nil, catalog: AgentCatalog? = nil) {
         self.ctx = ctx
         self.runId = runId
+        self.catalog = catalog
         self.client = client ?? AgentThreadClient(session: ctx.session, threadId: runId)
         followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "queue"
     }
@@ -47,7 +51,26 @@ final class AgentConversationModel {
 
     var view: AgentThreadState { client.view }
     var thread: AgentThreadInfo? { view.thread }
-    var rows: [AgentTimelineRow] { AgentPresentation.timeline(view, cwd: thread?.cwd) }
+    /// The timeline's rows: the newest `visibleTurns` turns only (a long thread renders its end first and grows upward
+    /// as it's scrolled), cached until the thread changes.
+    var rows: [AgentTimelineRow] {
+        let v = view
+        let key = RowKey(legacy: client.mode == .legacy, revision: client.mode == .legacy ? client.legacy.revision : v.revision,
+                         visible: visibleTurns)
+        if let c = rowCache, c.key == key { return c.rows }
+        let r = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
+        rowCache = (key, r)
+        return r
+    }
+    private struct RowKey: Equatable { var legacy: Bool; var revision: Int; var visible: Int }
+    @ObservationIgnored private var rowCache: (key: RowKey, rows: [AgentTimelineRow])?
+
+    /// How many of the newest turns are rendered.
+    private(set) var visibleTurns = AgentConversationModel.turnsPerStep
+    static let turnsPerStep = 4
+    /// Turns loaded but not rendered yet (above the top).
+    var hiddenTurns: Int { max(0, view.timelineTurns.count - visibleTurns) }
+    var loadingEarlier: Bool { client.loadingEarlier }
     var queue: [AgentTurn] { view.queue }
     var activeTurn: AgentTurn? { view.activeTurn }
     var isBusy: Bool { activeTurn != nil }
@@ -57,7 +80,7 @@ final class AgentConversationModel {
     var error: String? { client.mode == .legacy ? client.legacy.error : client.error }
     var subagents: [AgentThreadItem] { AgentPresentation.liveSubagents(view) }
     var nowLine: (tone: AgentPresentation.NowTone, text: String)? { AgentPresentation.nowLine(view) }
-    var hasEarlier: Bool { view.historyCursor != nil }
+    var hasEarlier: Bool { hiddenTurns > 0 || view.historyCursor != nil }
 
     var banners: [AgentBanner] {
         [
@@ -88,7 +111,22 @@ final class AgentConversationModel {
 
     func stop() { client.stop() }
 
-    func loadEarlier() async { await client.loadEarlier() }
+    /// Scrolled near the top: render more of the turns already here, else fetch the page before them. Returns whether
+    /// rows were added above.
+    @discardableResult
+    func revealEarlier() async -> Bool {
+        if hiddenTurns > 0 {
+            visibleTurns += min(hiddenTurns, Self.turnsPerStep)
+            return true
+        }
+        guard view.historyCursor != nil, !client.loadingEarlier else { return false }
+        let before = view.timelineTurns.count
+        await client.loadEarlier()
+        let added = view.timelineTurns.count - before
+        guard added > 0 else { return false }
+        visibleTurns += min(added, Self.turnsPerStep)
+        return true
+    }
 
     // MARK: Sending
 
@@ -182,15 +220,22 @@ final class AgentConversationModel {
 
     // MARK: Model and effort
 
-    var modelId: String? { pickedModel ?? thread?.model }
+    /// The thread's model and effort as set or last used (on any device); what it doesn't say comes from the defaults
+    /// of its provider, never from a fixed level.
+    private var configured: AgentModelChoice {
+        AgentModelDefaults.forThread(model: thread?.model, effort: thread?.effort, provider: provider,
+                                     server: catalog?.defaults ?? [:], phone: catalog?.phone.all ?? [:])
+    }
+    var modelId: String? { pickedModel ?? configured.model }
     private var pickedModel: String?
-    var effort: String? { pickedEffort ?? thread?.effort }
+    var effort: String? { pickedEffort ?? configured.effort }
     private var pickedEffort: String?
     var provider: String? { thread?.provider }
 
     func setModel(_ id: String) async {
         let before = pickedModel
         pickedModel = id
+        if let provider { catalog?.phone.note(provider: provider, model: id) }
         do { try await client.configure(model: id) } catch {
             pickedModel = before
             note = "Couldn't change the model: \(error.localizedDescription)"
@@ -200,6 +245,7 @@ final class AgentConversationModel {
     func setEffort(_ e: String) async {
         let before = pickedEffort
         pickedEffort = e
+        if let provider { catalog?.phone.note(provider: provider, effort: e) }
         do { try await client.configure(effort: e) } catch {
             pickedEffort = before
             note = "Couldn't change the effort: \(error.localizedDescription)"

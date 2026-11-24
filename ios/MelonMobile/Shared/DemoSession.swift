@@ -65,6 +65,13 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "agents.commandOutput":
             guard DemoAgentScenes.current != "legacy" else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
             return ["chunks": [["itemId": params["itemId"] ?? "", "seq": 0, "chunk": .string(DemoAgentScenes.ansiOut)]], "done": false]
+        case "agents.historyPage" where DemoAgentScenes.current == "long":
+            // Slow on purpose: the paging indicator shows (`MELON_DEMO_PAGE_MS`, default 1.5 s).
+            let ms = Int(ProcessInfo.processInfo.environment["MELON_DEMO_PAGE_MS"] ?? "") ?? 1500
+            try await Task.sleep(for: .milliseconds(ms))
+            return DemoAgentScenes.longPage(before: params["before"]?.string, maxTurns: params["maxTurns"]?.int ?? 10)
+        case "agents.defaults":
+            return ["claude": ["model": "claude-opus-5-5", "effort": "xhigh"]]
         case "agents.items", "agents.historyPage":
             return method == "agents.items" ? [] : ["turns": [], "items": [], "requests": [], "cursor": .null]
         case "agents.dispatch", "agents.queue", "agents.respond", "agents.configure", "agents.takeOver", "agents.release", "agents.stopTask", "agents.continue":

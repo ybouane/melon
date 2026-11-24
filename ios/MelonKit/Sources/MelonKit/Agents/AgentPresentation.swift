@@ -476,10 +476,12 @@ extension AgentPresentation {
         return state.requests.values.first { $0.itemId == it.itemId }
     }
 
-    public static func timeline(_ state: AgentThreadState, cwd: String? = nil) -> [AgentTimelineRow] {
+    /// `lastTurns`: only the newest turns (a long thread renders the end first and grows upward as it's scrolled).
+    public static func timeline(_ state: AgentThreadState, cwd: String? = nil, lastTurns: Int? = nil) -> [AgentTimelineRow] {
         var rows: [AgentTimelineRow] = []
         if let p = state.thread?.importProgress { rows.append(.init(id: "importing", kind: .importing(p))) }
-        let turns = state.timelineTurns
+        let all = state.timelineTurns
+        let turns = lastTurns.map { Array(all.suffix(max(1, $0))) } ?? all
         let lastActive = turns.last(where: \.isActive)
         for turn in turns {
             let live = turn.turnId == lastActive?.turnId

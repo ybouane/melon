@@ -26,6 +26,10 @@ public struct AgentThreadState: Sendable, Equatable {
     /// Older history exists (§11.2): pass to `agents.historyPage`.
     public internal(set) var historyCursor: String?
     public internal(set) var deleted = false
+    /// Bumped by every change (views cache what they derive from the state by it).
+    public internal(set) var revision = 0
+    /// Item ids per turn (a turn's items without scanning the whole thread).
+    var byTurn: [String: Set<String>] = [:]
     /// The thread as the Core last sent it (partial upserts merge into it).
     var threadJSON: JSON = [:]
 
@@ -40,6 +44,7 @@ public struct AgentThreadState: Sendable, Equatable {
         self.requests = Dictionary(requests.map { ($0.requestId, $0) }, uniquingKeysWith: { $1 })
         self.live = live
         self.seq = seq
+        for it in items { byTurn[it.turnId, default: []].insert(it.itemId) }
     }
 
     // MARK: Folding
@@ -52,11 +57,13 @@ public struct AgentThreadState: Sendable, Equatable {
             next.historyCursor = cursor
             next.threadJSON = [:]
             if let thread { next.threadJSON = Self.json(of: thread) }
+            next.revision = revision &+ 1
             self = next
         case let .replay(events, seq, live):
             for e in events.sorted(by: { $0.seq < $1.seq }) { apply(e.event, seq: e.seq) }
             if let live { self.live = live }
             if self.seq < seq { self.seq = seq }
+            revision &+= 1
         }
     }
 
@@ -64,6 +71,7 @@ public struct AgentThreadState: Sendable, Equatable {
     @discardableResult
     public mutating func apply(_ event: AgentThreadEvent, seq: Int) -> Bool {
         if seq > 0, seq <= self.seq { return false }
+        revision &+= 1
         switch event {
         case .thread(let j):
             threadJSON = Self.merge(threadJSON, j)
@@ -88,6 +96,7 @@ public struct AgentThreadState: Sendable, Equatable {
 
     /// A live-only frame.
     public mutating func apply(_ frame: AgentLiveFrame) {
+        revision &+= 1
         switch frame {
         case .live(let l):
             live = l
@@ -113,24 +122,31 @@ public struct AgentThreadState: Sendable, Equatable {
 
     /// Items fetched whole (a gap refetch): they replace what we hold, overlay included.
     public mutating func apply(items list: [AgentThreadItem]) {
+        revision &+= 1
         for it in list { upsert(it) }
     }
 
     /// An older page (§11.2): only fills in what we don't have.
     public mutating func apply(history turns: [AgentTurn], items list: [AgentThreadItem], requests reqs: [AgentThreadRequest], cursor: String?) {
         for t in turns where self.turns[t.turnId] == nil { self.turns[t.turnId] = t }
-        for it in list where items[it.itemId] == nil { items[it.itemId] = it }
+        revision &+= 1
+        for it in list where items[it.itemId] == nil {
+            items[it.itemId] = it
+            byTurn[it.turnId, default: []].insert(it.itemId)
+        }
         for r in reqs where requests[r.requestId] == nil { requests[r.requestId] = r }
         historyCursor = cursor
     }
 
     /// The refetch of these items was asked for (they stay stale until the answer arrives).
-    public mutating func clearStale(_ ids: [String]) { stale.removeAll { ids.contains($0) } }
+    public mutating func clearStale(_ ids: [String]) { revision &+= 1; stale.removeAll { ids.contains($0) } }
 
     private mutating func markStale(_ id: String) { if !stale.contains(id) { stale.append(id) } }
 
     private mutating func upsert(_ it: AgentThreadItem) {
+        if let old = items[it.itemId], old.turnId != it.turnId { byTurn[old.turnId]?.remove(it.itemId) }
         items[it.itemId] = it
+        byTurn[it.turnId, default: []].insert(it.itemId)
         appends[it.itemId] = nil
         stale.removeAll { $0 == it.itemId }
         if it.status != "running" { progress[it.itemId] = nil }
@@ -155,7 +171,7 @@ public struct AgentThreadState: Sendable, Equatable {
     /// A turn's top-level items in order, with the streamed overlay folded into their text. Superseded items (an earlier
     /// branch) are left out.
     public func turnItems(_ turnId: String) -> [AgentThreadItem] {
-        items.values.filter { $0.turnId == turnId && $0.parentItemId == nil && !$0.superseded }
+        ofTurn(turnId).filter { $0.parentItemId == nil && !$0.superseded }
             .map { it in
                 guard let extra = appends[it.itemId] else { return it }
                 var copy = it
@@ -168,8 +184,10 @@ public struct AgentThreadState: Sendable, Equatable {
 
     /// A turn's superseded items (an earlier branch), in order.
     public func supersededItems(_ turnId: String) -> [AgentThreadItem] {
-        items.values.filter { $0.turnId == turnId && $0.parentItemId == nil && $0.superseded }.sorted { ($0.ordinal, $0.itemId) < ($1.ordinal, $1.itemId) }
+        ofTurn(turnId).filter { $0.parentItemId == nil && $0.superseded }.sorted { ($0.ordinal, $0.itemId) < ($1.ordinal, $1.itemId) }
     }
+
+    private func ofTurn(_ turnId: String) -> [AgentThreadItem] { (byTurn[turnId] ?? []).compactMap { items[$0] } }
 
     /// A subagent's children.
     public func childItems(_ parentId: String) -> [AgentThreadItem] {

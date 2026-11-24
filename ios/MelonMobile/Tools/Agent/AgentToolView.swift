@@ -34,10 +34,11 @@ struct AgentToolView: View {
             }
         }
         .task { await catalog.load() }
+        .task { await catalog.watch() }
     }
 
     private func conversation(_ id: String) -> AgentConversationModel {
-        let m = AgentConversationModel(ctx: ctx, runId: id)
+        let m = AgentConversationModel(ctx: ctx, runId: id, catalog: catalog)
         // Fork now opens the new session in this tab.
         m.openThread = { newId in
             AgentTabRuns.set(newId, for: ctx.tab.id)
@@ -63,23 +64,54 @@ private struct NewAgentSessionView: View {
     let ctx: ToolContext
     let catalog: AgentCatalog
     let started: (String) -> Void
+    /// The model and effort this phone last started a session with (the fallback when the Core has no defaults).
     @AppStorage("agent.model") private var storedModel = ""
-    @AppStorage("agent.effort") private var effort = "high"
+    @AppStorage("agent.effort") private var storedEffort = ""
     @AppStorage("agent.thinking") private var thinking = true
-    @State private var prompt = ""
+    @State private var prompt: String
     @State private var attachments: [AgentAttachment] = []
     @State private var error: String?
     @State private var starting = false
+    /// Chosen here (until then the defaults decide).
+    @State private var pickedModel: String?
+    @State private var pickedEffort: String?
     @FocusState private var focused: Bool
 
-    private var modelId: String? {
-        if let m = catalog.model(id: storedModel), catalog.provider(of: m.id)?.available ?? false { return m.id }
-        return catalog.providers.first(where: \.available)?.models.first(where: { $0.available && !$0.hidden })?.id
-            ?? (storedModel.isEmpty ? nil : storedModel)
+    init(ctx: ToolContext, catalog: AgentCatalog, started: @escaping (String) -> Void) {
+        self.ctx = ctx
+        self.catalog = catalog
+        self.started = started
+        // What was typed here survives leaving the tab or the app.
+        _prompt = State(initialValue: UserDefaults.standard.string(forKey: Self.promptKey(ctx.tab.id)) ?? "")
     }
 
+    static func promptKey(_ tabId: String) -> String { "melon.agentNewPrompt.\(tabId)" }
+
+    /// The provider a new session uses: the one of the model picked here, else of the model this phone last used, else
+    /// the first one installed.
+    private var providerId: String? {
+        if let p = catalog.provider(of: pickedModel ?? storedModel), p.available { return p.id }
+        return catalog.providers.first(where: \.available)?.id
+    }
+
+    /// The Core's defaults for that provider (the last model/effort used with it on any device), else this phone's.
+    private var defaults: AgentModelChoice {
+        guard let providerId else { return AgentModelChoice(model: storedModel.isEmpty ? nil : storedModel, effort: storedEffort.isEmpty ? nil : storedEffort) }
+        return AgentModelDefaults.forNewThread(provider: providerId, server: catalog.defaults, phone: catalog.phone.all)
+            .filled(from: AgentModelChoice(model: catalog.provider(of: storedModel)?.id == providerId ? storedModel : nil,
+                                           effort: storedEffort.isEmpty ? nil : storedEffort))
+    }
+
+    private var modelId: String? {
+        if let pickedModel { return pickedModel }
+        if let m = defaults.model { return m }
+        return catalog.providers.first(where: \.available)?.models.first(where: { $0.available && !$0.hidden })?.id
+    }
+
+    private var effort: String { pickedEffort ?? defaults.effort ?? "high" }
+
     var body: some View {
-        let caps = AgentCatalog.caps(for: catalog.model(id: modelId))
+        let caps = AgentCatalog.caps(for: catalog.model(id: modelId), current: effort)
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -89,7 +121,7 @@ private struct NewAgentSessionView: View {
                 VStack(spacing: 0) {
                     row("Model") {
                         Menu {
-                            AgentModelMenuItems(catalog: catalog, selected: modelId) { storedModel = $0.id }
+                            AgentModelMenuItems(catalog: catalog, selected: modelId) { pickedModel = $0.id }
                         } label: {
                             HStack(spacing: 4) {
                                 if catalog.loading && catalog.providers.isEmpty { ProgressView().controlSize(.small) }
@@ -102,8 +134,7 @@ private struct NewAgentSessionView: View {
                     Divider().padding(.leading, 14)
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Reasoning Effort").font(.subheadline)
-                        Picker("Reasoning Effort", selection: Binding(get: { caps.efforts.contains(effort) ? effort : caps.efforts.last ?? "high" },
-                                                                      set: { effort = $0 })) {
+                        Picker("Reasoning Effort", selection: Binding(get: { effort }, set: { pickedEffort = $0 })) {
                             ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
                         }
                         .pickerStyle(.segmented)
@@ -131,6 +162,10 @@ private struct NewAgentSessionView: View {
                              busy: false, sending: starting, focused: $focused, send: start, stop: nil)
         }
         .onAppear { focused = true }
+        .onChange(of: prompt) { _, t in
+            if t.isEmpty { UserDefaults.standard.removeObject(forKey: Self.promptKey(ctx.tab.id)) }
+            else { UserDefaults.standard.set(t, forKey: Self.promptKey(ctx.tab.id)) }
+        }
     }
 
     private func row(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
@@ -146,8 +181,9 @@ private struct NewAgentSessionView: View {
         guard let modelId, !starting else { return }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        let caps = AgentCatalog.caps(for: catalog.model(id: modelId))
-        let level = caps.efforts.contains(effort) ? effort : caps.efforts.last ?? "high"
+        let caps = AgentCatalog.caps(for: catalog.model(id: modelId), current: effort)
+        let level = effort
+        let provider = catalog.provider(of: modelId)?.id
         starting = true
         error = nil
         Task {
@@ -163,6 +199,9 @@ private struct NewAgentSessionView: View {
                 guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
                 attachments = []
                 prompt = ""
+                storedModel = modelId
+                storedEffort = level
+                if let provider { catalog.phone.note(provider: provider, model: modelId, effort: level) }
                 started(id)
             } catch {
                 self.error = "Couldn't start the session: \(error.localizedDescription)"
@@ -260,14 +299,24 @@ private struct AgentComposerBar: View {
 private struct AgentConversationView: View {
     @State var model: AgentConversationModel
     let catalog: AgentCatalog
-    @State private var draft = ""
     @State private var attachments: [AgentAttachment] = []
     @State private var attachError: String?
     @State private var outputItem: OutputItem?
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Within reach of the newest message (the scroll-to-bottom button hides; new output keeps it in view).
+    @State private var atBottom = true
+    /// Rows are being added above: the bottom stays where it is so what's on screen doesn't move.
+    @State private var prepending = false
+    @State private var nearTop = false
 
     struct OutputItem: Identifiable { var id: String }
+
+    /// Where the scroll view is, as the paging and the button need it.
+    private struct Metrics: Equatable {
+        var fromTop: CGFloat
+        var fromBottom: CGFloat
+    }
 
     var body: some View {
         // The Working clock lives in the status line over the composer (always in view), not as the timeline's last row.
@@ -276,8 +325,16 @@ private struct AgentConversationView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if model.hasEarlier {
-                        Button("Load Earlier Messages") { Task { await model.loadEarlier() } }
-                            .font(.footnote.weight(.medium)).frame(maxWidth: .infinity)
+                        // Older turns come in on their own as the top nears (no button).
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading earlier messages…").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .opacity(model.loadingEarlier || prepending ? 1 : 0.6)
+                        .id("earlier")
+                        .accessibilityLabel("Loading earlier messages")
                     }
                     ForEach(rows) { row in
                         AgentRowView(row: row, model: model) { outputItem = OutputItem(id: $0) }
@@ -289,9 +346,42 @@ private struct AgentConversationView: View {
                 .padding(.vertical, 12)
             }
             .defaultScrollAnchor(.bottom)
+            // At the bottom, growing output stays in view; while rows are added above, what's on screen stays put.
+            .defaultScrollAnchor(atBottom || prepending ? .bottom : nil, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: Metrics.self) { g in
+                Metrics(fromTop: g.visibleRect.minY, fromBottom: g.contentSize.height - g.visibleRect.maxY)
+            } action: { _, m in
+                let bottom = m.fromBottom < 120
+                if bottom != atBottom { atBottom = bottom }
+                let top = m.fromTop < 700
+                if top != nearTop { nearTop = top }
+            }
+            // Runs again when the top comes near, the thread finishes loading, or a page added rows.
+            .task(id: nearTop && model.loaded && model.hasEarlier ? model.visibleTurns : -1) { await pageWhileNearTop() }
             .onChange(of: rows.last) {
+                guard atBottom else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .overlay(alignment: .bottom) {
+                if !atBottom, !rows.isEmpty {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    } label: {
+                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .padding(.bottom, 8)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .accessibilityLabel("Scroll to the latest message")
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: atBottom)
+            .task { await demoScrollIfAsked(proxy, firstRow: rows.first?.id) }
+            .onChange(of: model.sending) { _, sending in
+                // Sending something: show where it goes.
+                if sending { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
         .overlay {
@@ -318,8 +408,25 @@ private struct AgentConversationView: View {
             }
         }
         .task { await model.start() }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.client.draft.focused = false
+            model.stop()
+        }
         .onAppear { openDemoOutputIfAsked() }
+        .onChange(of: composerFocused) { _, f in model.client.draft.focused = f }
+    }
+
+    /// Near the top: add older turns above, one step at a time, while it stays near the top and there are more.
+    private func pageWhileNearTop() async {
+        while nearTop, model.loaded, model.hasEarlier, !Task.isCancelled {
+            prepending = true
+            let added = await model.revealEarlier()
+            // Let the new rows lay out with the bottom anchored before letting go of it.
+            try? await Task.sleep(for: .milliseconds(350))
+            prepending = false
+            guard added else { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     // MARK: Composer
@@ -345,7 +452,8 @@ private struct AgentConversationView: View {
                 Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
             }
-            AgentComposerBar(text: $draft, attachments: $attachments, error: $attachError,
+            AgentComposerBar(text: Binding(get: { model.client.draft.text }, set: { model.client.draft.text = $0 }),
+                             attachments: $attachments, error: $attachError,
                              placeholder: model.placeholder,
                              busy: model.isBusy, sending: model.sending, focused: $composerFocused, send: { send(alternate: false) },
                              stop: { Task { await model.interrupt() } },
@@ -358,12 +466,13 @@ private struct AgentConversationView: View {
 
     /// The session's model and reasoning effort; a change applies from the next turn on.
     private var modelChip: some View {
-        let caps = AgentCatalog.caps(for: catalog.model(id: model.modelId))
-        let level = model.effort.flatMap { caps.efforts.contains($0) ? $0 : nil } ?? caps.efforts.last ?? "high"
+        let caps = AgentCatalog.caps(for: catalog.model(id: model.modelId), current: model.effort)
+        // The thread's own level; "Default" only when nothing (thread, defaults, this phone) says one.
+        let level = model.effort
         return Menu {
             AgentModelMenuItems(catalog: catalog, selected: model.modelId, onlyProvider: model.provider) { m in Task { await model.setModel(m.id) } }
             Section("Reasoning Effort") {
-                Picker("Reasoning Effort", selection: Binding(get: { level }, set: { e in Task { await model.setEffort(e) } })) {
+                Picker("Reasoning Effort", selection: Binding(get: { level ?? "" }, set: { e in Task { await model.setEffort(e) } })) {
                     ForEach(caps.efforts, id: \.self) { Text(AgentCatalog.effortTitle($0)).tag($0) }
                 }
                 .pickerStyle(.inline)
@@ -371,7 +480,7 @@ private struct AgentConversationView: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "cpu").font(.caption2)
-                Text("\(catalog.label(for: model.modelId)) · \(AgentCatalog.effortTitle(level))").lineLimit(1)
+                Text("\(catalog.label(for: model.modelId)) · \(level.map(AgentCatalog.effortTitle) ?? "Default")").lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
             }
             .font(.caption.weight(.medium))
@@ -385,19 +494,33 @@ private struct AgentConversationView: View {
     }
 
     private func send(alternate: Bool) {
-        let text = draft
+        let draft = model.client.draft
+        let text = draft.text
         let files = attachments
         guard !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty) else { return }
-        draft = ""
+        draft.sent()
         attachments = []
         attachError = nil
         Task {
             // Nothing typed is lost: a refused message goes back into the composer, with the reason.
-            if !(await model.send(text, attachments: files, alternate: alternate)), draft.isEmpty {
-                draft = text
+            if !(await model.send(text, attachments: files, alternate: alternate)), draft.text.isEmpty {
+                draft.text = text
                 attachments = files
             }
         }
+    }
+
+    /// `MELON_DEMO_AGENT_SCROLL=up` (screenshots): scroll to the top once loaded, as a person reading back would.
+    private func demoScrollIfAsked(_ proxy: ScrollViewProxy, firstRow: String?) async {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL"] == "up" else { return }
+        try? await Task.sleep(for: .milliseconds(1500))
+        // To the very top a few times: the hidden turns render, then the next page is fetched.
+        for _ in 0..<(Int(ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL_STEPS"] ?? "") ?? 3) {
+            proxy.scrollTo(model.hasEarlier ? "earlier" : (model.rows.first?.id ?? firstRow ?? "bottom"), anchor: .top)
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
+        #endif
     }
 
     /// `MELON_DEMO_AGENT_OUTPUT=1` (screenshots): open the running command's output sheet.

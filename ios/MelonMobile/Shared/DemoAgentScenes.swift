@@ -6,7 +6,7 @@ import MelonKit
 /// and between them every row the phone draws. Pick one with `MELON_DEMO_AGENT=<scene>`; `legacy` answers like an older
 /// Core (no `agents.subscribe`), so the fallback is exercised too. The same scenes as the desktop pane's `fixture/scenes.ts`.
 nonisolated enum DemoAgentScenes {
-    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "legacy"]
+    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "long", "legacy"]
 
     static var current: String { ProcessInfo.processInfo.environment["MELON_DEMO_AGENT"] ?? "working" }
 
@@ -134,6 +134,47 @@ nonisolated enum DemoAgentScenes {
          "text": .string(text), "mode": "queue", "providerTurnIds": [], "steers": [], "requestedAt": .number(now())]
     }
 
+    // MARK: A long thread (paging)
+
+    /// `long`: 40 settled turns on Opus 5.5 at XHigh; the snapshot holds the newest 10, older pages come slowly.
+    static let longTurns = 40
+
+    private static func longTurn(_ n: Int, base: Double) -> (JSON, [JSON]) {
+        let ord = Ord()
+        ord.n = n * 10
+        let start = base + Double(n) * 600_000
+        let id = "t\(n)"
+        let ask = "Step \(n): tighten the \(["parser", "renderer", "sync queue", "tab strip", "omnibox"][n % 5]) and check the tests."
+        let t = turn(n, ask, start: start, end: start + 90_000)
+        let items: [JSON] = [
+            item(ord, id, "\(id)-u", "user_message", ["text": .string(ask)]),
+            item(ord, id, "\(id)-r", "reasoning", start: start + 1000, end: start + 6000, ["text": "**Reading the code first**\nThe change is local to one module."]),
+            item(ord, id, "\(id)-c", "command_execution", ["tool": "Bash", "command": "npm test", "exitCode": 0, "durationMs": 4200, "output": "\u{1B}[32m✓\u{1B}[39m 48 passed"]),
+            item(ord, id, "\(id)-a", "assistant_message", ["text": .string("Done with step \(n). The \(["parser", "renderer", "sync queue", "tab strip", "omnibox"][n % 5]) now handles the edge case, and all 48 tests pass.\n\n- Kept the public API as it was.\n- Added one regression test.")]),
+        ]
+        return (t, items)
+    }
+
+    private static let longBase = now() - Double(longTurns + 2) * 600_000
+
+    static func longSnapshot() -> JSON {
+        var turns: [JSON] = [], items: [JSON] = []
+        for n in (longTurns - 9)...longTurns { let (t, i) = longTurn(n, base: longBase); turns.append(t); items += i }
+        var s = snapshot(thread: thread(extra: ["model": "claude-opus-5-5", "effort": "xhigh", "title": "Polish pass"]), turns: turns, items: items)
+        if case .object(var o) = s { o["historyCursor"] = .string("o\(longTurns - 9)"); s = .object(o) }
+        return s
+    }
+
+    /// `agents.historyPage` for the long thread.
+    static func longPage(before: String?, maxTurns: Int) -> JSON {
+        let first = Int(before?.dropFirst() ?? "") ?? (longTurns + 1)
+        let from = max(1, first - max(1, maxTurns))
+        guard from < first else { return ["turns": [], "items": [], "requests": [], "cursor": .null] }
+        var turns: [JSON] = [], items: [JSON] = []
+        for n in from..<first { let (t, i) = longTurn(n, base: longBase); turns.append(t); items += i }
+        return ["turns": .array(turns), "items": .array(items), "requests": [], "cursor": from > 1 ? .string("o\(from)") : .null]
+    }
+
     // MARK: Scenes
 
     /// The snapshot for a scene (nil for `legacy`: that scene answers like an older Core).
@@ -145,6 +186,8 @@ nonisolated enum DemoAgentScenes {
         switch scene {
         case "legacy":
             return nil
+        case "long":
+            return longSnapshot()
         case "settled":
             // Also: an import still running, and an earlier branch (rewound in Claude Code) folded away.
             let compaction = item(ord, "t1", "t1-compact", "compaction", ["trigger": "auto", "preTokens": 182_000, "postTokens": 41_000])
