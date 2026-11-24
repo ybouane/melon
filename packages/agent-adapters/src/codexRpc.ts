@@ -9,8 +9,15 @@ import { lineSplitter } from "./util.js";
 
 type Json = Record<string, unknown>;
 export type CodexNotificationHandler = (method: string, params: Json) => void;
+/** A server-initiated request in flight: its JSON-RPC id, and a signal that fires when Codex settled it itself
+ *  (`serverRequest/resolved`: the turn ended, another client answered) or the process went away. No answer is sent
+ *  for an aborted request. */
+export interface CodexServerRequestContext {
+  id: number | string;
+  signal: AbortSignal;
+}
 /** Answer a server-initiated request (approvals, user input). Return the JSON-RPC result. */
-export type CodexServerRequestHandler = (method: string, params: Json) => Promise<unknown> | unknown;
+export type CodexServerRequestHandler = (method: string, params: Json, ctx: CodexServerRequestContext) => Promise<unknown> | unknown;
 
 export class CodexRpcError extends Error {
   constructor(
@@ -19,6 +26,12 @@ export class CodexRpcError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Codex lets one app-server write to a thread at a time (a lock in `$CODEX_HOME/thread-writer-locks/`), and refuses a
+ *  second one with this error (T3 `isCodexActiveWriterError`). */
+export function isCodexActiveWriterError(e: unknown): boolean {
+  return e instanceof CodexRpcError && e.code === -32600 && /already has an active writer/i.test(e.message);
 }
 
 export class CodexRpcClient {
@@ -32,6 +45,8 @@ export class CodexRpcClient {
     throw new CodexRpcError("unsupported server request", -32601);
   };
   onClose: (code: number | null) => void = () => {};
+  /** Server requests not answered yet, by JSON-RPC id. */
+  private serverPending = new Map<string, AbortController>();
   /** Resolves when the app-server process is gone (it holds Codex's per-thread writer lock until then). */
   readonly exited: Promise<void>;
 
@@ -71,6 +86,13 @@ export class CodexRpcClient {
     this.closed = true;
     for (const p of this.pending.values()) p.reject(err);
     this.pending.clear();
+    for (const a of this.serverPending.values()) a.abort();
+    this.serverPending.clear();
+  }
+
+  /** How many server requests wait for an answer. */
+  get pendingServerRequests(): number {
+    return this.serverPending.size;
   }
 
   private write(msg: Json): void {
@@ -87,18 +109,33 @@ export class CodexRpcClient {
     }
     const { id, method } = msg as { id?: number | string; method?: string };
     if (method !== undefined && id !== undefined) {
-      // Server → client request: must be answered or the turn stalls.
+      // Server → client request: must be answered or the turn stalls (unless Codex settles it itself).
+      const abort = new AbortController();
+      const key = String(id);
+      this.serverPending.set(key, abort);
       void (async () => {
         try {
-          const result = await this.onServerRequest(method, (msg.params as Json) ?? {});
-          this.write({ id, result: result ?? {} });
+          const result = await this.onServerRequest(method, (msg.params as Json) ?? {}, { id, signal: abort.signal });
+          if (!abort.signal.aborted) this.write({ id, result: result ?? {} });
         } catch (e) {
           const err = e as CodexRpcError;
-          this.write({ id, error: { code: err.code ?? -32000, message: String(err.message ?? e) } });
+          if (!abort.signal.aborted) this.write({ id, error: { code: err.code ?? -32000, message: String(err.message ?? e) } });
+        } finally {
+          if (this.serverPending.get(key) === abort) this.serverPending.delete(key);
         }
       })();
     } else if (method !== undefined) {
-      this.onNotification(method, (msg.params as Json) ?? {});
+      const params = (msg.params as Json) ?? {};
+      if (method === "serverRequest/resolved") {
+        // Codex settled a request itself (its turn ended, it was answered elsewhere): stop waiting on it.
+        const rid = params.requestId;
+        const a = rid !== undefined && rid !== null ? this.serverPending.get(String(rid)) : undefined;
+        if (a) {
+          this.serverPending.delete(String(rid));
+          a.abort();
+        }
+      }
+      this.onNotification(method, params);
     } else if (typeof id === "number") {
       const p = this.pending.get(id);
       if (!p) return;

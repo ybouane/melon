@@ -6,6 +6,7 @@
  * `canUseTool` callback we surface to the UI as a permission_request and resolve via
  * `respondToPermission`.
  */
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentQuestion, AgentRequest, PermissionDecision } from "@melon/types";
 import { findClaudeBinary } from "./detect.js";
@@ -247,6 +248,9 @@ function startTimeoutMs(): number {
 
 export class ClaudeAdapter implements AgentAdapter {
   readonly id: AdapterId = "claude";
+  private childPid: number | undefined;
+  private childExited: (() => void) | null = null;
+  private childGone: Promise<void> = new Promise((resolve) => (this.childExited = resolve));
   private input = new AsyncQueue<unknown>(); // the AsyncIterable<SDKUserMessage> prompt
   private out = new AsyncQueue<AgentEvent>();
   private abort = new AbortController();
@@ -322,6 +326,11 @@ export class ClaudeAdapter implements AgentAdapter {
           ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
           ...(req.resumeSessionId ? { resume: req.resumeSessionId, ...(req.extra?.["fork"] ? { forkSession: true } : {}) } : {}),
         };
+        // The session id Melon chose for a new (or forked) session, so the thread is linked to its native session before
+        // the first byte is written (docs/AGENT-SESSIONS.md §6). Local only: an SSH host may run an older CLI.
+        const chosen = req.extra?.["sessionId"];
+        if (!remote && typeof chosen === "string" && /^[0-9a-f-]{36}$/i.test(chosen) && (!req.resumeSessionId || req.extra?.["fork"]))
+          options.sessionId = chosen;
         if (permissionMode === "bypassPermissions") options.allowDangerouslySkipPermissions = true;
         // The UI's Thinking toggle and Effort level map onto the SDK's own options (T3 Code passes them the same way).
         const thinkingOn = req.extra?.["thinking"] !== false;
@@ -334,6 +343,20 @@ export class ClaudeAdapter implements AgentAdapter {
           stderrTail = (stderrTail + d).slice(-2000);
         };
         if (remote) options.spawnClaudeCodeProcess = (o: Parameters<RemoteSpawn["spawn"]>[0]) => remote.spawn(o, options.stderr);
+        else
+          // Spawned here (as the SDK would) so Melon knows the pid: its own Claude Code process must never count as an
+          // external holder of the session (docs/AGENT-SESSIONS.md §7.3).
+          options.spawnClaudeCodeProcess = (o: { command: string; args: string[]; cwd?: string; env: Record<string, string | undefined>; signal?: AbortSignal }) => {
+            const child = spawn(o.command, o.args, { cwd: o.cwd, env: o.env as NodeJS.ProcessEnv, signal: o.signal, stdio: ["pipe", "pipe", "pipe"] });
+            this.childPid = child.pid;
+            child.stderr?.setEncoding("utf8");
+            child.stderr?.on("data", (d: string) => options.stderr(d));
+            child.on("error", () => {});
+            child.once("exit", () => {
+              this.childExited?.();
+            });
+            return child;
+          };
         options.canUseTool = (
           toolName: string,
           toolInput: Record<string, unknown>,
@@ -565,6 +588,16 @@ export class ClaudeAdapter implements AgentAdapter {
   interrupt(): void {
     if (this.query) void this.query.interrupt();
     else this.abort.abort();
+  }
+
+  /** The local Claude Code process (undefined until it starts, and for one on an SSH host). */
+  pid(): number | undefined {
+    return this.childPid;
+  }
+
+  /** Resolves once the local Claude Code process has exited (at once when none was started here). */
+  exited(): Promise<void> {
+    return this.childPid === undefined ? Promise.resolve() : this.childGone;
   }
 
   /** No more turns, and the Claude Code process is stopped. */

@@ -537,6 +537,16 @@ export class CodexAdapter implements AgentAdapter {
     return (this.client ?? this.lastClient)?.exited ?? Promise.resolve();
   }
 
+  /** The app-server's pid on this machine (Melon leaves its own process out of writer-lock holder detection). */
+  pid(): number | undefined {
+    return this.local() ? (this.client ?? this.lastClient)?.pid : undefined;
+  }
+
+  /** False when the app-server runs on another host (RemoteCodexAdapter: the local pid is ssh's). */
+  protected local(): boolean {
+    return true;
+  }
+
   interrupt(): void {
     this.queued = [];
     if (this.client && this.threadId && this.currentTurnId) {

@@ -9,12 +9,11 @@
  *   Claude  <CLAUDE_CONFIG_DIR or ~/.claude>/projects/<cwd slug>/<session uuid>.jsonl
  *   Codex   <CODEX_HOME or ~/.codex>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl (+ session_index.jsonl names)
  */
-import { createReadStream } from "node:fs";
 import { statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { createInterface } from "node:readline";
+import { isZstd, readLines } from "./native/tail.js";
 
 export type NativeProvider = "claude" | "codex";
 
@@ -95,27 +94,16 @@ export function within(cwd: string, root: string): boolean {
 /** Claude names a project's folder after its cwd with every character that isn't a letter or digit turned into "-". */
 export const claudeSlug = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 
+/** The records of a file (a `.jsonl.zst` decompressed), from `start` (a window that starts mid-file skips its partial
+ *  first line) to `end`. */
 async function* lines(path: string, start = 0, end?: number): AsyncGenerator<Record<string, unknown>> {
-  const rl = createInterface({ input: createReadStream(path, { encoding: "utf8", start, ...(end !== undefined ? { end: end - 1 } : {}) }), crlfDelay: Infinity });
-  let first = true;
-  try {
-    for await (const line of rl) {
-      // A window that starts mid-file starts mid-line.
-      if (first && start > 0) {
-        first = false;
-        continue;
-      }
-      first = false;
-      if (!line) continue;
-      try {
-        const o = JSON.parse(line) as unknown;
-        if (o && typeof o === "object") yield o as Record<string, unknown>;
-      } catch {
-        // a torn last line while the provider is still writing
-      }
+  for await (const l of readLines(path, { from: start, ...(end !== undefined ? { to: end } : {}), skipFirst: start > 0, acceptUnterminated: end === undefined })) {
+    try {
+      const o = JSON.parse(l.text) as unknown;
+      if (o && typeof o === "object") yield o as Record<string, unknown>;
+    } catch {
+      // a torn last line while the provider is still writing
     }
-  } finally {
-    rl.close();
   }
 }
 
@@ -182,6 +170,16 @@ export interface ParsedSession {
 /** Every record of a session file, or for a big one its first few MB and its last ones (middle skipped). */
 async function* records(path: string, s: ParsedSession, w: ReadWindow): AsyncGenerator<Record<string, unknown>> {
   const size = (await stat(path)).size;
+  if (isZstd(path)) {
+    // Compressed (an older Codex rollout): it can't seek, so a big one is read as its start only.
+    if (size * 8 <= w.big) {
+      yield* lines(path);
+      return;
+    }
+    s.partial = true;
+    yield* lines(path, 0, w.head);
+    return;
+  }
   if (size <= w.big) {
     yield* lines(path);
     return;
@@ -291,7 +289,7 @@ export async function parseCodex(path: string, w: ReadWindow = FULL): Promise<Pa
   }
   if (!s.messages.some((m) => m.role === "user") && fallback.length) s.messages = fallback;
   s.title = s.messages.find((m) => m.role === "user")?.text.split("\n")[0]?.slice(0, 80);
-  if (!s.sessionId) s.sessionId = /([0-9a-f]{8}-[0-9a-f-]{27,})\.jsonl$/i.exec(path)?.[1];
+  if (!s.sessionId) s.sessionId = /([0-9a-f]{8}-[0-9a-f-]{27,})\.jsonl(\.zst)?$/i.exec(path)?.[1];
   return s;
 }
 
@@ -355,7 +353,7 @@ async function codexFiles(since: number, env: NodeJS.ProcessEnv): Promise<string
       for (const d of (await listDir(join(base, y, m))).filter((x) => /^\d{2}$/.test(x)).sort().reverse()) {
         if (day(y, m, d) < since - 86_400_000) return out; // folders are by start date; a session can run on a while
         for (const f of await listDir(join(base, y, m, d))) {
-          if (!/^rollout-.*\.jsonl$/.test(f)) continue;
+          if (!/^rollout-.*\.jsonl(\.zst)?$/.test(f)) continue;
           const path = join(base, y, m, d, f);
           if (await recentFile(path, since)) out.push(path);
         }
@@ -574,6 +572,11 @@ interface SessionFile {
 const listings = new Map<string, { at: number; p: Promise<SessionFile[]> }>();
 const LISTING_TTL_MS = 5_000;
 
+/** The provider folders changed (the live index saw it): the next listing walks them again. */
+export function invalidateNativeListings(): void {
+  listings.clear();
+}
+
 async function statFiles(provider: NativeProvider, paths: string[], since: number): Promise<SessionFile[]> {
   const out: SessionFile[] = [];
   for (let i = 0; i < paths.length; i += 64) {
@@ -596,7 +599,7 @@ async function listAllFiles(env: NodeJS.ProcessEnv, since: number): Promise<Sess
   for (const y of (await listDir(xbase)).filter(digits(4)))
     for (const m of (await listDir(join(xbase, y))).filter(digits(2)))
       for (const d of (await listDir(join(xbase, y, m))).filter(digits(2)))
-        for (const f of await listDir(join(xbase, y, m, d))) if (/^rollout-.*\.jsonl$/.test(f)) codex.push(join(xbase, y, m, d, f));
+        for (const f of await listDir(join(xbase, y, m, d))) if (/^rollout-.*\.jsonl(\.zst)?$/.test(f)) codex.push(join(xbase, y, m, d, f));
   const all = [...(await statFiles("claude", claude, since)), ...(await statFiles("codex", codex, since))];
   return all.sort((a, b) => b.mtime - a.mtime);
 }
