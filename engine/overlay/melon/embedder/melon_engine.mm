@@ -234,6 +234,7 @@
 #include "extensions/common/api/commands/commands_handler.h"
 #include "extensions/common/command.h"
 #include "extensions/browser/event_router.h"
+#include "extensions/common/event_args.h"
 #include "extensions/browser/extension_event_histogram_value.h"   // events::COMMANDS_ON_COMMAND
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/events/event_constants.h"           // EF_* modifier flags
@@ -1864,13 +1865,13 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
     case kMelonCtxOpenLinkInNewTab:
       NSLog(@"[MelonEngine] context menu: Open Link in New Tab");
       [self openURLSpec:_linkURL
-            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+            disposition:WindowOpenDisposition::kNewForegroundTab
              transition:ui::PAGE_TRANSITION_LINK];
       break;
     case kMelonCtxOpenLinkInNewWindow:
       NSLog(@"[MelonEngine] context menu: Open Link in New Window");
       [self openURLSpec:_linkURL
-            disposition:WindowOpenDisposition::NEW_WINDOW
+            disposition:WindowOpenDisposition::kNewWindow
              transition:ui::PAGE_TRANSITION_LINK];
       break;
     case kMelonCtxOpenLinkInSplit:
@@ -1921,7 +1922,7 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
     case kMelonCtxOpenImageInNewTab:
       NSLog(@"[MelonEngine] context menu: Open Image in New Tab");
       [self openURLSpec:_srcURL
-            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+            disposition:WindowOpenDisposition::kNewForegroundTab
              transition:ui::PAGE_TRANSITION_LINK];
       break;
     case kMelonCtxSaveImageAs:
@@ -1959,7 +1960,7 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
       std::string q = base::EscapeQueryParamValue(base::UTF16ToUTF8(_selectionText),
                                                   /*use_plus=*/true);
       [self openURLSpec:"https://www.google.com/search?q=" + q
-            disposition:WindowOpenDisposition::NEW_FOREGROUND_TAB
+            disposition:WindowOpenDisposition::kNewForegroundTab
              transition:ui::PAGE_TRANSITION_GENERATED];
       break;
     }
@@ -4341,7 +4342,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       return nullptr;
     }
     auto* registry = extensions::ExtensionRegistry::Get(wc->GetBrowserContext());
-    return registry ? registry->enabled_extensions().GetByID(origin.host()) : nullptr;
+    return registry ? registry->enabled_extensions().GetByID(std::string(origin.host())) : nullptr;
   }
 
   // HTML5 element.requestFullscreen(): without these the JS API rejected ("not granted"). We track the
@@ -4429,13 +4430,13 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     // strip in Swift. Route it to the shell; only a CURRENT_TAB navigation stays in `source`.
     using Disp = WindowOpenDisposition;
     if (g_contextMenuObserver &&
-        (params.disposition == Disp::NEW_FOREGROUND_TAB ||
-         params.disposition == Disp::NEW_BACKGROUND_TAB ||
-         params.disposition == Disp::NEW_WINDOW ||
-         params.disposition == Disp::NEW_POPUP)) {
-      NSString* action = (params.disposition == Disp::NEW_BACKGROUND_TAB) ? @"open-bg-tab"
-                       : (params.disposition == Disp::NEW_WINDOW ||
-                          params.disposition == Disp::NEW_POPUP)        ? @"open-window"
+        (params.disposition == Disp::kNewForegroundTab ||
+         params.disposition == Disp::kNewBackgroundTab ||
+         params.disposition == Disp::kNewWindow ||
+         params.disposition == Disp::kNewPopup)) {
+      NSString* action = (params.disposition == Disp::kNewBackgroundTab) ? @"open-bg-tab"
+                       : (params.disposition == Disp::kNewWindow ||
+                          params.disposition == Disp::kNewPopup)        ? @"open-window"
                                                                        : @"open-tab";
       MelonFireContextAction(action, base::SysUTF8ToNSString(params.url.spec()));
       return nullptr;  // the Swift shell opens it
@@ -4484,7 +4485,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       // tab; foreground → "open-peek" so the Swift shell shows a Little Melon peek window (Arc parity)
       // instead of cluttering the tab strip. (Context-menu "Open in New Tab" goes via OpenURLFromTab,
       // which still sends "open-tab" → a real tab — so the two are correctly distinguished.)
-      BOOL bg = (disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB);
+      BOOL bg = (disposition == WindowOpenDisposition::kNewBackgroundTab);
       MelonFireContextAction(bg ? @"open-bg-tab" : @"open-peek", base::SysUTF8ToNSString(url.spec()));
     }
     return nullptr;  // new_contents discarded; the shell opens its own tab
@@ -9129,8 +9130,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (extensions::Command::IsActionRelatedCommand(name)) {
     return [self makeExtensionPopupViewForId:extId inActiveView:activeView];
   }
-  base::ListValue args;
-  args.Append(name);
+  auto args = base::MakeRefCounted<extensions::EventArgs>();  // 158: events take ref-counted args
+  args->data.Append(name);
   auto event = std::make_unique<extensions::Event>(
       extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand", std::move(args), profile);
   event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
