@@ -30,9 +30,11 @@ export class MockAdapter implements AgentAdapter {
     ];
 
     void (async () => {
+      // MELON_MOCK_DELAY_SCALE slows the scripted turn down (UI checks of a running turn).
+      const scale = Number(process.env.MELON_MOCK_DELAY_SCALE) || 1;
       for (const step of steps) {
         if (this.interrupted) break;
-        await new Promise((r) => setTimeout(r, step.delay));
+        await new Promise((r) => setTimeout(r, step.delay * scale));
         q.push(step.ev);
       }
       if (this.interrupted) q.push({ t: "status", state: "error" });
