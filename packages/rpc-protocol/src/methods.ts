@@ -122,6 +122,10 @@ export interface RpcMethods {
   "fs.delete": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.copy": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
   "fs.upload": { params: { spaceId: SpaceId; path: string; dataBase64: string }; result: void };
+  "fs.uploadChunk": {
+    params: { spaceId: SpaceId; path: string; dataBase64: string; offset: number; final?: boolean };
+    result: { bytes: number };
+  };
   "fs.reveal": { params: { spaceId: SpaceId; path: string }; result: { ok: boolean; remote?: boolean } };
   /** Metadata for one path, local or remote. A missing path resolves `exists: false` rather than rejecting. */
   "fs.stat": {

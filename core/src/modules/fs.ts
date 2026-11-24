@@ -28,6 +28,8 @@ import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
+  /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
+  const sshUploads = new Map<string, Buffer[]>();
   const watchers = new Map<string, FSWatcher>();
   const roots = new Map<string, string>();
 
@@ -231,6 +233,34 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const abs = ctx.resolveInSpace(space, path);
         await mkdir(dirname(abs), { recursive: true });
         await writeFile(abs, Buffer.from(dataBase64, "base64"));
+      },
+      // A big upload in pieces, so the sender can show how far along it is. Each piece lands at its byte offset (0
+      // starts the file afresh). An SSH Space's file is written once, when the final piece is in.
+      "fs.uploadChunk": async ({ spaceId, path, dataBase64, offset, final }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const buf = Buffer.from(dataBase64, "base64");
+        if (!Number.isInteger(offset) || offset < 0) throw new Error("offset must be a byte offset");
+        if (space.folder?.ssh) {
+          const key = `${spaceId}\0${path}`;
+          const parts = offset === 0 ? [] : (sshUploads.get(key) ?? []);
+          parts.push(buf);
+          if (!final) {
+            sshUploads.set(key, parts);
+            return { bytes: offset + buf.length };
+          }
+          sshUploads.delete(key);
+          await remoteUpload(space.folder.ssh, space.folder.path ?? "~", path, Buffer.concat(parts).toString("base64"));
+          return { bytes: offset + buf.length };
+        }
+        const abs = ctx.resolveInSpace(space, path);
+        if (offset === 0) await mkdir(dirname(abs), { recursive: true });
+        const fh = await open(abs, offset === 0 ? "w" : "r+");
+        try {
+          await fh.write(buf, 0, buf.length, offset);
+        } finally {
+          await fh.close();
+        }
+        return { bytes: offset + buf.length };
       },
       // Metadata for one path (Quick Look, external-change checks, the editor's read-only state). A missing path
       // is an answer rather than an error, so callers can tell "deleted" from "couldn't ask".

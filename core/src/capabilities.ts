@@ -34,7 +34,8 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   editor: [/^fs\./, /^lsp\./, /^search\./, /^git\./],
   files: [/^fs\./, /^git\./, /^search\./, "pty.create"],
   git: [/^git\./, /^fs\./],
-  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query"],
+  // pty.list / pty.attach (no size given: read-only) let the composer attach a terminal's recent output.
+  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query", "pty.list", "pty.attach"],
   notes: [/^notes\./, /^fs\./, /^search\./],
   tasks: [/^tasks\./],
   search: [/^search\./, /^fs\./],
