@@ -58,6 +58,22 @@ import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
 import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
+import { attachmentPath, toBase64, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
+import { terminalText } from "./agents/terminalText.js";
+
+/** Something attached to the message being written: an image, a big paste, a terminal's output. `path` once uploaded. */
+interface Attachment {
+  id?: string;
+  name: string;
+  dataUrl: string;
+  size?: number;
+  path?: string;
+  kind?: "terminal";
+  /** A terminal's title, and how many lines of its output. */
+  label?: string;
+  lines?: number;
+}
+const newAttachmentId = (): string => Math.random().toString(36).slice(2, 10);
 import { buildTimeline, importStatus, liveSubagents, newTimelineCache, threadNowLine } from "./agents/presentation.js";
 import { orderedTurns, type ThreadState } from "./agents/threadClient.js";
 import { legacyThread } from "./agents/legacy.js";
@@ -750,8 +766,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   });
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   const [thinking, setThinking] = useState(true);
-  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | null>(null);
-  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string; size?: number }[]>([]);
+  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | "terminal" | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  /** Each attachment's upload, by id: started when it's added, awaited when the message is sent. */
+  const [uploads, setUploads] = useState<Record<string, UploadProgress>>({});
+  const uploading = useRef(new Map<string, Promise<string>>());
   const [attachError, setAttachError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ srcs: string[]; index: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -1092,25 +1111,64 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     link.href = faviconFor(state);
   }, [creating, current, state]);
 
-  // Upload any attached images into the project and return [text + image-path references] (every harness can then
-  // Read the image by path — works local + remote without a per-adapter content model).
+  /** Start (or join) an attachment's upload into the Space; resolves to where it landed. */
+  const ensureUpload = (a: Attachment): Promise<string> => {
+    if (a.path) return Promise.resolve(a.path);
+    const id = a.id!;
+    const known = uploading.current.get(id);
+    if (known) return known;
+    if (!spaceId) return Promise.reject(new Error("No Space to upload into."));
+    const path = attachmentPath(a.name);
+    const call = client.call as unknown as (m: string, p: Record<string, unknown>) => Promise<unknown>;
+    const job = uploadAttachment(call, spaceId, path, a.dataUrl, (sent, total) =>
+      setUploads((u) => ({ ...u, [id]: { status: sent >= total ? "done" : "uploading", sent, total } })),
+    ).then(
+      () => {
+        setAttachments((list) => list.map((x) => (x.id === id ? { ...x, path } : x)));
+        return path;
+      },
+      (e: unknown) => {
+        uploading.current.delete(id);
+        const error = e instanceof Error ? e.message : String(e);
+        setUploads((u) => ({ ...u, [id]: { status: "failed", sent: 0, total: u[id]?.total ?? 0, error } }));
+        throw new Error(`Couldn't upload ${a.name}: ${error}`);
+      },
+    );
+    uploading.current.set(id, job);
+    return job;
+  };
+  // Upload what's attached right away, so sending only waits for what's still on its way.
+  useEffect(() => {
+    for (const a of attachments) {
+      if (!a.id || a.path || uploading.current.has(a.id) || uploads[a.id]?.status === "failed") continue;
+      void ensureUpload(a).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attachments, spaceId]);
+  const retryUpload = (a: Attachment) => {
+    setUploads((u) => {
+      const { [a.id!]: _, ...rest } = u;
+      return rest;
+    });
+    void ensureUpload(a).catch(() => {});
+  };
+
+  // The attachments' paths in the Space, after their uploads, as [text + path references]: every harness can Read a
+  // path (local and remote, no per-adapter content model). An upload that fails stops the send, so nothing is dropped.
   const withAttachments = async (text: string): Promise<string> => {
     if (!attachments.length || !spaceId) return text;
-    const refs: string[] = [];
-    for (const a of attachments) {
-      const dataBase64 = a.dataUrl.split(",")[1] ?? "";
-      const path = `.melon/attachments/${Date.now()}-${a.name.replace(/[^\w.-]/g, "_")}`;
-      try {
-        await client.call("fs.upload", { spaceId, path, dataBase64 });
-        refs.push(path);
-      } catch {
-        /* ignore */
-      }
-    }
+    const list = attachments;
+    const paths = await Promise.all(list.map((a) => ensureUpload(a)));
     setAttachments([]);
-    // Images travel as `[Attached image: path]` lines, a big paste as `[Attached file: path]`: every harness can Read a path.
-    const line = (p: string): string => (/\.txt$/i.test(p) ? `[Attached file: ${p}]` : `[Attached image: ${p}]`);
-    return refs.length ? `${text}\n\n${refs.map(line).join("\n")}` : text;
+    setUploads({});
+    // Images travel as `[Attached image: path]` lines, a big paste or terminal output as `[Attached file: path]`.
+    const line = (p: string, a: Attachment): string =>
+      a.kind === "terminal"
+        ? `[Attached terminal output (${a.label ?? "terminal"}): ${p}]`
+        : /\.txt$/i.test(p)
+          ? `[Attached file: ${p}]`
+          : `[Attached image: ${p}]`;
+    return `${text}\n\n${paths.map((p, i) => line(p, list[i]!)).join("\n")}`;
   };
 
   const startSession = async (firstPrompt: string) => {
@@ -1230,11 +1288,37 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const bytes = new TextEncoder().encode(text);
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    setAttachments((a) => [...a, { name: "pasted-text.txt", dataUrl: `data:text/plain;base64,${btoa(bin)}`, size: bytes.length }]);
+    setAttachments((a) => [...a, { id: newAttachmentId(), name: "pasted-text.txt", dataUrl: `data:text/plain;base64,${btoa(bin)}`, size: bytes.length }]);
+  };
+  /** A terminal's recent output, attached for the agent to read (T3 terminal context). */
+  const [terminals, setTerminals] = useState<{ id: string; title: string; cwd: string }[] | null>(null);
+  const listTerminals = () => {
+    setTerminals(null);
+    if (!spaceId) return setTerminals([]);
+    client
+      .call("pty.list", { spaceId: spaceId as SpaceId })
+      .then((list) => setTerminals(list.filter((t) => t.alive).map((t) => ({ id: t.id, title: t.title, cwd: t.cwd }))))
+      .catch(() => setTerminals([]));
+  };
+  const attachTerminal = (t: { id: string; title: string }) => {
+    setMenuOpen(null);
+    if (attachments.length >= ATTACH_MAX_COUNT) return setAttachError(`Up to ${ATTACH_MAX_COUNT} attachments per message.`);
+    (client.call as unknown as (m: string, p: unknown) => Promise<{ scrollback?: string }>)("pty.attach", { id: t.id })
+      .then((r) => {
+        const out = terminalText(r?.scrollback ?? "");
+        if (!out.text) return setAttachError("That terminal has no output yet.");
+        const bytes = new TextEncoder().encode(out.text);
+        const label = t.title || "terminal";
+        setAttachments((a) => [
+          ...a,
+          { id: newAttachmentId(), name: "terminal-output.txt", kind: "terminal", label, dataUrl: `data:text/plain;base64,${toBase64(bytes)}`, size: bytes.length, lines: out.lines },
+        ]);
+      })
+      .catch((e: unknown) => setAttachError(`Couldn't read that terminal: ${e instanceof Error ? e.message : String(e)}`));
   };
 
   const attachImages = async (files: FileList | File[]) => {
-    const add: { name: string; dataUrl: string }[] = [];
+    const add: Attachment[] = [];
     const errors: string[] = [];
     for (const f of Array.from(files)) {
       if (attachments.length + add.length >= ATTACH_MAX_COUNT) {
@@ -1243,7 +1327,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       }
       const r = await prepareAttachment(f);
       if ("error" in r) errors.push(r.error);
-      else add.push(r);
+      else add.push({ ...r, id: newAttachmentId() });
     }
     if (add.length) setAttachments((a) => [...a, ...add]);
     setAttachError(errors[0] ?? null);
@@ -1470,7 +1554,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const attKey = useRef(dKey);
   useEffect(() => {
     attKey.current = dKey;
-    setAttachments(loadDraftAttachments(dKey));
+    setAttachments(loadDraftAttachments(dKey).map((a) => ({ ...a, id: (a as Attachment).id ?? newAttachmentId() })));
   }, [dKey]);
   useEffect(() => saveDraftAttachments(attKey.current, attachments), [attachments]);
 
@@ -1799,13 +1883,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     >
       {attachments.length > 0 && (
         <div className="ag-attachments">
-          {attachments.map((a, i) => (
-            <div key={i} className={`ag-attach ${a.dataUrl.startsWith("data:text/") ? "ag-attach--file" : ""}`} title={a.name}>
+          {attachments.map((a, i) => {
+            const up = a.id ? uploads[a.id] : undefined;
+            const pct = up && up.total ? Math.round((100 * up.sent) / up.total) : 0;
+            const failed = up?.status === "failed";
+            return (
+            <div
+              key={a.id ?? i}
+              className={`ag-attach ${a.dataUrl.startsWith("data:text/") ? "ag-attach--file" : ""} ${failed ? "is-failed" : ""}`}
+              title={failed ? `${a.name}: couldn't upload (${up!.error ?? "error"})` : up?.status === "uploading" ? `${a.name}: uploading ${pct}%` : a.name}
+            >
               {a.dataUrl.startsWith("data:text/") ? (
                 <span className="ag-attach__file">
-                  <LineIcon name="text" size={14} />
-                  <span className="ag-attach__name">{a.name}</span>
-                  {a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>}
+                  <LineIcon name={a.kind === "terminal" ? "terminal" : "text"} size={14} />
+                  <span className="ag-attach__name">{a.kind === "terminal" ? (a.label ?? "Terminal") : a.name}</span>
+                  {a.kind === "terminal" && a.lines != null ? (
+                    <span className="ag-attach__size">{a.lines} line{a.lines === 1 ? "" : "s"}</span>
+                  ) : (
+                    a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>
+                  )}
                 </span>
               ) : (
                 <img
@@ -1817,6 +1913,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   }}
                 />
               )}
+              {up?.status === "uploading" && (
+                <span className="ag-attach__progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`Uploading ${a.name}`}>
+                  <span style={{ width: `${Math.max(4, pct)}%` }} />
+                </span>
+              )}
+              {failed && (
+                <span className="ag-attach__failed" title={up!.error}>
+                  <button className="ag-attach__retry" aria-label={`Retry uploading ${a.name}`} title="Couldn't upload. Try again" onClick={() => retryUpload(a)}>
+                    <LineIcon name="restart" size={12} />
+                  </button>
+                </span>
+              )}
               <button
                 aria-label={`Remove ${a.name}`}
                 onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
@@ -1824,7 +1932,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <LineIcon name="close" size={10} />
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {attachError && (
@@ -1937,6 +2046,41 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             e.currentTarget.value = "";
           }}
         />
+        {spaceId && (
+          <div className="ag-menuwrap">
+            <button
+              className={`ag-icon ${menuOpen === "terminal" ? "is-on" : ""}`}
+              title="Attach terminal output"
+              aria-label="Attach terminal output"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (menuOpen === "terminal") return setMenuOpen(null);
+                listTerminals();
+                setMenuOpen("terminal");
+              }}
+            >
+              <LineIcon name="terminal" size={15} />
+            </button>
+            {menuOpen === "terminal" && (
+              <FitPop label="Attach terminal output">
+                <div className="mln-pop__label">Attach terminal output</div>
+                {terminals === null ? (
+                  <div className="mln-pop__item ag-pop__row ag-quiet">Looking for terminals…</div>
+                ) : terminals.length === 0 ? (
+                  <div className="mln-pop__item ag-pop__row ag-quiet">No open terminals in this Space</div>
+                ) : (
+                  terminals.map((t) => (
+                    <button key={t.id} role="menuitem" className="mln-pop__item ag-pop__row" onClick={() => attachTerminal(t)}>
+                      <span className="ag-pop__title">{t.title || "Terminal"}</span>
+                      <span className="ag-pop__desc">{t.cwd}</span>
+                    </button>
+                  ))
+                )}
+              </FitPop>
+            )}
+          </div>
+        )}
         <div className="ag-menuwrap">
           <button
             className={`ag-chip ${shownPerm === "bypassPermissions" ? "is-warn" : ""} ${shownPerm === "plan" ? "is-plan" : ""}`}
@@ -3162,6 +3306,11 @@ const CSS = `
 .ag-step__images{padding:4px 0 6px 26px}
 .ag-step__images .ag-img img{max-height:240px;max-width:min(100%,420px)}
 .ag-attach img{cursor:zoom-in}
+.ag-attach__progress{position:absolute;left:5px;right:5px;bottom:5px;height:4px;border-radius:2px;background:rgba(0,0,0,.35);overflow:hidden}
+.ag-attach__progress>span{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .2s var(--ease)}
+.ag-attach.is-failed{box-shadow:inset 0 0 0 1.5px var(--danger,#e5534b)}
+.ag-attach__failed{position:absolute;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 55%,transparent)}
+.ag-attach .ag-attach__retry{position:static;width:24px;height:24px;background:var(--danger,#e5534b)}
 .ag-attach-err{font-size:12px;color:var(--danger,#e5534b);padding:0 2px}
 .ag-lightbox{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:rgba(8,9,11,.82);backdrop-filter:blur(6px)}
 .ag-lightbox__stage{max-width:92vw;max-height:88vh;overflow:auto;border-radius:10px}
