@@ -22,6 +22,7 @@ private final class AgentServer: @unchecked Sendable {
     let lines = Lines()
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("melon-agent-e2e-\(UUID().uuidString)")
     var link = "", serverId = "", spaceId = ""
+    var extraEnv: [String: String] = [:]
 
     func boot() async throws {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -30,7 +31,7 @@ private final class AgentServer: @unchecked Sendable {
         process.currentDirectoryURL = coreDir
         // A clean environment: nothing of this Mac's Melon (no MELON_SOCK), a throwaway HOME, the mock agent on.
         process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "HOME": home.path,
-                               "TMPDIR": NSTemporaryDirectory(), "MELON_ENABLE_MOCK_AGENT": "1"]
+                               "TMPDIR": NSTemporaryDirectory(), "MELON_ENABLE_MOCK_AGENT": "1"].merging(extraEnv) { $1 }
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
@@ -59,6 +60,9 @@ private final class AgentServer: @unchecked Sendable {
         }
         throw MelonKitError.protocolError("server didn't start")
     }
+
+    /// One control line (see melon-server.mts); answers aren't awaited.
+    func send(_ line: String) { stdin.fileHandleForWriting.write(Data((line + "\n").utf8)) }
 
     func stop() {
         try? stdin.fileHandleForWriting.close()
@@ -145,5 +149,132 @@ struct AgentThreadEndToEndTests {
         #expect(client.mode == .pending)
         #expect(client.error != nil)
         client.stop()
+    }
+
+    /// The app comes back after a while: the old socket is dead (the server stopped answering), the foreground check
+    /// replaces it, and the open thread carries on with no error left behind.
+    @Test func aForegroundAfterADeadSocketLeavesNoError() async throws {
+        let server = AgentServer()
+        try await server.boot()
+        defer { server.stop() }
+        let hub = EnvironmentHub()
+        let svc = EnvironmentService(device: .ephemeral(), secure: SecureStore(.memory), hub: hub)
+        hub.impl = svc
+        _ = try await hub.pair(url: server.link) { _ in }
+        let session = try await hub.session(environmentId: server.serverId)
+        let run = try await session.call("agents.start", ["spaceId": .string(server.spaceId), "model": "mock",
+                                                          "request": ["cwd": ".", "prompt": "hello", "extra": ["permissionMode": "auto"]]])
+        let id = try #require(run["id"]?.string)
+        let client = AgentThreadClient(session: session, threadId: id)
+        await client.start()
+        try await eventually("turn 1") { client.state.timelineTurns.first?.status == "completed" }
+        // "Background": the server process stops answering (as a suspended phone's socket does), then the app returns.
+        kill(server.process.processIdentifier, SIGSTOP)
+        let conn = try #require(session as? RemoteConnection)
+        let fg = Task { await svc.reconnectAll() }
+        try await Task.sleep(for: .seconds(1))
+        let send = Task { try await client.dispatch("after foreground") }
+        try await Task.sleep(for: .seconds(5))
+        kill(server.process.processIdentifier, SIGCONT)
+        await fg.value
+        _ = try await send.value
+        try await eventually("turn 2 after the foreground", timeout: 40) {
+            client.state.timelineTurns.filter { $0.status == "completed" }.count >= 2
+        }
+        #expect(client.error == nil)
+        client.stop()
+        await conn.core.close()
+    }
+
+    /// The link goes silent (the app was suspended, the network changed): the socket looks open but nothing passes.
+    /// Coming back to the foreground replaces it; whatever the agent tool asks for meanwhile (the open thread, a thread
+    /// opened right then, the model list, a message sent) ends up answered, with no "connection lost" left on screen.
+    @Test func aSilentLinkAtForegroundLeavesNoLostError() async throws {
+        let server = AgentServer()
+        server.extraEnv = ["MELON_INTEROP_PROXY": "1"]
+        try await server.boot()
+        defer { server.stop() }
+        let hub = EnvironmentHub()
+        let svc = EnvironmentService(device: .ephemeral(), secure: SecureStore(.memory), hub: hub)
+        hub.impl = svc
+        _ = try await hub.pair(url: server.link) { _ in }
+        let session = try await hub.session(environmentId: server.serverId)
+        let run = try await session.call("agents.start", ["spaceId": .string(server.spaceId), "model": "mock",
+                                                          "request": ["cwd": ".", "prompt": "hello", "extra": ["permissionMode": "auto"]]])
+        let id = try #require(run["id"]?.string)
+        let client = AgentThreadClient(session: session, threadId: id)
+        await client.start()
+        try await eventually("turn 1") { client.state.timelineTurns.first?.status == "completed" }
+
+        server.send("blackhole")
+        try await Task.sleep(for: .milliseconds(300))
+        let fg = Task { await svc.reconnectAll() }
+        try await Task.sleep(for: .milliseconds(300))
+        // Opened right after the app came back.
+        let opened = AgentThreadClient(session: session, threadId: id)
+        let open = Task { await opened.start() }
+        let platforms = Task { () -> String in
+            do { _ = try await session.call("agents.platforms", ["spaceId": .string(server.spaceId)]); return "ok" }
+            catch { return (error as? LocalizedError)?.errorDescription ?? "\(error)" }
+        }
+        let send = Task { try await client.dispatch("after foreground") }
+        await fg.value
+        await open.value
+        _ = try await send.value
+        let p = await platforms.value
+        // Sent on the silent link; the link was replaced under it and the read was sent again (it used to fail with
+        // "The connection to the server was lost.", which the model picker then showed for good).
+        #expect(p == "ok")
+        try await eventually("turn 2", timeout: 40) { client.state.timelineTurns.filter { $0.status == "completed" }.count >= 2 }
+        try await eventually("the thread opened at the foreground loads", timeout: 20) { !opened.state.timelineTurns.isEmpty }
+        #expect(opened.error == nil)
+        #expect(client.error == nil)
+        opened.stop()
+        client.stop()
+        let conn = try #require(session as? RemoteConnection)
+        await conn.core.close()
+    }
+
+    /// Drafts through a real Core (when it has them): the phone's typing is saved, another device's edit reaches a
+    /// phone that isn't typing, and a sent prompt clears it everywhere.
+    @Test func draftsSyncThroughTheServer() async throws {
+        let server = AgentServer()
+        try await server.boot()
+        defer { server.stop() }
+        let hub = EnvironmentHub()
+        let svc = EnvironmentService(device: .ephemeral(), secure: SecureStore(.memory), hub: hub)
+        hub.impl = svc
+        _ = try await hub.pair(url: server.link) { _ in }
+        let session = try await hub.session(environmentId: server.serverId)
+        let run = try await session.call("agents.start", ["spaceId": .string(server.spaceId), "model": "mock",
+                                                          "request": ["cwd": ".", "prompt": "hello", "extra": ["permissionMode": "auto"]]])
+        let id = try #require(run["id"]?.string)
+        let store = AgentDraftStore(defaults: UserDefaults(suiteName: "melon-e2e-\(UUID().uuidString)")!)
+        let client = AgentThreadClient(session: session, threadId: id, drafts: store)
+        await client.start()
+        try await eventually("turn 1") { client.state.timelineTurns.first?.status == "completed" }
+        guard (try? await session.call("agents.draft", ["threadId": .string(id)])) != nil else {
+            print("this Core has no drafts yet: skipped"); client.stop(); return
+        }
+        client.draft.focused = true
+        client.draft.text = "typed on the phone"
+        client.draft.focused = false
+        try await eventually("saved") { client.draft.state.rev > 0 && !client.draft.state.dirty }
+        let saved = try await session.call("agents.draft", ["threadId": .string(id)])
+        #expect(saved["text"]?.string == "typed on the phone")
+        // Another device writes on top of it: the phone (not typing) shows it.
+        let other = try await session.call("agents.setDraft", ["threadId": .string(id), "text": "from the Mac",
+                                                               "baseRev": .number(Double(client.draft.state.rev)), "deviceId": "mac"])
+        #expect(other["rev"] != nil)
+        try await eventually("the Mac's draft arrives") { client.draft.text == "from the Mac" }
+        // Sending clears it.
+        client.draft.sent()
+        try await client.dispatch("from the Mac")
+        try await eventually("turn 2") { client.state.timelineTurns.filter { $0.status == "completed" }.count >= 2 }
+        let after = try await session.call("agents.draft", ["threadId": .string(id)])
+        #expect(after == .null)
+        client.stop()
+        let conn = try #require(session as? RemoteConnection)
+        await conn.core.close()
     }
 }

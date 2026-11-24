@@ -258,8 +258,10 @@ public struct Frame: Sendable, Equatable {
     static let headerLen = 6
     /// Largest frame body that fits one Noise message.
     public static let maxBody = Noise.maxMessage - Noise.tagLen - headerLen
-    /// Largest reassembled message (fragments) we accept.
-    static let maxAssembled = 16 * 1024 * 1024
+    /// Largest reassembled message (fragments) we accept. Larger than what the server accepts from us (16 MB): what it
+    /// sends (an agent thread's snapshot, a file) is bounded by the server, and refusing it only made the phone drop the
+    /// link, reconnect and ask for the same answer again.
+    static let maxAssembled = 64 * 1024 * 1024
 
     /// `type:u8 ‖ flags:u8 ‖ channel:u32 BE ‖ body`
     static func encode(type: FrameType, flags: UInt8, channel: UInt32, body: Data) -> Data {

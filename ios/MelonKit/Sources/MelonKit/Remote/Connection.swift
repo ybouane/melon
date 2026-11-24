@@ -593,7 +593,7 @@ actor ConnectionCore {
         link = nil
         for t in l.tasks { t.cancel() }
         l.socket.discard()
-        failPending(MelonKitError.offline("The connection to the server was lost."))
+        failPending(LinkLost())
         save()
         if closed { return }
         if revoked { setState(.revoked); return }
@@ -658,6 +658,9 @@ actor ConnectionCore {
         }
     }
 
+    /// Tests: how many links this connection opened.
+    var generationForTesting: Int { generation }
+
     /// Tests: drop the socket as a network failure would.
     func dropLinkForTesting() { link?.socket.task.cancel(with: .abnormalClosure, reason: nil) }
 
@@ -681,8 +684,42 @@ actor ConnectionCore {
 
     // MARK: RPC
 
-    /// Call a method; also returns the stream-frame mark taken when the answer arrived.
+    /// A call was on a link that went away before its answer came: whether the server acted on it is unknown.
+    struct LinkLost: Error {}
+    static let lostText = "The connection to the server was lost."
+
+    /// Calls that may simply be sent again on the next link when the one they were on drops: reads and subscriptions,
+    /// and commands carrying a `commandId` (the Core's receipt answers a repeat with the first result).
+    static func safeToResend(_ method: String, _ params: JSON) -> Bool {
+        if params["commandId"]?.string != nil { return true }
+        if resendable.contains(method) { return true }
+        guard let verb = method.split(separator: ".").last else { return false }
+        return ["list", "get", "read", "stat", "status", "search", "log", "show", "diff"].contains(String(verb))
+    }
+
+    private static let resendable: Set<String> = [
+        "agents.subscribe", "agents.unsubscribe", "agents.follow", "agents.unfollow", "agents.historyPage", "agents.items",
+        "agents.thread", "agents.threads", "agents.events", "agents.commandOutput", "agents.platforms", "agents.detectModels",
+        "agents.draft", "agents.defaults", "agents.subscribeSpace", "agents.unsubscribeSpace", "remote.endpoint",
+    ]
+
+    /// Call a method; also returns the stream-frame mark taken when the answer arrived. A call the link dropped under is
+    /// sent again on the next link when that is safe (`safeToResend`), so a link replaced after the app comes back, or
+    /// after the network changed, doesn't surface as "connection lost" in whatever view asked.
     func callMarked(_ method: String, _ params: JSON, deadline: TimeInterval = 60) async throws -> (JSON, Int) {
+        let resend = Self.safeToResend(method, params)
+        var lost = 0
+        while true {
+            do {
+                return try await callOnce(method, params, deadline: deadline)
+            } catch is LinkLost {
+                lost += 1
+                guard resend, lost <= 2, !closed else { throw MelonKitError.offline(Self.lostText) }
+            }
+        }
+    }
+
+    private func callOnce(_ method: String, _ params: JSON, deadline: TimeInterval) async throws -> (JSON, Int) {
         try await ensureConnected()
         guard let l = link else { throw MelonKitError.offline("Not connected.") }
         let id = nextId

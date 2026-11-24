@@ -33,6 +33,7 @@
  *   accountaccessget      → `OK {access | null}`
  *   device <edPub>        the live (unrevoked) device row with that key → `OK {device | null}` (basis, spaces, accountEpoch)
  *   has <method>          whether the server's router handles that RPC method → `OK {has}`
+ *   blackhole             (MELON_INTEROP_PROXY=1) the relayed connections open now stop passing bytes, unclosed
  * The process exits when stdin closes.
  */
 import { mkdtemp, writeFile } from "node:fs/promises";
@@ -72,7 +73,28 @@ runtime.attachRouter(router);
 const s = await runtime.listen({ host: "127.0.0.1", port: 0 });
 await router.init();
 s.setReady();
-const base = `ws://127.0.0.1:${s.port}`;
+// `MELON_INTEROP_PROXY=1`: clients reach the server through a TCP relay that `blackhole` can silence (the sockets stay
+// open, nothing passes either way), as a phone's link looks after the app was suspended or the network changed under it.
+const relayed = new Set<{ a: import("node:net").Socket; b: import("node:net").Socket; dead: boolean }>();
+let relayPort = 0;
+if (process.env.MELON_INTEROP_PROXY === "1") {
+  const net = await import("node:net");
+  const relay = net.createServer((a) => {
+    const b = net.connect(s.port, "127.0.0.1");
+    const pair = { a, b, dead: false };
+    relayed.add(pair);
+    a.on("data", (d) => { if (!pair.dead) b.write(d); });
+    b.on("data", (d) => { if (!pair.dead) a.write(d); });
+    const end = () => { relayed.delete(pair); a.destroy(); b.destroy(); };
+    a.on("close", () => { if (!pair.dead) end(); });
+    b.on("close", () => { if (!pair.dead) end(); });
+    a.on("error", () => {});
+    b.on("error", () => {});
+  });
+  await new Promise<void>((r) => relay.listen(0, "127.0.0.1", () => r()));
+  relayPort = (relay.address() as { port: number }).port;
+}
+const base = `ws://127.0.0.1:${relayPort || s.port}`;
 const space = (await router.dispatch("spaces.create" as never, { name: "Interop", folder: { path: repo } } as never)) as { id: string };
 
 const id = runtime.identity;
@@ -158,6 +180,12 @@ rl.on("line", (line) => {
         const a = runtime.authority as unknown as { accountAccess?: () => unknown };
         if (typeof a.accountAccess !== "function") throw new Error("unsupported");
         return console.log("OK " + JSON.stringify({ access: a.accountAccess() ?? null }));
+      }
+      case "blackhole": {
+        // Every relayed connection open now goes silent (not closed); new ones pass.
+        let count = 0;
+        for (const p of relayed) if (!p.dead) { p.dead = true; count++; }
+        return console.log("OK " + JSON.stringify({ count }));
       }
       case "has": {
         const handlers = (router as unknown as { handlers?: Record<string, unknown> }).handlers ?? {};
