@@ -724,6 +724,25 @@ class MelonExtensionRegistryObserver : public extensions::ExtensionRegistryObser
 // via -setPermissionObserver:.
 inline void (^g_permissionObserver)(NSString* requestId, NSString* origin, NSString* kinds) = nil;
 
+// The same, plus the requesting tab's view (its WebContents' NSView, the one -makeWebContentsView… handed the shell),
+// so the shell shows the prompt only while THAT tab is on screen and anchors it to that tab's own address bar.
+// Preferred over g_permissionObserver when set. Installed via -setPermissionViewObserver:.
+inline void (^g_permissionViewObserver)(NSString* requestId, NSString* origin, NSString* kinds, NSView* view) = nil;
+
+inline bool HasPermissionObserver() {
+  return g_permissionViewObserver || g_permissionObserver;
+}
+
+inline void NotifyPermissionRequest(NSString* requestId, NSString* origin, NSString* kinds,
+                                    content::WebContents* web_contents) {
+  if (g_permissionViewObserver) {
+    NSView* view = web_contents ? web_contents->GetNativeView().GetNativeNSView() : nil;
+    g_permissionViewObserver(requestId, origin, kinds, view);
+  } else if (g_permissionObserver) {
+    g_permissionObserver(requestId, origin, kinds);
+  }
+}
+
 // Called when a pending request is withdrawn before the user decided (the page navigated away or the
 // tab closed), so the shell can drop its card. Installed via -setPermissionCanceledObserver:.
 inline void (^g_permissionCanceledObserver)(NSString* requestId) = nil;
@@ -768,8 +787,8 @@ class MelonPermissionPrompt : public permissions::PermissionPrompt {
     NSString* rid = base::SysUTF8ToNSString(request_id_);
     NSString* origin = base::SysUTF8ToNSString(delegate->GetRequestingOrigin().spec());
     NSString* k = base::SysUTF8ToNSString(kinds);
-    if (g_permissionObserver) {
-      g_permissionObserver(rid, origin, k);
+    if (HasPermissionObserver()) {
+      NotifyPermissionRequest(rid, origin, k, web_contents);
     } else if (auto weak = delegate->GetWeakPtr()) {
       // No UI wired (shouldn't happen — the shell installs the observer at startup): deny so the
       // page's promise settles instead of hanging forever.
@@ -866,7 +885,7 @@ inline std::map<std::string, base::OnceCallback<void(permissions::PermissionActi
 inline void ShowFileAccessPrompt(const FileSystemAccessPermissionRequestManager::RequestData& request,
                                  base::OnceCallback<void(permissions::PermissionAction)> callback,
                                  content::WebContents* web_contents) {
-  if (!g_permissionObserver) {
+  if (!HasPermissionObserver()) {
     std::move(callback).Run(permissions::PermissionAction::DISMISSED);
     return;
   }
@@ -878,8 +897,8 @@ inline void ShowFileAccessPrompt(const FileSystemAccessPermissionRequestManager:
   }
   std::string request_id = "fsa-" + base::NumberToString(++PermissionRequestCounter());
   PendingFileAccessPrompts()[request_id] = std::move(callback);
-  g_permissionObserver(base::SysUTF8ToNSString(request_id), base::SysUTF8ToNSString(request.origin.GetURL().spec()),
-                       edit ? @"files-edit" : @"files-read");
+  NotifyPermissionRequest(base::SysUTF8ToNSString(request_id), base::SysUTF8ToNSString(request.origin.GetURL().spec()),
+                          edit ? @"files-edit" : @"files-read", web_contents);
 }
 
 // Resolve a pending permission request by its opaque id. Returns false if the request is gone
@@ -6443,8 +6462,18 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // -respondToPermission:allow:. Pass nil to clear.
 - (void)setPermissionObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds))handler {
   melon::g_permissionObserver = [handler copy];
-  FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(handler ? &melon::ShowFileAccessPrompt : nullptr);
+  FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(melon::HasPermissionObserver() ? &melon::ShowFileAccessPrompt
+                                                                                            : nullptr);
   NSLog(@"[MelonEngine] PERMISSION_OBSERVER %@", handler ? @"installed" : @"cleared");
+}
+
+// As -setPermissionObserver:, with the requesting tab's view as a 4th argument (nil if unknown).
+- (void)setPermissionViewObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds,
+                                            NSView* view))handler {
+  melon::g_permissionViewObserver = [handler copy];
+  FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(melon::HasPermissionObserver() ? &melon::ShowFileAccessPrompt
+                                                                                            : nullptr);
+  NSLog(@"[MelonEngine] PERMISSION_VIEW_OBSERVER %@", handler ? @"installed" : @"cleared");
 }
 
 // Chrome-password-engine save/update prompt → shell banner (see melon::MelonPasswordManagerClient).

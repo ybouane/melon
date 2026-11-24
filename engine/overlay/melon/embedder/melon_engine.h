@@ -175,6 +175,12 @@ NS_ASSUME_NONNULL_BEGIN
                                                  NSString* kinds))handler
     NS_SWIFT_NAME(setPermissionObserver(_:));
 
+// As -setPermissionObserver:, plus the requesting tab's view (the NSView -makeWebContentsView… returned; nil if
+// unknown), so the shell can hold a request until that tab is on screen and anchor it there. Preferred when set.
+- (void)setPermissionViewObserver:(nullable void (^)(NSString* requestId, NSString* origin, NSString* kinds,
+                                                     NSView* _Nullable view))handler
+    NS_SWIFT_NAME(setPermissionViewObserver(_:));
+
 // Fired when a pending permission request is withdrawn before the user decided (the page navigated
 // away or the tab closed), so the shell can drop its prompt card. Pass nil to clear.
 - (void)setPermissionCanceledObserver:(nullable void (^)(NSString* requestId))handler
