@@ -28,6 +28,10 @@ final class AgentCatalog {
     private(set) var providers: [Provider] = []
     private(set) var loading = false
     private(set) var error: String?
+    /// The last model/effort used per provider, from any device (`agents.defaults`): what new threads start with.
+    private(set) var defaults: [String: AgentModelChoice] = [:]
+    /// What this phone last used per provider (older Cores have no `agents.defaults`).
+    let phone = AgentPhoneDefaults()
 
     let session: RemoteSession
     let spaceId: String
@@ -41,6 +45,7 @@ final class AgentCatalog {
         guard providers.isEmpty, !loading else { return }
         loading = true
         defer { loading = false }
+        Task { await loadDefaults() }
         do {
             let list = try await session.call("agents.platforms", ["spaceId": .string(spaceId)]).array ?? []
             providers = list.compactMap(Self.provider)
@@ -63,6 +68,25 @@ final class AgentCatalog {
         }
     }
 
+    func loadDefaults() async {
+        guard let r = try? await session.call("agents.defaults", [:]) else { return }
+        defaults = AgentModelDefaults.parse(r)
+    }
+
+    /// Follows `agent.defaults`, and loads again after a failure once the link is back (a list that failed while the
+    /// link was being replaced must not stay an error).
+    func watch() async {
+        for await e in session.events() {
+            switch e.name {
+            case "agent.defaults": defaults = AgentModelDefaults.parse(e.payload["defaults"])
+            case "melon.reconnected", "melon.resync":
+                await loadDefaults()
+                if error != nil || providers.isEmpty { await load() }
+            default: break
+            }
+        }
+    }
+
     nonisolated private static func provider(_ j: JSON) -> Provider? {
         guard let id = j["id"]?.string else { return nil }
         return Provider(id: id, label: j["label"]?.string ?? id, available: j["available"]?.bool ?? false,
@@ -71,13 +95,17 @@ final class AgentCatalog {
 
     nonisolated private static func model(_ j: JSON) -> Model? {
         guard let id = j["id"]?.string else { return nil }
-        return Model(id: id, label: j["label"]?.string ?? id, harness: j["harness"]?.string ?? "", available: j["available"]?.bool ?? true,
+        return Model(id: id, label: AgentModelName.display(id, label: j["label"]?.string), harness: j["harness"]?.string ?? "", available: j["available"]?.bool ?? true,
                      efforts: (j["efforts"]?.array ?? []).compactMap(\.string), hidden: j["hidden"]?.bool ?? false)
     }
 
+    /// The listed model with this id; else the listed alias of its family ("claude-opus-5-5" is "opus" in Claude's
+    /// own list), so a thread's full id still finds its provider and efforts.
     func model(id: String?) -> Model? {
-        guard let id else { return nil }
+        guard let id, !id.isEmpty else { return nil }
         for p in providers { if let m = p.models.first(where: { $0.id == id }) { return m } }
+        guard let fam = AgentModelName.family(id), id.lowercased().hasPrefix("claude-") || ["opus", "sonnet", "haiku", "fable"].contains(fam) else { return nil }
+        for p in providers { if let m = p.models.first(where: { $0.id.lowercased() == fam || AgentModelName.family($0.id) == fam }) { return m } }
         return nil
     }
 
@@ -90,22 +118,28 @@ final class AgentCatalog {
     /// A readable name for a model id, even before the lists load.
     func label(for modelId: String?) -> String {
         guard let modelId, !modelId.isEmpty else { return "Default" }
-        return model(id: modelId)?.label ?? Self.pretty(modelId)
-    }
-
-    static func pretty(_ id: String) -> String {
-        id.replacingOccurrences(of: "claude-", with: "")
-            .split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        // Exactly listed: its label. A full id (a thread's) reads as itself ("Opus 5.5"), not as its alias.
+        for p in providers { if let m = p.models.first(where: { $0.id == modelId }) { return m.label } }
+        return AgentModelName.display(modelId)
     }
 
     /// Reasoning levels and whether extended thinking can be switched, as the desktop offers them per harness.
-    static func caps(for model: Model?) -> (efforts: [String], thinking: Bool) {
+    /// `current`: the effort in use (set on another device, or a level this list doesn't name) stays offered, so the
+    /// picker shows it instead of falling back to another level.
+    static func caps(for model: Model?, current: String? = nil) -> (efforts: [String], thinking: Bool) {
         let known = ["low", "medium", "high", "xhigh", "max"]
         let own = (model?.efforts ?? []).filter(known.contains)
         let claude = model?.harness == "claude"
-        if own.count > 1 { return (own, claude) }
-        if claude || model == nil { return (["low", "medium", "high", "max"], true) }
-        return (["low", "medium", "high"], false)
+        var out: (efforts: [String], thinking: Bool)
+        if own.count > 1 { out = (own, claude) }
+        else if claude || model == nil { out = (["low", "medium", "high", "max"], true) }
+        else { out = (["low", "medium", "high"], false) }
+        if let current, !current.isEmpty, !out.efforts.contains(current) {
+            let order = known.firstIndex(of: current) ?? known.count
+            let at = out.efforts.firstIndex { (known.firstIndex(of: $0) ?? 0) > order } ?? out.efforts.count
+            out.efforts.insert(current, at: at)
+        }
+        return out
     }
 
     static func effortTitle(_ e: String) -> String {
@@ -133,6 +167,11 @@ struct AgentModelMenuItems: View {
         }
         ForEach(catalog.providers.filter { onlyProvider == nil || $0.id == onlyProvider }) { p in
             Section(p.available ? p.label : "\(p.label) · Not Installed") {
+                // The model in use, when the list doesn't name it (a thread's full id): shown and checked.
+                if let selected, p.id == onlyProvider || catalog.provider(of: selected)?.id == p.id,
+                   !p.models.contains(where: { $0.id == selected }) {
+                    Label(catalog.label(for: selected), systemImage: "checkmark")
+                }
                 ForEach(p.models.filter { !$0.hidden || $0.id == selected }) { m in
                     Button {
                         pick(m)
@@ -157,7 +196,8 @@ struct AgentAttachment: Identifiable, Hashable {
     var isImage: Bool
     var thumbnail: UIImage?
 
-    static let maxBytes = 20 * 1024 * 1024
+    /// Uploaded base64-encoded in one message, which the server takes up to 16 MB: 11 MB of file fits.
+    nonisolated static let maxBytes = 11 * 1024 * 1024
     static let maxCount = 8
 
     /// A photo, scaled to at most 2048 px and JPEG-encoded (a phone photo is otherwise many megabytes).
@@ -190,7 +230,7 @@ struct AgentAttachment: Identifiable, Hashable {
     enum AttachmentError: LocalizedError {
         case tooLarge(String)
         var errorDescription: String? {
-            switch self { case .tooLarge(let n): "\(n) is larger than 20 MB." }
+            switch self { case .tooLarge(let n): "\(n) is larger than \(AgentAttachment.maxBytes / 1024 / 1024) MB." }
         }
     }
 
