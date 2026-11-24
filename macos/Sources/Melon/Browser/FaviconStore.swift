@@ -119,7 +119,9 @@ final class FaviconStore: ObservableObject {
             guard side >= 16 else { continue }
             // A touch icon only reads as a full-bleed tile when it's big enough; small ones go on a plate like a favicon.
             let k: Kind = kind == .touch && side >= 96 ? .touch : .favicon
-            if let png = Self.png(img, side: k == .touch ? 120 : 64) { return (png, k) }
+            // Never stored bigger than it is: a 16-pixel favicon.ico blown up to 64 looked sharp to every size check
+            // (and blurry on screen).
+            if let png = Self.png(img, side: k == .touch ? 120 : min(64, side)) { return (png, k) }
         }
         return nil
     }

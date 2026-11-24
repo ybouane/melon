@@ -42,14 +42,17 @@ enum TabIconChoice {
     ///   - sharpReady: a sharper copy of one of the page's own declared icons is decoded (see FaviconRanking).
     ///   - sharpPending: a sharper candidate is still being fetched.
     ///   - liveChangedSinceShown: the page's live icon changed since the row last drew (a script swapped it).
+    ///   - holdSmallLive: a sharper candidate has just started loading and the live icon is small (Chromium's 16-point
+    ///     decode, drawn upscaled in most places): wait a moment for the sharp one rather than flash the blurry one.
     static func pick(liveReported: Bool, liveReady: Bool, stored: Bool, lastShown: Bool, loading: Bool,
-                     sharpReady: Bool = false, sharpPending: Bool = false, liveChangedSinceShown: Bool = false) -> Source {
+                     sharpReady: Bool = false, sharpPending: Bool = false, liveChangedSinceShown: Bool = false,
+                     holdSmallLive: Bool = false) -> Source {
         // The page's own icon, fetched at full size: what Chromium decoded is only 16 points (32 px), blurry in a tile.
         if sharpReady { return .sharp }
         // A sharper copy is on its way: keep what the row drew (no blurry flash) — unless the page changed its icon
         // since, then its new live icon now (never an old, sharper icon over a changed one).
         if sharpPending && lastShown && !liveChangedSinceShown { return .lastShown }
-        if liveReady { return .live }
+        if liveReady && !(sharpPending && holdSmallLive) { return .live }
         // The page's new icon is on its way (a badge being fetched): keep showing what the row had, not a flash.
         if liveReported && lastShown { return .lastShown }
         if stored { return .stored }
@@ -204,14 +207,18 @@ final class PageIconImages: ObservableObject {
     func tabIcon(_ tab: TabInfo, remember: Bool = true) -> (image: NSImage, tone: FaviconStore.Tone)? {
         guard tab.kind != .tool else { return nil }
         let live = tab.faviconURL.flatMap { image($0) }
-        let best = sharpIcon(tab, live: live)
-        let stored = live == nil && best.url == nil ? FaviconStore.shared.native(pageURL: tab.url) : nil
+        let best = resolvedSharp(tab, live: live)
+        // The site's stored icon while the page has none to show — or, holding a small live icon back, if it's sharper.
+        let stored = (live == nil || best.holdLive) && best.url == nil
+            ? FaviconStore.shared.native(pageURL: tab.url).flatMap { live == nil || SiteIconChoice.pixels($0.image) > 32 ? $0 : nil }
+            : nil
         let last = lastShown[tab.id]
         let shown: (image: NSImage, tone: FaviconStore.Tone)?
         switch TabIconChoice.pick(liveReported: tab.faviconURL != nil, liveReady: live != nil, stored: stored != nil,
                                   lastShown: last != nil, loading: tab.isLoading,
                                   sharpReady: best.url != nil, sharpPending: best.pending,
-                                  liveChangedSinceShown: last.map { $0.live != tab.faviconURL } ?? false) {
+                                  liveChangedSinceShown: last.map { $0.live != tab.faviconURL } ?? false,
+                                  holdSmallLive: best.holdLive) {
         case .sharp: shown = best.url.flatMap { image($0) }.map { ($0, tone($0)) }
         case .live: shown = live.map { ($0, tone($0)) }
         case .stored: shown = stored.map { ($0.image, $0.tone) }
@@ -219,41 +226,139 @@ final class PageIconImages: ObservableObject {
         case .none: shown = nil
         }
         if remember, let shown { self.remember(shown.image, tone: shown.tone, tab: tab.id, live: tab.faviconURL) }
+        if Self.debug { debugTrace(tab, shown?.image) }
         return shown
+    }
+
+    /// MELON_DEBUG_FAVICONS=1 logs each change of the icon a tab's row draws (which image, its pixel size).
+    private static let debug = ProcessInfo.processInfo.environment["MELON_DEBUG_FAVICONS"] == "1"
+    private var traced: [UUID: ObjectIdentifier?] = [:]
+    private func debugTrace(_ tab: TabInfo, _ img: NSImage?) {
+        let k = img.map(ObjectIdentifier.init)
+        guard traced[tab.id] != .some(k) else { return }
+        traced[tab.id] = .some(k)
+        NSLog("%@", "[Melon] favicon \(SiteIconChoice.host(tab.url)) -> \(img.map { "\(SiteIconChoice.pixels($0))px" } ?? "placeholder") live=\(tab.faviconURL.flatMap { image($0) }.map { "\(SiteIconChoice.pixels($0))px" } ?? "-") candidates=\(tab.faviconCandidates?.count ?? 0) loading=\(tab.isLoading)")
     }
 
     /// The URL of the sharp icon `tab` shows now (for surfaces that take an icon URL, like the command bar), if any.
     func sharpURL(for tab: TabInfo) -> String? {
         guard tab.kind != .tool else { return nil }
-        return sharpIcon(tab, live: tab.faviconURL.flatMap { image($0) }).url
+        return resolvedSharp(tab, live: tab.faviconURL.flatMap { image($0) }).url
     }
+
+    /// The tab's sharp icon (see sharpIcon) or, until its page has said which icons it has, the sharp icon its site
+    /// showed last time — so a new tab of a known site draws its sharp icon from the first frame, not Chromium's small
+    /// decode (often reported first, from history) and then the sharp one.
+    private func resolvedSharp(_ tab: TabInfo, live: NSImage?) -> (url: String?, pending: Bool, holdLive: Bool) {
+        let own = sharpIcon(tab, live: live)
+        if let url = own.url {
+            if !tab.incognito { rememberSiteSharp(url, page: tab.url) }
+            return (url, false, false)
+        }
+        // The page hasn't listed its icons yet (a new tab, still loading or not reported anything), or its sharp one
+        // is still on its way.
+        let unlisted = tab.faviconCandidates == nil && (tab.isLoading || tab.faviconURL == nil)
+        if own.pending || unlisted, let site = siteSharp(for: tab.url) {
+            return (site, false, false)
+        }
+        guard own.pending, let live, let liveURL = tab.faviconURL, SiteIconChoice.pixels(live) <= 32 else {
+            return (nil, own.pending, false)
+        }
+        // Chromium's small icon is here and a sharp one is still loading: hold the small one back for a moment.
+        if smallLiveSince[tab.id]?.url != liveURL {
+            if smallLiveSince.count > 200 { smallLiveSince.removeAll() }
+            smallLiveSince[tab.id] = (liveURL, Date())
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.sharpWait + 0.05) { [weak self] in self?.sharpRevision += 1 }
+        }
+        let fresh = smallLiveSince[tab.id].map { -$0.since.timeIntervalSinceNow < Self.sharpWait } ?? false
+        return (nil, true, fresh)
+    }
+
+    /// How long a row keeps the page's small icon back while its sharp one loads, before drawing it after all.
+    static let sharpWait: TimeInterval = 1.5
+    /// When each tab's small live icon first showed up (by its URL), for `sharpWait`.
+    private var smallLiveSince: [UUID: (url: String, since: Date)] = [:]
 
     /// The first of the tab's ranked candidates that decodes sharper than the page's live icon, and whether a
     /// candidate ranked above it is still loading. Starts the next load (one at a time, best first).
     private func sharpIcon(_ tab: TabInfo, live: NSImage?) -> (url: String?, pending: Bool) {
         guard let list = tab.faviconCandidates, !list.isEmpty else { return (nil, false) }
         let livePixels = live.map(SiteIconChoice.pixels) ?? 32
-        var pending = false
+        var loadingURL: String?
         for url in list {
             if sharp[url] == nil, let hit = readDisk(url) { sharp[url] = hit }
             switch sharp[url] {
             case .ready(_, let px, let vector)?:
-                if vector || px > livePixels { return (url, pending) }
+                if vector || px > livePixels { return (url, loadingURL != nil) }
             case .failed?: continue
             case nil:
                 if url.hasPrefix("data:") {
                     if sharp.count > 400 { sharp.removeAll(keepingCapacity: true) }
                     sharp[url] = Self.decodeSharp(url)
-                    if case .ready(_, let px, let vector)? = sharp[url], vector || px > livePixels { return (url, pending) }
+                    if case .ready(_, let px, let vector)? = sharp[url], vector || px > livePixels {
+                        return (url, loadingURL != nil)
+                    }
                     continue
                 }
                 // A private window's tab fetches nothing on its own (only its data: icons are used).
                 guard !tab.incognito else { continue }
-                if !pending { loadSharp(url) }
-                pending = true
+                if loadingURL == nil { loadSharp(url); loadingURL = url }
             }
         }
-        return (nil, pending)
+        return (nil, loadingURL != nil)
+    }
+
+    // MARK: - Each site's last sharp icon
+
+    /// The sharp icon (an http(s) candidate URL, its image on disk) a tab of each site showed last, by
+    /// "host/first-path-segment" and by host (without "www."), so Docs and Sheets on one host keep their own.
+    private var siteSharpMap: [String: String]?
+    private var siteSharpSaveQueued = false
+    private var siteSharpFile: URL { sharpDir.appendingPathComponent("sites.json") }
+
+    nonisolated static func siteKeys(_ page: String) -> [String] {
+        guard let u = URL(string: page), ["http", "https"].contains(u.scheme?.lowercased() ?? ""),
+              var host = u.host?.lowercased(), !host.isEmpty else { return [] }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let first = u.path.split(separator: "/").first.map(String.init)
+        return (first.map { ["\(host)/\($0)"] } ?? []) + [host]
+    }
+
+    private func loadSiteSharp() -> [String: String] {
+        if let m = siteSharpMap { return m }
+        let m = (try? Data(contentsOf: siteSharpFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        siteSharpMap = m
+        return m
+    }
+
+    /// The site's last sharp icon for `page`, if its image is still here.
+    private func siteSharp(for page: String) -> String? {
+        let map = loadSiteSharp()
+        for key in Self.siteKeys(page) {
+            guard let url = map[key] else { continue }
+            if sharp[url] == nil, let hit = readDisk(url) { sharp[url] = hit }
+            if case .ready? = sharp[url] { return url }
+        }
+        return nil
+    }
+
+    private func rememberSiteSharp(_ url: String, page: String) {
+        guard !url.hasPrefix("data:") else { return }   // only icons kept on disk
+        var map = loadSiteSharp()
+        var changed = false
+        for key in Self.siteKeys(page) where map[key] != url { map[key] = url; changed = true }
+        guard changed else { return }
+        if map.count > 2000 { map = [:]; for key in Self.siteKeys(page) { map[key] = url } }
+        siteSharpMap = map
+        guard !siteSharpSaveQueued else { return }
+        siteSharpSaveQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.siteSharpSaveQueued = false
+            guard let data = try? JSONEncoder().encode(self.siteSharpMap ?? [:]) else { return }
+            try? FileManager.default.createDirectory(at: self.sharpDir, withIntermediateDirectories: true)
+            try? data.write(to: self.siteSharpFile, options: .atomic)
+        }
     }
 
     private static func decodeSharp(_ url: String) -> Sharp {

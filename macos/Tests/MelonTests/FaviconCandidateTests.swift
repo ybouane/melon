@@ -151,6 +151,26 @@ final class FaviconCandidateTests: XCTestCase {
                                           sharpPending: true), .live)
     }
 
+    func testASmallLiveIconWaitsBrieflyForTheSharpOne() {
+        // Nothing drawn yet and the sharp copy just started loading: the placeholder (or a sharp stored icon), not
+        // Chromium's small decode upscaled.
+        XCTAssertEqual(TabIconChoice.pick(liveReported: true, liveReady: true, stored: false, lastShown: false, loading: true,
+                                          sharpPending: true, holdSmallLive: true), .none)
+        XCTAssertEqual(TabIconChoice.pick(liveReported: true, liveReady: true, stored: true, lastShown: false, loading: true,
+                                          sharpPending: true, holdSmallLive: true), .stored)
+        // The wait is over (or nothing sharper is coming): the live icon.
+        XCTAssertEqual(TabIconChoice.pick(liveReported: true, liveReady: true, stored: true, lastShown: false, loading: true,
+                                          sharpPending: true, holdSmallLive: false), .live)
+        XCTAssertEqual(TabIconChoice.pick(liveReported: true, liveReady: true, stored: true, lastShown: false, loading: true,
+                                          sharpPending: false, holdSmallLive: true), .live)
+    }
+
+    func testSiteKeysSeparatePathsOnOneHost() {
+        XCTAssertEqual(PageIconImages.siteKeys("https://docs.google.com/spreadsheets/d/1"), ["docs.google.com/spreadsheets", "docs.google.com"])
+        XCTAssertEqual(PageIconImages.siteKeys("https://www.github.com/"), ["github.com"])
+        XCTAssertEqual(PageIconImages.siteKeys("melon://start"), [])
+    }
+
     func testAChangedLiveIconIsNeverHiddenBehindAnOldSharpOne() {
         XCTAssertEqual(TabIconChoice.pick(liveReported: true, liveReady: true, stored: false, lastShown: true, loading: false,
                                           sharpPending: true, liveChangedSinceShown: true), .live)

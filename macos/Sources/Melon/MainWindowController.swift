@@ -699,6 +699,61 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             at(47) { shot("p4-restored") }
             at(49) { log("done") }
         }
+        // Dev: --melon-test-favicons <url,url,…> opens each site in a new tab, closes them, then opens them again (a site
+        // seen before), with window shots right after each open into MELON_TEST_OUT. Pair with MELON_DEBUG_FAVICONS=1.
+        // Dev: --melon-test-perm-list <page> allows the page's requests from the banner and logs what the tool menu's
+        // per-site rows read (they must follow each decision while the menu stays open).
+        if let page = Self.argValue("--melon-test-perm-list") {
+            let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] ?? "/tmp"
+            func at(_ t: Double, _ body: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: body) }
+            var tab: UUID?
+            func states() -> String {
+                guard let id = tab, let v = self.browser.host(for: id)?.view, let u = self.browser.info(id)?.url else { return "-" }
+                return (EngineBridge.shared.engine?.permissionStates?(forView: v, url: u) ?? [:]).sorted { $0.key < $1.key }
+                    .map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            }
+            func log(_ what: String) { NSLog("%@", "[Melon] perm-test: \(what) \(PermissionStore.shared.debugSummary) states: \(states())") }
+            at(3) { tab = self.browser.newTab(url: URL(string: "\(page)?delay=2&n=list")); log("opened") }
+            at(9) { log("shot l1-asked"); WindowCapture.capture(to: "\(out)/l1.png") }
+            at(10) { PermissionStore.shared.respond(allow: true); log("allowed #1") }
+            at(12) { log("shot l2-after-first-allow") }
+            at(13) { PermissionStore.shared.respond(allow: true); log("allowed #2") }
+            at(15) { log("shot l3-after-second-allow") }
+            at(16) {
+                if let id = tab, let v = self.browser.host(for: id)?.view, let u = self.browser.info(id)?.url {
+                    EngineBridge.shared.engine?.setPermission?(forView: v, url: u, type: "location", state: "block")
+                }
+                log("set location=block from the list")
+            }
+            at(18) { log("done") }
+        }
+        if let list = Self.argValue("--melon-test-favicons") {
+            let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] ?? "/tmp"
+            let urls = list.split(separator: ",").compactMap { URL(string: String($0)) }
+            var opened: [UUID] = []
+            var t = 3.0
+            for pass in 1...2 {
+                for (i, u) in urls.enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                        guard let self else { return }
+                        NSLog("%@", "[Melon] favicon-test: pass \(pass) open \(u.absoluteString)")
+                        opened.append(self.browser.newTab(url: u))
+                        for d in [0.3, 0.8, 1.6] {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                                WindowCapture.capture(to: "\(out)/fav-p\(pass)-\(i)-\(Int(d * 1000))ms.png")
+                            }
+                        }
+                    }
+                    t += 6
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                    NSLog("[Melon] favicon-test: pass %d done, closing", pass)
+                    for id in opened { self?.browser.closeTab(id) }
+                    opened.removeAll()
+                }
+                t += 3
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-tabcycle") {
             var opened: [UUID] = []
             func at(_ t: Double, _ body: @escaping () -> Void) {
