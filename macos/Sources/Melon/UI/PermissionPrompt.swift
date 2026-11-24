@@ -5,8 +5,8 @@ import UserNotifications
 /// Per-Space web permissions (clipboard · camera · microphone · location · notifications · MIDI · …),
 /// Chrome/Arc style. The live request and the per-site state both surface in the address-bar TOOL MENU
 /// popover (BrowserControls), not a separate floating card:
-///   • `PermissionStore` holds the pending request (queued, one at a time) and routes the decision to
-///     the engine, which persists it per Profile (= per Space).
+///   • `PermissionStore` holds the requests (one shown at a time, only while its tab is on screen) and routes the
+///     decision to the engine, which persists it per Profile (= per Space).
 ///   • `PermissionPromptController.install()` wires the engine observers into the store.
 ///   • `PermissionMeta` maps every permission key (both the live-request keys and the settings keys) to
 ///     a human label + SF Symbol, so all browser permissions are handled, not just a few.
@@ -15,27 +15,106 @@ import UserNotifications
 final class PermissionStore: ObservableObject {
     static let shared = PermissionStore()
 
-    struct Pending: Identifiable, Equatable { let id: String; let origin: String; let kinds: [String] }
+    /// `tabId` is the tab the request came from (nil only with an engine that doesn't say which tab asked).
+    struct Pending: Identifiable, Equatable { let id: String; let origin: String; let kinds: [String]; let tabId: UUID? }
 
-    /// The request currently awaiting a decision (drives the tool-menu popover to pop open).
+    /// The request shown now (drives the requesting tab's tool-menu popover to pop open). Only ever one whose tab is
+    /// on screen: the focused tab of a visible, unminimized window of a visible app. Chrome holds a hidden tab's request
+    /// the same way, until the tab is shown again.
     @Published private(set) var pending: Pending?
-    private var queue: [Pending] = []
 
-    func enqueue(id: String, origin: String, kinds: [String]) {
-        let p = Pending(id: id, origin: origin, kinds: kinds)
-        if pending == nil { pending = p } else { queue.append(p) }
+    private struct Request {
+        let id: String, origin: String, kinds: [String]
+        /// The requesting tab's engine view; `knowsView` false for an engine that doesn't report it.
+        weak var view: NSView?
+        let knowsView: Bool
+    }
+    /// Every undecided request, in arrival order.
+    private var requests: [Request] = []
+    private var observers: [NSObjectProtocol] = []
+    private var refreshQueued = false
+
+    private init() {
+        let nc = NotificationCenter.default
+        let windowEvents: [Notification.Name] = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
+                                                 NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification,
+                                                 NSWindow.willCloseNotification]
+        let appEvents: [Notification.Name] = [NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+                                              NSApplication.didBecomeActiveNotification]
+        for name in windowEvents + appEvents {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { PermissionStore.shared.scheduleRefresh() }
+            })
+        }
+    }
+
+    func enqueue(id: String, origin: String, kinds: [String], view: NSView?, knowsView: Bool) {
+        requests.append(Request(id: id, origin: origin, kinds: kinds, view: view, knowsView: knowsView))
+        refresh()
     }
 
     /// The page navigated away / tab closed before a decision: drop it and advance.
     func cancel(id: String) {
-        if pending?.id == id { advance() } else { queue.removeAll { $0.id == id } }
+        requests.removeAll { $0.id == id }
+        refresh()
     }
 
     func respond(allow: Bool) {
         guard let p = pending else { return }
         EngineBridge.shared.engine?.respondToPermission?(p.id, allow: allow)
-        advance()
+        requests.removeAll { $0.id == p.id }
+        refresh()
         if allow, p.kinds.contains(where: { $0.lowercased().contains("notification") }) { Self.checkSystemNotifications(for: p.origin) }
+    }
+
+    /// Re-check which request can show, once the current layout pass is done (tab switches, panes, windows, app).
+    func scheduleRefresh() {
+        guard !refreshQueued else { return }
+        refreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshQueued = false
+            self.refresh()
+        }
+    }
+
+    /// Show the current request while its tab is still on screen; otherwise the first, in arrival order, whose tab is.
+    /// The others wait (their pages' promises stay pending in Chromium) until their tabs come back on screen.
+    private func refresh() {
+        requests.removeAll { $0.knowsView && $0.view == nil }   // the tab is gone (its cancel is on the way)
+        let shown = requests.compactMap { r in Self.onScreenTab(r).map { (r, $0) } }
+        let pick = shown.first { $0.0.id == pending?.id } ?? shown.first
+        let next = pick.map { Pending(id: $0.0.id, origin: $0.0.origin, kinds: $0.0.kinds, tabId: $0.1) }
+        guard next != pending else { return }
+        // The request's tab went off screen with its menu open (a keyboard tab switch, a Space switch): close that
+        // menu, it'll pop open again when the tab is back.
+        if let old = pending, let tab = old.tabId, next?.tabId != tab, requests.contains(where: { $0.id == old.id }),
+           InWindowPanel.isShowing(tab) {
+            InWindowPanel.dismiss()
+        }
+        pending = next
+    }
+
+    /// Test hooks: how many requests wait, and the one shown.
+    var debugSummary: String {
+        "requests=\(requests.map(\.id)) shown=\(pending.map { "\($0.id)@\($0.tabId?.uuidString.prefix(8) ?? "-")" } ?? "none")"
+    }
+
+    /// The tab a request belongs to while it's on screen: the focused tab of its window (Chrome prompts only for the
+    /// active tab, a split's other panes included), shown in that window, which is visible and not minimized, in an
+    /// app that isn't hidden. `.some(nil)` for an engine that doesn't report the tab: the focused tab then (as before).
+    private static func onScreenTab(_ r: Request) -> UUID?? {
+        guard !NSApp.isHidden else { return nil }
+        guard r.knowsView else { return .some(nil) }
+        guard let view = r.view else { return nil }
+        for wc in MainWindowController.all {
+            guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
+            guard let w = wc.window, w.isVisible, !w.isMiniaturized, w.occlusionState.contains(.visible),
+                  view.window === w, !view.isHiddenOrHasHiddenAncestor, wc.browser.activeTabId == id,
+                  !wc.isPeeking else { return nil }
+            return .some(id)
+        }
+        return nil   // not a tab of any window (a Little Melon peek): it waits until it's opened as a tab
     }
 
     /// A site allowed to notify still can't while macOS has Melon's notifications turned off: say so, with a way there.
@@ -62,8 +141,6 @@ final class PermissionStore: ObservableObject {
         }
     }
 
-    private func advance() { pending = queue.isEmpty ? nil : queue.removeFirst() }
-
     /// Display host for an origin URL (`https://example.com/` → `example.com`).
     static func host(_ origin: String) -> String {
         URL(string: origin)?.host ?? origin
@@ -77,10 +154,23 @@ final class PermissionStore: ObservableObject {
 final class PermissionPromptController {
     static let shared = PermissionPromptController()
     func install() {
-        EngineBridge.shared.engine?.setPermissionObserver? { requestId, origin, kinds in
-            DispatchQueue.main.async {
-                let parts = kinds.split(separator: ",").map(String.init).filter { !$0.isEmpty }
-                PermissionStore.shared.enqueue(id: requestId, origin: origin, kinds: parts)
+        guard let engine = EngineBridge.shared.engine else { return }
+        func parts(_ kinds: String) -> [String] { kinds.split(separator: ",").map(String.init).filter { !$0.isEmpty } }
+        // The requesting tab's view comes along, so a background tab's request waits for that tab instead of popping
+        // up over whatever is on screen. An older engine only has the 3-argument observer.
+        if engine.setPermissionViewObserver != nil {
+            engine.setPermissionViewObserver? { requestId, origin, kinds, view in
+                DispatchQueue.main.async {
+                    // No view (shouldn't happen): shown for the focused tab, as before, rather than never.
+                    PermissionStore.shared.enqueue(id: requestId, origin: origin, kinds: parts(kinds), view: view,
+                                                   knowsView: view != nil)
+                }
+            }
+        } else {
+            engine.setPermissionObserver? { requestId, origin, kinds in
+                DispatchQueue.main.async {
+                    PermissionStore.shared.enqueue(id: requestId, origin: origin, kinds: parts(kinds), view: nil, knowsView: false)
+                }
             }
         }
         EngineBridge.shared.engine?.setPermissionCanceledObserver? { requestId in

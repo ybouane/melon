@@ -204,6 +204,9 @@ final class EngineBridge {
     /// `kinds` is a comma-separated list of permission keys. Respond once via `respondToPermission`.
     /// ObjC selector `setPermissionObserver:`.
     @objc optional func setPermissionObserver(_ handler: @escaping (String, String, String) -> Void)
+    /// As `setPermissionObserver`, plus the requesting tab's engine view (nil if unknown). Preferred when the engine has
+    /// it. ObjC selector `setPermissionViewObserver:`.
+    @objc optional func setPermissionViewObserver(_ handler: @escaping (String, String, String, NSView?) -> Void)
     /// Fired when a pending request is withdrawn (page navigated / tab closed) so the shell drops the
     /// card. ObjC selector `setPermissionCanceledObserver:`.
     @objc optional func setPermissionCanceledObserver(_ handler: @escaping (String) -> Void)

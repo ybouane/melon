@@ -17,8 +17,14 @@ struct BrowserControlsButton: View {
     var compact: Bool = false
     @State private var anchor = PanelAnchor()
 
-    /// A pending permission request makes the sliders icon glow so it's obvious where to decide.
-    private var hasPending: Bool { perms.pending != nil && browser.activeTabId == tabId }
+    /// A pending permission request makes the sliders icon glow so it's obvious where to decide. Only on the address
+    /// bar of the tab that asked (the store shows a request only while that tab is on screen and focused).
+    private var hasPending: Bool { Self.isFor(perms.pending, tabId: tabId, browser: browser) }
+    private static func isFor(_ p: PermissionStore.Pending?, tabId: UUID, browser: BrowserModel) -> Bool {
+        guard let p else { return false }
+        // An engine that doesn't say which tab asked: the focused tab, as before.
+        return p.tabId.map { $0 == tabId } ?? (browser.activeTabId == tabId)
+    }
 
     var body: some View {
         Button { toggle() } label: {
@@ -35,9 +41,16 @@ struct BrowserControlsButton: View {
         .accessibilityLabel("Controls and Extensions")
         // A permission request for THIS (focused) tab pops the menu open so the user can decide right
         // where the address-bar tools live — the request UI is part of the same popover.
-        .onChange(of: perms.pending?.id) { _, id in
-            if id != nil, browser.activeTabId == tabId, !InWindowPanel.isShowing(tabId) { present() }
-        }
+        .onChange(of: perms.pending?.id) { _, _ in presentIfPending() }
+        // Coming back to a tab whose request was waiting: this address bar may be built after the store picked it.
+        .onAppear { DispatchQueue.main.async { presentIfPending() } }
+    }
+
+    private func presentIfPending() {
+        guard hasPending, !InWindowPanel.isShowing(tabId) else { return }
+        // Never from an address bar that isn't on screen (a hidden sidebar's, a parked pane's).
+        guard let view = anchor.view, view.window?.isVisible == true, !view.isHiddenOrHasHiddenAncestor else { return }
+        present()
     }
 
     private func toggle() {

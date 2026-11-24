@@ -16,6 +16,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
     private let littleArc = LittleArcController()
+    /// A Little Melon peek is open over this window.
+    var isPeeking: Bool { littleArc.presentedURL != nil }
     private let quickAsk = QuickAskController()
     private let findBar = FindController()
     private var container: ContentContainerView!
@@ -670,6 +672,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self?.browser.select(ids[k % ids.count])
                 }
             }
+        }
+        // Dev: --melon-test-perm <page> checks that a permission request waits while its tab is off screen. The page
+        // asks (after ?delay= seconds) for notifications + location. A: opened, then hidden behind a terminal tab when it
+        // asks; shown again later. B: asks while the window is minimized. Screenshots go to MELON_TEST_OUT (a directory).
+        if let page = Self.argValue("--melon-test-perm") {
+            let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] ?? "/tmp"
+            func at(_ t: Double, _ body: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: body) }
+            func log(_ what: String) {
+                NSLog("%@", "[Melon] perm-test: \(what) active=\(self.browser.activeTabId?.uuidString.prefix(8) ?? "-") \(PermissionStore.shared.debugSummary) panel=\(self.browser.activeTabId.map { InWindowPanel.isShowing($0) } ?? false)")
+            }
+            func shot(_ name: String) { WindowCapture.capture(to: "\(out)/\(name).png"); log("shot \(name)") }
+            var a: UUID?, b: UUID?
+            at(3) { a = self.browser.newTab(url: URL(string: "\(page)?delay=9&n=a")); log("opened A \(a!.uuidString.prefix(8))") }
+            at(6) { _ = self.browser.newToolTab("terminal"); log("switched to a terminal tab") }
+            at(16) { shot("p1-hidden-tab-asked") }
+            at(18) { if let a { self.browser.select(a) }; log("back to A") }
+            at(21) { shot("p2-tab-shown") }
+            at(23) { PermissionStore.shared.respond(allow: false); log("blocked #1") }
+            at(25) { shot("p3-next-request") }
+            at(27) { PermissionStore.shared.respond(allow: false); log("blocked #2") }
+            at(29) { b = self.browser.newTab(url: URL(string: "\(page.replacingOccurrences(of: "localhost", with: "127.0.0.1"))?delay=6&n=b")); log("opened B \(b!.uuidString.prefix(8))") }
+            at(30) { self.window?.miniaturize(nil); log("minimized") }
+            at(42) { log("while minimized (B asked)") }
+            at(43) { self.window?.deminiaturize(nil); log("restored") }
+            at(47) { shot("p4-restored") }
+            at(49) { log("done") }
         }
         if CommandLine.arguments.contains("--melon-test-tabcycle") {
             var opened: [UUID] = []
@@ -1522,6 +1550,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Theme.look is shared, so the window coming forward puts its own look back.
     func windowDidBecomeKey(_ notification: Notification) {
         guard Self.all.count > 1 else { return }
+        // Windows showing one Space share its Chromium tab strip: the tab this window shows becomes the strip's active
+        // one again (chrome.tabs `active`, and Chrome then lets its permission requests through).
+        browser.syncEngineActiveTab()
         applyFrameColor(lastAccentHex.flatMap { $0 })
         A11yState.shared.refresh()
     }

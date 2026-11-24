@@ -240,6 +240,7 @@ final class BrowserModel: ObservableObject {
             mru.insert(id, at: 0)
             if mru.count > 64 { mru.removeLast(mru.count - 64) }
             scheduleThumbnailCapture(id)   // cache a preview once it settles (off the switch hot-path)
+            PermissionStore.shared.scheduleRefresh()   // a request waiting for this tab (or shown for the old one)
             autoPictureInPicture(leaving: oldValue, entering: id)
         }
     }
@@ -2615,6 +2616,11 @@ final class BrowserModel: ObservableObject {
         hideUnmountedHosts(shown: Set(leaves))
         // Mark the focused tab ACTIVE in its host Browser (the "one focused" among visible panes) so
         // chrome.tabs.onActivated + tab.active stay correct. Other panes keep rendering (capture_lock).
+        syncEngineActiveTab()
+    }
+
+    /// Make the focused tab the active one of its Chromium tab strip.
+    func syncEngineActiveTab() {
         if let aid = activeTabId, let h = hosts[aid] {
             EngineBridge.shared.engine?.setActiveContentView?(h.view)
         }

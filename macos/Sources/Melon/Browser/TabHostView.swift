@@ -269,6 +269,8 @@ final class TabHostView: NSView {
                 EngineBridge.shared.engine?.setVisible?(true, forView: c)
             }
         }
+        // A permission request waits while its tab is off screen: the panes just changed, so one may show (or hide) now.
+        PermissionStore.shared.scheduleRefresh()
     }
 
     /// Pull (or create) the next divider from the reuse pool, kept ABOVE the panes so it always wins the
