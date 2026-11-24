@@ -208,3 +208,50 @@ Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melo
   (FindTabHelper now observes `WebContentsObserver::DidReceiveFindReply` itself), `RecentlyAudibleHelper` is
   tab-scoped UnownedUserData (`From(tab)`), `TabStripModelChange` is a variant with `SelectionOnly`.
 - Background tasks are capped at 2 h: run the full build with `nohup … & disown` and poll the log.
+
+## Lessons from the 157 → 158 bump (2026-11, ahead of the macOS release)
+
+ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos released it, so Melon ran **ahead of macOS**:
+- `config.env` keeps `UC_MACOS_REF` at the last macOS release and adds `UC_REF` (the ungoogled-chromium submodule
+  commit to use instead) + `UC_MACOS_DIFF` (`engine/patches/uc-macos/<version>.diff`, Melon's diff over that macOS
+  checkout; its header lists every change). `_repo.sh` (`00-bootstrap.sh`) checks out the macOS ref with `-f`, moves the
+  submodule to `UC_REF` and `git apply`s the diff. `bump-chromium.sh` clears both when it pins a newer macOS tag
+  (`KEEP_UC_REF=1` keeps them). When macOS releases the version: pin it, empty `UC_REF`/`UC_MACOS_DIFF`, delete the diff.
+- What the macOS side needs per Chromium version (its README "Update Rust toolchain"): the Rust nightly whose rustc
+  contains Chromium's `RUST_REVISION` (`tools/rust/update_rust.py`; the dist date is the day after the commit;
+  `curl https://static.rust-lang.org/dist/<date>/channel-rust-nightly.toml` shows the commit), the matching
+  `[rustc-dev]`, the `rustc_version` string in `fix-build-with-rust.patch` (`rustc -V | tr -dc '[:alnum:]'`), and
+  `CRUBIT_REVISION` + its sha512 in `[crubit]`. Then refresh the macOS patches against the tree.
+- **Prepare off to the side** while someone else uses the tree: clone the macOS repo to a scratch dir, run
+  `retrieve_and_unpack_resource.py -g` there (it clones into `<that repo>/build/src`; ~16 min), then `mv` the finished
+  `src` into place (same volume = instant). Only `uc_staging/.gclient*` keeps the scratch path; nothing in the build does.
+- Don't trust a reverse `patch --dry-run` as "already applied" for pure-deletion hunks: BSD patch fuzzes the reverse
+  insertion and reports success. Two patches were silently skipped that way; apply in series and check forward.
+- `retrieve_and_unpack_resource.py -p` makes **absolute** symlinks into `build/src` (rust-toolchain/bin/rustc …), so a
+  tree moved to `build/src-<old>` is only usable again after moving it back to `build/src`.
+- macOS patch refresh at 158: `fix-build-without-crubit.patch` is upstream now (drop it from `patches/series`);
+  `fix-disabling-safebrowsing.patch` lost its `chrome/browser/ui/BUILD.gn` hunk (dep gone upstream).
+- **Rust std link break:** 158 removed `addr2line`, `adler2`, `gimli`, `miniz_oxide` from `build/rust/std`
+  `stdlib_files` (Chromium's own toolchain no longer needs them) but the nightly's prebuilt `libstd.rlib` does →
+  `undefined symbol: gimli::…` at the first Rust-linking executable (`root_store_tool`). Fix: GN arg
+  `added_rust_stdlib_libs = ["addr2line","adler2","gimli","miniz_oxide"]` (in the macOS diff's `flags.macos.gn`).
+- **Metal:** the MobileAsset mount 157 reused disappears (cryptexd unmounts it). The owner installed
+  `xcodebuild -downloadComponent MetalToolchain` (27B47), which `25-configure.sh` now finds through `xcrun metal` first.
+  Last resort without it: `build/metal-replay-toolchain.sh <old src>` replays an earlier build's ANGLE shader outputs,
+  sha256-checked against the (unchanged) `mtl_internal_shaders_autogen.metal`.
+- Melon patches (0003…0014 + patches/0003…0007) all applied unchanged again.
+- **Overlay API breaks at M158:** `WindowOpenDisposition` is now the mojom enum (`ui::mojom::WindowOpenDisposition`,
+  `kNewForegroundTab`, `kNewBackgroundTab`, `kNewWindow`, `kNewPopup`, `kCurrentTab`, …; aliases like `Disp::NEW_POPUP`
+  need renaming too); `extensions::Event` takes `scoped_refptr<const EventArgs>` (`base::MakeRefCounted<EventArgs>()`,
+  `args->data.Append(…)`, header `extensions/common/event_args.h`); `GURL::host()` returns a `std::string_view` (wrap
+  in `std::string` for `ExtensionSet::GetByID`). `BrowserWindow` didn't change. `AperitifHelpers` is still on by
+  default and still keyed the same way in `ChildProcessHostImpl::GetChildPath`, so `melon::DisabledFeatures()` still works.
+- Timings at 158: scratch clone 16 min, ungoogled+macOS patches + domain substitution ~3 min, configure (incl. bindgen
+  + Crubit) ~10 min, full build 44.9k steps in 2 h 13 min (+ ~10k steps the earlier `--check` had built), framework
+  relink/stage a few minutes. `tooling/melon-version.sh` takes the version from `UC_MACOS_DIFF`'s name when set.
+- Smoke recipe that never touches the owner's Melon: `MELON_APP_PATH=dist/test/Melon.app ./tooling/build-app.sh`, then
+  launch `dist/test/Melon.app/Contents/MacOS/Melon` with an isolated `MELON_USER_DATA_DIR`/`MELON_APP_SUPPORT`/
+  `MELON_HOME` + `--melon-open`/`--melon-eval`, screenshots via `MELON_SHOT_PATH` + `kill -USR1 <pid>`; permission
+  prompts via `--melon-test-perm <page>` (logs `requests=… shown=… panel=`); tool tabs via `--melon-test-tools a,b`;
+  context menus via `--melon-test-ctxmenu`. A fresh support dir imports old `DiagnosticReports/Melon-*.ips` on first
+  launch ("Melon quit unexpectedly" banner): check the report times before suspecting the new build.
