@@ -275,7 +275,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = surf.melon.mobile;
 				PRODUCT_NAME = Melon;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -310,7 +309,6 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = surf.melon.mobile;
 				PRODUCT_NAME = Melon;
 				SWIFT_EMIT_LOC_STRINGS = YES;

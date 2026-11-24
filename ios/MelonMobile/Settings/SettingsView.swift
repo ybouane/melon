@@ -7,6 +7,14 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClearData = false
 
+    /// "Melon 0.9.0 (202611241130)": the Melon version and the build number.
+    static var versionText: String {
+        let info = Bundle.main.infoDictionary
+        let v = info?["CFBundleShortVersionString"] as? String ?? "—"
+        let b = info?["CFBundleVersion"] as? String
+        return "Melon \(v)" + (b.map { " (\($0))" } ?? "")
+    }
+
     var body: some View {
         @Bindable var phone = model.phone
         NavigationStack {
@@ -66,7 +74,7 @@ struct SettingsView: View {
                     Button("Clear Cookies and Website Data", role: .destructive) { confirmClearData = true }
                 }
                 Section {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")
+                    LabeledContent("Version", value: Self.versionText)
                 }
             }
             .navigationTitle("Settings")
