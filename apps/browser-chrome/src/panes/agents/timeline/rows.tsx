@@ -655,6 +655,28 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
   );
 }
 
+/** A message's time, day-aware ("4:42 PM", "Yesterday 4:42 PM", "Nov 3, 4:42 PM"); the full date on hover. */
+export function stampLabel(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const day = (x: Date): number => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(new Date(now)) - day(d)) / 86_400_000);
+  if (days === 0) return time;
+  if (days === 1) return `Yesterday ${time}`;
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return `${d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })}, ${time}`;
+}
+
+function Stamp({ at, align }: { at?: number; align: "start" | "end" }): ReactNode {
+  if (!at) return null;
+  const full = new Date(at).toLocaleString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+  return (
+    <time className={`ag-stamp is-${align}`} dateTime={new Date(at).toISOString()} title={full}>
+      {stampLabel(at)}
+    </time>
+  );
+}
+
 function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): ReactNode {
   const ctx = useTl();
   const t = row.turn;
@@ -666,6 +688,7 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
       <UserMessage
         text={row.text}
         renderMarkdown={(md) => <AssistantText text={md} onOpen={ctx.onOpen} copy={false} />}
+        meta={<Stamp at={t.requestedAt} align="end" />}
       />
       {t.steers?.length ? (
         <div className="ag-steers">
@@ -708,7 +731,14 @@ export const TimelineRowView = memo(function TimelineRowView({ row }: { row: Tim
     case "user":
       return <UserRow row={row} />;
     case "assistant":
-      return <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} />;
+      return row.at ? (
+        <div className="ag-answer">
+          <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} />
+          <Stamp at={row.at} align="start" />
+        </div>
+      ) : (
+        <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} />
+      );
     case "work":
       return <WorkGroupRow row={row} />;
     case "todo":

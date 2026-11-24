@@ -34,7 +34,8 @@ const NOT_ACTIONS = new Set<ItemType>(["reasoning", "system_notice", "subagent",
 
 export type TimelineRow =
   | { kind: "user"; key: string; turn: ThreadTurn; text: string; item?: ThreadItem }
-  | { kind: "assistant"; key: string; item: ThreadItem; text: string; streaming: boolean }
+  /** `at`: when the turn finished, on its last answer (the message's time). */
+  | { kind: "assistant"; key: string; item: ThreadItem; text: string; streaming: boolean; at?: number }
   | {
       kind: "work";
       key: string;
@@ -616,6 +617,18 @@ export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): T
             ? "plan"
             : "approval";
       rows.push({ kind, key: `req:${r.requestId}`, item: it, request: r } as TimelineRow);
+    }
+    // The turn's last answer carries the time it finished.
+    if (!live) {
+      for (let k = rows.length - 1; k >= 0; k--) {
+        const r = rows[k]!;
+        if (r.kind === "user") break;
+        if (r.kind === "assistant") {
+          const at = turn.completedAt ?? r.item.completedAt;
+          if (at) rows[k] = { ...r, at };
+          break;
+        }
+      }
     }
     if (settledFold && foldAt >= 0) {
       const took =

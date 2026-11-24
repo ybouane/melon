@@ -104,9 +104,12 @@ const LOOKS_MARKDOWN =
 export function UserMessage({
   text,
   renderMarkdown,
+  meta,
 }: {
   text: string;
   renderMarkdown?: (md: string) => ReactNode;
+  /** Shown beside the copy button under the bubble (the message's time). */
+  meta?: ReactNode;
 }): ReactNode {
   // Attached images travel as `[Attached image: path]` lines (every harness can Read a path); show them as images.
   // A big paste travels as `[Attached file: path]`: shown as a file chip.
@@ -138,7 +141,10 @@ export function UserMessage({
         </div>
       )}
       {body && <div className={`ag-user__bubble ${rich ? "is-rich" : ""}`}>{rich ? renderMarkdown!(body) : body}</div>}
-      <CopyButton text={text} className="ag-copy ag-copy--user" />
+      <div className="ag-user__foot">
+        <CopyButton text={text} className="ag-copy ag-copy--user" />
+        {meta}
+      </div>
     </div>
   );
 }

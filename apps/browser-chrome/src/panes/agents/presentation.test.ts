@@ -368,3 +368,33 @@ describe("native sessions (WP4): imports, external turns, rewinds", () => {
     expect(importStatus(undefined)).toBeNull();
   });
 });
+
+describe("message times", () => {
+  it("the last answer of a settled turn carries the time the turn finished", async () => {
+    const { buildTimeline } = await import("./presentation.js");
+    const { emptyThreadState } = await import("./threadClient.js");
+    const s = emptyThreadState();
+    s.thread = { threadId: "th" } as never;
+    s.turns = {
+      t1: { turnId: "t1", threadId: "th", ordinal: 1, origin: "user", status: "completed", requestedAt: 1000, completedAt: 9000, text: "hi", mode: "auto", providerTurnIds: [], steers: [] } as never,
+    };
+    s.items = {
+      a: { itemId: "a", threadId: "th", turnId: "t1", ordinal: 1, type: "assistant_message", status: "completed", payload: { text: "first" } } as never,
+      b: { itemId: "b", threadId: "th", turnId: "t1", ordinal: 2, type: "assistant_message", status: "completed", payload: { text: "last" } } as never,
+    };
+    const rows = buildTimeline(s);
+    const answers = rows.filter((r) => r.kind === "assistant") as Array<{ text: string; at?: number }>;
+    expect(answers.map((r) => [r.text, r.at])).toEqual([["first", undefined], ["last", 9000]]);
+  });
+
+  it("labels times by day", async () => {
+    const { stampLabel } = await import("./timeline/rows.js");
+    const now = new Date(2026, 10, 24, 15, 0).getTime();
+    const today = new Date(2026, 10, 24, 9, 5).getTime();
+    const yesterday = new Date(2026, 10, 23, 9, 5).getTime();
+    const older = new Date(2025, 2, 3, 9, 5).getTime();
+    expect(stampLabel(today, now)).not.toMatch(/Yesterday|,/);
+    expect(stampLabel(yesterday, now)).toMatch(/^Yesterday /);
+    expect(stampLabel(older, now)).toMatch(/2025/);
+  });
+});

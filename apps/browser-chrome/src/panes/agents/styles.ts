@@ -29,6 +29,15 @@ ${COMPOSER_CSS}
 
 /* user row: origin badge + steer chips */
 .ag-userrow{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.ag-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:48px 16px;color:var(--text-muted);font-size:13px;text-align:center}
+.ag-loading:not(.is-error){flex-direction:row}
+.ag-loading__why{font-size:12px;color:var(--text-faint);max-width:52ch;overflow-wrap:anywhere}
+.ag-answer{display:flex;flex-direction:column;gap:4px}
+.ag-stamp{font-size:11px;line-height:14px;color:var(--text-faint,var(--text-muted));font-variant-numeric:tabular-nums;opacity:.85}
+.ag-stamp.is-end{align-self:flex-end}
+.ag-user__foot{display:flex;align-items:center;justify-content:flex-end;gap:2px;align-self:flex-end}
+.ag-user__foot .ag-copy--user{margin:0}
+.ag-stamp.is-start{align-self:flex-start}
 .ag-origin{font-size:11.5px;color:var(--text-faint)}
 .ag-steers{display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:100%}
 .ag-steer{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:22px;padding:0 8px;border-radius:11px;background:var(--bg-sunken);font-size:12px;color:var(--text-muted)}

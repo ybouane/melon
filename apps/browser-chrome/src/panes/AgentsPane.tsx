@@ -66,6 +66,52 @@ import { TIMELINE_CSS } from "./agents/styles.js";
 import type { DispatchMode, ThreadInfo } from "./agents/threadTypes.js";
 
 /** A v2 thread's usage in the shape the meters read. */
+/** The conversation's first page is on its way (shown after a beat, so a quick load doesn't flash), or it failed and
+ *  another try is scheduled. */
+function ThreadLoading({ error, onRetry }: { error: string | null; onRetry: () => void }): ReactNode {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), 200);
+    return () => clearTimeout(t);
+  }, []);
+  if (error)
+    return (
+      <div className="ag-loading is-error" role="alert">
+        <span>Couldn't load this conversation. Trying again…</span>
+        <span className="ag-loading__why">{error}</span>
+        <button className="mln-btn ag-loading__retry" onClick={onRetry}>
+          Try Now
+        </button>
+      </div>
+    );
+  if (!shown) return null;
+  return (
+    <div className="ag-loading" role="status" aria-live="polite">
+      <Spinner size={14} />
+      <span>Loading conversation…</span>
+    </div>
+  );
+}
+
+/** A v2 thread in the run list's shape (what the header and composer read from `current`). */
+function threadAsRun(t: ThreadInfo, state: AgentState): AgentRun {
+  return {
+    id: t.threadId as AgentRunId,
+    spaceId: (t.spaceId ?? "") as AgentRun["spaceId"],
+    adapter: (t.provider ?? "claude") as AgentRun["adapter"],
+    ...(t.model ? { model: t.model } : {}),
+    ...(t.permissionMode ? { permissionMode: t.permissionMode } : {}),
+    ...(t.effort ? { effort: t.effort } : {}),
+    cwd: t.cwd ?? "",
+    state,
+    title: t.title ?? "Agent",
+    startedAt: t.createdAt ?? Date.now(),
+    ...(t.turnStartedAt ? { turnStartedAt: t.turnStartedAt } : {}),
+    transcriptPath: t.transcriptPath ?? "",
+    ...(t.imported ? { imported: t.imported as AgentRun["imported"] } : {}),
+  };
+}
+
 function v2Usage(t: ThreadInfo | null): Usage | undefined {
   if (!t) return undefined;
   const u: NonNullable<ThreadInfo["usage"]> = t.usage ?? { inputTokens: 0, outputTokens: 0 };
@@ -916,6 +962,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [activeRun, loadHistory]);
   // The connection to the Core came back: fetch whatever happened while it was down.
   const connected = useConnected();
+  // Back online (a reload that beat the Core, a server link that came back): the run list again.
+  const wasOnline = useRef(connected);
+  useEffect(() => {
+    if (connected && !wasOnline.current) refreshRuns();
+    wasOnline.current = connected;
+  }, [connected, refreshRuns]);
   /** The link was up once: only then is a drop worth a banner (not while the first downlink opens). */
   const [hadLink, setHadLink] = useState(false);
   useEffect(() => {
@@ -935,13 +987,50 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (u.href !== location.href) history.replaceState(history.state, "", u.href);
   }, [activeRun, creating]);
 
-  const current = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
+  const listed = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
   const events = (activeRun ? eventsByRun[activeRun] : undefined) ?? NO_EVENTS;
   // A v2 Core streams the thread (agents.subscribe); today's Core sends the legacy event log, folded to the same shape.
   const sub = useThreadSubscription(client, !creating && activeRun ? activeRun : null, connected);
   const v2 = sub.mode === "v2";
+  // The open session as the header needs it: from the run list, else from the thread itself (a reload before the list
+  // came back, an imported session, a thread the list doesn't carry), so the header never goes missing.
+  const current = useMemo(
+    () => listed ?? (v2 && activeRun && sub.state.thread?.provider ? threadAsRun(sub.state.thread, v2State(sub.state)) : null),
+    [listed, v2, activeRun, sub.state],
+  );
   const legacy = useMemo(() => (v2 ? null : legacyThread(events, current, resolved)), [v2, events, current, resolved]);
-  const thread = v2 ? sub.state : legacy!.state;
+  // A message sent while the session is idle shows at once (T3 optimisticUserMessages): a stand-in "starting" turn until
+  // the Core's turn with that id arrives, removed if the send fails.
+  const [optimistic, setOptimistic] = useState<{ key: string; text: string; at: number; turnId?: string; threadId: string }[]>([]);
+  useEffect(() => {
+    setOptimistic((o) => {
+      const keep = o.filter((x) => x.threadId === activeRun && !(x.turnId && sub.state.turns[x.turnId]));
+      return keep.length === o.length ? o : keep;
+    });
+  }, [sub.state.turns, activeRun]);
+  const thread = useMemo(() => {
+    const base = v2 ? sub.state : legacy!.state;
+    const mine = optimistic.filter((x) => x.threadId === activeRun && !(x.turnId && base.turns[x.turnId]));
+    if (!mine.length) return base;
+    let top = 0;
+    for (const t of Object.values(base.turns)) top = Math.max(top, t.ordinal);
+    const turns = { ...base.turns };
+    mine.forEach((x, i) => {
+      turns[`opt:${x.key}`] = {
+        turnId: `opt:${x.key}`,
+        threadId: x.threadId as AgentRunId,
+        ordinal: top + 1 + i,
+        origin: "user",
+        status: "starting",
+        requestedAt: x.at,
+        text: x.text,
+        mode: "auto",
+        providerTurnIds: [],
+        steers: [],
+      } as never;
+    });
+    return { ...base, turns };
+  }, [v2, sub.state, legacy, optimistic, activeRun]);
   const usage: Usage | undefined = v2 ? v2Usage(sub.state.thread) : legacy?.usage;
   const rows = useMemo(() => buildTimeline(thread, { cwd: current?.cwd ?? thread.thread?.cwd }), [thread, current?.cwd]);
   const { queue: queuedTurns } = useMemo(() => orderedTurns(thread), [thread]);
@@ -1058,13 +1147,27 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       return;
     }
     const run = activeRun;
+    // Idle session: the message shows right away. (A queued or steered one shows in the queue strip or as a steer.)
+    const optKey = v2 && !busy && !external ? Math.random().toString(36).slice(2) : null;
+    if (optKey) setOptimistic((o) => [...o, { key: optKey, text, at: Date.now(), threadId: run }]);
+    const dropOptimistic = (): void => {
+      if (optKey) setOptimistic((o) => o.filter((x) => x.key !== optKey));
+    };
     void withAttachments(text)
-      .then((msg) => {
+      .then(async (msg) => {
         if (!v2) return client.call("agents.sendMessage", { runId: run, text: msg, mode: busyMode });
         const mode: DispatchMode = external ? "queue" : busy ? busyMode : "auto";
-        return v2command(client, "agents.dispatch", { threadId: run, text: msg, mode });
+        const r = await v2command<{ turnId?: string; outcome?: string }>(client, "agents.dispatch", { threadId: run, text: msg, mode });
+        // Hand the stand-in over to the real turn (it disappears once that turn is in the view); an outcome that made
+        // no turn of its own (queued behind another, a duplicate) drops it.
+        if (optKey) {
+          if (r?.turnId && r.outcome === "started") setOptimistic((o) => o.map((x) => (x.key === optKey ? { ...x, turnId: r.turnId } : x)));
+          else dropOptimistic();
+        }
+        return r;
       })
       .catch((e: unknown) => {
+        dropOptimistic();
         // Nothing typed is lost: a refused message goes back into the composer, with the reason.
         const code = (e as { code?: string })?.code;
         composerRef.current?.setMarkdown(text);
@@ -2197,7 +2300,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               threadKey={activeRun ?? "new"}
               followSignal={followSignal}
               history={v2 ? { hasMore: !!sub.state.historyCursor, loading: sub.loadingEarlier, onLoadEarlier: sub.loadEarlier } : undefined}
-              empty={!busy ? <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div> : null}
+              empty={
+                !creating && activeRun && (sub.mode === "pending" || sub.status === "loading" || sub.status === "error") ? (
+                  <ThreadLoading error={sub.status === "error" ? sub.error : null} onRetry={sub.retry} />
+                ) : !busy ? (
+                  <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div>
+                ) : null
+              }
             />
             </FixContext.Provider>
             <div className="ag-dock">
