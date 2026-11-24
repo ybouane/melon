@@ -320,6 +320,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       },
     },
   });
+  ctx.runtime.localThread = (id) => service.store.hasThread(id);
   service.legacy.onRunsChanged = () => ctx.bus.emit("activity.updated", { snapshot: computeSnapshot(ctx) });
 
   /** Which provider CLIs a plain-SSH host has (cached a minute per host): the agent runs there, not here. */
@@ -828,7 +829,8 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
 
       "agents.sendMessage": async (params) => {
         const { runId, text, mode } = params;
-        if (!service.store.hasThread(runId)) return;
+        // Never drop a prompt silently: the composer keeps the text and shows why.
+        if (!service.store.hasThread(runId)) throw new RpcError("not_found", "That session isn't on this Mac or its servers any more, so the message wasn't sent.");
         try {
           // While a turn runs, a follow-up waits in a visible queue (T3's default) unless the user steers it in.
           await dispatch(runId, text, mode === "steer" ? "steer" : "auto", callerOf(params), { commandId: commandIdOf(params as { commandId?: unknown }), followUp: "queue" });

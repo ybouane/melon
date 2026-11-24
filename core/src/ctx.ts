@@ -31,6 +31,9 @@ export interface CoreRuntime {
   runSpaces: Map<string, string>;
   /** Which downlink wants which agent thread's frames (transports consult it; docs/AGENT-SESSIONS.md §11.1). */
   agentSubs: AgentSubscriptions;
+  /** True when this Core's own thread store has the thread (set by the agents module): calls about it stay local
+   *  instead of asking every remote server first. */
+  localThread?: (threadId: string) => boolean;
   /** Melon's MCP server (core/src/agents/mcp/server.ts), set by its module. */
   mcp?: McpHub;
 }

@@ -1594,7 +1594,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     } else if (runKey(params) && this.runOwner.has(runKey(params)!)) envId = this.runOwner.get(runKey(params)!)!;
     // A run this Core doesn't have is a remote one it hasn't heard of yet (a view restored right after this Core
     // started, before its server reconnected): find its server instead of answering from the empty local log.
-    else if (runKey(params) && !this.ctx.runtime.agentRuns.has(runKey(params)!)) envId = await this.findRunOwner(runKey(params)!);
+    // A thread in this Core's own store (an imported session, any thread after a restart) is answered here; only a run
+    // this Core has never heard of is looked for on its servers.
+    else if (runKey(params) && !this.ctx.runtime.agentRuns.has(runKey(params)!) && !this.ctx.runtime.localThread?.(runKey(params)!))
+      envId = await this.findRunOwner(runKey(params)!);
     else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
     if (!envId) return { handled: false };
 
@@ -1689,7 +1692,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
               const sp = this.reverse.get(`${envId}:${r.spaceId}`);
               if (sp) this.ctx.runtime.runSpaces.set(r.id, sp);
             }
-            return runs.some((r) => r.id === runId) ? envId : null;
+            if (runs.some((r) => r.id === runId)) return envId;
+            // A thread the server's old run list doesn't carry (an imported session, a thread from before its restart).
+            const t = await c.call<{ threadId?: string; spaceId?: string } | null>("agents.thread", { threadId: runId }, { deadlineMs: 15_000 }).catch(() => null);
+            if (!t || t.threadId !== runId) return null;
+            this.runOwner.set(runId, envId);
+            const sp = t.spaceId ? this.reverse.get(`${envId}:${t.spaceId}`) : undefined;
+            if (sp) this.ctx.runtime.runSpaces.set(runId, sp);
+            return envId;
           } catch {
             return null;
           }
