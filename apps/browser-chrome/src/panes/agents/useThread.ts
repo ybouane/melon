@@ -150,6 +150,8 @@ export function useThreadSubscription(
         dispatch({ kind: "restore", state: kept });
         restored.current = true;
         setCached(true);
+        // Only a Core that speaks v2 wrote it: show it as a v2 view now (a Core that turns out not to falls back).
+        setMode("v2");
         void subscribe(kept.seq);
       } else void subscribe();
     });
