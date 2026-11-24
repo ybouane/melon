@@ -855,7 +855,7 @@ private struct SpaceSelector: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    /// Sideways travel picks the Space linearly from the one selected when the slide started.
+    /// Sideways travel picks the Space linearly from the one selected when the slide started (swipe left = next).
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .local)
             .onChanged { v in
@@ -871,7 +871,8 @@ private struct SpaceSelector: View {
                 }
                 guard let slide else { return }
                 let ids = model.spaceIds
-                let i = slide.index(forTravel: dx)
+                // Like paging: swiping left (content moves left) brings in the next Space on the right.
+                let i = slide.index(forTravel: -dx)
                 guard ids.indices.contains(i), ids[i] != model.selectedSpaceId else { return }
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = ids[i] }
             }
