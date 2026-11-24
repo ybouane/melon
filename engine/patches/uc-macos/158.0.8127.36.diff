@@ -1,0 +1,161 @@
+Melon's changes to ungoogled-chromium-macos 157.0.8103.78-1.1 (84768e7) to build ungoogled-chromium 158.0.8127.36-1
+(+ master cee9927bc2: bundle-hyphenation-patterns fix) before an official 158 macOS release exists.
+Applied by engine/build/_repo.sh (00-bootstrap.sh) when config.env sets UC_MACOS_DIFF; drop it (and UC_REF) once
+ungoogled-chromium-macos tags 158.
+
+- Rust nightly 2026-09-08 -> 2026-10-16 (rustc 4ebd25825 2026-10-15 contains Chromium 158's RUST_REVISION
+  8a9dd7abdf01, 2026-10-15), rustc-dev to match, rustc_version string in fix-build-with-rust.patch.
+- Crubit 20dc6404 -> d757594f (CRUBIT_REVISION in Chromium 158's tools/rust/update_rust.py) + its sha512.
+- fix-build-without-crubit.patch removed from the series: Chromium 158 contains that backport upstream.
+- fix-disabling-safebrowsing.patch: dropped the chrome/browser/ui/BUILD.gn hunk (158 no longer lists
+  //components/safe_browsing:buildflags in ui_public_dependencies); the other hunks apply unchanged.
+- flags.macos.gn: added_rust_stdlib_libs = addr2line, adler2, gimli, miniz_oxide (158 dropped them from
+  build/rust/std stdlib_files, but the nightly prebuilt libstd still references gimli etc. -> undefined symbols at link).
+LLVM (iXORTech 23.1.0) and Node (24.12.0) are unchanged.
+
+diff --git a/downloads-arm64-rustlib.ini b/downloads-arm64-rustlib.ini
+index d60b7dd..eff926d 100644
+--- a/downloads-arm64-rustlib.ini
++++ b/downloads-arm64-rustlib.ini
+@@ -1,5 +1,5 @@
+ [rustlib-arm64]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rust-nightly-aarch64-apple-darwin.tar.xz
+ download_filename = rust-nightly-%(version)s-aarch64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain/rustc/lib/rustlib
+diff --git a/downloads-arm64.ini b/downloads-arm64.ini
+index b0f1bae..27078ee 100644
+--- a/downloads-arm64.ini
++++ b/downloads-arm64.ini
+@@ -18,7 +18,7 @@ sha512 = cd6b64563c73c4b482b557ab6715f513a1edde1fd05c33718d3bc0ab2361701b9329533
+ output_path = third_party/node/mac_arm64/node-darwin-arm64
+ 
+ [rust]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rust-nightly-aarch64-apple-darwin.tar.xz
+ download_filename = rust-nightly-%(version)s-aarch64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain
+@@ -27,7 +27,7 @@ strip_leading_dirs = rust-nightly-aarch64-apple-darwin
+ # rustc_private crates needed to build Crubit's cc_bindings_from_rs
+ # The version must match the one of [rust]
+ [rustc-dev]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rustc-dev-nightly-aarch64-apple-darwin.tar.xz
+ download_filename = rustc-dev-nightly-%(version)s-aarch64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain/rustc-dev
+@@ -35,9 +35,9 @@ strip_leading_dirs = rustc-dev-nightly-aarch64-apple-darwin/rustc-dev
+ 
+ # Crubit sources, the version is CRUBIT_REVISION in tools/rust/update_rust.py
+ [crubit]
+-version = 20dc640430bd60ff2f7f8dbf69c311c5f807adde
++version = d757594f6f7ac27c0cf9c8ea63d9136f8e1f77ae
+ url = https://github.com/google/crubit/archive/%(version)s.tar.gz
+ download_filename = crubit-%(version)s.tar.gz
+-sha512 = 9b2e7b329a0d0d4a46905059e64ff04bcfafc87b207f6854c91621784dc7135ffd5baea0a45b88ce5f619e7e9cd27505b97d6aeecce5f3ecbcaa11fe0a716c00
++sha512 = 084da822d8523e8093486185d2325bf3d87decf4940c56d440761c208d4b9e46a405d4f06b54a7a42cf0ffc2aa2c2cca74c206196ad8024656f85516cabe884f
+ output_path = third_party/rust-toolchain/crubit/lib/third_party/crubit
+ strip_leading_dirs = crubit-%(version)s
+diff --git a/downloads-x86-64-rustlib.ini b/downloads-x86-64-rustlib.ini
+index 90cdc02..bc5d23e 100644
+--- a/downloads-x86-64-rustlib.ini
++++ b/downloads-x86-64-rustlib.ini
+@@ -1,5 +1,5 @@
+ [rustlib-x86-64]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rust-nightly-x86_64-apple-darwin.tar.xz
+ download_filename = rust-nightly-%(version)s-x86_64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain/rustc/lib/rustlib
+diff --git a/downloads-x86-64.ini b/downloads-x86-64.ini
+index ef9749b..6a22a9b 100644
+--- a/downloads-x86-64.ini
++++ b/downloads-x86-64.ini
+@@ -18,7 +18,7 @@ sha512 = 3c1d16659764852555b0e23063e75c2fe64b7423d817093c5215a712ef6e16869279d78
+ output_path = third_party/node/mac/node-darwin-x64
+ 
+ [rust]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rust-nightly-x86_64-apple-darwin.tar.xz
+ download_filename = rust-nightly-%(version)s-x86_64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain
+@@ -27,7 +27,7 @@ strip_leading_dirs = rust-nightly-x86_64-apple-darwin
+ # rustc_private crates needed to build Crubit's cc_bindings_from_rs
+ # The version must match the one of [rust]
+ [rustc-dev]
+-version = 2026-09-08
++version = 2026-10-16
+ url = https://static.rust-lang.org/dist/%(version)s/rustc-dev-nightly-x86_64-apple-darwin.tar.xz
+ download_filename = rustc-dev-nightly-%(version)s-x86_64-apple-darwin.tar.xz
+ output_path = third_party/rust-toolchain/rustc-dev
+@@ -35,9 +35,9 @@ strip_leading_dirs = rustc-dev-nightly-x86_64-apple-darwin/rustc-dev
+ 
+ # Crubit sources, the version is CRUBIT_REVISION in tools/rust/update_rust.py
+ [crubit]
+-version = 20dc640430bd60ff2f7f8dbf69c311c5f807adde
++version = d757594f6f7ac27c0cf9c8ea63d9136f8e1f77ae
+ url = https://github.com/google/crubit/archive/%(version)s.tar.gz
+ download_filename = crubit-%(version)s.tar.gz
+-sha512 = 9b2e7b329a0d0d4a46905059e64ff04bcfafc87b207f6854c91621784dc7135ffd5baea0a45b88ce5f619e7e9cd27505b97d6aeecce5f3ecbcaa11fe0a716c00
++sha512 = 084da822d8523e8093486185d2325bf3d87decf4940c56d440761c208d4b9e46a405d4f06b54a7a42cf0ffc2aa2c2cca74c206196ad8024656f85516cabe884f
+ output_path = third_party/rust-toolchain/crubit/lib/third_party/crubit
+ strip_leading_dirs = crubit-%(version)s
+diff --git a/flags.macos.gn b/flags.macos.gn
+index 39fbb20..bbbec31 100644
+--- a/flags.macos.gn
++++ b/flags.macos.gn
+@@ -17,3 +17,5 @@ use_thin_lto=true
+ use_sysroot=false
+ # Use Torque instance types without requiring matching libclang Python bindings.
+ v8_use_metagen=false
++# The nightly's prebuilt libstd still links std's symbolizer crates, which Chromium 158 dropped from stdlib_files.
++added_rust_stdlib_libs=["addr2line","adler2","gimli","miniz_oxide"]
+diff --git a/patches/series b/patches/series
+index e000646..d604496 100644
+--- a/patches/series
++++ b/patches/series
+@@ -13,7 +13,6 @@ ungoogled-chromium/macos/set-rustc-nightly-capability.patch
+ ungoogled-chromium/macos/revert-v8-sanitizer-changes.patch
+ ungoogled-chromium/macos/fix-nasm-build-config.patch
+ ungoogled-chromium/macos/fix-anyappleos-availability.patch
+-ungoogled-chromium/macos/fix-build-without-crubit.patch
+ ungoogled-chromium/macos/use-system-python.patch
+ ungoogled-chromium/macos/fix-esbuild.patch
+ ungoogled-chromium/macos/fix-typescript.patch
+diff --git a/patches/ungoogled-chromium/macos/fix-build-with-rust.patch b/patches/ungoogled-chromium/macos/fix-build-with-rust.patch
+index 0ff8e6e..1640572 100644
+--- a/patches/ungoogled-chromium/macos/fix-build-with-rust.patch
++++ b/patches/ungoogled-chromium/macos/fix-build-with-rust.patch
+@@ -25,7 +25,7 @@
+    # Rust targets to be rebuilt, which allows you to update your toolchain and
+    # not break incremental builds.
+ -  rustc_version = ""
+-+  rustc_version = "rustc11000nightlycea272fa320260907"
+++  rustc_version = "rustc11010nightly4ebd2582520261015"
+  
+    # Whether artifacts produced by the Rust compiler can participate in ThinLTO.
+    #
+diff --git a/patches/ungoogled-chromium/macos/fix-disabling-safebrowsing.patch b/patches/ungoogled-chromium/macos/fix-disabling-safebrowsing.patch
+index 733ef5d..3bdb6c5 100644
+--- a/patches/ungoogled-chromium/macos/fix-disabling-safebrowsing.patch
++++ b/patches/ungoogled-chromium/macos/fix-disabling-safebrowsing.patch
+@@ -20,16 +20,6 @@
+        "//components/safe_browsing/core/common/proto:realtimeapi_proto",
+        "//components/translate/content/browser",
+        "//content/public/browser",
+---- a/chrome/browser/ui/BUILD.gn
+-+++ b/chrome/browser/ui/BUILD.gn
+-@@ -1638,7 +1638,6 @@ group("ui_public_dependencies") {
+-     "//components/dom_distiller/core",
+-     "//components/enterprise/buildflags",
+-     "//components/paint_preview/buildflags",
+--    "//components/safe_browsing:buildflags",
+-     "//components/segmentation_platform/public",
+-     "//components/sync",
+-     "//components/sync_user_events",
+ --- a/chrome/services/file_util/BUILD.gn
+ +++ b/chrome/services/file_util/BUILD.gn
+ @@ -47,10 +47,6 @@ source_set("file_util") {

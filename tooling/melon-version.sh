@@ -13,6 +13,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 REF="$(sed -n 's/^UC_MACOS_REF="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ROOT/engine/config.env" | head -1)"
 CHROMIUM="${REF%%-*}"
+# Running ahead of the macOS release (UC_REF moves the ungoogled-chromium submodule): the Chromium version is the
+# submodule's, which the UC_MACOS_DIFF file is named after.
+UC_DIFF="$(sed -n 's/^UC_MACOS_DIFF="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ROOT/engine/config.env" | head -1)"
+if [ -n "$UC_DIFF" ]; then
+  CHROMIUM="$(basename "$UC_DIFF" .diff)"
+fi
 if ! [[ "$CHROMIUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   # UC_MACOS_REF=latest/default: fall back to what the checkout says.
   CHROMIUM="$(tr -d '[:space:]' < "$ROOT/engine/ungoogled-chromium-macos/ungoogled-chromium/chromium_version.txt" 2>/dev/null || true)"

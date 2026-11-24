@@ -26,5 +26,15 @@ checkout_uc() {
   ref="$(resolve_uc_ref)"
   [ -n "$ref" ] || { echo "Could not resolve UC_MACOS_REF='${UC_MACOS_REF:-}' (no tags yet?)."; return 1; }
   echo "==> ungoogled-chromium-macos @ $ref"
-  ( cd "$UC_MACOS_DIR" && git checkout "$ref" && git submodule update --init --recursive )
+  # -f: discard a previously applied UC_MACOS_DIFF (the repo is a pristine upstream clone; build/ is ignored).
+  ( cd "$UC_MACOS_DIR" && git checkout -f "$ref" && git submodule update --init --recursive --force )
+  if [ -n "${UC_REF:-}" ]; then
+    echo "==> ungoogled-chromium submodule @ $UC_REF (ahead of the macOS release)"
+    ( cd "$UC_MACOS_DIR/ungoogled-chromium" && { git cat-file -e "$UC_REF^{commit}" 2>/dev/null || git fetch --tags origin; } \
+      && git checkout -f -q "$UC_REF" )
+  fi
+  if [ -n "${UC_MACOS_DIFF:-}" ]; then
+    echo "==> applying $UC_MACOS_DIFF to ungoogled-chromium-macos"
+    git -C "$UC_MACOS_DIR" apply --whitespace=nowarn "$PWD/$UC_MACOS_DIFF"
+  fi
 }
