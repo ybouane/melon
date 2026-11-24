@@ -70,6 +70,7 @@ import { CONTINUE_PROMPT, publicThread, type Caller } from "../agents/model.js";
 import { claudeLogPath } from "../agents/monitor/claude.js";
 import { MAX_WAIT_MS } from "../agents/orchestrator.js";
 import { SUBSCRIBER_ID } from "../agents/subscriptions.js";
+import { DRAFT_MAX_CHARS } from "../agents/drafts.js";
 import { sessionAvailability } from "../agents/native/sessions.js";
 
 /** A provider's own session id (Claude's UUID, Codex's thread id): never a path. */
@@ -932,7 +933,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const sub = subscriberOf(params);
         const spaceId = typeof params.spaceId === "string" ? params.spaceId : undefined;
         if (sub) ctx.runtime.agentSubs.subscribeSpace(sub, spaceId);
-        return { threads: service.hub.summaries(spaceId) };
+        return { threads: service.hub.summaries(spaceId), defaults: service.drafts.defaults() };
       },
       "agents.unsubscribeSpace": (params) => {
         const sub = subscriberOf(params);
@@ -949,6 +950,23 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         requireThread(threadId);
         return service.hub.history(threadId, params.before, typeof params.maxTurns === "number" ? params.maxTurns : undefined);
       },
+      // ── shared composer drafts and new-thread defaults ─────────────────────────────────────────────────────
+      "agents.draft": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        return service.drafts.get(threadId);
+      },
+      "agents.setDraft": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (typeof params.text !== "string") throw new RpcError("invalid_params", "text is required.");
+        if (params.text.length > DRAFT_MAX_CHARS) throw new RpcError("invalid_params", `A draft can be at most ${DRAFT_MAX_CHARS} characters.`);
+        if (typeof params.baseRev !== "number" || !Number.isInteger(params.baseRev) || params.baseRev < 0) throw new RpcError("invalid_params", "baseRev must be a whole number (0 = no draft seen).");
+        if (typeof params.deviceId !== "string" || !SUBSCRIBER_ID.test(params.deviceId)) throw new RpcError("invalid_params", "deviceId must be 1–128 letters, digits or :_.-");
+        return service.drafts.set(threadId, params.text, params.baseRev, params.deviceId);
+      },
+      "agents.defaults": () => service.drafts.defaults(),
+
       "agents.items": (params) => {
         const threadId = threadIdOf(params);
         requireThread(threadId);

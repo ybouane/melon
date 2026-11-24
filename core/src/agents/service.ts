@@ -21,6 +21,7 @@ import { recoverOnStartup } from "./recovery.js";
 import { RuntimeRegistry, type RuntimeFactory } from "./runtimes.js";
 import { ThreadStore } from "./store.js";
 import { ThreadStreamHub } from "./stream.js";
+import { DraftStore } from "./drafts.js";
 import { AgentSubscriptions } from "./subscriptions.js";
 import { NativeReconciler, type RemoteSource } from "./native/reconcile.js";
 
@@ -58,6 +59,8 @@ export class AgentService {
   readonly subs: AgentSubscriptions;
   /** Import, reconciliation and Follow live of native session files (§9). */
   readonly native: NativeReconciler;
+  /** Shared composer drafts and the new-thread defaults. */
+  readonly drafts: DraftStore;
   private disposed = false;
   private foldTimer: ReturnType<typeof setTimeout> | null = null;
   private pruneTimer: ReturnType<typeof setInterval> | null = null;
@@ -82,7 +85,8 @@ export class AgentService {
       this.output,
       mediaDir,
     );
-    this.hub = new ThreadStreamHub(ctx.bus, this.store, this.ingest);
+    this.drafts = new DraftStore(this.store.db, ctx.bus);
+    this.hub = new ThreadStreamHub(ctx.bus, this.store, this.ingest, this.drafts);
     this.registry = new RuntimeRegistry(this.store, o.factory, {
       check: async (threadId) => {
         const o = await this.monitor.check(threadId);
@@ -138,12 +142,42 @@ export class AgentService {
       interruptTimeoutMs: o.interruptTimeoutMs ?? (Number(process.env.MELON_AGENT_INTERRUPT_TIMEOUT_MS) || 10_000),
     });
     this.orch.beforeThread = (threadId) => this.ensureFolded(threadId);
-    this.orch.onCommit((events, effects) => {
-      this.hub.publish(events);
+    this.orch.onCommit((events, effects, cmd) => {
+      this.hub.publish(events, quietImport(cmd));
+      if (events.length) this.afterCommand(cmd);
       this.legacy.onCommitted(events);
       this.native.onCommitted(events);
       if (effects.length) this.worker.wake();
     });
+  }
+
+  /** Drafts and defaults follow what the user did: a sent prompt clears the draft; the model/effort used is remembered. */
+  private afterCommand(cmd: AgentCommand): void {
+    try {
+      switch (cmd.type) {
+        case "thread.create": {
+          if (cmd.thread.origin !== "melon" && cmd.thread.origin !== "mcp") return;
+          if (cmd.thread.model || cmd.thread.effort)
+            this.drafts.noteDefaults(cmd.thread.provider, { ...(cmd.thread.model ? { model: cmd.thread.model } : {}), ...(cmd.thread.effort ? { effort: cmd.thread.effort } : {}) });
+          return;
+        }
+        case "thread.configure": {
+          const t = this.store.getThread(cmd.threadId);
+          if (t && (cmd.model !== undefined || cmd.effort !== undefined))
+            this.drafts.noteDefaults(t.provider, { ...(cmd.model ? { model: cmd.model } : {}), ...(cmd.effort ? { effort: cmd.effort } : {}) });
+          return;
+        }
+        case "turn.dispatch": {
+          if (cmd.origin && cmd.origin !== "user" && cmd.origin !== "mcp") return;
+          this.drafts.clear(cmd.threadId);
+          const t = this.store.getThread(cmd.threadId);
+          if (t) this.drafts.noteDefaults(t.provider, { ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}) });
+          return;
+        }
+      }
+    } catch (e) {
+      logWarn("agents", "could not update the draft or the defaults", e);
+    }
   }
 
   /** Backfill, recover, then start the effect worker and the monitor. */
@@ -247,4 +281,15 @@ export class AgentService {
     this.native.dispose();
     this.legacy.dispose();
   }
+}
+
+/**
+ * An import's older history ("history" placement) is written below the newest page while a client may be looking at
+ * it: those batches are committed (a replay or a history page has them) but not pushed live, or a client that opened
+ * the thread would receive the whole session. The batch that ends the history pass makes subscribers resubscribe
+ * (their snapshot then has the cursor to page it in).
+ */
+function quietImport(cmd: AgentCommand): "none" | "quiet" | "resync" {
+  if (cmd.type !== "native.apply" || cmd.placement !== "history") return "none";
+  return cmd.renumber ? "resync" : "quiet";
 }

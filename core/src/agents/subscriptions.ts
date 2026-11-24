@@ -4,7 +4,7 @@
  * `agents.subscribe`), a remote session is `dev:<session id>`. Both the sync server and the remote server consult
  * this before writing an `agent.thread` / `agent.live` / `agent.commandOutput` / `agent.shell` frame.
  */
-export const THREAD_EVENTS: ReadonlySet<string> = new Set(["agent.thread", "agent.live", "agent.commandOutput", "agent.shell", "agent.resync"]);
+export const THREAD_EVENTS: ReadonlySet<string> = new Set(["agent.thread", "agent.live", "agent.commandOutput", "agent.shell", "agent.resync", "agent.draft"]);
 
 /** A subscriber id a client may name (it is echoed in logs and maps; keep it boring). */
 export const SUBSCRIBER_ID = /^[A-Za-z0-9:_.-]{1,128}$/;

@@ -1116,6 +1116,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       case "agent.live":
       case "agent.commandOutput":
+      case "agent.draft":
       case "agent.resync": {
         this.runOwner.set(payload.threadId, envId);
         this.ctx.bus.emit(event as never, payload as never);

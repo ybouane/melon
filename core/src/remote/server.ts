@@ -90,6 +90,8 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "agent.commandOutput": "agents",
   "agent.shell": "agents",
   "agent.resync": "agents",
+  "agent.draft": "agents",
+  "agent.defaults": "agents",
   "fs.changed": "fs",
   "git.changed": "git",
   "lsp.diagnostics": "lsp",
@@ -104,6 +106,8 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
 };
 /** Events that never leave the machine (they describe this Core's own client side or its secrets). */
 const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.)/;
+/** Events that belong to no Space and are fine for a Space-restricted device. */
+const SPACELESS_EVENTS: ReadonlySet<string> = new Set(["agent.defaults"]);
 const RING = 20_000;
 /** Terminal output to one session pauses above this many unsent bytes; the client re-attaches from scrollback after. */
 const PTY_HIGH_WATER = 1024 * 1024;
@@ -178,6 +182,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const need = EVENT_SCOPE[event];
     if (need && !hasScope(c, need)) return false;
     if (!c.device.spaces) return true;
+    // Space-less but harmless for any device that may use agents (model ids and effort levels).
+    if (SPACELESS_EVENTS.has(event)) return true;
     const sp = space();
     return sp !== null && c.device.spaces.includes(sp);
   };

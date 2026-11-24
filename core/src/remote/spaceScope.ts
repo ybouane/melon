@@ -19,6 +19,8 @@ import type { CoreContext } from "../ctx.js";
 export const NO_SPACE_ALLOW: ReadonlySet<string> = new Set([
   "remote.info",
   "agents.models",
+  // The new-thread defaults (model ids and effort levels per provider).
+  "agents.defaults",
   // The server's current signed addresses (no secrets): a device admitted through a grant must learn a new tunnel name
   // over its own session, like any other device.
   "remote.endpoint",
@@ -77,6 +79,7 @@ export function eventSpace(ctx: CoreContext, event: string, payload: any): strin
     case "agent.live":
     case "agent.commandOutput":
     case "agent.resync":
+    case "agent.draft":
       return typeof payload.threadId === "string" ? (runSpace(ctx, payload.threadId) ?? null) : null;
     case "agent.shell":
       return payload.summary?.spaceId ?? null;
