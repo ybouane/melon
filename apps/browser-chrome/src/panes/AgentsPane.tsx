@@ -1146,6 +1146,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
    * the setting, ⌘Enter = the other). A session held by another app queues the message for when it's free (§8).
    */
   const send = (kind: "primary" | "alternate" = "primary") => {
+    if (editingRef.current) return finishEdit(true);
     const text = (composerRef.current?.getMarkdown() ?? composer).trim();
     if (!text && !attachments.length) return;
     if (promptTooLong(text)) {
@@ -1414,9 +1415,57 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [initialDraft]);
   const onComposerChange = useCallback((md: string) => {
     setComposer(md);
+    // A queued message being edited isn't the draft: the draft waits aside until the edit ends.
+    if (editingRef.current) return;
     saveDraft(dKeyRef.current, md);
     draftSync.current?.edit(md);
   }, []);
+
+  // ── editing a queued message in the composer (T3 QueuedRunsControl: the whole composer, not a one-line field) ──
+  const [editingQueued, setEditingQueued] = useState<{ turnId: string; original: string; draft: string } | null>(null);
+  const editingRef = useRef(editingQueued);
+  editingRef.current = editingQueued;
+  const startEdit = (turnId: string) => {
+    const q = queuedTurns.find((t) => t.turnId === turnId);
+    if (!q) return;
+    const cur = editingRef.current;
+    const draft = cur ? cur.draft : (composerRef.current?.getMarkdown() ?? composer);
+    const next = { turnId, original: q.text ?? "", draft };
+    editingRef.current = next;
+    setEditingQueued(next);
+    composerRef.current?.setMarkdown(next.original);
+    setComposer(next.original);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  /** End the edit: save it (when it changed) or drop it, and put the draft back. */
+  const finishEdit = (save: boolean) => {
+    const e = editingRef.current;
+    if (!e) return;
+    const text = (composerRef.current?.getMarkdown() ?? composer).trim();
+    if (save && text && text !== e.original.trim()) queueAction("edit", e.turnId, { text });
+    editingRef.current = null;
+    setEditingQueued(null);
+    composerRef.current?.setMarkdown(e.draft);
+    setComposer(e.draft);
+  };
+  // The message left the queue while it was being edited (it started, or was sent from another device): what was typed
+  // stays in the composer to send as a new message, after the draft that was put aside.
+  useEffect(() => {
+    const e = editingRef.current;
+    if (!e || queuedTurns.some((t) => t.turnId === e.turnId)) return;
+    const typed = (composerRef.current?.getMarkdown() ?? "").trim();
+    const merged = [e.draft.trim(), typed !== e.original.trim() ? typed : ""].filter(Boolean).join("\n\n");
+    editingRef.current = null;
+    setEditingQueued(null);
+    composerRef.current?.setMarkdown(merged);
+    onComposerChange(merged);
+    if (typed !== e.original.trim()) setAttachError("That message already went out, so the edit wasn't saved. It's in the composer to send as a new message.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedTurns]);
+  useEffect(() => {
+    editingRef.current = null;
+    setEditingQueued(null);
+  }, [activeRun]);
   // Attachments stay with their draft too.
   const attKey = useRef(dKey);
   useEffect(() => {
@@ -1437,9 +1486,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const sync: DraftSync = new DraftSync({
       save: (text, baseRev) => client.call("agents.setDraft", { threadId, text, baseRev, deviceId }),
       apply: (text) => {
+        saveDraft(key, text);
+        // Editing a queued message: the draft shows again when the edit ends.
+        const e = editingRef.current;
+        if (e) {
+          editingRef.current = { ...e, draft: text };
+          setEditingQueued(editingRef.current);
+          return;
+        }
         composerRef.current?.setMarkdown(text);
         setComposer(text);
-        saveDraft(key, text);
       },
       onSynced: ({ text, rev }) => saveDraft(key, sync.local, undefined, undefined, { rev, synced: text }),
     });
@@ -1780,6 +1836,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       {!creating && (
         <QueueStrip
           queue={queuedTurns}
+          editingId={editingQueued?.turnId}
           busy={busy}
           holderLabel={availability?.holder?.label}
           paused={thread.thread?.queuePaused ? (thread.thread.queuePaused.reason === "usage_limit" ? "Paused until the usage limit resets" : "Paused after a restart") : null}
@@ -1791,6 +1848,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   steer: (id) => queueAction("promote_to_steer", id),
                   sendNow: (id) => queueAction("send_now", id),
                   edit: (id, text) => queueAction("edit", id, { text }),
+                  editInComposer: startEdit,
                   move: (id, dir) => {
                     const i = queuedTurns.findIndex((q) => q.turnId === id);
                     const before = dir < 0 ? queuedTurns[i - 1]?.turnId : queuedTurns[i + 2]?.turnId;
@@ -1803,6 +1861,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 }
           }
         />
+      )}
+      {editingQueued && (
+        <div className="ag-editing" role="status">
+          <LineIcon name="edit" size={12} />
+          <span className="ag-editing__text">Editing a queued message</span>
+          <span className="ag-spacer" />
+          <button className="ag-link" onClick={() => finishEdit(false)} title="Keep it as it was (esc)">
+            Cancel
+          </button>
+          <button className="ag-link" onClick={() => finishEdit(true)} title="Save the edit (Return)">
+            Save
+          </button>
+        </div>
       )}
       <Composer
         ref={composerRef}
@@ -1819,6 +1890,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           send(kind);
         }}
         onEscape={() => {
+          if (editingRef.current) {
+            finishEdit(false);
+            return true;
+          }
           if (busy) {
             stop();
             return true;
@@ -2004,7 +2079,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           )}
         </div>
         <span className="ag-spacer" />
-        {busy && (composer.trim() || attachments.length) ? (
+        {busy && !editingQueued && (composer.trim() || attachments.length) ? (
           <button
             className="ag-send ag-send--queue"
             title={followUp === "queue" ? "Queue for after this turn (Return) · Steer now (⌘Return)" : "Steer this turn (Return) · Queue instead (⌘Return)"}
@@ -2014,7 +2089,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
           </button>
         ) : null}
-        {busy ? (
+        {editingQueued ? (
+          <button className="ag-send" title="Save the edit (Return)" aria-label="Save edited message" onClick={() => finishEdit(true)} disabled={!composer.trim()}>
+            <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
+          </button>
+        ) : busy ? (
           <button className="ag-send is-stop" title="Stop (Esc)" aria-label="Stop" onClick={stop}>
             <span dangerouslySetInnerHTML={{ __html: STOP_SVG }} />
           </button>
@@ -3248,6 +3327,9 @@ const CSS = `
 .ag-queue__item{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border-radius:8px;background:var(--bg-hover);font-size:12.5px;min-width:0}
 .ag-queue__label{font-size:11.5px;font-weight:600;color:var(--text-faint);flex:none}
 .ag-queue__text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.ag-editing{display:flex;align-items:center;gap:8px;padding:4px 6px 6px 10px;font-size:12px;color:var(--text-muted)}
+.ag-editing__text{font-weight:600}
+.ag-queue__item.is-editing{box-shadow:inset 0 0 0 1px var(--accent)}
 .ag-queue__x{flex:none;width:22px;height:22px;font-size:15px;line-height:1}
 .ag-send.is-stop{background:var(--text);color:var(--bg)}
 .ag-pop{position:fixed;z-index:30;min-width:240px;width:max-content;max-width:min(380px,calc(100vw - 16px));display:flex;flex-direction:column;gap:1px;overflow-y:auto;overscroll-behavior:contain}

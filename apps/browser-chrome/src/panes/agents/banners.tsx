@@ -285,6 +285,8 @@ export interface QueueActions {
   edit?: (turnId: string, text: string) => void;
   move?: (turnId: string, dir: -1 | 1) => void;
   sendNow?: (turnId: string) => void;
+  /** Edit it in the composer (all of it, multi-line) instead of the one-line field. */
+  editInComposer?: (turnId: string) => void;
 }
 
 const gateLabel = (t: ThreadTurn, holder?: string): string =>
@@ -298,6 +300,8 @@ export function QueueStrip(props: {
   paused?: string | null;
   onResume?: () => void;
   busy?: boolean;
+  /** The queued message being edited in the composer. */
+  editingId?: string;
 }): ReactNode {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   if (!props.queue.length) return null;
@@ -317,7 +321,7 @@ export function QueueStrip(props: {
       {props.queue.map((q, i) => (
         <li
           key={q.turnId}
-          className="ag-queue__item"
+          className={`ag-queue__item ${props.editingId === q.turnId ? "is-editing" : ""}`}
           tabIndex={0}
           onKeyDown={(e) => {
             if (!a.move || !e.altKey) return;
@@ -352,7 +356,9 @@ export function QueueStrip(props: {
           ) : (
             <span
               className="ag-queue__text"
-              onDoubleClick={() => a.edit && setEditing({ id: q.turnId, text: q.text ?? "" })}
+              onDoubleClick={() =>
+                a.editInComposer ? a.editInComposer(q.turnId) : a.edit && setEditing({ id: q.turnId, text: q.text ?? "" })
+              }
             >
               {q.text}
             </span>
@@ -379,8 +385,13 @@ export function QueueStrip(props: {
               </button>
             </span>
           )}
-          {a.edit && editing?.id !== q.turnId && (
-            <button className="ag-link" onClick={() => setEditing({ id: q.turnId, text: q.text ?? "" })}>
+          {(a.editInComposer || a.edit) && editing?.id !== q.turnId && props.editingId !== q.turnId && (
+            <button
+              className="ag-link"
+              onClick={() =>
+                a.editInComposer ? a.editInComposer(q.turnId) : setEditing({ id: q.turnId, text: q.text ?? "" })
+              }
+            >
               Edit
             </button>
           )}

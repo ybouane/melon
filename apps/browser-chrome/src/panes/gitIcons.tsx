@@ -47,6 +47,8 @@ const PATHS = {
   unified: "M2.5 3h11v10h-11ZM2.5 8h11",
   split: "M2.5 3h11v10h-11ZM8 3v10",
   spinner: "M8 2.5a5.5 5.5 0 1 1-5.5 5.5",
+  edit: "M10.5 3.25l2.25 2.25L6 12.25 3 13l.75-3ZM9.25 4.5l2.25 2.25",
+  terminal: "M2.5 3h11v10h-11ZM5 6.25 7 8l-2 1.75M8.5 10h2.5",
 } as const;
 
 export type IconName = keyof typeof PATHS;
