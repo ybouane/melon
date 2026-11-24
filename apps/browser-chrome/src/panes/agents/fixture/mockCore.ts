@@ -92,6 +92,31 @@ export function installMockCore(sc: Scene): void {
     "agents.commandOutput": () => ({ text: "", seq: 0 }),
   };
   if (sc.v2 && sc.snapshot) handlers["agents.subscribe"] = () => sc.snapshot;
+  // Shared drafts (compare-and-set, as the Core does) and new-thread defaults.
+  let draft = sc.sharedDraft ?? null;
+  handlers["agents.draft"] = () => (draft?.text ? draft : null);
+  handlers["agents.setDraft"] = (p) => {
+    const text = String(p.text ?? "");
+    const rev = draft?.rev ?? 0;
+    if (p.baseRev !== rev && !(p.baseRev === 0 && !draft?.text)) return { conflict: true, current: draft };
+    if (draft?.text === text) return { rev };
+    draft = { text, rev: rev + 1, deviceId: String(p.deviceId ?? "") };
+    setTimeout(() => emit("agent.draft", { threadId: RUN, ...draft, updatedAt: Date.now() }), 0);
+    return { rev: draft.rev };
+  };
+  handlers["agents.defaults"] = () => ({ claude: { model: "claude-sonnet-5", effort: "medium" } });
+  // A long thread: pages of 10 turns before the cursor turn, after a short wait (the skeleton shows meanwhile).
+  const hist = sc.history;
+  if (hist) {
+    const page = (before: string): unknown => {
+      const at = hist.turns.findIndex((t) => `t${t.turnId}` === before);
+      const from = Math.max(0, at - 10);
+      const turns = hist.turns.slice(from, at);
+      const ids = new Set(turns.map((t) => t.turnId));
+      return { turns, items: hist.items.filter((i) => ids.has(i.turnId)), requests: [], cursor: from > 0 ? `t${hist.turns[from]!.turnId}` : null };
+    };
+    handlers["agents.historyPage"] = (p) => new Promise((r) => setTimeout(() => r(page(String(p.before ?? ""))), 450));
+  }
 
   const realFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -103,7 +128,7 @@ export function installMockCore(sc: Scene): void {
       };
       const h = handlers[method];
       const body = h
-        ? { ok: true, result: h(params ?? {}) ?? null }
+        ? { ok: true, result: (await h(params ?? {})) ?? null }
         : method.startsWith("agents.") && sc.v2
           ? { ok: true, result: null }
           : { ok: false, error: { message: `no handler for method ${method}` } };

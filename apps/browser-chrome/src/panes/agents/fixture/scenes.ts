@@ -221,7 +221,8 @@ export type SceneName =
   | "legacy"
   | "composer"
   | "imported"
-  | "sessions";
+  | "sessions"
+  | "long";
 
 export interface Scene {
   v2: boolean;
@@ -232,6 +233,10 @@ export interface Scene {
   creating?: boolean;
   /** "Earlier sessions" rows (`agents.searchSessions`). */
   sessions?: NativeSessionInfo[];
+  /** A long thread: every turn, oldest first; the snapshot holds the newest few and `agents.historyPage` the rest. */
+  history?: { turns: ThreadTurn[]; items: ThreadItem[] };
+  /** The thread's shared draft (`agents.draft`). */
+  sharedDraft?: { text: string; rev: number; deviceId: string };
 }
 
 const run = (extra: Partial<AgentRun> = {}): AgentRun => ({
@@ -497,6 +502,40 @@ export function scene(name: SceneName): Scene {
           },
         ],
       };
+    case "long": {
+      // 80 settled turns: the pane opens on the newest four and pages the rest in as you scroll up.
+      const turns: ThreadTurn[] = [];
+      const items: ThreadItem[] = [];
+      for (let n = 1; n <= 80; n++) {
+        const t = turn(n, `Step ${n}: tighten the limiter for route ${n} and explain what changed.`);
+        turns.push(t);
+        items.push(
+          item(t.turnId, "user_message", { text: t.text }),
+          item(t.turnId, "file_read", { tool: "Read", path: `/Users/me/proj/src/routes/r${n}.ts`, input: { file_path: `/Users/me/proj/src/routes/r${n}.ts` } }),
+          item(t.turnId, "command_execution", { tool: "Bash", command: `npm test -- r${n}`, output: "ok" }),
+          item(t.turnId, "assistant_message", {
+            text: `Route ${n} now allows 5 tries a minute.\n\n- The window slides per user.\n- \`Retry-After\` is in seconds.\n\nTurn ${n} of 80.`,
+          }),
+        );
+      }
+      const newest = turns.slice(-4);
+      const ids = new Set(newest.map((t) => t.turnId));
+      return {
+        v2: true,
+        run: run(),
+        history: { turns, items },
+        sharedDraft: { text: "Also add a test for the **Retry-After** header", rev: 3, deviceId: "iphone-1" },
+        snapshot: {
+          kind: "snapshot",
+          seq: 900,
+          thread: thread(),
+          turns: newest,
+          items: items.filter((i) => ids.has(i.turnId)),
+          historyCursor: `t${newest[0]!.turnId}`,
+          draft: { text: "Also add a test for the **Retry-After** header", rev: 3, deviceId: "iphone-1" },
+        },
+      };
+    }
     case "composer":
       return {
         v2: true,

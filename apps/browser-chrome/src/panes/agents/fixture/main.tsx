@@ -64,6 +64,25 @@ if (caretAfter)
     }
   }, 1000);
 
+// `?scroll=up|top`: scroll the conversation away from the end (the scroll-to-bottom button), or to the top (paging).
+const scroll = q.get("scroll");
+if (scroll)
+  setTimeout(() => {
+    const log = document.querySelector<HTMLElement>(".ag-log");
+    if (!log) return;
+    log.scrollTop = scroll === "top" ? 0 : Math.max(0, log.scrollTop - 700);
+    // New content arriving below while scrolled up: the button shows a dot.
+    if (q.has("arrive"))
+      setTimeout(() => {
+        const mock = (window as unknown as { __melonMock: { emit(e: string, p: unknown): void } }).__melonMock;
+        mock.emit("agent.thread", {
+          threadId: RUN,
+          seq: 2000,
+          event: { type: "turn.upserted", seq: 2000, eventId: "e2000", threadId: RUN, at: 0, turn: { turnId: "t-new", ordinal: 999, origin: "user", status: "running", text: "One more thing: log the misses", requestedAt: Date.now(), mode: "auto", providerTurnIds: [], steers: [] } },
+        });
+      }, 400);
+  }, 1500);
+
 createRoot(document.getElementById("root")!).render(
   <ClientProvider>
     <AgentsPane {...paneProps} />
