@@ -175,6 +175,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
     func dismiss() {
         dirtyTimer?.invalidate(); dirtyTimer = nil
+        awaitingFocusBack = false
+        if let o = focusObserver { NotificationCenter.default.removeObserver(o); focusObserver = nil }
         parentObservers.forEach(NotificationCenter.default.removeObserver); parentObservers = []
         dim?.remove(); dim = nil
         let leaving = [panel].compactMap { $0 }
@@ -188,7 +190,39 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             for w in leaving { w.animator().alphaValue = 0 }
         }, completionHandler: { MainActor.assumeIsolated { remove() } })
     }
-    func windowDidResignKey(_ notification: Notification) { if autoCloseOnBlur { dismiss() } }
+    /// Losing key focus closes the peek only when the person went back to a browser window. A popover (password
+    /// AutoFill, a save banner), macOS's AutoFill panel, a sheet or alert, a system dialog (open panel, Touch ID) or
+    /// another app takes key focus too, and the peek stays; when that goes away and the window under the peek gets
+    /// focus back, the peek takes it again.
+    func windowDidResignKey(_ notification: Notification) {
+        guard autoCloseOnBlur else { return }
+        // Decide once the new key window is in place.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, !panel.isKeyWindow else { return }
+                if let key = NSApp.keyWindow, PeekFocus.isBrowserWindow(key) { self.dismiss(); return }
+                self.awaitingFocusBack = true
+                self.watchFocusBack()
+            }
+        }
+    }
+
+    /// Focus went to something transient: when a browser window becomes key again, it's the peek's parent coming back
+    /// (give the peek its focus back) or another browser window (the person moved on: close).
+    private var awaitingFocusBack = false
+    private var focusObserver: NSObjectProtocol?
+    private func watchFocusBack() {
+        guard focusObserver == nil else { return }
+        focusObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] n in
+            MainActor.assumeIsolated {
+                guard let self, self.awaitingFocusBack, let panel = self.panel, let w = n.object as? NSWindow else { return }
+                if w === panel { self.awaitingFocusBack = false; return }
+                guard PeekFocus.isBrowserWindow(w) else { return }
+                self.awaitingFocusBack = false
+                if w === panel.parent { panel.makeKeyAndOrderFront(nil) } else { self.dismiss() }
+            }
+        }
+    }
 
     /// A key the peeked PAGE let through (it didn't preventDefault, no open <dialog>, menu or IME took it) comes back
     /// from the engine. ⎋ then closes the peek, as in Arc; a page that uses ⎋ itself keeps it. While the page is
@@ -199,6 +233,14 @@ final class LittleArcController: NSObject, NSWindowDelegate {
                                      isRepeat: event.isARepeat, pageFullscreen: pageFullscreen) else { return false }
         dismiss()
         return true
+    }
+}
+
+/// Which windows count as "the browser" when deciding whether a peek lost focus for good.
+enum PeekFocus {
+    /// A Melon browser window (not a popover, panel, sheet or alert shown over one, nor another app's window).
+    @MainActor static func isBrowserWindow(_ w: NSWindow) -> Bool {
+        w.windowController is MainWindowController && w.sheetParent == nil && !(w is NSPanel)
     }
 }
 
