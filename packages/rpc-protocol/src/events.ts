@@ -7,9 +7,14 @@ import type {
   ActivitySnapshot,
   AgentEvent,
   AgentRun,
+  CommandOutputChunk,
+  ThreadEvent,
+  ThreadLiveFrame,
+  ThreadSummary,
   FsWatchEvent,
   GitStatus,
   LspDiagnostic,
+  McpPairingRequest,
   Space,
   Task,
 } from "@melon/types";
@@ -64,6 +69,19 @@ export interface CoreEvents {
     /** Durable per-run sequence number (SQLite event log). */ seq?: number;
   };
   "agent.updated": { run: AgentRun };
+  /** A committed thread event (docs/AGENT-SESSIONS.md §10.1): only to downlinks subscribed to the thread. */
+  "agent.thread": { threadId: string; seq: number; event: ThreadEvent };
+  /** A live-only frame (streamed text, the live phase, tool progress): only to the thread's subscribers. */
+  "agent.live": { threadId: string; frame: ThreadLiveFrame };
+  /** Command output: only to `agents.commandOutput` subscribers of that item. */
+  "agent.commandOutput": { threadId: string; chunk: CommandOutputChunk };
+  /** A thread summary changed (the shell stream): only to `agents.subscribeSpace` subscribers of its Space. */
+  "agent.shell": { summary: ThreadSummary };
+  /** The subscription fell too far behind and was dropped: resubscribe (a snapshot follows). */
+  "agent.resync": { threadId: string; reason: "resync_required" };
+  /** The provider folders changed (a session started, grew or was renamed outside Melon): re-ask "Earlier sessions"
+   *  (`agents.searchSessions`). Debounced; sent while a client listed sessions in the last 10 minutes. */
+  "agent.sessionsChanged": { at: number };
   "task.updated": { spaceId: string; task: Task };
   "notes.changed": { spaceId: string };
   "activity.updated": { snapshot: ActivitySnapshot };
@@ -74,6 +92,11 @@ export interface CoreEvents {
   /** A device used a valid invitation and waits for an authorized device to approve it. */
   "pairing.request": PairingRequest;
   "pairing.resolved": { requestId: string; approved: boolean; deviceId?: string };
+  /** An MCP bridge (`melon-mcp`) asks to manage Melon's agents: the shell asks the user which access to give it. */
+  "agentMcp.pairing": McpPairingRequest;
+  "agentMcp.pairingResolved": { pairingId: string; approved: boolean };
+  /** MCP clients were added, paired or revoked (Settings refreshes its list). */
+  "agentMcp.clientsChanged": Record<string, never>;
   /** This Core as a Melon Server: tunnel state or a new signed endpoint. */
   "remote.server": { tunnel?: TunnelStatusInfo; endpoint?: SignedServerEndpoint; discovery?: DiscoveryStatusInfo };
   /** Every remote Space's connection state, re-sent whenever one changes. */

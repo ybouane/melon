@@ -40,6 +40,13 @@ export type RpcErrorCode =
   | "version_mismatch"
   | "environment_mismatch"
   | "conflict"
+  /** Agents (docs/AGENT-SESSIONS.md §12): a turn is running and the dispatch mode doesn't wait for it. */
+  | "busy"
+  /** Agents: the native session is open or running in another process (Claude Code, Codex, another Melon). `details`
+   *  is a NativeSessionBusyDetails: who holds it and what to offer instead (Follow, Queue, Fork, Take over). */
+  | "native_session_busy"
+  /** Agents (MCP): the caller's access level doesn't allow it. */
+  | "forbidden"
   | "internal";
 
 const RETRYABLE: ReadonlySet<RpcErrorCode> = new Set(["unavailable", "rate_limited", "deadline_exceeded"]);

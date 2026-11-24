@@ -10,7 +10,20 @@ import type {
   AgentRequest,
   AgentRun,
   AgentRunId,
+  AvailabilityState,
   Backlink,
+  CommandOutputChunk,
+  CommandResult,
+  DispatchParams,
+  Item,
+  QueueAction,
+  Thread,
+  ThreadHistoryPage,
+  ThreadId,
+  ThreadSubscribeResult,
+  ThreadSummary,
+  WaitResult,
+  WaitUntil,
   FsEntry,
   GitBranch,
   GitCommitInfo,
@@ -19,6 +32,10 @@ import type {
   GitStatus,
   GitWorktree,
   LspCapabilities,
+  McpAccess,
+  McpClientInfo,
+  McpConnectInfo,
+  McpPairingRequest,
   McpServerInfo,
   ModelInfo,
   NativeSessionInfo,
@@ -224,7 +241,8 @@ export interface RpcMethods {
   };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
   "agents.start": {
-    params: { spaceId: SpaceId; model: string; request: AgentRequest };
+    /** `parentThreadId`: the thread that launched it over MCP (recorded only for MCP callers). */
+    params: { spaceId: SpaceId; model: string; request: AgentRequest; parentThreadId?: ThreadId };
     result: AgentRun;
   };
   "agents.list": { params: { spaceId?: SpaceId }; result: AgentRun[] };
@@ -244,9 +262,15 @@ export interface RpcMethods {
     result: void;
   };
   "agents.revert": { params: { runId: AgentRunId; checkpoint: string }; result: { paths: string[] } };
-  "agents.interrupt": { params: { runId: AgentRunId }; result: void };
+  /** Stop a turn (§12.4): a queued one is cancelled, one not yet handed to the provider ends at once, a running one is
+   *  interrupted (closed after 10 s without an answer). `runId` (old clients) = `threadId`; no `turnId` = the active
+   *  turn. An accepted interrupt never ends the turn as completed. */
+  "agents.interrupt": {
+    params: { runId?: AgentRunId; threadId?: ThreadId; turnId?: string; commandId?: string };
+    result: CommandResult | void;
+  };
   /** Free up context: Claude's /compact, Codex's thread/compact/start. */
-  "agents.compact": { params: { runId: AgentRunId }; result: void };
+  "agents.compact": { params: { runId: AgentRunId; commandId?: string }; result: void };
   /** A follow-up turn. While a turn is running, `queue` (default) holds it until the turn ends (listed on
    *  `AgentRun.queued`); `steer` delivers it into the running turn now (Claude `priority: "now"`, Codex `turn/steer`). */
   "agents.sendMessage": { params: { runId: AgentRunId; text: string; mode?: "queue" | "steer" }; result: void };
@@ -255,6 +279,65 @@ export interface RpcMethods {
   "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };
   "agents.setPermission": { params: { runId: AgentRunId; mode: string }; result: void };
   "agents.setEffort": { params: { runId: AgentRunId; effort: string }; result: void };
+
+  // ── agent threads (docs/AGENT-SESSIONS.md; a thread's id is its run id) ─────────────────────────────────────
+  // Every mutating call takes a client-generated `commandId` (a retry returns the first result) and fails with a typed
+  // RpcError code: busy | native_session_busy | unavailable | not_found | conflict | invalid_params | forbidden.
+  //
+  // Streaming (§11): `subscriberId` names the event downlink that should receive the thread's frames — the id passed as
+  // `GET /__melon/events?sub=<id>` (a remote session's own id is used instead, whatever it sends). After subscribing,
+  // `agent.thread` / `agent.live` events for the thread reach that downlink only. Dedupe by seq; resubscribe with
+  // `afterSeq` after a reconnect.
+  "agents.subscribe": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string }; result: ThreadSubscribeResult };
+  "agents.unsubscribe": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
+  /** The shell stream: thread summaries of a Space (or every Space), then `agent.shell` events as they change. */
+  "agents.subscribeSpace": { params: { spaceId?: SpaceId; subscriberId?: string }; result: { threads: ThreadSummary[] } };
+  "agents.unsubscribeSpace": { params: { spaceId?: SpaceId; subscriberId?: string }; result: void };
+  "agents.thread": { params: { threadId: ThreadId }; result: Thread };
+  "agents.threads": { params: { spaceId?: SpaceId; includeArchived?: boolean }; result: Thread[] };
+  /** Older turns (T3 paging: 10 user turns per page). `before` = the snapshot's or the last page's cursor. */
+  "agents.historyPage": { params: { threadId: ThreadId; before?: string; maxTurns?: number }; result: ThreadHistoryPage };
+  /** All items of one turn (or a subagent's children), or just `itemIds` of it (a stream gap refetch). */
+  "agents.items": { params: { threadId: ThreadId; turnId: string; parentItemId?: string; itemIds?: string[] }; result: Item[] };
+  /** Send a message (§12.1): auto | start | queue | steer | restart | defer. */
+  "agents.dispatch": { params: DispatchParams; result: CommandResult };
+  /** Queued turns (§12.2): list | edit | cancel | reorder | promote_to_steer | send_now | resume (a held queue). */
+  "agents.queue": {
+    params: { commandId?: string; threadId: ThreadId; action: QueueAction; turnId?: string; text?: string; beforeTurnId?: string | null };
+    result: CommandResult;
+  };
+  /** Wait for a turn to settle or need input (§12.5), at most 45 s; returns at once when it already holds. */
+  "agents.wait": { params: { threadId: ThreadId; turnId?: string; until?: WaitUntil; timeoutMs?: number }; result: WaitResult };
+  /** Answer an approval, a question or a plan review. The first answer wins; a later one gets `conflict`. */
+  "agents.respond": { params: { commandId: string; threadId: ThreadId; requestId: string; decision: PermissionDecision }; result: CommandResult };
+  /** Model / effort / permission mode: live when the runtime supports it, else from the next start. */
+  "agents.configure": {
+    params: { commandId: string; threadId: ThreadId; model?: string; effort?: string; permissionMode?: string };
+    result: CommandResult;
+  };
+  /** Hand the session to its CLI (§8): Melon closes its process; `resumeCommand` says how to carry on. While a turn runs
+   *  it is refused with `busy` unless `interrupt` (interrupt, then release when it settles). */
+  "agents.release": { params: { commandId: string; threadId: ThreadId; interrupt?: boolean }; result: CommandResult };
+  /** "Take over when it closes" (arm) or disarm it. On an idle or released thread it takes the session now. */
+  "agents.takeOver": { params: { commandId: string; threadId: ThreadId; arm: boolean }; result: CommandResult };
+  /** Follow an external session live (read-only): a subscription, with the holder rechecked now. */
+  "agents.follow": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string }; result: ThreadSubscribeResult };
+  /** Stop following (= `agents.unsubscribe`). */
+  "agents.unfollow": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
+  /** Continue an interrupted turn (D8): sends the continuation prompt. */
+  "agents.continue": { params: { commandId: string; threadId: ThreadId; turnId?: string }; result: CommandResult };
+  /** A new thread from this one's native session (Claude forkSession, Codex thread/fork). It starts on its first message. */
+  "agents.fork": { params: { commandId: string; threadId: ThreadId; atItemId?: string; title?: string }; result: CommandResult };
+  /** Stop a subagent or background task from its row (Claude stopTask). */
+  "agents.stopTask": { params: { commandId: string; threadId: ThreadId; itemId: string }; result: CommandResult };
+  /** A command's output so far (ring buffer: 256 KB, last 32 commands per thread), then `agent.commandOutput` events to
+   *  `subscriberId` until it completes. */
+  "agents.commandOutput": {
+    params: { threadId: ThreadId; itemId: string; fromSeq?: number; subscriberId?: string };
+    result: { chunks: CommandOutputChunk[]; done: boolean };
+  };
+  /** Who holds the native session now (`refresh` re-checks at once). */
+  "agents.availability": { params: { threadId: ThreadId; refresh?: boolean }; result: AvailabilityState };
 
   // ── search ──────────────────────────────────────────────────────────────────
   "search.query": {
@@ -290,6 +373,18 @@ export interface RpcMethods {
   /** Connect to a configured MCP server and return it with its tool list. */
   "mcp.connect": { params: { spaceId: SpaceId; name: string }; result: McpServerInfo };
   "mcp.disconnect": { params: { spaceId: SpaceId; name: string }; result: void };
+
+  // ── Melon's own MCP server (docs/AGENT-SESSIONS.md §14): its clients, pairing, how to connect ──────────────────
+  // Trusted callers only (the shell's Settings): no web tool may mint or revoke MCP tokens.
+  "agentMcp.clients": { params: { includeRevoked?: boolean }; result: McpClientInfo[] };
+  /** Add an external client: the token is in the result only, once. */
+  "agentMcp.addClient": { params: { label: string; access: McpAccess }; result: { client: McpClientInfo; token: string } };
+  "agentMcp.revoke": { params: { clientId: string }; result: void };
+  /** Bridges waiting for the user to allow them (also pushed as `agentMcp.pairing`). */
+  "agentMcp.pairings": { params: Record<string, never>; result: McpPairingRequest[] };
+  /** Allow (with an access level) or deny a pairing. Allowing writes the token file the bridge reads. */
+  "agentMcp.answerPairing": { params: { pairingId: string; approve: boolean; access?: McpAccess }; result: { client?: McpClientInfo } };
+  "agentMcp.connectInfo": { params: Record<string, never>; result: McpConnectInfo };
 
   // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
   "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };

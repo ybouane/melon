@@ -239,6 +239,9 @@ export interface AgentAdapter {
   compact?(): void;
   /** Resolves once the provider process has exited (so another may safely take over the same session). */
   exited?(): Promise<void>;
+  /** The provider process's pid on this machine, once it runs (Melon excludes its own processes from external-holder
+   *  detection). Undefined for a process on another host. */
+  pid?(): number | undefined;
   capabilities(): AdapterCaps;
 }
 
@@ -270,6 +273,8 @@ export interface NativeSessionInfo {
   missing?: boolean;
   /** Already open in another Space as a Melon session (that Space's name): carry on there. */
   openIn?: string;
+  /** Open or running in another program right now (§9.1 "Running in Terminal"); absent = nobody has it loaded. */
+  availability?: { state: "open_external" | "running_external"; label: string };
 }
 
 /** A page of earlier sessions (`agents.searchSessions`). */

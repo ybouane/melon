@@ -6,6 +6,7 @@ export * from "./ids.js";
 export * from "./space.js";
 export * from "./tab.js";
 export * from "./agent.js";
+export * from "./agentThread.js";
 export * from "./git.js";
 export * from "./fs.js";
 export * from "./terminal.js";
