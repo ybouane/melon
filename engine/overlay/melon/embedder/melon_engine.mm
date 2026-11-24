@@ -490,8 +490,11 @@ namespace melon {
 constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
 // The one --disable-features switch (the last one on a command line wins). Cast (the media router) joins it when the
 // user turned Cast off: Chrome decides that once per launch.
+// AperitifHelpers (on by default since Chromium 157) launches children from " (Aperitif …)" helper apps, which the
+// framework doesn't ship yet: with it on, sandbox setup fails for every GPU/network child and the browser exits
+// ("GPU process isn't usable"). Children keep using the regular helpers, as in 156.
 inline std::string DisabledFeatures() {
-  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion";
+  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers";
   if (const char* c = getenv("MELON_CAST"); c && std::string(c) == "0") {
     f += ",MediaRouter";
   }
