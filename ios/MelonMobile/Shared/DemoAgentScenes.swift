@@ -6,7 +6,7 @@ import MelonKit
 /// and between them every row the phone draws. Pick one with `MELON_DEMO_AGENT=<scene>`; `legacy` answers like an older
 /// Core (no `agents.subscribe`), so the fallback is exercised too. The same scenes as the desktop pane's `fixture/scenes.ts`.
 nonisolated enum DemoAgentScenes {
-    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "long", "legacy"]
+    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "long", "stream", "legacy"]
 
     static var current: String { ProcessInfo.processInfo.environment["MELON_DEMO_AGENT"] ?? "working" }
 
@@ -39,7 +39,7 @@ nonisolated enum DemoAgentScenes {
 
     // MARK: Builders
 
-    private static func turn(_ n: Int, _ text: String, status: String = "completed", start: Double, end: Double? = nil, extra: [String: JSON] = [:]) -> JSON {
+    static func turn(_ n: Int, _ text: String, status: String = "completed", start: Double, end: Double? = nil, extra: [String: JSON] = [:]) -> JSON {
         var o: [String: JSON] = ["turnId": .string("t\(n)"), "threadId": "r-t1", "ordinal": .number(Double(n)), "origin": "user", "status": .string(status),
                                  "text": .string(text), "mode": "auto", "providerTurnIds": [], "steers": [], "requestedAt": .number(start), "startedAt": .number(start)]
         if let end { o["completedAt"] = .number(end) }
@@ -47,9 +47,9 @@ nonisolated enum DemoAgentScenes {
         return .object(o)
     }
 
-    private final class Ord: @unchecked Sendable { var n = 0 }
+    final class Ord: @unchecked Sendable { var n = 0 }
 
-    private static func item(_ ord: Ord, _ turn: String, _ id: String, _ type: String, status: String = "completed", streaming: Bool = false,
+    static func item(_ ord: Ord, _ turn: String, _ id: String, _ type: String, status: String = "completed", streaming: Bool = false,
                              start: Double? = nil, end: Double? = nil, parent: String? = nil, _ payload: JSON) -> JSON {
         ord.n += 1
         var o: [String: JSON] = ["itemId": .string(id), "threadId": "r-t1", "turnId": .string(turn), "ordinal": .number(Double(ord.n)), "type": .string(type),
@@ -60,7 +60,7 @@ nonisolated enum DemoAgentScenes {
         return .object(o)
     }
 
-    private static func thread(_ availability: JSON = ["availability": "melon", "sub": "ready", "checkedAt": 0], extra: [String: JSON] = [:]) -> JSON {
+    static func thread(_ availability: JSON = ["availability": "melon", "sub": "ready", "checkedAt": 0], extra: [String: JSON] = [:]) -> JSON {
         var o: [String: JSON] = ["threadId": "r-t1", "spaceId": "melon", "provider": "claude", "title": "Fix the tab strip", "cwd": "/Users/me/melon",
                                  "model": "claude-opus-4-8", "effort": "high", "permissionMode": "auto", "origin": "melon", "availability": availability,
                                  "lastSeq": 80, "createdAt": 0, "updatedAt": 0, "counts": ["turns": 2, "queued": 0, "pendingRequests": 0],
@@ -70,7 +70,7 @@ nonisolated enum DemoAgentScenes {
     }
 
     /// A settled turn: thinking, a read, a search, a failing then passing test run, two edits, the reply and the turn's diff.
-    private static func settled(_ ord: Ord, start: Double) -> (JSON, [JSON]) {
+    static func settled(_ ord: Ord, start: Double) -> (JSON, [JSON]) {
         let t = turn(1, "The login form fails on the second try. Find out why and fix it.", start: start, end: start + 125_000)
         let items: [JSON] = [
             item(ord, "t1", "t1-u", "user_message", ["text": "The login form fails on the second try. Find out why and fix it."]),
@@ -124,7 +124,7 @@ nonisolated enum DemoAgentScenes {
         return (t, items)
     }
 
-    private static func snapshot(seq: Int = 80, thread: JSON, turns: [JSON], items: [JSON], requests: [JSON] = [], live: JSON = .null, queue: [JSON] = []) -> JSON {
+    static func snapshot(seq: Int = 80, thread: JSON, turns: [JSON], items: [JSON], requests: [JSON] = [], live: JSON = .null, queue: [JSON] = []) -> JSON {
         ["kind": "snapshot", "seq": .number(Double(seq)), "thread": thread, "turns": .array(turns), "items": .array(items), "requests": .array(requests),
          "live": live, "queue": .array(queue), "historyCursor": .null]
     }
@@ -188,6 +188,8 @@ nonisolated enum DemoAgentScenes {
             return nil
         case "long":
             return longSnapshot()
+        case "stream":
+            return DemoAgentStream.snapshot()
         case "settled":
             // Also: an import still running, and an earlier branch (rewound in Claude Code) folded away.
             let compaction = item(ord, "t1", "t1-compact", "compaction", ["trigger": "auto", "preTokens": 182_000, "postTokens": 41_000])

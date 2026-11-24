@@ -76,6 +76,7 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             return method == "agents.items" ? [] : ["turns": [], "items": [], "requests": [], "cursor": .null]
         case "agents.dispatch", "agents.queue", "agents.respond", "agents.configure", "agents.takeOver", "agents.release", "agents.stopTask", "agents.continue":
             guard DemoAgentScenes.current != "legacy" else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
+            if method == "agents.dispatch", DemoAgentScenes.current == "stream", let t = params["text"]?.string { DemoAgentStream.shared.dispatch(t) }
             var r: [String: JSON] = ["commandId": params["commandId"] ?? "", "seq": 80, "threadId": "r-t1", "outcome": "noop"]
             if method == "agents.release" { r["resumeCommand"] = ["command": "claude --resume 7f3c2a10-5b1e-4c8e-9d2a-3e4f5a6b7c8d", "cwd": "/Users/me/melon"] }
             return .object(r)
@@ -99,7 +100,8 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
 
     /// The `working` scene's running command keeps printing (its output sheet shows it live).
     func events() -> AsyncStream<RemoteEvent> {
-        AsyncStream { cont in
+        if DemoAgentScenes.current == "stream" { return DemoAgentStream.shared.events() }
+        return AsyncStream { cont in
             guard DemoAgentScenes.current == "working" else { return }
             let t = Task {
                 for (i, line) in DemoAgentScenes.liveLines.enumerated() {
