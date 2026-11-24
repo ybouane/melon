@@ -18,12 +18,28 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { EventBus } from "../bus.js";
 import { publicThread, type ThreadRow } from "./model.js";
 import type { ThreadStore } from "./store.js";
+import type { DraftStore } from "./drafts.js";
 
 /** T3 ThreadStream: THREAD_RESUME_MAX_REPLAY_EVENTS / _ENCODED_BYTES. */
 export const MAX_REPLAY_EVENTS = 128;
 export const MAX_REPLAY_BYTES = 1_048_576;
 /** T3 threadHistoryPaging: maxUserTurns. */
 export const PAGE_TURNS = 10;
+/**
+ * A snapshot carries the newest turns up to these bounds, a history page up to the larger ones (and `maxTurns`): a
+ * long thread opens with its last few turns, whatever their size, and the rest pages in as the user scrolls up.
+ */
+export const SNAPSHOT_LIMITS = { turns: PAGE_TURNS, items: 150, bytes: 256 * 1024 } as const;
+export const PAGE_LIMITS = { items: 200, bytes: 512 * 1024 } as const;
+
+interface Limits {
+  turns: number;
+  items: number;
+  bytes: number;
+}
+
+/** Where a page starts: before a turn, or inside one (its items below `below`, then the turns before it). */
+type Before = { kind: "turn"; ordinal: number } | { kind: "partial"; turn: Turn; below: number } | null;
 
 export interface LiveSource {
   live(threadId: string): ThreadLive | null;
@@ -36,15 +52,23 @@ export class ThreadStreamHub {
     private bus: EventBus,
     private store: ThreadStore,
     private liveSource: LiveSource,
+    private drafts?: DraftStore,
   ) {}
 
-  /** Committed events → `agent.thread` frames (and shell summaries for thread changes). */
-  publish(events: ThreadEvent[]): void {
+  /**
+   * Committed events → `agent.thread` frames (and shell summaries for thread changes). `quiet`: only thread upserts go
+   * out (an import writing older history below what clients show); `resync`: the same, then subscribers start over.
+   */
+  publish(events: ThreadEvent[], mode: "none" | "quiet" | "resync" = "none"): void {
     const summaries = new Set<string>();
+    const threads = new Set<string>();
     for (const ev of events) {
+      threads.add(ev.threadId);
+      if (mode !== "none" && ev.type !== "thread.upserted") continue;
       this.bus.emit("agent.thread", { threadId: ev.threadId, seq: ev.seq, event: ev });
       if (ev.type === "thread.upserted" || ev.type === "ownership.changed" || ev.type === "request.upserted") summaries.add(ev.threadId);
     }
+    if (mode === "resync") for (const id of threads) this.bus.emit("agent.resync", { threadId: id, reason: "resync_required" });
     for (const id of summaries) {
       const t = this.store.getThread(id);
       if (t) this.bus.emit("agent.shell", { summary: this.summary(t) });
@@ -80,37 +104,97 @@ export class ThreadStreamHub {
   }
 
   snapshot(t: ThreadRow): ThreadSnapshot {
-    const turns = this.store.turnPage(t.threadId, PAGE_TURNS);
-    const items = this.withLive(t.threadId, this.store.itemsOfTurns(t.threadId, turns.map((x) => x.turnId)));
-    const queue = this.queue(t.threadId);
-    const first = turns[0];
+    const page = this.page(t.threadId, null, SNAPSHOT_LIMITS, true);
     return {
       kind: "snapshot",
       seq: t.lastSeq,
       thread: publicThread(t),
-      turns,
-      items: sortItems(items, turns),
-      requests: this.store.requestsOfTurns(t.threadId, turns.map((x) => x.turnId)),
+      turns: page.turns,
+      items: page.items,
+      requests: page.requests,
       live: this.liveSource.live(t.threadId),
-      queue,
-      historyCursor: first && this.store.turnPage(t.threadId, 1, first.ordinal).length ? `o${first.ordinal}` : null,
+      queue: this.queue(t.threadId),
+      historyCursor: page.cursor,
+      draft: this.drafts?.get(t.threadId) ?? null,
     };
   }
 
   history(threadId: string, before: string | undefined, maxTurns = PAGE_TURNS): ThreadHistoryPage {
     if (!this.store.hasThread(threadId)) throw new RpcError("not_found", "That session is no longer available.");
-    const m = before ? /^o(\d+)$/.exec(before) : null;
-    if (before && !m) throw new RpcError("invalid_params", "Bad history cursor.");
-    const n = Math.max(1, Math.min(50, Math.floor(maxTurns)));
-    const turns = this.store.turnPage(threadId, n, m ? Number(m[1]) : undefined);
-    const first = turns[0];
-    const more = !!first && this.store.turnPage(threadId, 1, first.ordinal).length > 0;
-    const ids = turns.map((x) => x.turnId);
+    const n = Math.max(1, Math.min(50, Math.floor(Number.isFinite(maxTurns) ? maxTurns : PAGE_TURNS)));
+    return this.page(threadId, this.parseCursor(threadId, before), { turns: n, ...PAGE_LIMITS }, false);
+  }
+
+  /**
+   * Cursors: `t<turnId>` = the turns before that turn; `t<turnId>~<n>` = that turn's items with ordinal < n, then the
+   * turns before it (a turn too big for one page); `o<ordinal>` = the turns below an ordinal (older clients). Turn ids
+   * survive an import renumbering the turns; ordinals don't.
+   */
+  private parseCursor(threadId: string, before: string | undefined): Before {
+    if (!before) return null;
+    const o = /^o(\d+)$/.exec(before);
+    if (o) return { kind: "turn", ordinal: Number(o[1]) };
+    const m = /^t([^~]+)(?:~(\d+))?$/.exec(before);
+    const turn = m ? this.store.getTurn(m[1]!) : undefined;
+    if (!m || !turn || turn.threadId !== threadId) throw new RpcError("invalid_params", "Bad history cursor.");
+    return m[2] !== undefined ? { kind: "partial", turn, below: Number(m[2]) } : { kind: "turn", ordinal: turn.ordinal };
+  }
+
+  /** The newest history before `before` within `lim`: whole turns, or the newest part of one too big for a page. */
+  private page(threadId: string, before: Before, lim: Limits, withPending: boolean): ThreadHistoryPage {
+    const turns: Turn[] = [];
+    const items: Item[] = [];
+    let bytes = 0;
+    let cursor: string | null = null;
+    let below: number | undefined;
+    /** Take a turn's newest items that fit; true when that was all of them. */
+    const takeTail = (turn: Turn, beforeItem: number | undefined): boolean => {
+      const tail = this.store.itemsTail(threadId, turn.turnId, beforeItem, Math.max(1, lim.items - items.length), Math.max(1, lim.bytes - bytes));
+      turns.push(turn);
+      items.push(...tail);
+      for (const i of tail) bytes += JSON.stringify(i.payload).length;
+      const lowest = tail.length ? Math.min(...tail.map((i) => i.ordinal)) : 0;
+      const rest = tail.length ? this.store.itemStats(threadId, turn.turnId, lowest).n : 0;
+      if (!rest) return true;
+      // The prompt shows with the part that is here; the rest of the turn is the next page.
+      const user = this.store.userItem(threadId, turn.turnId);
+      if (user && user.ordinal < lowest) items.push(user);
+      cursor = `t${turn.turnId}~${lowest}`;
+      return false;
+    };
+    if (before?.kind === "partial") {
+      if (!takeTail(before.turn, before.below)) return this.finish(threadId, turns, items, cursor, withPending);
+      below = before.turn.ordinal;
+    } else if (before?.kind === "turn") below = before.ordinal;
+    while (turns.length < lim.turns) {
+      const next = this.store.turnPage(threadId, 1, below)[0];
+      if (!next) return this.finish(threadId, turns, items, null, withPending);
+      const st = this.store.itemStats(threadId, next.turnId);
+      if (items.length + st.n <= lim.items && bytes + st.bytes <= lim.bytes) {
+        turns.push(next);
+        items.push(...this.store.itemsOfTurns(threadId, [next.turnId]));
+        bytes += st.bytes;
+        below = next.ordinal;
+        continue;
+      }
+      // Nothing on this page yet: the newest part of this turn. Otherwise it starts the next page.
+      if (!turns.length && !takeTail(next, undefined)) return this.finish(threadId, turns, items, cursor, withPending);
+      if (turns.length && turns[turns.length - 1] !== next) break;
+      below = next.ordinal;
+    }
+    const oldest = turns.reduce<Turn | undefined>((a, x) => (!a || x.ordinal < a.ordinal ? x : a), undefined);
+    const more = below !== undefined && this.store.turnPage(threadId, 1, below).length > 0;
+    return this.finish(threadId, turns, items, more && oldest ? `t${oldest.turnId}` : null, withPending);
+  }
+
+  private finish(threadId: string, turns: Turn[], items: Item[], cursor: string | null, withPending: boolean): ThreadHistoryPage {
+    const sorted = [...turns].sort((a, b) => a.ordinal - b.ordinal);
+    const ids = sorted.map((x) => x.turnId);
     return {
-      turns,
-      items: sortItems(this.withLive(threadId, this.store.itemsOfTurns(threadId, ids)), turns),
-      requests: this.store.requestsOf(threadId).filter((r) => ids.includes(r.turnId)),
-      cursor: more ? `o${first!.ordinal}` : null,
+      turns: sorted,
+      items: sortItems(this.withLive(threadId, dedupe(items)), sorted),
+      requests: this.store.requestsOfTurns(threadId, ids, withPending),
+      cursor,
     };
   }
 
@@ -159,4 +243,9 @@ export class ThreadStreamHub {
 function sortItems(items: Item[], turns: Turn[]): Item[] {
   const ord = new Map(turns.map((t) => [t.turnId, t.ordinal]));
   return items.sort((a, b) => (ord.get(a.turnId) ?? 0) - (ord.get(b.turnId) ?? 0) || a.ordinal - b.ordinal);
+}
+
+function dedupe(items: Item[]): Item[] {
+  const seen = new Set<string>();
+  return items.filter((i) => (seen.has(i.itemId) ? false : (seen.add(i.itemId), true)));
 }

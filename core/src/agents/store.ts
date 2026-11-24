@@ -133,6 +133,38 @@ export class ThreadStore {
     }
     return out;
   }
+  /** How many items a turn has (below `beforeOrdinal`), and their stored size: what a history page would carry. */
+  itemStats(threadId: string, turnId: string, beforeOrdinal?: number): { n: number; bytes: number } {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(payload_json)),0) AS b FROM ag_items WHERE thread_id=? AND turn_id=? AND ordinal<?")
+      .get(threadId, turnId, beforeOrdinal ?? Number.MAX_SAFE_INTEGER) as { n: number; b: number };
+    return { n: r.n, bytes: r.b };
+  }
+  /**
+   * A turn's newest items (below `beforeOrdinal`), newest first, until `maxItems` or `maxBytes` (at least one): the
+   * part of a turn too big for one page.
+   */
+  itemsTail(threadId: string, turnId: string, beforeOrdinal: number | undefined, maxItems: number, maxBytes: number): Item[] {
+    const list = this.db
+      .prepare("SELECT payload_json FROM ag_items WHERE thread_id=? AND turn_id=? AND ordinal<? ORDER BY ordinal DESC LIMIT ?")
+      .all(threadId, turnId, beforeOrdinal ?? Number.MAX_SAFE_INTEGER, Math.max(1, maxItems)) as { payload_json: string }[];
+    const out: Item[] = [];
+    let bytes = 0;
+    for (const r of list) {
+      if (out.length && bytes + r.payload_json.length > maxBytes) break;
+      bytes += r.payload_json.length;
+      out.push(JSON.parse(r.payload_json) as Item);
+    }
+    return out;
+  }
+  /** A turn's own user message (the prompt row), when it has one. */
+  userItem(threadId: string, turnId: string): Item | undefined {
+    return j<Item>(
+      (this.db.prepare("SELECT payload_json FROM ag_items WHERE thread_id=? AND turn_id=? AND type='user_message' AND parent_item_id IS NULL ORDER BY ordinal LIMIT 1").get(threadId, turnId) as
+        | { payload_json: string }
+        | undefined)?.payload_json,
+    );
+  }
   getRequest(id: string): ThreadRequest | undefined {
     return j<ThreadRequest>(
       (this.db.prepare("SELECT payload_json FROM ag_requests WHERE request_id=?").get(id) as { payload_json: string } | undefined)?.payload_json,
@@ -146,10 +178,22 @@ export class ThreadStore {
     ) as { payload_json: string }[];
     return rows.map((r) => JSON.parse(r.payload_json) as ThreadRequest);
   }
-  requestsOfTurns(threadId: string, turnIds: string[]): ThreadRequest[] {
-    if (!turnIds.length) return [];
-    const set = new Set(turnIds);
-    return this.requestsOf(threadId).filter((r) => set.has(r.turnId) || r.status === "pending");
+  /** The requests of these turns, and every pending one. */
+  requestsOfTurns(threadId: string, turnIds: string[], withPending = true): ThreadRequest[] {
+    if (!turnIds.length && !withPending) return [];
+    const out = new Map<string, ThreadRequest>();
+    if (withPending) for (const r of this.requestsOf(threadId, "pending")) out.set(r.requestId, r);
+    for (let i = 0; i < turnIds.length; i += 200) {
+      const ids = turnIds.slice(i, i + 200);
+      const rows = this.db
+        .prepare(`SELECT payload_json FROM ag_requests WHERE thread_id=? AND turn_id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at`)
+        .all(threadId, ...ids) as { payload_json: string }[];
+      for (const r of rows) {
+        const req = JSON.parse(r.payload_json) as ThreadRequest;
+        out.set(req.requestId, req);
+      }
+    }
+    return [...out.values()].sort((a, b) => a.createdAt - b.createdAt);
   }
   getRef(threadId: string): NativeRef | undefined {
     const r = this.db.prepare("SELECT * FROM ag_native_refs WHERE thread_id=?").get(threadId) as Record<string, unknown> | undefined;

@@ -29,7 +29,8 @@ const CLIENT_COMMANDS: ReadonlySet<AgentCommand["type"]> = new Set([
   "thread.fork",
 ]);
 
-export type CommitListener = (events: ThreadEvent[], effects: EffectRow[]) => void;
+/** After a commit: what it wrote, and the command that wrote it. */
+export type CommitListener = (events: ThreadEvent[], effects: EffectRow[], cmd: AgentCommand) => void;
 
 export const MAX_WAIT_MS = 45_000;
 
@@ -107,7 +108,7 @@ export class Orchestrator {
     }
     for (const l of this.listeners) {
       try {
-        l(out.events, out.effects);
+        l(out.events, out.effects, cmd);
       } catch (e) {
         console.error("[agents] commit listener failed", e);
       }
