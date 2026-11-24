@@ -3,28 +3,64 @@ import CryptoKit
 import Foundation
 import Security
 
-/// A Melon version: the Chromium version the engine is built from plus an optional letter suffix for re-releases on the
-/// same Chromium (156.0.8078.47 < 156.0.8078.47-a < 156.0.8078.47-b … < -z < -aa). See tooling/melon-version.sh.
+/// A Melon version. The app's is the Chromium version its engine is built from, then Melon's own MAJOR.MINOR.PATCH
+/// (158.0.8127.36-0.9.0; Melon Server's is just 0.9.0), and only the Melon part is compared. Versions from before that
+/// scheme (the Chromium version plus an optional letter suffix: 158.0.8127.36-b, 156.0.8078.47-as) still parse, order among
+/// themselves as they did (none < a < … < z < aa), and are older than every MAJOR.MINOR.PATCH version.
+/// See tooling/melon-version.sh and tooling/versions.mjs.
 struct MelonVersion: Comparable, CustomStringConvertible {
-    let parts: [Int]
+    /// The Chromium version in front, when there is one.
+    let chromium: [Int]?
+    /// MAJOR.MINOR.PATCH; nil for an old-format version.
+    let melon: [Int]?
+    /// An old-format version's letter suffix ("" for none).
     let suffix: String
+    private let text: String
 
     init?(_ s: String) {
+        func nums(_ x: Substring, _ n: Int) -> [Int]? {
+            let p = x.split(separator: ".", omittingEmptySubsequences: false)
+            guard p.count == n, p.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }) else { return nil }
+            let v = p.compactMap { Int($0) }
+            return v.count == n ? v : nil
+        }
         let pieces = s.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
-        let nums = pieces[0].split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
-        guard nums.count == 4, nums.allSatisfy({ $0 != nil && $0! >= 0 }) else { return nil }
-        let suf = pieces.count > 1 ? String(pieces[1]) : ""
-        guard suf.count <= 3, suf.allSatisfy({ ("a"..."z").contains($0) }), pieces.count == 1 || !suf.isEmpty else { return nil }
-        parts = nums.map { $0! }
-        suffix = suf
+        if pieces.count == 1, let m = nums(pieces[0], 3) {
+            (chromium, melon, suffix) = (nil, m, "")
+        } else if let c = nums(pieces[0], 4) {
+            let rest = pieces.count > 1 ? pieces[1] : nil
+            if let rest, let m = nums(rest, 3) {
+                (chromium, melon, suffix) = (c, m, "")
+            } else {
+                let suf = rest.map(String.init) ?? ""
+                guard suf.count <= 3, suf.allSatisfy({ ("a"..."z").contains($0) }), rest == nil || !suf.isEmpty else { return nil }
+                (chromium, melon, suffix) = (c, nil, suf)
+            }
+        } else {
+            return nil
+        }
+        text = s
     }
 
-    var description: String { parts.map(String.init).joined(separator: ".") + (suffix.isEmpty ? "" : "-\(suffix)") }
+    var description: String { text }
+
+    /// What About shows: "0.9.0" (or the whole old-format version).
+    var melonString: String { melon.map { $0.map(String.init).joined(separator: ".") } ?? text }
+    var chromiumString: String? { chromium.map { $0.map(String.init).joined(separator: ".") } }
+
+    static func == (a: MelonVersion, b: MelonVersion) -> Bool { !(a < b) && !(b < a) }
 
     static func < (a: MelonVersion, b: MelonVersion) -> Bool {
-        if a.parts != b.parts { return a.parts.lexicographicallyPrecedes(b.parts) }
-        if a.suffix.count != b.suffix.count { return a.suffix.count < b.suffix.count }
-        return a.suffix < b.suffix
+        switch (a.melon, b.melon) {
+        case let (x?, y?): return x.lexicographicallyPrecedes(y)
+        case (nil, _?): return true
+        case (_?, nil): return false
+        case (nil, nil):
+            let (x, y) = (a.chromium ?? [], b.chromium ?? [])
+            if x != y { return x.lexicographicallyPrecedes(y) }
+            if a.suffix.count != b.suffix.count { return a.suffix.count < b.suffix.count }
+            return a.suffix < b.suffix
+        }
     }
 }
 
@@ -222,7 +258,7 @@ final class Updater: ObservableObject {
             URLQueryItem(name: "version", value: currentVersion),
             URLQueryItem(name: "os", value: "darwin"),
             URLQueryItem(name: "arch", value: Self.arch),
-            URLQueryItem(name: "channel", value: CloudConfig.channel),
+            URLQueryItem(name: "channel", value: CloudConfig.updateChannel),
         ]
         var req = URLRequest(url: c.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue("Melon/\(currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")

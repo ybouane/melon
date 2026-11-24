@@ -149,7 +149,7 @@ private struct SettingsDialogView: View {
                 if p == .shortcuts || p == .agents { Spacer().frame(height: 10) }
             }
             Spacer()
-            Text("Melon \(CloudConfig.appVersion)").font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
+            Text(CloudConfig.shortVersionLine).font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
                 .padding(.horizontal, 10).padding(.bottom, 16)
         }
         .padding(.horizontal, 10)
@@ -626,7 +626,7 @@ private struct AboutPane: View {
                     .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Melon").font(.system(size: 22, weight: .bold)).foregroundStyle(DialogTheme.text)
-                    Text("Version \(CloudConfig.appVersion) · Chromium \(CloudConfig.appVersion.split(separator: "-").first ?? "")")
+                    Text(CloudConfig.versionLine + (CloudConfig.updateChannel == "dev" ? " · dev channel" : ""))
                         .font(.system(size: 12)).foregroundStyle(DialogTheme.label)
                 }
             }

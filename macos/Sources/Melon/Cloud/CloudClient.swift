@@ -36,7 +36,27 @@ enum CloudConfig {
     }
 
     static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0" }
-    static var channel: String { Bundle.main.object(forInfoDictionaryKey: "MelonChannel") as? String ?? "stable" }
+    /// Which releases this Mac updates to: "stable" (prod releases, the default) or "dev" (dev builds too; a dev Mac is
+    /// offered the newest of dev and stable). Opt in with `defaults write surf.melon.browser MelonUpdateChannel dev`
+    /// (or MELON_UPDATE_CHANNEL=dev); read at every check, so no restart is needed.
+    static var updateChannel: String {
+        let raw = ProcessInfo.processInfo.environment["MELON_UPDATE_CHANNEL"]
+            ?? UserDefaults.standard.string(forKey: "MelonUpdateChannel") ?? ""
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "dev", "beta": return "dev"
+        default: return "stable"
+        }
+    }
+    static var channel: String { updateChannel }
+    /// The Melon Server version this app bundles and its Core runs as (remote hosts are pinned to it).
+    static var serverVersion: String? { Bundle.main.object(forInfoDictionaryKey: "MelonServerVersion") as? String }
+    /// "Melon 0.9.0" (old-format versions are shown whole).
+    static var shortVersionLine: String { "Melon \(MelonVersion(appVersion)?.melonString ?? appVersion)" }
+    /// "Melon 0.9.0 · Chromium 158.0.8127.36" (old-format versions are shown whole).
+    static var versionLine: String {
+        guard let v = MelonVersion(appVersion), v.melon != nil, let c = v.chromiumString else { return "Melon \(appVersion)" }
+        return "Melon \(v.melonString) · Chromium \(c)"
+    }
     static var deviceName: String { Host.current().localizedName ?? "Melon" }
 }
 

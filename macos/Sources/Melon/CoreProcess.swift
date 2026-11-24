@@ -128,8 +128,10 @@ final class CoreProcess {
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
         env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
-        // The Core is released with the app and carries its version; remote hosts are pinned to it (core/src/remote).
-        env["MELON_CORE_VERSION"] = env["MELON_CORE_VERSION"] ?? CloudConfig.appVersion
+        // The Core runs as the Melon Server version this app bundles; remote hosts are pinned to it (core/src/remote).
+        if env["MELON_CORE_VERSION"] == nil, let v = CloudConfig.serverVersion { env["MELON_CORE_VERSION"] = v }
+        // The update channel this Mac follows, for the servers it updates (core/src/remote/channel.ts).
+        env["MELON_UPDATE_CHANNEL"] = CloudConfig.updateChannel
         // The key released runtimes must be signed with (a fork's own key; the Core pins Melon's by default).
         if env["MELON_RELEASE_PUBKEY"] == nil, let k = Bundle.main.object(forInfoDictionaryKey: "MelonReleasePublicKey") as? String {
             env["MELON_RELEASE_PUBKEY"] = k
