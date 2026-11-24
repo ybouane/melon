@@ -53,6 +53,15 @@
   --diff-add-fg: #7ad9a0;
   --diff-del-bg: rgba(239, 106, 98, 0.12);
   --diff-del-fg: #f08a83;
+  /* ANSI colours for command output rendered as text (agents' live command output) */
+  --ansi-black: #8a8f98;
+  --ansi-red: #f08a83;
+  --ansi-green: #7ad9a0;
+  --ansi-yellow: #e6c07b;
+  --ansi-blue: #7aa7f0;
+  --ansi-magenta: #c79bf2;
+  --ansi-cyan: #6cc7d6;
+  --ansi-white: #d7dae0;
   --row-h: 28px;
   --toolbar-h: 42px;
   --tree-indent: 14px;
@@ -84,6 +93,14 @@
   --diff-add-fg: #1a7a46;
   --diff-del-bg: rgba(201, 58, 50, 0.1);
   --diff-del-fg: #b5332c;
+  --ansi-black: #5c6370;
+  --ansi-red: #b5332c;
+  --ansi-green: #1a7a46;
+  --ansi-yellow: #8a5a00;
+  --ansi-blue: #2459c2;
+  --ansi-magenta: #8a3fb8;
+  --ansi-cyan: #0f7a8a;
+  --ansi-white: #3a3f47;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.12);
   --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.18);

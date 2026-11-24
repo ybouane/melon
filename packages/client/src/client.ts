@@ -35,6 +35,12 @@ export interface ClientOptions {
 }
 
 export class MelonClient {
+  /**
+   * This client's event downlink, by name: it opens `GET /__melon/events?sub=<id>`, and agent-thread calls
+   * (`agents.subscribe`, `agents.commandOutput`, …) pass the same id so the Core sends that thread's frames to this
+   * downlink only (docs/AGENT-SESSIONS.md §11.1). A Core that predates it ignores the query.
+   */
+  readonly subscriberId: string = `pane-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
   private base: string;
   private eventHandlers = new Map<string, Set<(payload: unknown) => void>>();
   private streamHandlers = new Map<string, Set<StreamHandler>>();
@@ -167,7 +173,7 @@ export class MelonClient {
         if (now - lastByte > this.stallMs) ac.abort();
       }, tick);
       try {
-        const r = await fetch(this.base + "/__melon/events", {
+        const r = await fetch(`${this.base}/__melon/events?sub=${encodeURIComponent(this.subscriberId)}`, {
           signal: this.downlink.signal,
           headers: { accept: "application/x-ndjson" },
         });
