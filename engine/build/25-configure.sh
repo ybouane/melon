@@ -48,9 +48,12 @@ fi
 # the out dir (the mount's name changes; re-run this script to refresh it). MELON_METAL_TOOLCHAIN overrides.
 if ! xcrun metal --version >/dev/null 2>&1 || [ -n "${MELON_METAL_TOOLCHAIN:-}" ]; then
   _mtl="${MELON_METAL_TOOLCHAIN:-$(ls -d /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*/Metal.xctoolchain 2>/dev/null | sort -V | tail -1)}"
+  # Last resort: the sha256-checked replay of an earlier build's ANGLE shader outputs (build/metal-replay-toolchain.sh).
+  [ -z "$_mtl" ] && [ -x "$HM/build/metal-replay/usr/bin/metal" ] && _mtl="$HM/build/metal-replay"
   [ -x "$_mtl/usr/bin/metal" ] && [ -x "$_mtl/usr/bin/metallib" ] || {
     echo "No usable Metal toolchain (needed for ANGLE's shaders). Install it once with:"
     echo "  xcodebuild -downloadComponent MetalToolchain"
+    echo "or replay an earlier build's shaders: ./build/metal-replay-toolchain.sh <old src dir>"
     exit 1; }
   ln -sfn "$_mtl" "$OUT/metal-toolchain"
   echo "angle_metal_toolchain_dir = \"$OUT/metal-toolchain/usr/bin\"" >> "$OUT/args.gn"
