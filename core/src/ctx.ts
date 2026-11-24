@@ -11,6 +11,8 @@ import type { Config } from "./config.js";
 import type { EventBus } from "./bus.js";
 import type { SpaceStore } from "./store/spaceStore.js";
 import { openDb, type Db } from "./remote/db.js";
+import { AgentSubscriptions } from "./agents/subscriptions.js";
+import type { McpHub } from "./agents/mcp/server.js";
 
 /**
  * Shared live state for cross-module reads (kept minimal — modules stay independent, the
@@ -27,6 +29,10 @@ export interface CoreRuntime {
   ptySpaces: Map<string, string>;
   /** Agent run id → Space id for runs not in `agentRuns` (runs on environments reached through this Core). */
   runSpaces: Map<string, string>;
+  /** Which downlink wants which agent thread's frames (transports consult it; docs/AGENT-SESSIONS.md §11.1). */
+  agentSubs: AgentSubscriptions;
+  /** Melon's MCP server (core/src/agents/mcp/server.ts), set by its module. */
+  mcp?: McpHub;
 }
 
 export interface CoreContext {
@@ -66,7 +72,7 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
     },
     bus,
     store,
-    runtime: { agentRuns: new Map(), listTerminals: () => [], ptySpaces: new Map(), runSpaces: new Map() },
+    runtime: { agentRuns: new Map(), listTerminals: () => [], ptySpaces: new Map(), runSpaces: new Map(), agentSubs: new AgentSubscriptions() },
     streamOut: () => {},
     async requireSpace(id: SpaceId): Promise<Space> {
       const space = await store.getSpace(id);

@@ -35,6 +35,7 @@ import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 import { logDebug } from "../log.js";
 import { parseByteRange, tcpDenial, unixOriginDenial } from "./guard.js";
+import { SUBSCRIBER_ID, THREAD_EVENTS } from "../agents/subscriptions.js";
 
 export interface SyncServer {
   port: number;
@@ -186,18 +187,25 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   const wss = new WebSocketServer({ noServer: true });
   const clients = new Set<WebSocket>();
   const eventSinks = new Set<RespWriter>();
+  /** Downlink → the subscriber id it opened with (`GET /__melon/events?sub=<id>`): agent thread frames go only to the
+   *  downlinks subscribed to that thread (docs/AGENT-SESSIONS.md §11.1). */
+  const sinkSub = new Map<RespWriter, string>();
+  const subs = ctx.runtime.agentSubs;
 
   function broadcast(frame: ServerFrame): void {
     const json = JSON.stringify(frame);
-    for (const ws of clients) {
-      if (ws.readyState === ws.OPEN) ws.send(json);
-    }
+    const scoped = frame.t === "evt" && THREAD_EVENTS.has(frame.event);
+    if (!scoped)
+      for (const ws of clients) {
+        if (ws.readyState === ws.OPEN) ws.send(json);
+      }
     const line = Buffer.from(json + "\n", "utf8");
     for (const sink of eventSinks) {
       if (sink.ended) {
         eventSinks.delete(sink);
         continue;
       }
+      if (scoped && !subs.wants(sinkSub.get(sink), frame.event, frame.payload)) continue;
       try {
         sink.write(line);
       } catch {
@@ -352,6 +360,24 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       return;
     }
 
+    // Melon's MCP server (docs/AGENT-SESSIONS.md §14): for local processes (the melon-mcp bridge), never for a page
+    // the engine relays (any origin at all), and identified by its bearer token, not by the trusted-shell rule.
+    if (path === "/mcp" || path.startsWith("/mcp/")) {
+      const mcp = ctx.runtime.mcp;
+      if (!mcp || (via === "unix" && headers["x-melon-origin"])) return deny403(w, "not available");
+      if (body.length > 8 * 1024 * 1024) {
+        w.head(413, { "content-type": "application/json" });
+        w.write(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "request too large" } })));
+        w.end();
+        return;
+      }
+      const r = await mcp.handleHttp(method, url, headers, body);
+      w.head(r.status, r.headers);
+      w.write(r.body);
+      w.end();
+      return;
+    }
+
     if (path === "/__melon/rpc" && method === "POST") {
       try {
         let parsed: { method?: unknown; params?: unknown };
@@ -393,7 +419,24 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           return;
         }
         try {
-          const result = await router.dispatch(rpcMethod, params);
+          let p = params as unknown;
+          if (typeof rpcMethod === "string" && rpcMethod.startsWith("agents.") && p && typeof p === "object") {
+            // Who sent it (receipts, MCP rules): set here, never taken from the client.
+            p = { ...(p as object), __client: `pane:${callerTool ?? "app"}` };
+            const sub = (p as { subscriberId?: unknown }).subscriberId;
+            if (typeof sub === "string" && SUBSCRIBER_ID.test(sub)) {
+              subs.noteCall(sub, rpcMethod, p as Record<string, unknown>);
+              // Another downlink still follows the thread: nothing to tell the machine that runs it.
+              const tid = (p as { threadId?: unknown }).threadId;
+              if ((rpcMethod === "agents.unsubscribe" || rpcMethod === "agents.unfollow") && typeof tid === "string" && subs.wanted(tid, sub)) {
+                w.head(200, { "content-type": "application/json", ...CORS });
+                w.write(Buffer.from(JSON.stringify({ ok: true, result: null })));
+                w.end();
+                return;
+              }
+            }
+          }
+          const result = await router.dispatch(rpcMethod, p as never);
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: true, result })));
         } catch (err) {
@@ -417,6 +460,13 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       });
       w.write(Buffer.from("\n")); // flush headers / open the stream immediately
       eventSinks.add(w);
+      let sub: string | null = null;
+      try {
+        sub = new URL(url, "http://x").searchParams.get("sub");
+      } catch {
+        /* no subscriber id */
+      }
+      if (sub && SUBSCRIBER_ID.test(sub)) sinkSub.set(w, sub);
       // A periodic newline keeps the connection alive and surfaces a dead peer as a write error.
       const heartbeat = setInterval(() => {
         if (!w.ended) {
@@ -430,6 +480,10 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       w.onClose(() => {
         clearInterval(heartbeat);
         eventSinks.delete(w);
+        const id = sinkSub.get(w);
+        sinkSub.delete(w);
+        // The tab went away: forget what it followed (unless another downlink reuses the id).
+        if (id && ![...sinkSub.values()].includes(id)) subs.drop(id);
       });
       return;
     }
@@ -576,6 +630,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       } catch (e) {
         logDebug("sync", "could not chmod socket", e);
       }
+      ctx.runtime.mcp?.publishEndpoint(socketPath); // where melon-mcp bridges started outside Melon find this Core
     });
   }
 
@@ -584,6 +639,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       for (const sink of eventSinks) sink.end();
       for (const ws of clients) ws.close();
       framingServer?.close();
+      ctx.runtime.mcp?.clearEndpoint();
       if (socketPath) {
         try {
           if (existsSync(socketPath)) unlinkSync(socketPath);

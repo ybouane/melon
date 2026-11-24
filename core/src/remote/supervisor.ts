@@ -93,11 +93,15 @@ interface RemoteTerm {
 const dimLine = (s: string): string => `\r\n\x1b[90m${s}\x1b[0m\r\n`;
 
 const deadlineFor = (m: string): number =>
-  /^(agents\.start|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m)
+  /^(agents\.(start|wait)|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m)
     ? 180_000
     : /^(search\.|git\.)/.test(m)
       ? 90_000
       : 45_000;
+
+/** The agent run / thread a call is about (old calls say `runId`, thread calls `threadId`). */
+const runKey = (params: any): string | undefined =>
+  typeof params?.threadId === "string" ? params.threadId : typeof params?.runId === "string" ? params.runId : undefined;
 
 export class EnvironmentSupervisor implements RemoteClientHandlers {
   private links = new Map<string, EnvironmentLink>();
@@ -1075,6 +1079,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         if (local) this.noteRun(envId, r.id, r.state, { ...r, spaceId: local as never });
         if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
       }
+      // A new session to the server has no subscriptions: views following its threads resubscribe (a snapshot or a
+      // replay from their last seq), which goes through this link again.
+      for (const threadId of this.ctx.runtime.agentSubs.openThreads())
+        if (this.runOwner.get(threadId) === envId) this.ctx.bus.emit("agent.resync", { threadId, reason: "resync_required" });
     } catch (e) {
       logDebug("supervisor", "agent-run gap replay failed (best effort)", e);
     }
@@ -1098,6 +1106,28 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       case "task.updated": {
         const sp = map(payload.spaceId);
         if (sp) this.ctx.bus.emit(event as never, { ...payload, spaceId: sp } as never);
+        return;
+      }
+      case "agent.thread": {
+        this.runOwner.set(payload.threadId, envId);
+        const ev = payload.event?.type === "thread.upserted" ? { ...payload.event, thread: this.mapThreadSpaces(envId, payload.event.thread) } : payload.event;
+        this.ctx.bus.emit("agent.thread", { ...payload, event: ev });
+        return;
+      }
+      case "agent.live":
+      case "agent.commandOutput":
+      case "agent.resync": {
+        this.runOwner.set(payload.threadId, envId);
+        this.ctx.bus.emit(event as never, payload as never);
+        return;
+      }
+      case "agent.shell": {
+        const s = payload.summary;
+        const sp = s ? map(s.spaceId) : undefined;
+        if (s && sp) {
+          this.runOwner.set(s.threadId, envId);
+          this.ctx.bus.emit("agent.shell", { summary: { ...s, spaceId: sp } });
+        }
         return;
       }
       case "agent.event": {
@@ -1560,10 +1590,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       if (space && this.manual.has(space.id) && (space.folder?.ssh || space.folder?.environmentId))
         throw new RpcError("unavailable", `${space.name} is disconnected. Connect it from the sidebar to use it.`);
       if (space) envId = await this.envForSpace(space);
-    } else if (params?.runId && this.runOwner.has(params.runId)) envId = this.runOwner.get(params.runId)!;
+    } else if (runKey(params) && this.runOwner.has(runKey(params)!)) envId = this.runOwner.get(runKey(params)!)!;
     // A run this Core doesn't have is a remote one it hasn't heard of yet (a view restored right after this Core
     // started, before its server reconnected): find its server instead of answering from the empty local log.
-    else if (params?.runId && !this.ctx.runtime.agentRuns.has(params.runId)) envId = await this.findRunOwner(params.runId);
+    else if (runKey(params) && !this.ctx.runtime.agentRuns.has(runKey(params)!)) envId = await this.findRunOwner(runKey(params)!);
     else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
     if (!envId) return { handled: false };
 
@@ -1611,7 +1641,32 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         if (space) this.ctx.runtime.runSpaces.set(r.id, space.id);
         return { ...r, spaceId: space?.id ?? r.spaceId };
       });
+    // Agent threads: the server names its own Space; the views know this device's.
+    if (/^agents\.(subscribe|follow|thread|threads|subscribeSpace|fork|dispatch|historyPage)$/.test(method) && result)
+      result = this.mapThreadSpaces(envId, result, space?.id);
     return { handled: true, result: result ?? undefined };
+  }
+
+  /** Rewrite the server's Space ids in agent-thread results and events to this device's (and learn thread owners). */
+  private mapThreadSpaces(envId: string, v: any, localSpace?: string): any {
+    const sp = (rid: unknown): string | undefined => (typeof rid === "string" ? (this.reverse.get(`${envId}:${rid}`) ?? localSpace) : localSpace);
+    const thread = (t: any) => {
+      if (!t || typeof t !== "object" || typeof t.threadId !== "string") return t;
+      this.runOwner.set(t.threadId, envId);
+      const local = sp(t.spaceId);
+      if (local) this.ctx.runtime.runSpaces.set(t.threadId, local);
+      return local ? { ...t, spaceId: local } : t;
+    };
+    if (Array.isArray(v)) return v.map(thread);
+    if (v.kind === "snapshot") return { ...v, thread: thread(v.thread) };
+    if (v.kind === "replay") return { ...v, events: v.events.map((e: any) => (e?.type === "thread.upserted" ? { ...e, thread: thread(e.thread) } : e)) };
+    if (Array.isArray(v.threads)) return { ...v, threads: v.threads.map(thread) };
+    if (typeof v.threadId === "string" && typeof v.outcome === "string") {
+      this.runOwner.set(v.threadId, envId);
+      if (localSpace) this.ctx.runtime.runSpaces.set(v.threadId, localSpace);
+      return v;
+    }
+    return thread(v);
   }
 
   private runLookups = new Map<string, Promise<string | null>>();

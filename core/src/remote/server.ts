@@ -37,6 +37,7 @@ import type { EnvironmentIdentityStore } from "./identity.js";
 import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
+import { THREAD_EVENTS } from "../agents/subscriptions.js";
 import { logWarn } from "../log.js";
 import { selfUpdateEnabled } from "./selfUpdate.js";
 import { DenialThrottle, privacyDenial } from "./privacy.js";
@@ -84,6 +85,11 @@ const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h
 const EVENT_SCOPE: Record<string, Scope | null> = {
   "agent.event": "agents",
   "agent.updated": "agents",
+  "agent.thread": "agents",
+  "agent.live": "agents",
+  "agent.commandOutput": "agents",
+  "agent.shell": "agents",
+  "agent.resync": "agents",
   "fs.changed": "fs",
   "git.changed": "git",
   "lsp.diagnostics": "lsp",
@@ -160,6 +166,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     ...(c.device.spaces ? { spaces: c.device.spaces } : {}),
   });
   const hasScope = (c: Conn, s: Scope) => c.device.scopes.includes("*") || c.device.scopes.includes(s);
+  /** The subscriber id of a session's own downlink (whatever the client sends as `subscriberId`). */
+  const subId = (c: Conn): string => `dev:${c.ch.id}`;
   const sendApp = (c: Conn, msg: unknown): void => {
     if (c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, JSON.stringify(msg));
   };
@@ -190,7 +198,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (ring.length > RING) ring.splice(0, ring.length - RING);
     const frame = JSON.stringify({ t: "evt", event, payload, seq: s });
     const space = lazySpace(event, payload);
-    for (const c of conns) if (allowedFor(c, event, space) && c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, frame);
+    const scoped = THREAD_EVENTS.has(event);
+    for (const c of conns) {
+      // Agent thread frames go only to the sessions subscribed to that thread (docs/AGENT-SESSIONS.md §11.1).
+      if (scoped && !o.ctx.runtime.agentSubs.wants(subId(c), event, payload)) continue;
+      if (allowedFor(c, event, space) && c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, frame);
+    }
   });
 
   // Terminal bytes go only to sessions that may see that terminal's Space, with per-session flow control.
@@ -244,9 +257,14 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
-    const p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
+    let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
       ? { ...(params as object), __caller: { rowId: c.device.rowId, scopes: c.device.scopes, basis: c.device.basis } }
       : params ?? {};
+    if (method.startsWith("agents.") && p && typeof p === "object") {
+      // Agents: who sent it (receipts), and this session's own downlink for the subscribe calls.
+      p = { ...(p as object), __client: `dev:${c.device.rowId}`, subscriberId: subId(c) };
+      o.ctx.runtime.agentSubs.noteCall(subId(c), method, p as Record<string, unknown>);
+    }
     const work = Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
     work.catch(() => {});
     const racers: Promise<unknown>[] = [work];
@@ -448,6 +466,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const pending = new Map<number, AbortController>();
     c.ch.on("close", () => {
       conns.delete(c);
+      o.ctx.runtime.agentSubs.drop(subId(c));
       for (const a of pending.values()) a.abort();
       for (const s of c.forwards.values()) s.destroy();
     });

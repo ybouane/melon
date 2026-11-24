@@ -117,7 +117,7 @@ export function openSqlite(path: string): Db {
   return new SqliteDb(new DatabaseSync(path));
 }
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 export function openDb(home: string, file = "state.db"): Db {
   mkdirSync(join(home, "environment"), { recursive: true, mode: 0o700 });
@@ -228,7 +228,84 @@ function migrate(db: Db): void {
     })();
     v = 5;
   }
+  if (v < 6) {
+    // Agent threads (docs/AGENT-SESSIONS.md §5): an append-only event log, command receipts, projections and an effect
+    // outbox, written in one transaction per command. Today's runs become threads (same ids) when the agents service
+    // starts (core/src/agents/legacy.ts backfill); agent_sessions/agent_events stay as the legacy projection.
+    db.transaction(() => {
+      db.exec(AGENT_THREADS_SCHEMA);
+      db.prepare("INSERT INTO meta(key,value) VALUES('schema','6') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+    })();
+    v = 6;
+  }
   db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(
     String(Math.max(v, SCHEMA_VERSION)),
   );
 }
+
+/** The agent-thread tables (schema v6). Payload columns hold the full entity as JSON; the other columns index it. */
+export const AGENT_THREADS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS ag_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, command_id TEXT, thread_id TEXT NOT NULL,
+    turn_id TEXT, type TEXT NOT NULL, at INTEGER NOT NULL, payload_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ag_events_thread ON ag_events(thread_id, seq);
+  CREATE TABLE IF NOT EXISTS ag_command_receipts (
+    command_id TEXT PRIMARY KEY, thread_id TEXT, type TEXT NOT NULL, client TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+    result_seq INTEGER, status TEXT NOT NULL, result_json TEXT, error TEXT
+  );
+  CREATE TABLE IF NOT EXISTS ag_threads (
+    thread_id TEXT PRIMARY KEY, space_id TEXT NOT NULL, provider TEXT NOT NULL, title TEXT NOT NULL, cwd TEXT NOT NULL,
+    model TEXT, effort TEXT, permission_mode TEXT NOT NULL, origin TEXT NOT NULL, parent_thread_id TEXT,
+    availability TEXT NOT NULL, active_turn_id TEXT, last_seq INTEGER NOT NULL,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, deleted_at INTEGER,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ag_threads_space ON ag_threads(space_id, updated_at);
+  CREATE TABLE IF NOT EXISTS ag_native_refs (
+    thread_id TEXT PRIMARY KEY, provider TEXT NOT NULL, host TEXT NOT NULL DEFAULT '', native_id TEXT NOT NULL,
+    strength TEXT NOT NULL, path TEXT, head_ref TEXT, cursor_json TEXT, updated_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS ag_native_refs_native ON ag_native_refs(host, provider, native_id);
+  CREATE TABLE IF NOT EXISTS ag_turns (
+    turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, origin TEXT NOT NULL,
+    status TEXT NOT NULL, gate TEXT, queue_pos REAL,
+    requested_at INTEGER NOT NULL, started_at INTEGER, completed_at INTEGER, payload_json TEXT NOT NULL
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS ag_turns_ordinal ON ag_turns(thread_id, ordinal);
+  CREATE INDEX IF NOT EXISTS ag_turns_status ON ag_turns(thread_id, status);
+  CREATE TABLE IF NOT EXISTS ag_items (
+    item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+    parent_item_id TEXT, type TEXT NOT NULL, status TEXT NOT NULL, native_id TEXT, streaming INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER, completed_at INTEGER, updated_at INTEGER NOT NULL, payload_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ag_items_turn ON ag_items(thread_id, turn_id, ordinal);
+  CREATE UNIQUE INDEX IF NOT EXISTS ag_items_native ON ag_items(thread_id, native_id) WHERE native_id IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS ag_requests (
+    request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, item_id TEXT, kind TEXT NOT NULL,
+    status TEXT NOT NULL, resumable INTEGER NOT NULL, created_at INTEGER NOT NULL, resolved_at INTEGER,
+    payload_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ag_requests_thread ON ag_requests(thread_id, status);
+  CREATE TABLE IF NOT EXISTS ag_provider_sessions (
+    session_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider TEXT NOT NULL, pid INTEGER, status TEXT NOT NULL,
+    started_at INTEGER NOT NULL, exited_at INTEGER, payload_json TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS ag_provider_sessions_thread ON ag_provider_sessions(thread_id, started_at);
+  CREATE TABLE IF NOT EXISTS ag_checkpoints (
+    turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, tree TEXT NOT NULL, files INTEGER, added INTEGER, removed INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ag_effects (
+    effect_id TEXT PRIMARY KEY, command_id TEXT NOT NULL, thread_id TEXT NOT NULL, type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending','running','succeeded','failed')),
+    process_bound INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL,
+    lease_owner TEXT, lease_expires_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS ag_effects_claim ON ag_effects(status, available_at, lease_expires_at, created_at);
+  CREATE TABLE IF NOT EXISTS ag_mcp_clients (
+    client_id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL, access TEXT NOT NULL, token_hash TEXT NOT NULL,
+    thread_id TEXT, created_at INTEGER NOT NULL, last_used_at INTEGER, revoked_at INTEGER
+  );
+`;

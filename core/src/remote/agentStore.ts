@@ -30,7 +30,7 @@ export class AgentStore {
         id: run.id,
         space: run.spaceId,
         adapter: run.adapter,
-        model: run.model,
+        model: run.model ?? "", // NOT NULL column; an imported run may not know its model
         prov: providerSession ?? null,
         state: run.state,
         json: JSON.stringify(run),

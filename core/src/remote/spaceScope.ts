@@ -52,8 +52,9 @@ export function runSpace(ctx: CoreContext, runId: string): string | undefined {
   const mapped = ctx.runtime.runSpaces.get(runId);
   if (mapped) return mapped;
   try {
-    const row = ctx.getDb()?.prepare("SELECT space_id FROM agent_sessions WHERE run_id=?").get(runId) as
-      { space_id: string } | undefined;
+    const db = ctx.getDb();
+    const row = (db?.prepare("SELECT space_id FROM ag_threads WHERE thread_id=?").get(runId) ??
+      db?.prepare("SELECT space_id FROM agent_sessions WHERE run_id=?").get(runId)) as { space_id: string } | undefined;
     return row?.space_id;
   } catch {
     return undefined;
@@ -72,6 +73,13 @@ export function eventSpace(ctx: CoreContext, event: string, payload: any): strin
       return payload.run?.spaceId ?? null;
     case "agent.event":
       return typeof payload.runId === "string" ? (runSpace(ctx, payload.runId) ?? null) : null;
+    case "agent.thread":
+    case "agent.live":
+    case "agent.commandOutput":
+    case "agent.resync":
+      return typeof payload.threadId === "string" ? (runSpace(ctx, payload.threadId) ?? null) : null;
+    case "agent.shell":
+      return payload.summary?.spaceId ?? null;
     case "fs.changed":
     case "git.changed":
     case "lsp.diagnostics":
@@ -160,11 +168,14 @@ export async function authorizeSpaceCall(
   if (NO_SPACE_ALLOW.has(method)) return null;
   if (method === "spaces.list") return null; // filtered on the way out
   if (method === "agents.list" && !params?.spaceId) return null; // filtered on the way out
+  if (method === "agents.threads" && !params?.spaceId) return null; // filtered on the way out
   let spaceId: unknown;
   if (SPACE_BY_ID.test(method)) spaceId = params?.id;
   else if (PTY_BY_ID.test(method)) spaceId = typeof params?.id === "string" ? ctx.runtime.ptySpaces.get(params.id) : undefined;
-  else if (method.startsWith("agents.") && params?.runId !== undefined)
-    spaceId = typeof params.runId === "string" ? runSpace(ctx, params.runId) : undefined;
+  else if (method.startsWith("agents.") && (params?.runId !== undefined || params?.threadId !== undefined)) {
+    const id = params.threadId ?? params.runId;
+    spaceId = typeof id === "string" ? runSpace(ctx, id) : undefined;
+  }
   else spaceId = params?.spaceId;
   // A terminal id this server doesn't know (it exited, the server restarted): say so, not "forbidden".
   if (PTY_BY_ID.test(method) && typeof params?.id === "string" && !spaceId) throw new RpcError("not_found", `${method}: no such terminal`);
@@ -199,7 +210,7 @@ export async function authorizeSpaceCall(
 export function filterSpaceResult(ctx: CoreContext, allowed: readonly string[], method: string, result: any): any {
   if (!Array.isArray(result)) return result;
   if (method === "spaces.list") return result.filter((s) => allowed.includes(s?.id));
-  if (method === "agents.list") return result.filter((r) => allowed.includes(r?.spaceId));
+  if (method === "agents.list" || method === "agents.threads") return result.filter((r) => allowed.includes(r?.spaceId));
   if (method === "pty.list") return result.filter((t) => allowed.includes(ctx.runtime.ptySpaces.get(t?.id) ?? ""));
   return result;
 }

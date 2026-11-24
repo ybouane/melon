@@ -1,10 +1,15 @@
 /**
- * Agents module — integrates existing agent tools (Claude/Codex/OpenCode) and normalizes
- * their status (PLAN.md §7). Melon does NOT orchestrate; it runs a tool per-Space with
- * the working dir pre-set to the Space's folder, persists the transcript as JSONL, and turns
- * the normalized AgentEvent stream into bus events that drive badges + Activity (§13).
+ * Agents module — the RPC layer over the agent thread system (docs/AGENT-SESSIONS.md; core/src/agents/). Melon runs a
+ * provider tool (Claude Code, Codex, Cursor, OpenCode) per Space with the working dir pre-set to the Space's folder.
+ * The Core owns threads, turns and items (SQLite, one transaction per command) and runs agents whether or not a client
+ * is attached. Every provider process is reached through the RuntimeRegistry guard: never a second process for a
+ * native session that is already running (in Melon, a terminal, the Codex app, another Melon).
+ *
+ * Old clients keep their RPCs for one release: `agents.start/sendMessage/queued/permission/interrupt/compact/set*`
+ * are shims over the new commands, and `agents.events` / `agent.event` / `agent.updated` come from the legacy
+ * projection (core/src/agents/legacy.ts).
  */
-import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
@@ -19,6 +24,7 @@ import {
   MODELS,
   quickAuth,
   findNativeSessions,
+  native,
   inRoots,
   matchesQuery,
   readNativeHistory,
@@ -32,17 +38,39 @@ import {
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
-import { asAgentRunId, type AgentAdapter, type AgentEvent, type AgentRun, type NativeSessionInfo, type PlanLimit } from "@melon/types";
+import {
+  asAgentRunId,
+  type AgentAdapter,
+  type AgentEvent,
+  type AgentRequest,
+  type AgentRun,
+  type CommandResult,
+  type DispatchMode,
+  type NativeSessionInfo,
+  type PlanLimit,
+  type QueueAction,
+  type Thread,
+  type TurnAttachment,
+} from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
-import type { CoreModule, ModuleFactory } from "./module.js";
+import type { CoreModule } from "./module.js";
 import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
-import { AgentStore } from "../remote/agentStore.js";
 import { sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { logDebug, logWarn } from "../log.js";
-import { diffSince, isPinned, pinTree, restoreTree, snapshotTree } from "./checkpoint.js";
-import { mirrorRemoteSessions } from "./nativeRemote.js";
+import { isPinned, restoreTree } from "./checkpoint.js";
+import { mirrorRemoteSessions, syncRemoteNative } from "./nativeRemote.js";
+import { AgentService } from "../agents/service.js";
+import { withMelonMcp } from "../agents/mcp/server.js";
+import { LegacyAdapterRuntime, type RuntimeFactory } from "../agents/runtimes.js";
+import { openCodexRuntime } from "../agents/codexRuntime.js";
+import { openClaudeRuntime } from "../agents/claudeRuntime.js";
+import { CONTINUE_PROMPT, publicThread, type Caller } from "../agents/model.js";
+import { claudeLogPath } from "../agents/monitor/claude.js";
+import { MAX_WAIT_MS } from "../agents/orchestrator.js";
+import { SUBSCRIBER_ID } from "../agents/subscriptions.js";
+import { sessionAvailability } from "../agents/native/sessions.js";
 
 /** A provider's own session id (Claude's UUID, Codex's thread id): never a path. */
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -77,43 +105,51 @@ export function importParams(p: unknown): { provider: "claude" | "codex"; sessio
   return { provider: o.provider, sessionId: o.sessionId, scope: (o.scope as "space" | "all" | undefined) ?? "space", inSpaceFolder: o.inSpaceFolder === true };
 }
 
-export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  const runs = ctx.runtime.agentRuns; // shared with the activity module
-  const instances = new Map<string, AgentAdapter>();
-  const transcripts = new Map<string, WriteStream>();
-  const db = ctx.getDb();
-  const store = db ? new AgentStore(db) : null; // durable sessions + sequenced event log (survives Core restarts)
-  const providerSessions = new Map<string, string>();
-  /** Runs whose provider process is shutting down, until it has exited. */
-  const retiring = new Map<string, Promise<void>>();
+const DISPATCH_MODES: ReadonlySet<string> = new Set(["auto", "start", "queue", "steer", "restart", "defer"]);
+const QUEUE_ACTIONS: ReadonlySet<string> = new Set(["list", "edit", "cancel", "reorder", "promote_to_steer", "send_now", "resume"]);
+const COMMAND_ID = /^[A-Za-z0-9:_.-]{1,128}$/;
 
-  /** Append to the transcript + the durable sequenced log; returns the event's sequence number (0 if no store). */
-  function persist(runId: string, event: AgentEvent): number {
-    const stream = transcripts.get(runId);
-    stream?.write(JSON.stringify({ ts: Date.now(), ...event }) + "\n");
-    let seq = 0;
-    try {
-      seq = store?.appendEvent(runId, event) ?? 0;
-    } catch (e) {
-      logWarn("agents", `durable event log failed for run ${runId} (live stream unaffected)`, e);
-    }
-    return seq;
+/** A client's commandId (checked) or a fresh one for calls that don't send one (old clients). */
+function commandIdOf(p: { commandId?: unknown }, required = false): string {
+  if (p.commandId === undefined || p.commandId === null || p.commandId === "") {
+    if (required) throw new RpcError("invalid_params", "commandId is required.");
+    return `c_${randomUUID()}`;
   }
-  const emit = (runId: string, event: AgentEvent): void => {
-    event = { ...storeImages(runId, event), at: event.at ?? Date.now() };
-    const seq = persist(runId, event);
-    ctx.bus.emit("agent.event", { runId, event, ...(seq ? { seq } : {}) });
-  };
-  // Streamed text arrives token by token; persisting and broadcasting each one floods the SQLite log and every
-  // connected client. Coalesce deltas for ~40ms (and always flush before any other event so order is preserved).
-  const deltaBuf = new Map<string, { t: "delta" | "thinking_delta"; text: string; at: number; timer: ReturnType<typeof setTimeout> }>();
-  const flushDelta = (runId: string): void => {
-    const b = deltaBuf.get(runId);
-    if (!b) return;
-    clearTimeout(b.timer);
-    deltaBuf.delete(runId);
-    emit(runId, { t: b.t, text: b.text, at: b.at });
-  };
+  if (typeof p.commandId !== "string" || !COMMAND_ID.test(p.commandId)) throw new RpcError("invalid_params", "commandId must be 1–128 letters, digits or :_.-");
+  return p.commandId;
+}
+function threadIdOf(p: { threadId?: unknown; runId?: unknown }): string {
+  const id = p.threadId ?? p.runId;
+  if (typeof id !== "string" || !id) throw new RpcError("invalid_params", "threadId is required.");
+  return id;
+}
+/** Who's calling (set by the transport, never by the client: "pane:<origin>", "dev:<device>"). */
+function callerOf(p: unknown): Caller {
+  const c = (p as { __client?: unknown } | undefined)?.__client;
+  return { client: typeof c === "string" && c ? c : "pane:app" };
+}
+function subscriberOf(p: { subscriberId?: unknown }): string | undefined {
+  const s = p.subscriberId;
+  if (s === undefined || s === null || s === "") return undefined;
+  if (typeof s !== "string" || !SUBSCRIBER_ID.test(s)) throw new RpcError("invalid_params", "subscriberId must be 1–128 letters, digits or :_.-");
+  return s;
+}
+function attachmentsOf(v: unknown): TurnAttachment[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length > 32) throw new RpcError("invalid_params", "attachments must be a list of at most 32.");
+  return v.map((a) => {
+    if (!a || typeof a !== "object" || !["image", "file", "text"].includes((a as TurnAttachment).kind)) throw new RpcError("invalid_params", "bad attachment");
+    return a as TurnAttachment;
+  });
+}
+
+/** Tests: a scripted runtime factory and no background monitor loop. */
+export interface AgentsModuleOptions {
+  runtimeFactory?: RuntimeFactory;
+  noMonitorLoop?: boolean;
+}
+
+export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): CoreModule => {
   // Images a tool returned are files beside the run, not base64 in the log: the event keeps a `ref` (agents.media).
   const mediaDir = (runId: string): string => join(ctx.config.home, "agent-media", runId.replace(/[^\w-]/g, "_"));
   let mediaSeq = 0;
@@ -159,21 +195,6 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return list.length ? list : undefined;
   };
 
-  const publish = (runId: string, event: AgentEvent): void => {
-    if (event.t === "message" && event.role === "system") event = { ...event, text: redactSecrets(event.text, secretValues()) };
-    if (event.t === "delta" || event.t === "thinking_delta") {
-      const b = deltaBuf.get(runId);
-      if (b && b.t === event.t) b.text += event.text;
-      else {
-        flushDelta(runId);
-        deltaBuf.set(runId, { t: event.t, text: event.text, at: Date.now(), timer: setTimeout(() => flushDelta(runId), 40) });
-      }
-      return;
-    }
-    flushDelta(runId);
-    emit(runId, event);
-  };
-
   /** The adapter for a run: on a plain-SSH Space the provider CLI runs ON the host (same protocol as local). */
   const adapterFor = (harness: string, remote: { host: string; path: string } | null): AgentAdapter => {
     if (!remote) return createAdapter(harness as never);
@@ -182,6 +203,123 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (harness === "codex") return new RemoteCodexAdapter(remote.host, remote.path, auth);
     throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);
   };
+
+  /** What the first runtime of a thread started by `agents.start` gets (the request's own extras: env, thinking, …). */
+  const startRequests = new Map<string, Omit<AgentRequest, "prompt" | "cwd" | "model">>();
+  /** Thread → the SSH host its provider runs on (plain-SSH Spaces), for the plan-limit key. */
+  const sshHosts = new Map<string, string>();
+
+  const onRaw = (threadId: string, raw: AgentEvent): AgentEvent => {
+    const e = storeImages(threadId, raw);
+    service.rawLegacy(threadId, e);
+    return e;
+  };
+
+  // The runtime of a thread: today's adapters, wrapped (WP2/WP3 replace them with native ProviderRuntimes).
+  const factory: RuntimeFactory = async (spec) => {
+    const t = spec.thread;
+    const space = await ctx.store.getSpace(t.spaceId);
+    if (!space) throw new RpcError("not_found", "This session's Space was removed.");
+    const ssh = space.folder?.ssh;
+    const mock = t.provider === "mock";
+    if (mock && !process.env.MELON_ENABLE_MOCK_AGENT) throw new RpcError("unavailable", "The mock agent isn't enabled.");
+    const model = resolveModel(t.model ?? "");
+    const harness = mock ? "mock" : t.provider;
+    const adapter = adapterFor(harness, ssh ? { host: ssh, path: t.cwd } : null);
+    if (ssh) {
+      service.sshThreads.add(t.threadId);
+      sshHosts.set(t.threadId, ssh);
+    }
+    const first = startRequests.get(t.threadId);
+    startRequests.delete(t.threadId);
+    const extra: Record<string, unknown> = {
+      ...(first?.extra ?? {}),
+      env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+      permissionMode: t.permissionMode ?? "auto",
+      ...(t.effort ? { effort: t.effort } : {}),
+      ...(ssh ? { ssh, remotePath: t.cwd } : {}),
+      // Melon's MCP server for this process (docs/AGENT-SESSIONS.md §14.1): the adapter registers it as `melon`.
+      ...(spec.mcp ? { melonMcp: spec.mcp } : {}),
+    };
+    delete extra.forkFromRunId;
+    let mode = spec.mode;
+    // Claude: the id Melon chose. If Claude already wrote that session (an earlier start that never reported in), resume it.
+    if (mode === "start" && spec.chosenId && t.provider === "claude" && !ssh && existsSync(claudeLogPath(t.cwd, spec.chosenId))) mode = "resume";
+    const resumeId = mode === "resume" ? (spec.resumeId ?? spec.chosenId) : mode === "fork" ? spec.resumeId : undefined;
+    if (t.provider === "claude" && !ssh && spec.chosenId && mode !== "resume") extra.sessionId = spec.chosenId;
+    if (mode === "fork") extra.fork = true;
+    if (mode === "resume" && spec.resumeInterrupted && t.provider === "claude")
+      extra.env = { ...(extra.env as Record<string, string>), CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1", CLAUDE_CODE_RESUME_REASON: "user_resume" };
+    const request: Omit<AgentRequest, "prompt"> = {
+      cwd: t.cwd,
+      ...(model.modelArg ? { model: model.modelArg } : {}),
+      ...(resumeId ? { resumeSessionId: resumeId } : {}),
+      ...(first?.contextFiles ? { contextFiles: first.contextFiles } : {}),
+      extra,
+    };
+    // Claude on this machine: the native runtime (WP2). MELON_CLAUDE_LEGACY=1 keeps today's adapter; SSH Spaces keep it
+    // until remote-claude is ported.
+    if (t.provider === "claude" && !ssh && process.env.MELON_CLAUDE_LEGACY !== "1") {
+      let keyTypes = service.legacy.keyTypes.get(t.threadId);
+      if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
+      return openClaudeRuntime(t, { ...spec, mode, ...(resumeId ? { resumeId } : {}) }, {
+        env: extra.env as Record<string, string>,
+        ...(extra.thinking === false ? { thinking: false } : {}),
+        mediaDir: mediaDir(t.threadId),
+        ...(process.env.MELON_RECORD_AGENT === "1" ? { recordDir: join(ctx.config.home, "agent-records") } : {}),
+        keyTypes,
+        onLegacy: (e) => onRaw(t.threadId, e),
+      });
+    }
+    // Codex: the native app-server runtime (WP3). MELON_CODEX_LEGACY=1 keeps today's adapter.
+    if (t.provider === "codex" && process.env.MELON_CODEX_LEGACY !== "1") {
+      let keyTypes = service.legacy.keyTypes.get(t.threadId);
+      if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
+      return openCodexRuntime(t, { ...spec, mode, ...(resumeId ? { resumeId } : {}) }, {
+        ...(ssh ? { ssh: { host: ssh, auth: { args: () => sshAuthArgs(ssh), env: () => sshEnv(ssh) } } } : {}),
+        ...(model.modelArg ? { modelArg: model.modelArg } : {}),
+        env: extra.env as Record<string, string>,
+        holder: (id) => service.monitor.check(id),
+        keyTypes,
+        onLegacy: (e) => onRaw(t.threadId, e),
+      });
+    }
+    return new LegacyAdapterRuntime(t.provider, adapter, request, (e) => onRaw(t.threadId, e));
+  };
+
+  /** Spaces on a plain-SSH host (their agents' files and processes are there): Space id → host. */
+  const sshSpaces = new Map<string, string>();
+  const service: AgentService = new AgentService(ctx, {
+    // Every provider process gets its MCP session (and its token is revoked when it exits).
+    factory: withMelonMcp(ctx, opts.runtimeFactory ?? factory),
+    ...(opts.noMonitorLoop ? { noMonitorLoop: true } : {}),
+    // Plain-SSH threads: their native files are on the host, mirrored here by byte range (§15).
+    sshHostOf: (threadId: string): string | undefined => {
+      const sp: string | undefined = service.store.threadSpace(threadId);
+      return sp ? sshSpaces.get(sp) : undefined;
+    },
+    nativeRemote: {
+      sync: (threadId, host, t, nativeId) => syncRemoteNative(ctx.config.home, host, { threadId, provider: t.provider, nativeId, cwd: t.cwd }),
+    },
+    isRemote: (threadId: string): boolean => {
+      const sp: string | undefined = service.store.threadSpace(threadId);
+      return !!sp && sshSpaces.has(sp);
+    },
+    legacy: {
+      redact: (text) => redactSecrets(text, secretValues()),
+      onRaw: (threadId, event) => {
+        if (event.t !== "rate_limit") return;
+        const t = service.store.getThread(threadId);
+        const provider = t?.provider ?? "claude";
+        const host = sshHosts.get(threadId);
+        notePlanLimit(host ? `${provider}@${host}` : provider, event);
+        const lim = limits.get(provider);
+        if (event.status === "rejected") limits.set(provider, { window: event.window, resetsAt: event.resetsAt });
+        else if (!lim || !event.window || lim.window === event.window) limits.delete(provider);
+      },
+    },
+  });
+  service.legacy.onRunsChanged = () => ctx.bus.emit("activity.updated", { snapshot: computeSnapshot(ctx) });
 
   /** Which provider CLIs a plain-SSH host has (cached a minute per host): the agent runs there, not here. */
   const hostProbe = new Map<string, { at: number; p: Promise<Record<string, string | null>> }>();
@@ -215,9 +353,6 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       return { ...p, health: { ...p.health, status: "warning" as const, message: `Usage limit reached${lim.window ? ` (${lim.window.replace(/_/g, " ")})` : ""}${when}.` } };
     });
 
-  const AUTH_RE =
-    /(unauthori[sz]ed|not logged in|please (run )?.*login|\/login|authentication|invalid (api )?key|credential|token (has )?expired|401|403)/i;
-
   /** A Space's folder as saved and as the system resolves it: the CLIs record the resolved path (/private/tmp, not /tmp). */
   async function spaceRoots(root: string | undefined): Promise<string[]> {
     if (!root) return [];
@@ -238,10 +373,7 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   }
   /** Where a Space's sessions come from. A Space with no folder of its own works in the home folder, and the home
    *  folder holds every project on the machine: only sessions run in it directly belong to that Space. */
-  async function sessionScope(
-    space: Awaited<ReturnType<typeof ctx.requireSpace>>,
-    all = false,
-  ): Promise<SessionScope> {
+  async function sessionScope(space: Awaited<ReturnType<typeof ctx.requireSpace>>, all = false): Promise<SessionScope> {
     const host = space.folder?.ssh;
     if (host) {
       // A plain-SSH host keeps them in its own home: mirror this folder's candidates (or every folder's, capped), then
@@ -264,14 +396,15 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return { roots: await spaceRoots(root), exact, home, spaceDir: root, remote: false };
   }
 
-  /** Native session id → the Melon session linked to it (picked up, or started in Melon) and its Space. */
+  /** Native session id → the Melon thread linked to it (picked up, or started in Melon) and its Space. */
   function linkedSessions(): Map<string, { runId: string; spaceId: AgentRun["spaceId"] }> {
     const linked = new Map<string, { runId: string; spaceId: AgentRun["spaceId"] }>();
-    for (const [runId, prov] of providerSessions) {
-      const r = runs.get(runId);
-      if (r) linked.set(prov, { runId, spaceId: r.spaceId });
+    const threads = new Map(service.store.listThreads().map((t) => [t.threadId as string, t]));
+    for (const ref of service.store.listRefs()) {
+      const t = threads.get(ref.threadId);
+      if (t) linked.set(ref.nativeId, { runId: t.threadId, spaceId: t.spaceId });
     }
-    for (const r of runs.values()) if (r.imported) linked.set(r.imported.sessionId, { runId: r.id, spaceId: r.spaceId });
+    for (const t of threads.values()) if (t.imported) linked.set(t.imported.sessionId, { runId: t.threadId, spaceId: t.spaceId });
     return linked;
   }
 
@@ -294,192 +427,118 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     };
   }
 
-  function update(run: AgentRun): void {
-    runs.set(run.id, run);
-    try {
-      store?.upsertRun(run, providerSessions.get(run.id));
-    } catch (e) {
-      logWarn("agents", `could not persist run ${run.id}`, e);
-    }
-    ctx.bus.emit("agent.updated", { run });
-    ctx.bus.emit("activity.updated", { snapshot: snapshot() });
-    recordBusy();
+  const runOf = (threadId: string): AgentRun | undefined => ctx.runtime.agentRuns.get(threadId) ?? service.legacy.refreshRun(threadId, false);
+  const requireThread = (threadId: string): Thread => {
+    service.ensureFolded(threadId);
+    const t = service.store.getThread(threadId);
+    if (!t || t.deletedAt) throw new RpcError("not_found", "That session is no longer available.");
+    return publicThread(t);
+  };
+  const legacyNotice = (threadId: string, text: string): void => service.rawLegacy(threadId, { t: "message", role: "system", text });
+
+  /** Dispatch with the holder checked first when Melon doesn't have the session (§7.4 step 3, ahead of the guard). */
+  async function dispatch(threadId: string, text: string, mode: DispatchMode, caller: Caller, o: { commandId: string; attachments?: TurnAttachment[]; targetTurnId?: string; followUp?: "queue" | "steer"; origin?: "continuation"; continues?: string }): Promise<CommandResult> {
+    const t = requireThread(threadId);
+    if (lostSession(t)) throw new RpcError("unavailable", "This session can no longer be resumed (no provider session was saved). Start a new session.", { reason: "no_native_session" });
+    if (!service.registry.has(threadId) && !t.activeTurnId) await service.precheck(threadId);
+    return service.orch.execute(
+      {
+        type: "turn.dispatch",
+        commandId: o.commandId,
+        threadId,
+        text,
+        mode,
+        ...(o.attachments ? { attachments: o.attachments } : {}),
+        ...(o.targetTurnId ? { targetTurnId: o.targetTurnId } : {}),
+        ...(o.followUp ? { followUp: o.followUp } : {}),
+        ...(o.origin ? { origin: o.origin } : {}),
+        ...(o.continues ? { continues: o.continues } : {}),
+      },
+      caller,
+    );
   }
 
-  /** How many turns are in flight, on disk for `melon-service status`: a client updating this host waits for zero
-   *  before restarting the Core, so an update never cuts an agent off mid-turn. */
-  let busyRecorded = -1;
-  function recordBusy(): void {
-    const n = [...runs.values()].filter((r) => BUSY.has(r.state)).length;
-    if (n === busyRecorded) return;
-    busyRecorded = n;
-    try {
-      mkdirSync(join(ctx.config.home, "environment"), { recursive: true });
-      writeFileSync(join(ctx.config.home, "environment", "busy.json"), JSON.stringify({ turns: n, at: Date.now(), pid: process.pid }));
-    } catch {
-      /* best effort */
-    }
+  /** A thread that ran turns but never saved its provider session can't carry on (it would silently start over). */
+  function lostSession(t: Thread): boolean {
+    return t.provider !== "mock" && !t.nativeRef && t.counts.turns > 0 && !service.registry.has(t.threadId) && !t.activeTurnId && t.origin !== "fork";
   }
 
-  function snapshot() {
-    return computeSnapshot(ctx);
-  }
-
-  const BUSY = new Set(["thinking", "running", "waiting"]);
-
-  /** Hand a follow-up to the live session now, recording it in the conversation at the moment it is delivered. */
-  function deliver(run: AgentRun, instance: AgentAdapter, text: string, steer = false): void {
-    const runId = run.id as string;
-    publish(runId, { t: "message", role: "user", text });
-    if (steer && instance.steer) instance.steer(text);
-    else {
-      instance.send!(text);
-      run.turnStartedAt = Date.now();
-    }
-    run.state = "running";
-    update(run);
-  }
-
-  /** A turn ended: send the oldest queued follow-up, if any. */
-  function drainQueue(run: AgentRun): void {
-    const instance = instances.get(run.id as string);
-    const next = run.queued?.[0];
-    if (!instance?.send || !next) return;
-    run.queued = run.queued!.slice(1);
-    if (!run.queued.length) delete run.queued;
-    deliver(run, instance, next.text);
-  }
-
-  /** Run the normalized event stream in the background (shared by start + resume). The Core owns this loop:
-   *  clients attach/detach freely and the agent keeps running. */
-  function drive(
-    run: AgentRun,
-    instance: AgentAdapter,
-    req: Parameters<AgentAdapter["start"]>[0],
-    spaceId: string,
-  ): void {
-    const runId = run.id as string;
-    // Turn checkpoint: snapshot when a turn starts, publish the diff when it ends (local folders only).
-    let before: Promise<string | null> | null = null;
-    const local = !req.extra?.["ssh"]; // a remote cwd isn't on this machine
-    const endTurn = async (): Promise<void> => {
-      const base = before;
-      before = null;
-      if (!base) return;
-      const tree = await base;
-      if (!tree) return;
-      const diff = await diffSince(run.cwd, tree);
-      if (diff) {
-        await pinTree(run.cwd, runId, tree);
-        publish(runId, { t: "diff", diff, checkpoint: tree });
+  /** The live index (§9.1): while a client lists earlier sessions (last 10 min), a change in the provider folders
+   *  tells every client to re-ask (`agent.sessionsChanged`, debounced). */
+  let listedAt = 0;
+  let indexStop: ReturnType<typeof setTimeout> | null = null;
+  const sessionIndex = new native.NativeIndex({ onChange: () => ctx.bus.emit("agent.sessionsChanged", { at: Date.now() }) });
+  const watchSessions = (): void => {
+    listedAt = Date.now();
+    sessionIndex.start();
+    if (indexStop) return;
+    const check = (): void => {
+      if (Date.now() - listedAt > 10 * 60_000) {
+        sessionIndex.stop();
+        indexStop = null;
+        return;
       }
+      indexStop = setTimeout(check, 60_000);
+      indexStop.unref?.();
     };
-    void (async () => {
-      try {
-        for await (const event of instance.start(req)) {
-          if (event.t === "status" && local) {
-            if (event.state === "thinking" && !before) before = snapshotTree(run.cwd);
-            else if (event.state === "done") await endTurn();
-            // A failed turn shows as failed at once; its diff (a git walk) follows when ready.
-            else if (event.state === "error") void endTurn().catch(() => {});
-          }
-          if (event.t === "rate_limit") {
-            notePlanLimit(local ? run.adapter : `${run.adapter}@${String(req.extra?.["ssh"])}`, event);
-            const lim = limits.get(run.adapter);
-            if (event.status === "rejected") limits.set(run.adapter, { window: event.window, resetsAt: event.resetsAt });
-            else if (!lim || !event.window || lim.window === event.window) limits.delete(run.adapter);
-          }
-          publish(runId, event);
-          if (event.t === "session") {
-            providerSessions.set(runId, event.sessionId);
-            update(run);
-          } else if (event.t === "status") {
-            run.state = event.state;
-            // "done" here means the TURN finished; a multi-turn session stays alive (the favicon
-            // shows ready). endedAt is stamped only when the stream truly closes (finally) or errors.
-            if (event.state === "error") run.endedAt = Date.now();
-            update(run);
-            if (event.state === "done") drainQueue(run);
-          } else if (event.t === "permission_request" || event.t === "question") {
-            run.state = "waiting";
-            update(run);
-          } else if (event.t === "usage") {
-            run.usage = {
-              inputTokens: event.inputTokens,
-              outputTokens: event.outputTokens,
-              costUsd: event.costUsd,
-            };
-            update(run);
-          }
-        }
-      } catch (err) {
-        run.state = "error";
-        run.endedAt = Date.now();
-        update(run);
-        const msg = String(err);
-        if (AUTH_RE.test(msg)) {
-          // Expired / missing provider credentials: say so plainly and keep the session resumable.
-          publish(runId, {
-            t: "message",
-            role: "system",
-            text: `The ${run.adapter} credentials are missing or expired. Sign in again on the machine running this session, then send a message to resume.`,
-          });
-          ctx.bus.emit("notify", { level: "warn", title: "Agent sign-in required", body: msg.slice(0, 200), spaceId });
-        } else {
-          ctx.bus.emit("notify", { level: "error", title: "Agent failed", body: msg, spaceId });
-        }
-        publish(runId, { t: "status", state: "error" });
-      } finally {
-        flushDelta(runId);
-        // The provider process may still be exiting (Codex holds the thread's writer lock until it's gone):
-        // a resume waits for it, so Melon never becomes a second writer on its own session.
-        retiring.set(runId, instance.exited?.() ?? Promise.resolve());
-        instances.delete(runId);
-        transcripts.get(runId)?.end();
-        transcripts.delete(runId);
-      }
-    })();
-  }
+    indexStop = setTimeout(check, 60_000);
+    indexStop.unref?.();
+  };
+  const heldSessions = (list: NativeSession[]) =>
+    sessionAvailability(list, { ownPids: service.registry.ownPids() }).catch(() => new Map<string, NonNullable<NativeSessionInfo["availability"]>>());
 
   let unsubscribe: (() => void) | null = null;
   const self: CoreModule = {
     name: "agents",
-    init() {
+    async init() {
+      try {
+        for (const s of await ctx.store.listSpaces()) if (s.folder?.ssh) sshSpaces.set(s.id, s.folder.ssh);
+      } catch (e) {
+        logWarn("agents", "could not list Spaces", e);
+      }
       // A deleted Space's agents would otherwise keep working (and holding their provider processes) with no tab left.
       unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event === "space.updated") {
+          const s = (payload as { space: { id: string; folder?: { ssh?: string } } }).space;
+          if (s.folder?.ssh) sshSpaces.set(s.id, s.folder.ssh);
+          else sshSpaces.delete(s.id);
+          return;
+        }
         if (event !== "space.removed") return;
         const spaceId = (payload as { id: string }).id;
-        for (const [runId, instance] of instances) {
-          if (runs.get(runId)?.spaceId !== spaceId) continue;
-          if (instance.close) instance.close();
-          else instance.interrupt();
+        sshSpaces.delete(spaceId);
+        // Stop what runs there (a turn still starting never reaches its provider), then close the processes.
+        for (const t of service.store.listThreads(spaceId)) {
+          if (!t.activeTurnId) continue;
+          try {
+            service.run({ type: "turn.interrupt", commandId: "", threadId: t.threadId });
+          } catch (e) {
+            logWarn("agents", `could not stop ${t.threadId} of a removed Space`, e);
+          }
+        }
+        for (const threadId of service.registry.liveThreads()) {
+          if (service.store.threadSpace(threadId) !== spaceId) continue;
+          void service.registry.release(threadId);
         }
       });
-      if (!store) return;
-      // Rehydrate durable sessions: a restarted Core still lists them; ones that were mid-flight are marked
-      // interrupted (never auto-re-run — a half-finished tool call may have had side effects).
-      for (const { run, providerSession } of store.listRuns()) {
-        runs.set(run.id, run);
-        if (providerSession) providerSessions.set(run.id, providerSession);
-      }
-      for (const r of store.markInterruptedOnStartup()) runs.set(r.id, r);
+      service.init();
     },
     handlers: {
       "agents.models": () => availableModels(),
-      // `force` = the Re-check button: bypass the 60s detection cache.
       // Sessions started outside Melon in this Space's folder (T3's import). Each is marked with the Melon session
       // already linked to it, so one picked up before, or started in Melon, isn't offered twice.
       "agents.nativeSessions": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
         const { roots, exact, env } = await sessionScope(space);
         if (!roots.length) return [];
-        const linked = new Map<string, string>();
-        for (const [runId, prov] of providerSessions) linked.set(prov, runId);
-        for (const r of runs.values()) if (r.imported) linked.set(r.imported.sessionId, r.id);
+        const linked = linkedSessions();
         const found = await scanNativeSessions({ roots, exact, ...(env ? { env } : {}) });
+        watchSessions();
+        const held = space.folder?.ssh ? new Map() : await heldSessions(found);
         return found.map(({ path: _path, source, ...s }) => {
-          const runId = linked.get(s.sessionId);
-          const info = { ...s, sourceLabel: sourceLabel(s.provider, source) };
+          const runId = linked.get(s.sessionId)?.runId;
+          const availability = held.get(`${s.provider}:${s.sessionId}`);
+          const info = { ...s, sourceLabel: sourceLabel(s.provider, source), ...(availability ? { availability } : {}) };
           return runId ? { ...info, runId: asAgentRunId(runId) } : info;
         });
       },
@@ -506,7 +565,17 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         }
         let names: Promise<Map<string, string>> | null = null;
         const spaceNames = () => (names ??= Promise.resolve(ctx.store.listSpaces()).then((l) => new Map(l.map((x) => [x.id as string, x.name]))));
-        return { sessions: await Promise.all(page.map((s) => sessionInfo(s, sc, space.id, linked, spaceNames))), ...more };
+        watchSessions();
+        // Each row says when another program has it open or is running it (§9.1); this machine's sessions only.
+        const held = sc.remote ? new Map() : await heldSessions(page);
+        const sessions = await Promise.all(page.map((s) => sessionInfo(s, sc, space.id, linked, spaceNames)));
+        return {
+          sessions: sessions.map((x) => {
+            const a = held.get(`${x.provider}:${x.sessionId}`);
+            return a ? { ...x, availability: a } : x;
+          }),
+          ...more,
+        };
       },
 
       "agents.importSession": async (params) => {
@@ -547,37 +616,44 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const dir = join(ctx.config.spacesDir, space.id, "agents", runId);
         await mkdir(dir, { recursive: true });
         const transcriptPath = join(dir, "transcript.jsonl");
-        const run: AgentRun = {
-          id: asAgentRunId(runId),
-          spaceId: space.id,
-          adapter: provider,
-          // The session's own model, so it carries on as it was; the platform's default if it never said.
-          model: native.model ?? MODELS.find((m) => m.harness === provider)?.id,
-          permissionMode: "auto",
-          // The provider keys a session to the folder it ran in: resuming from anywhere else would start a new one.
-          cwd,
-          state: "done",
-          title: native.title,
-          startedAt: native.startedAt,
-          endedAt: native.updatedAt,
-          transcriptPath,
-          imported: { provider, sessionId, at: Date.now(), ...(outside ? { folder } : {}), ...(inSpaceFolder ? { movedFrom: folder } : {}) },
-        };
-        providerSessions.set(runId, sessionId);
-        runs.set(runId, run);
-        store?.upsertRun(run, sessionId);
-        const out = createWriteStream(transcriptPath, { flags: "a" });
+        const imported = { provider, sessionId, at: Date.now(), ...(outside ? { folder } : {}), ...(inSpaceFolder ? { movedFrom: folder } : {}) };
+        service.run(
+          {
+            type: "thread.create",
+            commandId: `import_${runId}`,
+            thread: {
+              threadId: runId,
+              spaceId: space.id,
+              provider,
+              // The session's own model, so it carries on as it was; the platform's default if it never said.
+              model: native.model ?? MODELS.find((m) => m.harness === provider)?.id,
+              permissionMode: "auto",
+              // The provider keys a session to the folder it ran in: resuming from anywhere else would start a new one.
+              cwd,
+              title: native.title,
+              origin: "import",
+              imported,
+              transcriptPath,
+              createdAt: native.startedAt,
+              nativeRef: { nativeId: sessionId, strength: "strong", ...(sc.remote ? {} : { path: native.path }) },
+              ...(space.folder?.ssh ? { host: space.folder.ssh } : {}),
+            },
+          },
+          callerOf(params),
+        );
+        // The whole history streams in the background (§9.2): the newest page first (the session opens with it), then
+        // everything before it.
+        const job = service.native.importThread(runId, sc.remote ? undefined : native.path);
+        if (job) await Promise.race([job.recent, new Promise((r) => setTimeout(r, 5000).unref?.())]);
+        // Old clients read the history from the legacy log.
         for (const m of history.messages) {
-          const event: AgentEvent = { t: "message", role: m.role, text: m.text, at: m.at ?? native.updatedAt };
-          out.write(JSON.stringify({ ts: event.at, ...event }) + "\n");
           try {
-            store?.appendEvent(runId, event);
+            service.legacy.agentStore?.appendEvent(runId, { t: "message", role: m.role, text: m.text, at: m.at ?? native.updatedAt });
           } catch (e) {
             logWarn("agents", `could not store imported history for ${runId}`, e);
           }
         }
-        out.end();
-        update(run);
+        service.legacy.refreshRun(runId);
         return { runId: asAgentRunId(runId) };
       },
 
@@ -612,256 +688,194 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the
       // process env so a freshly-saved key is picked up, then query that platform's real model list.
-      "agents.detectModels": ({ platform }) =>
-        detectModels(platform, { ...process.env, ...agentEnvSecrets(ctx.config.home) }),
+      "agents.detectModels": ({ platform }) => detectModels(platform, { ...process.env, ...agentEnvSecrets(ctx.config.home) }),
 
-      "agents.start": async ({ spaceId, model, request }) => {
+      // ── old-client shims (one release) ───────────────────────────────────────────────────────────────────────
+      "agents.start": async (params) => {
+        const { spaceId, model } = params;
+        const { request } = params;
         const space = await ctx.requireSpace(spaceId);
-        // Fork: continue from a finished run's provider session in a new run (native fork on both providers).
-        const forkFrom = request.extra?.["forkFromRunId"];
-        if (typeof forkFrom === "string") {
-          const prov = providerSessions.get(forkFrom) ?? store?.providerSession(forkFrom) ?? undefined;
-          if (!prov) throw new Error("That session has no saved provider session to fork from.");
-          request = { ...request, resumeSessionId: prov, extra: { ...request.extra, fork: true } };
-        }
-        // Route the selected model to its harness (Claude Code / Codex / Cursor / …).
         const spec = resolveModel(model);
+        const remote = space.folder?.ssh;
+        const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
+        const harness = process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness;
+        if (remote && harness !== "claude" && harness !== "codex") throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);
         const runId = randomUUID();
         const dir = join(ctx.config.spacesDir, space.id, "agents", runId);
         await mkdir(dir, { recursive: true });
         const transcriptPath = join(dir, "transcript.jsonl");
-        transcripts.set(runId, createWriteStream(transcriptPath, { flags: "a" }));
-
-        // REMOTE space → run the agent ON the host over ssh (Codex model); else run locally. cwd is the
-        // remote project path for remote, the local Space folder otherwise.
-        const remote = space.folder?.ssh;
-        const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
-        const harness = process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness;
-        const instance = adapterFor(harness, remote ? { host: remote, path: cwd } : null);
-        // Inject the user's stored API keys as env for the agent process — local OR remote, for the process lifetime
-        // only (remote: over stdin, never argv or disk). Melon's own keys/tokens are never included. Anything the user
-        // typed in `extra.env` wins over a stored secret of the same name (PLAN.md §7.4).
-        const secretEnv = agentEnvSecrets(ctx.config.home);
-        request = {
-          ...request,
-          extra: {
-            ...request.extra,
-            ...(remote ? { ssh: remote, remotePath: cwd } : {}),
-            env: { ...secretEnv, ...((request.extra?.env as Record<string, string> | undefined) ?? {}) },
-          },
-        };
-        instances.set(runId, instance);
-
-        const permissionMode =
-          typeof request.extra?.["permissionMode"] === "string"
-            ? (request.extra["permissionMode"] as string)
-            : "auto";
-        const run: AgentRun = {
-          id: asAgentRunId(runId),
-          spaceId: space.id,
-          adapter: harness as AgentRun["adapter"],
-          model,
-          permissionMode,
-          ...(typeof request.extra?.["effort"] === "string" ? { effort: request.extra["effort"] as string } : {}),
-          cwd,
-          state: "thinking",
-          title: request.prompt.slice(0, 60),
-          startedAt: Date.now(),
-          turnStartedAt: Date.now(),
-          transcriptPath,
-        };
-        update(run);
-        // The opening prompt is part of the conversation like every follow-up (each view renders it from the log).
-        publish(runId, { t: "message", role: "user", text: request.prompt });
-
-        drive(run, instance, { ...request, cwd, model: spec.modelArg }, space.id);
-
-        return run;
+        const permissionMode = typeof request.extra?.["permissionMode"] === "string" ? (request.extra["permissionMode"] as string) : "auto";
+        const effort = typeof request.extra?.["effort"] === "string" ? (request.extra["effort"] as string) : undefined;
+        // Fork: continue from a finished run's provider session in a new run (native fork on both providers).
+        const forkFrom = request.extra?.["forkFromRunId"];
+        let fork: { threadId: string; nativeId: string } | undefined;
+        if (typeof forkFrom === "string") {
+          const src = service.store.getRef(forkFrom);
+          const nativeId = src?.nativeId ?? service.legacy.agentStore?.providerSession(forkFrom) ?? undefined;
+          if (!nativeId) throw new Error("That session has no saved provider session to fork from.");
+          fork = { threadId: forkFrom, nativeId };
+        }
+        // Claude (local): Melon picks the session id, so the thread is linked before Claude writes anything (§6).
+        const chosen = harness === "claude" && !remote ? randomUUID() : undefined;
+        startRequests.set(runId, { ...(request.contextFiles ? { contextFiles: request.contextFiles } : {}), extra: { ...(request.extra ?? {}) } });
+        try {
+          service.run(
+            {
+              type: "thread.create",
+              commandId: commandIdOf(params as { commandId?: unknown }),
+              thread: {
+                threadId: runId,
+                spaceId: space.id,
+                provider: harness,
+                title: request.prompt.slice(0, 60),
+                cwd,
+                model,
+                ...(effort ? { effort } : {}),
+                permissionMode,
+                origin: fork ? "fork" : callerOf(params).client.startsWith("mcp:") ? "mcp" : "melon",
+                transcriptPath,
+                ...(remote ? { host: remote } : {}),
+                ...(fork
+                  ? { parentThreadId: fork.threadId, forkFrom: fork }
+                  : typeof params.parentThreadId === "string" && callerOf(params).client.startsWith("mcp:")
+                    ? { parentThreadId: params.parentThreadId }
+                    : {}),
+                ...(chosen ? { nativeRef: { nativeId: chosen, strength: "weak" as const } } : {}),
+              },
+              prompt: { text: request.prompt },
+            },
+            callerOf(params),
+          );
+        } catch (e) {
+          startRequests.delete(runId);
+          throw e;
+        }
+        return service.legacy.refreshRun(runId)!;
       },
 
       "agents.list": async ({ spaceId }) => {
-        const all = [...runs.values()];
+        const all = [...ctx.runtime.agentRuns.values()];
         if (!spaceId) return all;
         return all.filter((r) => r.spaceId === spaceId);
       },
 
-      "agents.permission": ({ runId, requestId, decision }) => {
-        instances.get(runId)?.respondToPermission(requestId, decision);
-        const run = runs.get(runId);
-        if (run) {
-          run.state = "running";
-          update(run);
+      "agents.permission": async (params) => {
+        const { runId, requestId, decision } = params;
+        try {
+          await service.orch.execute({ type: "request.respond", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, requestId, decision }, callerOf(params));
+        } catch (e) {
+          // Old clients answered blindly; an answer that lost the race (or a stale panel) is not an error for them.
+          if (!(e instanceof RpcError) || (e.code !== "conflict" && e.code !== "not_found")) throw e;
+          logDebug("agents", `permission answer ignored: ${e.message}`);
         }
       },
 
       "agents.revert": async ({ runId, checkpoint }) => {
-        const run = runs.get(runId);
-        if (!run) throw new Error("Unknown run");
-        if (instances.has(runId) && run.state !== "done") throw new Error("Wait for the agent to finish before reverting.");
-        if (!(await isPinned(run.cwd, runId, checkpoint))) throw new Error("That checkpoint isn't available any more.");
-        const paths = await restoreTree(run.cwd, checkpoint);
-        publish(runId, { t: "message", role: "system", text: paths.length ? `Restored ${paths.length} file${paths.length === 1 ? "" : "s"} to how they were before that turn.` : "Files already match that checkpoint." });
+        const t = service.store.getThread(runId);
+        if (!t) throw new Error("Unknown run");
+        if (t.activeTurnId) throw new Error("Wait for the agent to finish before reverting.");
+        if (!(await isPinned(t.cwd, runId, checkpoint))) throw new Error("That checkpoint isn't available any more.");
+        const paths = await restoreTree(t.cwd, checkpoint);
+        service.run({
+          type: "thread.revertNote",
+          commandId: "",
+          threadId: runId,
+          text: paths.length ? `Restored ${paths.length} file${paths.length === 1 ? "" : "s"} to how they were before that turn.` : "Files already match that checkpoint.",
+        });
         return { paths };
       },
 
-      "agents.interrupt": ({ runId }) => {
-        instances.get(runId)?.interrupt();
+      "agents.interrupt": async (params) => {
+        const threadId = threadIdOf(params as { threadId?: unknown; runId?: unknown });
+        if (!service.store.hasThread(threadId)) return undefined;
+        return service.orch.execute(
+          { type: "turn.interrupt", commandId: commandIdOf(params as { commandId?: unknown }), threadId, ...(params.turnId ? { turnId: params.turnId } : {}) },
+          callerOf(params),
+        );
       },
 
-      "agents.compact": async ({ runId }) => {
-        const run = runs.get(runId);
-        const instance = instances.get(runId);
-        if (!run) throw new Error("Unknown run");
-        if (BUSY.has(run.state)) throw new Error("Wait for the agent to finish this turn first.");
-        if (instance?.compact) {
-          publish(runId, { t: "message", role: "system", text: "Compacting the conversation…" });
-          run.state = "running";
-          run.turnStartedAt = Date.now();
-          update(run);
-          instance.compact();
+      "agents.compact": async (params) => {
+        const { runId } = params;
+        const t = service.store.getThread(runId);
+        if (!t) throw new Error("Unknown run");
+        if (t.activeTurnId) throw new Error("Wait for the agent to finish this turn first.");
+        // The legacy Codex adapter compacts only a live session; the native runtime resumes, then thread/compact/start.
+        if (t.provider === "codex" && process.env.MELON_CODEX_LEGACY === "1" && !service.registry.has(runId)) {
+          legacyNotice(runId, "Send a message to reopen this session, then compact it.");
           return;
         }
-        // No live session: Claude Code resumes and runs its own /compact; Codex needs its session running first.
-        if (run.adapter === "claude") {
-          await (self.handlers["agents.sendMessage"] as (p: { runId: string; text: string }) => Promise<void>)({ runId, text: "/compact" });
-          return;
+        if (!service.registry.has(runId)) await service.precheck(runId);
+        try {
+          await service.orch.execute({ type: "thread.compact", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId }, callerOf(params));
+        } catch (e) {
+          if (e instanceof RpcError && (e.code === "native_session_busy" || e.code === "unavailable")) legacyNotice(runId, e.message);
+          else throw e;
         }
-        publish(runId, { t: "message", role: "system", text: "Send a message to reopen this session, then compact it." });
       },
 
-      "agents.queued": ({ runId, id, action }) => {
-        const run = runs.get(runId);
-        const item = run?.queued?.find((q) => q.id === id);
-        if (!run || !item) return;
-        run.queued = run.queued!.filter((q) => q.id !== id);
-        if (!run.queued.length) delete run.queued;
-        const instance = instances.get(runId);
-        if (action === "steer" && instance?.send) deliver(run, instance, item.text, BUSY.has(run.state));
-        else update(run);
-      },
-
-      "agents.sendMessage": async ({ runId, text, mode }) => {
-        const run = runs.get(runId);
-        const instance = instances.get(runId);
-        if (run && !instance) {
-          // The live process is gone (Core restart / earlier crash). Resume from the provider's own saved session
-          // when it supports that; otherwise say so. This is an explicit user action — never automatic.
-          const prov = providerSessions.get(runId) ?? store?.providerSession(runId) ?? undefined;
-          if (!prov) {
-            publish(runId, {
-              t: "message",
-              role: "system",
-              text: "This session can no longer be resumed (no provider session was saved). Start a new session.",
-            });
-            return;
-          }
-          const space = await ctx.requireSpace(run.spaceId);
-          const spec = resolveModel(run.model ?? "");
-          const harness = process.env.MELON_ENABLE_MOCK_AGENT && run.adapter === "mock" ? "mock" : spec.harness;
-          const ssh = space.folder?.ssh;
-          let resumed: AgentAdapter;
-          try {
-            resumed = adapterFor(harness, ssh ? { host: ssh, path: run.cwd } : null);
-          } catch (e) {
-            publish(runId, { t: "message", role: "system", text: (e as Error).message });
-            return;
-          }
-          const prior = retiring.get(runId);
-          if (prior) {
-            await Promise.race([prior, new Promise((r) => setTimeout(r, 5000))]);
-            retiring.delete(runId);
-          }
-          instances.set(runId, resumed);
-          if (run.transcriptPath) transcripts.set(runId, createWriteStream(run.transcriptPath, { flags: "a" }));
-          publish(runId, { t: "message", role: "user", text });
-          run.state = "thinking";
-          run.endedAt = undefined;
-          run.turnStartedAt = Date.now();
-          update(run);
-          drive(
-            run,
-            resumed,
-            {
-              cwd: run.cwd,
-              prompt: text,
-              model: spec.modelArg,
-              resumeSessionId: prov,
-              extra: {
-                env: agentEnvSecrets(ctx.config.home),
-                permissionMode: run.permissionMode ?? "auto",
-                ...(run.effort ? { effort: run.effort } : {}),
-                ...(ssh ? { ssh, remotePath: run.cwd } : {}),
-              },
-            },
-            space.id,
+      "agents.queued": async (params) => {
+        const { runId, id, action } = params;
+        try {
+          await service.orch.execute(
+            { type: "queue", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, turnId: id, action: action === "steer" ? "promote_to_steer" : "cancel" },
+            callerOf(params),
           );
-          return;
+        } catch (e) {
+          if (!(e instanceof RpcError) || (e.code !== "conflict" && e.code !== "not_found")) throw e;
         }
-        if (!instance || !run) return;
-        if (!instance.send) {
-          ctx.bus.emit("notify", {
-            level: "info",
-            title: "Follow-up not supported",
-            body: "This platform runs one-shot; start a new session to continue.",
-          });
-          return;
-        }
-        // While a turn runs, a follow-up waits in a visible queue (T3's default) unless the user steers it in.
-        if (BUSY.has(run.state) && mode !== "steer") {
-          run.queued = [...(run.queued ?? []), { id: randomUUID(), text, at: Date.now() }];
-          update(run);
-          return;
-        }
-        deliver(run, instance, text, BUSY.has(run.state));
       },
 
-      "agents.setModel": ({ runId, model }) => {
-        const instance = instances.get(runId);
-        const run = runs.get(runId);
-        if (!run) throw new RpcError("not_found", "That session is no longer available.");
+      "agents.sendMessage": async (params) => {
+        const { runId, text, mode } = params;
+        if (!service.store.hasThread(runId)) return;
+        try {
+          // While a turn runs, a follow-up waits in a visible queue (T3's default) unless the user steers it in.
+          await dispatch(runId, text, mode === "steer" ? "steer" : "auto", callerOf(params), { commandId: commandIdOf(params as { commandId?: unknown }), followUp: "queue" });
+        } catch (e) {
+          // Old clients have no ownership banner: say it in the conversation.
+          if (e instanceof RpcError && (e.code === "native_session_busy" || e.code === "unavailable" || e.code === "busy")) legacyNotice(runId, e.message);
+          else throw e;
+        }
+      },
+
+      "agents.setModel": async (params) => {
+        const { runId, model } = params;
+        const t = service.store.getThread(runId);
+        if (!t) throw new RpcError("not_found", "That session is no longer available.");
         // A session keeps its platform (as in T3 Code): another platform's model needs a new session.
         const spec = resolveModel(model);
         // Only when the model's platform is certain (a listed model, or a Claude/OpenAI id): a detected id with an
         // unfamiliar name falls back to "claude" in resolveModel and must not be refused on a Cursor/OpenCode session.
         const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex)/i.test(model);
-        if (certain && spec.harness !== run.adapter)
+        if (certain && spec.harness !== t.provider && t.provider !== "mock")
           throw new RpcError("invalid_params", "This session can only switch between its own platform's models. Start a new session to use another one.");
         // A session that isn't live right now (restored after a restart) takes the model when it resumes.
-        instance?.setModel?.(spec.modelArg);
-        run.model = model;
-        update(run);
+        await service.orch.execute({ type: "thread.configure", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, model, runtimeModel: spec.modelArg }, callerOf(params));
       },
 
-      "agents.setEffort": ({ runId, effort }) => {
-        const run = runs.get(runId);
-        if (!run) throw new RpcError("not_found", "That session is no longer available.");
-        if (!["low", "medium", "high", "xhigh", "max"].includes(effort)) throw new RpcError("invalid_params", "Unknown effort level.");
-        // A session that isn't live right now takes it when it resumes; a live one from its next turn.
-        instances.get(runId)?.setEffort?.(effort);
-        run.effort = effort;
-        update(run);
+      "agents.setEffort": async (params) => {
+        const { runId, effort } = params;
+        if (!service.store.hasThread(runId)) throw new RpcError("not_found", "That session is no longer available.");
+        await service.orch.execute({ type: "thread.configure", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, effort }, callerOf(params));
       },
 
-      "agents.setPermission": ({ runId, mode }) => {
-        const instance = instances.get(runId);
-        const run = runs.get(runId);
-        if (!instance || !run) return;
-        instance.setPermissionMode?.(mode);
-        run.permissionMode = mode;
-        update(run);
+      "agents.setPermission": async (params) => {
+        const { runId, mode } = params;
+        if (!service.store.hasThread(runId)) return;
+        await service.orch.execute({ type: "thread.configure", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, permissionMode: mode }, callerOf(params));
       },
 
       // An image a tool returned (stored by `storeImages`), as a data URL.
       "agents.media": async ({ runId, ref }) => {
         if (!/^[\w.-]+$/.test(ref) || ref.startsWith(".")) throw new Error("bad media ref");
-        const mime = imageMime(ref) ?? "application/octet-stream";
+        const mime = imageMime(ref) ?? (ref.endsWith(".txt") ? "text/plain" : "application/octet-stream");
         const data = await readFile(join(mediaDir(runId), ref));
         return { dataUrl: `data:${mime};base64,${data.toString("base64")}` };
       },
 
       // An image the agent wrote or looked at outside the Space (screenshots in /tmp, ~/Desktop): image types only, capped.
       "agents.readImage": async ({ runId, path }) => {
-        const run = runs.get(runId);
+        const run = runOf(runId);
         if (!run) throw new Error("unknown run");
         const mime = imageMime(path);
         if (!mime) throw new Error("not an image");
@@ -871,13 +885,14 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
 
       "agents.events": ({ runId, afterSeq }) => {
-        if (!store) return { events: [], headSeq: 0 };
-        return store.events(runId, afterSeq ?? 0);
+        const s = service.legacy.agentStore;
+        if (!s) return { events: [], headSeq: 0 };
+        return s.events(runId, afterSeq ?? 0);
       },
 
       "agents.history": async ({ runId }) => {
-        const run = runs.get(runId);
-        if (!run) return [];
+        const run = runOf(runId);
+        if (!run?.transcriptPath) return [];
         try {
           const raw = await readFile(run.transcriptPath, "utf8");
           const events: AgentEvent[] = [];
@@ -895,11 +910,218 @@ export const agentsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return [];
         }
       },
+
+      // ── threads (docs/AGENT-SESSIONS.md §11, §12) ────────────────────────────────────────────────────────────
+      "agents.subscribe": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        const sub = subscriberOf(params);
+        if (sub) ctx.runtime.agentSubs.subscribe(sub, threadId);
+        const afterSeq = typeof params.afterSeq === "number" && Number.isInteger(params.afterSeq) ? params.afterSeq : undefined;
+        const r = service.hub.subscribe(threadId, afterSeq);
+        markSeen(threadId);
+        // Opened: anything the session gained outside Melon since it was last read comes in now (§9.3).
+        service.native.onOpen(threadId);
+        return r;
+      },
+      "agents.unsubscribe": (params) => {
+        const sub = subscriberOf(params);
+        if (sub) ctx.runtime.agentSubs.unsubscribe(sub, threadIdOf(params));
+      },
+      "agents.subscribeSpace": (params) => {
+        const sub = subscriberOf(params);
+        const spaceId = typeof params.spaceId === "string" ? params.spaceId : undefined;
+        if (sub) ctx.runtime.agentSubs.subscribeSpace(sub, spaceId);
+        return { threads: service.hub.summaries(spaceId) };
+      },
+      "agents.unsubscribeSpace": (params) => {
+        const sub = subscriberOf(params);
+        if (sub) ctx.runtime.agentSubs.unsubscribeSpace(sub, typeof params.spaceId === "string" ? params.spaceId : undefined);
+      },
+      "agents.thread": (params) => requireThread(threadIdOf(params)),
+      "agents.threads": ({ spaceId, includeArchived }) =>
+        service.store
+          .listThreads(spaceId)
+          .filter((t) => includeArchived || !t.archivedAt)
+          .map(publicThread),
+      "agents.historyPage": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        return service.hub.history(threadId, params.before, typeof params.maxTurns === "number" ? params.maxTurns : undefined);
+      },
+      "agents.items": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (typeof params.turnId !== "string") throw new RpcError("invalid_params", "turnId is required.");
+        let items = service.store.itemsOfTurns(threadId, [params.turnId]);
+        if (params.parentItemId) items = items.filter((i) => i.parentItemId === params.parentItemId);
+        if (Array.isArray(params.itemIds)) {
+          if (params.itemIds.length > 500) throw new RpcError("invalid_params", "At most 500 itemIds.");
+          const want = new Set(params.itemIds);
+          items = items.filter((i) => want.has(i.itemId));
+        }
+        return items;
+      },
+      "agents.dispatch": async (params) => {
+        const threadId = threadIdOf(params);
+        if (!DISPATCH_MODES.has(params.mode)) throw new RpcError("invalid_params", "mode must be auto, start, queue, steer, restart or defer.");
+        if (typeof params.text !== "string") throw new RpcError("invalid_params", "text is required.");
+        if (params.followUp !== undefined && params.followUp !== "queue" && params.followUp !== "steer") throw new RpcError("invalid_params", 'followUp must be "queue" or "steer".');
+        const attachments = attachmentsOf(params.attachments);
+        return dispatch(threadId, params.text, params.mode, callerOf(params), {
+          commandId: commandIdOf(params, true),
+          ...(attachments ? { attachments } : {}),
+          ...(params.targetTurnId ? { targetTurnId: params.targetTurnId } : {}),
+          ...(params.followUp ? { followUp: params.followUp } : {}),
+        });
+      },
+      "agents.queue": async (params) => {
+        const threadId = threadIdOf(params);
+        if (!QUEUE_ACTIONS.has(params.action)) throw new RpcError("invalid_params", "Unknown queue action.");
+        if (params.action === "list") {
+          requireThread(threadId);
+          return { commandId: params.commandId ?? "", seq: service.store.lastSeq(threadId), threadId: asAgentRunId(threadId), outcome: "listed", queue: service.hub.queue(threadId) };
+        }
+        if (params.action === "send_now" && !service.registry.has(threadId)) await service.precheck(threadId);
+        return service.orch.execute(
+          {
+            type: "queue",
+            commandId: commandIdOf(params, true),
+            threadId,
+            action: params.action as Exclude<QueueAction, "list">,
+            ...(params.turnId ? { turnId: params.turnId } : {}),
+            ...(typeof params.text === "string" ? { text: params.text } : {}),
+            ...(params.beforeTurnId !== undefined ? { beforeTurnId: params.beforeTurnId } : {}),
+          },
+          callerOf(params),
+        );
+      },
+      "agents.wait": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (params.until !== undefined && !["settled", "needs_input", "any"].includes(params.until)) throw new RpcError("invalid_params", 'until must be "settled", "needs_input" or "any".');
+        const timeoutMs = typeof params.timeoutMs === "number" ? Math.max(0, Math.min(MAX_WAIT_MS, params.timeoutMs)) : MAX_WAIT_MS;
+        return service.orch.wait(threadId, { ...(params.turnId ? { turnId: params.turnId } : {}), ...(params.until ? { until: params.until } : {}), timeoutMs });
+      },
+      "agents.respond": (params) =>
+        service.orch.execute(
+          { type: "request.respond", commandId: commandIdOf(params, true), threadId: threadIdOf(params), requestId: params.requestId, decision: params.decision },
+          callerOf(params),
+        ),
+      "agents.configure": (params) => {
+        const threadId = threadIdOf(params);
+        const t = requireThread(threadId);
+        let runtimeModel: string | undefined;
+        if (typeof params.model === "string") {
+          const spec = resolveModel(params.model);
+          const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex)/i.test(params.model);
+          if (certain && spec.harness !== t.provider && t.provider !== "mock")
+            throw new RpcError("invalid_params", "This session can only switch between its own platform's models. Start a new session to use another one.");
+          runtimeModel = spec.modelArg;
+        }
+        return service.orch.execute(
+          {
+            type: "thread.configure",
+            commandId: commandIdOf(params, true),
+            threadId,
+            ...(params.model !== undefined ? { model: params.model } : {}),
+            ...(params.effort !== undefined ? { effort: params.effort } : {}),
+            ...(params.permissionMode !== undefined ? { permissionMode: params.permissionMode } : {}),
+            ...(runtimeModel ? { runtimeModel } : {}),
+          },
+          callerOf(params),
+        );
+      },
+      "agents.release": (params) =>
+        service.orch.execute({ type: "thread.release", commandId: commandIdOf(params, true), threadId: threadIdOf(params), ...(params.interrupt ? { interrupt: true } : {}) }, callerOf(params)),
+      "agents.takeOver": async (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (params.arm) await service.precheck(threadId);
+        return service.orch.execute({ type: "thread.takeOver", commandId: commandIdOf(params, true), threadId, arm: params.arm !== false }, callerOf(params));
+      },
+      "agents.follow": async (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        const sub = subscriberOf(params);
+        if (sub) ctx.runtime.agentSubs.subscribe(sub, threadId);
+        await service.precheck(threadId);
+        // Follow live (§8): the native file is tailed (fs.watch, 300 ms debounce) while this client follows it.
+        service.native.follow(threadId, sub ?? callerOf(params).client, { subscriber: !!sub });
+        return service.hub.subscribe(threadId, typeof params.afterSeq === "number" ? params.afterSeq : undefined);
+      },
+      "agents.unfollow": (params) => {
+        const sub = subscriberOf(params);
+        const threadId = threadIdOf(params);
+        if (sub) ctx.runtime.agentSubs.unsubscribe(sub, threadId);
+        service.native.unfollow(threadId, sub ?? callerOf(params).client);
+      },
+      "agents.continue": async (params) => {
+        const threadId = threadIdOf(params);
+        const t = requireThread(threadId);
+        if (t.activeTurnId) throw new RpcError("busy", "A turn is running.");
+        const turn = params.turnId ? service.store.getTurn(params.turnId) : service.store.lastTurn(threadId);
+        if (!turn || turn.threadId !== threadId) throw new RpcError("not_found", "That turn isn't in this session.");
+        if (turn.status !== "interrupted" && turn.status !== "failed") throw new RpcError("conflict", "That turn wasn't cut short.");
+        return dispatch(threadId, CONTINUE_PROMPT, "start", callerOf(params), { commandId: commandIdOf(params, true), origin: "continuation", continues: turn.turnId });
+      },
+      "agents.fork": async (params) => {
+        const threadId = threadIdOf(params);
+        const src = requireThread(threadId);
+        const newId = randomUUID();
+        const space = await ctx.store.getSpace(src.spaceId);
+        const dir = join(ctx.config.spacesDir, src.spaceId, "agents", newId);
+        await mkdir(dir, { recursive: true });
+        const chosen = src.provider === "claude" && !space?.folder?.ssh ? randomUUID() : undefined;
+        return service.orch.execute(
+          {
+            type: "thread.fork",
+            commandId: commandIdOf(params, true),
+            threadId,
+            newThreadId: newId,
+            transcriptPath: join(dir, "transcript.jsonl"),
+            ...(params.atItemId ? { atItemId: params.atItemId } : {}),
+            ...(params.title ? { title: params.title } : {}),
+            ...(chosen ? { nativeId: chosen } : {}),
+          },
+          callerOf(params),
+        );
+      },
+      "agents.stopTask": (params) =>
+        service.orch.execute({ type: "thread.stopTask", commandId: commandIdOf(params, true), threadId: threadIdOf(params), itemId: params.itemId }, callerOf(params)),
+      "agents.commandOutput": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        const sub = subscriberOf(params);
+        if (sub) ctx.runtime.agentSubs.watchOutput(sub, threadId, params.itemId);
+        const r = service.output.read(threadId, params.itemId, typeof params.fromSeq === "number" ? params.fromSeq : 0);
+        const item = service.store.getItem(params.itemId);
+        return { chunks: r.chunks, done: r.done || (!!item && item.status !== "running" && item.status !== "pending") };
+      },
+      "agents.availability": async (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (params.refresh) await service.precheck(threadId);
+        return service.store.getThread(threadId)!.availability;
+      },
     },
-    dispose() {
+    async dispose() {
+      sessionIndex.stop();
+      if (indexStop) clearTimeout(indexStop);
       unsubscribe?.();
       unsubscribe = null;
+      await service.dispose();
     },
   };
+
+  /** A client has the thread open now: its last turn is "seen" (the shell stream's `unseen`). */
+  function markSeen(threadId: string): void {
+    try {
+      service.store.patchInternal(threadId, (i, t) => ({ ...i, seenSeq: t.lastSeq }));
+    } catch {
+      /* best effort */
+    }
+  }
+
   return self;
 };
