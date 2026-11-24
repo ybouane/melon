@@ -37,7 +37,7 @@ enum AppSheet: Identifiable, Hashable {
 final class AppModel {
     static let phoneSpaceId = "phone"
     static let privateSpaceId = "private"
-    static let freshStartAfter: TimeInterval = 10 * 60
+    static let freshStartAfter: TimeInterval = 5 * 60
     static let livePageLimit = 8
 
     let services: MelonServices?
@@ -512,13 +512,15 @@ final class AppModel {
         phone.flush()
     }
 
-    /// Short interruptions resume the page; after ~10 minutes the app opens on a fresh search (tabs kept).
+    /// Short interruptions resume where you were; after ~5 minutes away the app opens on the new tab page with the
+    /// keyboard up (Arc Search's launch state), from a page or a tool tab alike. Tabs are kept, and a sheet that's
+    /// asking something (pairing, a permission) stays.
     func didBecomeActive() {
         defer { backgroundedAt = nil }
         let current: String? = if case .web(.phone(let id)) = route { id } else { nil }
         phone.archiveStaleTabs(except: current)
         if let ref = currentRef, !exists(ref) { goHome() }
-        if let at = backgroundedAt, Date.now.timeIntervalSince(at) > Self.freshStartAfter, case .web = route {
+        if let at = backgroundedAt, Date.now.timeIntervalSince(at) > Self.freshStartAfter, sheet == nil {
             isDrawerPresented = false
             goHome()
         }
