@@ -32,6 +32,13 @@ export const v2command = <T = unknown>(
 
 export interface ThreadSubscription {
   mode: "pending" | "v2" | "legacy";
+  /** Where the open thread's view stands: its first snapshot is on the way, it is live, or the last try failed (and
+   *  another is scheduled). */
+  status: "idle" | "loading" | "live" | "error";
+  /** The last subscribe failure, while `status` is "error". */
+  error: string | null;
+  /** Try again now (the retry button). */
+  retry: () => void;
   state: ThreadState;
   /** Live command output for an item: the ring buffer first, then chunks until it completes. */
   subscribeOutput: (itemId: string, onChunk: (chunk: string) => void) => () => void;
@@ -55,11 +62,20 @@ export function useThreadSubscription(
   const threadRef = useRef(threadId);
   threadRef.current = threadId;
   const sub = client.subscriberId;
+  const [status, setStatus] = useState<ThreadSubscription["status"]>(threadId ? "loading" : "idle");
+  const [error, setError] = useState<string | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attempts = useRef(0);
+  const clearRetry = (): void => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  };
 
   const subscribe = useCallback(
-    async (afterSeq?: number) => {
+    async (afterSeq?: number): Promise<void> => {
       const id = threadRef.current as AgentRunId | null;
       if (!id || v2Known === false) return;
+      clearRetry();
       try {
         const result = (await client.call("agents.subscribe", {
           threadId: id,
@@ -71,6 +87,9 @@ export function useThreadSubscription(
         setMode("v2");
         dispatch({ kind: "subscribe", result: result as never });
         ready.current = true;
+        attempts.current = 0;
+        setStatus("live");
+        setError(null);
         // A replay doesn't carry the shared draft: ask for it (a snapshot has it).
         if (result.kind === "replay")
           void (client.call as unknown as AnyCall)("agents.draft", { threadId: id })
@@ -81,11 +100,21 @@ export function useThreadSubscription(
         // What arrived while the snapshot was on its way: the seq dedupe drops what it already covers.
         for (const a of buffer.current.splice(0)) dispatch(a);
       } catch (e) {
+        if (threadRef.current !== id) return;
         if (isUnknownMethod(e)) {
           v2Known = false;
           setMode("legacy");
+          setStatus("live");
+          return;
         }
-        // Other errors (the Core restarting, a remote link swapping routes): the next reconnect or focus retries.
+        // The Core restarting, a server still connecting, a remote link swapping routes: say so and try again with a
+        // growing pause (T3 retries its thread stream the same way). A replay that failed retries as a snapshot.
+        setError(e instanceof Error ? e.message : String(e));
+        setStatus(ready.current ? "live" : "error");
+        const wait = Math.min(15_000, 800 * 2 ** attempts.current++);
+        retryTimer.current = setTimeout(() => {
+          if (threadRef.current === id) void subscribe(ready.current ? seqRef.current : undefined);
+        }, wait);
       }
     },
     [client, sub],
@@ -99,9 +128,14 @@ export function useThreadSubscription(
       kind: "subscribe",
       result: { kind: "snapshot", seq: 0, thread: { threadId: threadId ?? "" } as never, turns: [], items: [] },
     });
+    clearRetry();
+    attempts.current = 0;
+    setError(null);
+    setStatus(threadId ? "loading" : "idle");
     if (!threadId) return;
     void subscribe();
     return () => {
+      clearRetry();
       if (v2Known)
         void client.call("agents.unsubscribe", { threadId: threadId as AgentRunId, subscriberId: sub }).catch(() => {});
     };
@@ -140,12 +174,12 @@ export function useThreadSubscription(
   // Back online, or back to the front: replay what was missed.
   const wasConnected = useRef(connected);
   useEffect(() => {
-    if (connected && !wasConnected.current && ready.current) void subscribe(seqRef.current);
+    if (connected && !wasConnected.current && threadRef.current) void subscribe(ready.current ? seqRef.current : undefined);
     wasConnected.current = connected;
   }, [connected, subscribe]);
   useEffect(() => {
     const onFront = (): void => {
-      if (document.visibilityState === "visible" && ready.current) void subscribe(seqRef.current);
+      if (document.visibilityState === "visible" && threadRef.current) void subscribe(ready.current ? seqRef.current : undefined);
     };
     document.addEventListener("visibilitychange", onFront);
     return () => document.removeEventListener("visibilitychange", onFront);
@@ -231,7 +265,7 @@ export function useThreadSubscription(
         });
       })
       .catch(() => {
-        dryCursor.current = before; // tried; the next scroll after a change retries
+        /* a failed page is tried again on the next scroll to the top */
       })
       .finally(() => {
         loadingRef.current = false;
@@ -239,5 +273,19 @@ export function useThreadSubscription(
       });
   }, [client, mode]);
 
-  return { mode: mode === "pending" && v2Known === false ? "legacy" : mode, state, subscribeOutput, loadEarlier, loadingEarlier };
+  const retry = useCallback(() => {
+    attempts.current = 0;
+    void subscribe(ready.current ? seqRef.current : undefined);
+  }, [subscribe]);
+
+  return {
+    mode: mode === "pending" && v2Known === false ? "legacy" : mode,
+    status,
+    error,
+    retry,
+    state,
+    subscribeOutput,
+    loadEarlier,
+    loadingEarlier,
+  };
 }
