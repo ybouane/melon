@@ -34,22 +34,31 @@ ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
 # or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
 BUNDLE_ID="surf.melon.browser"
-# The app version (CFBundleShortVersionString) is the Chromium version the engine is built from, plus an optional
-# MELON_VERSION_SUFFIX letter for re-releases on the same Chromium (156.0.8078.47, 156.0.8078.47-a, …): see
-# tooling/melon-version.sh. Official builds are keyed on it, the updater compares it, and remote hosts are pinned to it.
+# The app version (CFBundleShortVersionString) is the Chromium version the engine is built from, then the app's own
+# MAJOR.MINOR.PATCH from tooling/versions.json (158.0.8127.36-0.9.0): see tooling/melon-version.sh and tooling/versions.mjs.
+# Official builds are keyed on it and the updater compares its Melon part. Remote hosts are pinned to the Melon Server
+# version the app bundles (MelonServerVersion), not to the app's.
 APP_VERSION="${MELON_VERSION:-$("$ROOT/tooling/melon-version.sh")}"
-VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[a-z]{1,3})?$'
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+$'
 if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
-  [[ "$APP_VERSION" =~ $VERSION_RE ]] || { echo "error: official builds need a <chromium>[-suffix] version (got $APP_VERSION)"; exit 1; }
+  [[ "$APP_VERSION" =~ $VERSION_RE ]] || { echo "error: official builds need a <chromium>-<MAJOR.MINOR.PATCH> version (got $APP_VERSION)"; exit 1; }
 else
   [[ "$APP_VERSION" =~ ^[0-9A-Za-z.+-]{1,32}$ ]] || { echo "invalid MELON_VERSION: $APP_VERSION"; exit 1; }
 fi
 if [[ "$APP_VERSION" =~ $VERSION_RE ]]; then
-  BUNDLE_VERSION="$(MELON_VERSION_SUFFIX="$(printf '%s' "$APP_VERSION" | sed -n 's/^[0-9.]*-//p')" "$ROOT/tooling/melon-version.sh" --bundle-version 2>/dev/null)"
-  BUNDLE_VERSION="${APP_VERSION%%-*}.${BUNDLE_VERSION##*.}"
+  BUNDLE_VERSION="$("$ROOT/tooling/melon-version.sh" --bundle-version "$APP_VERSION")"
 else
   BUNDLE_VERSION="1"
 fi
+# The Melon Server version this app's Core runs as (and pins remote hosts to): the bundled artifact's, else
+# MELON_SERVER_VERSION, else tooling/versions.json's.
+if [ -n "${MELON_CORE_ARTIFACT:-}" ]; then
+  SERVER_VERSION="$(basename "$MELON_CORE_ARTIFACT" | sed -n 's/^melon-service-\([0-9][0-9.]*[0-9]\)-darwin-.*$/\1/p')"
+  [ -n "$SERVER_VERSION" ] || { echo "error: can't read the version of $MELON_CORE_ARTIFACT"; exit 1; }
+else
+  SERVER_VERSION="${MELON_SERVER_VERSION:-$("$ROOT/tooling/melon-version.sh" --server)}"
+fi
+[[ "$SERVER_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: the Melon Server version must be MAJOR.MINOR.PATCH (got $SERVER_VERSION)"; exit 1; }
 
 # ── Melon Cloud: official build or self-build (decided before compiling, so a misconfigured official build fails fast) ──
 xml() { local s="${1//&/&amp;}"; s="${s//</&lt;}"; printf '%s' "${s//>/&gt;}"; }
@@ -73,7 +82,6 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
     [ "$(printf '%s=' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
       || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key "
     CLOUD_PLIST+="  <key>MelonReleasePublicKey</key><string>$(xml "$MELON_RELEASE_PUBKEY")</string>"$'\n'
-    CLOUD_PLIST+="  <key>MelonChannel</key><string>$(xml "${MELON_CHANNEL:-stable}")</string>"$'\n'
   else
     echo "    note: no MELON_RELEASE_PUBKEY — this build won't update itself"
   fi
@@ -172,6 +180,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${APP_VERSION}</string>
   <key>CFBundleVersion</key><string>${BUNDLE_VERSION}</string>
+  <key>MelonServerVersion</key><string>${SERVER_VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 The Melon Authors. Apache License 2.0.</string>
@@ -297,9 +306,9 @@ BUNDLED_CORE=0
 if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   ART="${MELON_CORE_ARTIFACT:-}"
   if [ -z "$ART" ]; then
-    echo "==> packaging melon-service $APP_VERSION for this Mac"
+    echo "==> packaging melon-service $SERVER_VERSION for this Mac"
     PACK_OUT="$(mktemp -d)"
-    MELON_CORE_VERSION="$APP_VERSION" node "$ROOT/tooling/package-core.mjs" --runtime node --out "$PACK_OUT" >/dev/null
+    MELON_CORE_VERSION="$SERVER_VERSION" node "$ROOT/tooling/package-core.mjs" --runtime node --out "$PACK_OUT" >/dev/null
     ART="$(ls "$PACK_OUT"/melon-service-*-darwin-*.tar.gz | head -1)"
   fi
   [ -f "$ART" ] || { echo "error: no melon-service artifact at $ART"; exit 1; }
@@ -426,6 +435,6 @@ else
   codesign --force --deep --sign "$SIGN_ID" "$APP" >/dev/null 2>&1 || echo "   (codesign skipped)"
 fi
 
-echo "==> built $APP  version $APP_VERSION  (engine embedded: $EMBEDDED_ENGINE, Core bundled: $BUNDLED_CORE)"
+echo "==> built $APP  version $APP_VERSION, Melon Server $SERVER_VERSION  (engine embedded: $EMBEDDED_ENGINE, Core bundled: $BUNDLED_CORE)"
 echo "    Launch:  open \"$APP\"   (or ./tooling/run-melon.sh to also start the Core)"
 echo "    Engine:  set MELON_FORCE_ENGINE=1 to REQUIRE the Chromium engine (fail loudly if absent)."

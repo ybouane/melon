@@ -123,9 +123,9 @@ const TAR_OWNER = isBsdTar ? ["--uid", "0", "--gid", "0", "--uname", "root", "--
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const pkg = JSON.parse(readFileSync(join(root, "core", "package.json"), "utf8"));
-// melon-service ships with the app and carries the app's version (the Chromium version + optional suffix), so a Melon
-// pins its remote hosts to exactly the runtime it was released with.
-const version = process.env.MELON_CORE_VERSION ?? execFileSync(join(root, "tooling", "melon-version.sh"), { encoding: "utf8" }).trim() ?? pkg.version;
+// melon-service has its own MAJOR.MINOR.PATCH (tooling/versions.json, `melon-version.sh --server`); the app bundles one
+// and pins its remote hosts to exactly that runtime. Release builds pass the planned version in MELON_CORE_VERSION.
+const version = process.env.MELON_CORE_VERSION || execFileSync(join(root, "tooling", "melon-version.sh"), ["--server"], { encoding: "utf8" }).trim() || pkg.version;
 const name = `melon-service-${version}`;
 console.log(`==> melon-service ${version} for ${os}/${releaseArch} (${runtime === "bun" ? "single binary" : "Node runtime"})`);
 // Work on the same volume as the repo: `pnpm deploy` mis-relativizes paths across volumes (e.g. an external SSD).

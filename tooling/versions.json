@@ -1,0 +1,7 @@
+{
+  "products": {
+    "desktop": { "version": "0.9.0", "inputs": null },
+    "server": { "version": "0.9.0", "inputs": null },
+    "ios": { "version": "0.9.0", "inputs": null }
+  }
+}
