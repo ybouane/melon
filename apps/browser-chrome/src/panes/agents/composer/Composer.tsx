@@ -61,6 +61,8 @@ export interface ComposerProps {
   initialMarkdown?: string;
   placeholder: string;
   onChange(md: string): void;
+  /** The text field gained or lost focus (shared drafts never replace text while it's focused). */
+  onFocusChange?(focused: boolean): void;
   /** Enter ("primary") or ⌘Enter ("alternate"). */
   onSubmit(kind: "primary" | "alternate"): void;
   /** Esc with no menu open; true when the parent used it. */
@@ -370,6 +372,8 @@ const RichComposer = forwardRef<ComposerHandle, ComposerProps>(function RichComp
       refreshMenus(ed);
     },
     onSelectionUpdate: ({ editor: ed }) => refreshMenus(ed),
+    onFocus: () => propsRef.current.onFocusChange?.(true),
+    onBlur: () => propsRef.current.onFocusChange?.(false),
   });
   editorRef.current = editor;
 
@@ -493,6 +497,8 @@ const PlainComposer = forwardRef<ComposerHandle, ComposerProps>(function PlainCo
           refresh(e.target.value, e.target.selectionStart);
         }}
         onSelect={(e) => refresh(e.currentTarget.value, e.currentTarget.selectionStart)}
+        onFocus={() => props.onFocusChange?.(true)}
+        onBlur={() => props.onFocusChange?.(false)}
         onPaste={(e) => {
           const imgs = imageFiles(e.clipboardData);
           if (imgs.length) {

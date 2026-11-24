@@ -40,33 +40,86 @@ export const draftKey = (threadId: string | null | undefined, spaceId: string | 
   threadId ? `${PREFIX}${threadId}` : `${PREFIX}new:${spaceId ?? ""}`;
 
 export function loadDraft(key: string, kv: KV | null = store()): string {
+  return loadDraftState(key, kv).text;
+}
+
+/** A draft as kept here: the text, and the rev/text this device last synced with the Core (thread drafts). */
+export interface LocalDraft {
+  text: string;
+  rev?: number;
+  synced?: string;
+}
+
+export function loadDraftState(key: string, kv: KV | null = store()): LocalDraft {
   try {
     const raw = kv?.getItem(key);
-    if (!raw) return "";
-    const v = JSON.parse(raw) as { md?: string; at?: number };
-    return typeof v.md === "string" ? v.md : "";
+    if (!raw) return { text: "" };
+    const v = JSON.parse(raw) as { md?: string; rev?: number; synced?: string };
+    return {
+      text: typeof v.md === "string" ? v.md : "",
+      ...(typeof v.rev === "number" ? { rev: v.rev } : {}),
+      ...(typeof v.synced === "string" ? { synced: v.synced } : {}),
+    };
   } catch {
-    return "";
+    return { text: "" };
   }
 }
 
-export function saveDraft(key: string, md: string, kv: KV | null = store(), now = Date.now()): void {
+/**
+ * Keep the draft at once (every change: a tab switch, a reload or a discarded tab never loses what was typed). `sync`
+ * records what the Core has; without it the last recorded sync state is kept.
+ */
+export function saveDraft(key: string, md: string, kv: KV | null = store(), now = Date.now(), sync?: { rev: number; synced: string }): void {
   if (!kv) return;
   try {
-    if (!md.trim()) {
+    const meta = sync ?? (() => {
+      const cur = loadDraftState(key, kv);
+      return cur.rev !== undefined ? { rev: cur.rev, synced: cur.synced ?? "" } : undefined;
+    })();
+    if (!md.trim() && !meta?.synced) {
       kv.removeItem(key);
       return;
     }
-    kv.setItem(key, JSON.stringify({ md, at: now }));
+    kv.setItem(key, JSON.stringify({ md, at: now, ...(meta ? { rev: meta.rev, synced: meta.synced } : {}) }));
     pruneDrafts(kv, now);
   } catch {
     /* storage full or blocked: drafts are best effort */
   }
 }
 
+/** Images and files attached in the composer, kept with the draft (best effort: skipped when too big to store). */
+export interface DraftAttachment {
+  name: string;
+  dataUrl: string;
+  size?: number;
+}
+const ATTACH_MAX_CHARS = 2_000_000;
+
+export function saveDraftAttachments(key: string, list: DraftAttachment[], kv: KV | null = store(), now = Date.now()): void {
+  if (!kv) return;
+  try {
+    const k = `${key}:att`;
+    const json = JSON.stringify({ list, at: now });
+    if (!list.length || json.length > ATTACH_MAX_CHARS) kv.removeItem(k);
+    else kv.setItem(k, json);
+  } catch {
+    /* best effort */
+  }
+}
+
+export function loadDraftAttachments(key: string, kv: KV | null = store()): DraftAttachment[] {
+  try {
+    const v = JSON.parse(kv?.getItem(`${key}:att`) ?? "null") as { list?: DraftAttachment[] } | null;
+    return Array.isArray(v?.list) ? v.list.filter((a) => typeof a?.name === "string" && typeof a?.dataUrl === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export const clearDraft = (key: string, kv: KV | null = store()): void => {
   try {
     kv?.removeItem(key);
+    kv?.removeItem(`${key}:att`);
   } catch {
     /* ignore */
   }

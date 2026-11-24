@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
-import type { AgentEvent, AgentRun, AgentRunId, AgentState, ModelInfo, NativeSessionInfo, GitFileDiff, GitFileStatus, PlatformInfo, SpaceId } from "@melon/types";
+import type { AgentDefaults, AgentEvent, AgentRun, AgentRunId, AgentState, ModelInfo, NativeSessionInfo, GitFileDiff, GitFileStatus, PlatformInfo, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
@@ -42,7 +42,19 @@ import { ProseCtx } from "./agents/markdown.js";
 import { FixContext, SUBSCRIPTION, installAndSignIn } from "./agents/cards.js";
 import { Lightbox, PAPERCLIP_SVG, SEND_SVG, STOP_SVG, Spinner, StepGlyph, dirOf } from "./agents/ui.js";
 import { Composer, type ComposerHandle, type SlashCommand } from "./agents/composer/Composer.js";
-import { PromptHistory, clearDraft, draftKey, loadDraft, promptTooLong, saveDraft, PROMPT_MAX_CHARS } from "./agents/composer/drafts.js";
+import {
+  PromptHistory,
+  clearDraft,
+  draftKey,
+  loadDraft,
+  loadDraftAttachments,
+  loadDraftState,
+  promptTooLong,
+  saveDraft,
+  saveDraftAttachments,
+  PROMPT_MAX_CHARS,
+} from "./agents/composer/drafts.js";
+import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed } from "./agents/timeline/rows.js";
 import { buildTimeline, importStatus, liveSubagents, threadNowLine } from "./agents/presentation.js";
@@ -95,6 +107,16 @@ const lsSet = (k: string, v: string): void => {
   } catch {
     /* ignore */
   }
+};
+
+/** This install's id in shared drafts (`agents.setDraft` deviceId). */
+const draftDeviceId = (): string => {
+  let id = lsGet("melon.agent.deviceId");
+  if (!id || !/^[A-Za-z0-9:_.-]{1,128}$/.test(id)) {
+    id = `mac-${(typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)).slice(0, 12)}`;
+    lsSet("melon.agent.deviceId", id);
+  }
+  return id;
 };
 const kfmt = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
@@ -1029,6 +1051,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setComposer("");
     composerRef.current?.clear();
     clearDraft(draftKey(activeRun, spaceId));
+    // The Core clears the shared draft when the message is dispatched; nothing more to save for it.
+    draftSync.current?.sent();
     if (text === "/compact" && !attachments.length && !busy) {
       void client.call("agents.compact", { runId: activeRun }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
       return;
@@ -1197,7 +1221,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   /** A session's model as just picked, shown at once while the Core applies it. */
   const [runModel, setRunModel] = useState<Record<string, string>>({});
+  const [runEffort, setRunEffort] = useState<Record<string, Effort>>({});
   const changeModel = (model: string) => {
+    if (creating) pickedNew.current = true;
     setDraftModel(model);
     if (activeRun && !creating) {
       const run = activeRun;
@@ -1215,7 +1241,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   /** Effort: the default for new sessions, and for an open session from its next turn on. */
   const changeEffort = (e: Effort) => {
     setEffort(e);
-    if (activeRun && !creating) void client.call("agents.setEffort", { runId: activeRun, effort: e }).catch(() => {});
+    if (creating) pickedNew.current = true;
+    if (activeRun && !creating) {
+      const run = activeRun;
+      setRunEffort((m) => ({ ...m, [run]: e }));
+      void client.call("agents.setEffort", { runId: run, effort: e }).catch(() =>
+        setRunEffort((m) => {
+          const n = { ...m };
+          delete n[run];
+          return n;
+        }),
+      );
+    }
   };
   const changePerm = (mode: string) => {
     setPermMode(mode);
@@ -1223,6 +1260,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   };
   const [forkFrom, setForkFrom] = useState<string | null>(null);
   const newSession = () => {
+    pickedNew.current = false;
     setForkFrom(null);
     setCreating(true);
     setActiveRun(null);
@@ -1231,16 +1269,107 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   };
 
   // Drafts persist per session (and for the new-session composer), so a reload or a handoff keeps what was typed.
+  // Every change is kept locally at once (a tab switch, a reload or a discarded tab never loses it); a thread's draft is
+  // also shared through the Core (agents.setDraft), so other devices see it, without ever replacing what's being typed.
   const dKey = draftKey(creating ? null : activeRun, spaceId);
+  const dKeyRef = useRef(dKey);
+  dKeyRef.current = dKey;
   const initialDraft = useMemo(() => loadDraft(dKey), [dKey]);
   useEffect(() => {
     composerRef.current?.setMarkdown(initialDraft);
     setComposer(initialDraft);
   }, [initialDraft]);
+  const onComposerChange = useCallback((md: string) => {
+    setComposer(md);
+    saveDraft(dKeyRef.current, md);
+    draftSync.current?.edit(md);
+  }, []);
+  // Attachments stay with their draft too.
+  const attKey = useRef(dKey);
   useEffect(() => {
-    const t = setTimeout(() => saveDraft(dKey, composer), 300);
-    return () => clearTimeout(t);
-  }, [dKey, composer]);
+    attKey.current = dKey;
+    setAttachments(loadDraftAttachments(dKey));
+  }, [dKey]);
+  useEffect(() => saveDraftAttachments(attKey.current, attachments), [attachments]);
+
+  const deviceId = useMemo(draftDeviceId, []);
+  const draftSync = useRef<DraftSync | null>(null);
+  const composerFocused = useRef(false);
+  const sharedDraft = sub.state.draft;
+  const sharesDrafts = v2 && sharedDraft !== undefined && sub.state.thread?.threadId === activeRun;
+  useEffect(() => {
+    if (creating || !activeRun || !sharesDrafts) return;
+    const key = draftKey(activeRun, spaceId);
+    const threadId = activeRun;
+    const sync: DraftSync = new DraftSync({
+      save: (text, baseRev) => client.call("agents.setDraft", { threadId, text, baseRev, deviceId }),
+      apply: (text) => {
+        composerRef.current?.setMarkdown(text);
+        setComposer(text);
+        saveDraft(key, text);
+      },
+      onSynced: ({ text, rev }) => saveDraft(key, sync.local, undefined, undefined, { rev, synced: text }),
+    });
+    const shown = sync.init(loadDraftState(key), sub.state.draft ?? null);
+    if (shown !== (composerRef.current?.getMarkdown() ?? "")) {
+      composerRef.current?.setMarkdown(shown);
+      setComposer(shown);
+    }
+    saveDraft(key, shown, undefined, undefined, { rev: sync.rev, synced: sync.synced });
+    sync.setFocused(composerFocused.current);
+    draftSync.current = sync;
+    return () => {
+      sync.flush();
+      sync.dispose();
+      if (draftSync.current === sync) draftSync.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRun, creating, sharesDrafts, client, deviceId, spaceId]);
+  useEffect(() => {
+    if (sharedDraft !== undefined) draftSync.current?.remote(sharedDraft);
+  }, [sharedDraft]);
+  // Leaving the tab (or the app) saves what's pending now.
+  useEffect(() => {
+    const away = (): void => {
+      if (document.visibilityState === "hidden") draftSync.current?.flush();
+    };
+    const hide = (): void => draftSync.current?.flush();
+    document.addEventListener("visibilitychange", away);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", away);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, []);
+
+  // New threads start with the last model and effort used with their provider (the Core remembers them per provider).
+  const [defaults, setDefaults] = useState<AgentDefaults>({});
+  useEffect(() => {
+    (client.call as unknown as (m: string, p: unknown) => Promise<AgentDefaults | null>)("agents.defaults", {})
+      .then((d) => d && typeof d === "object" && setDefaults(d))
+      .catch(() => {});
+    return client.on("agent.defaults", (p) => {
+      if (p?.defaults) setDefaults(p.defaults);
+    });
+  }, [client]);
+  /** The user picked a model or effort in this new-session flow: defaults no longer move it. */
+  const pickedNew = useRef(false);
+  const applyDefaults = useCallback(
+    (platformId: string | null) => {
+      const pl = platforms.find((x) => x.id === platformId);
+      if (!pl) return false;
+      const d = defaults[pl.id];
+      const m = d?.model ? pl.models.find((x) => x.id === d.model) : undefined;
+      if (!m) return false;
+      setDraftModel(m.id);
+      if (d?.effort && isEffort(d.effort)) setEffort(d.effort);
+      return true;
+    },
+    [platforms, defaults],
+  );
+  useEffect(() => {
+    if (creating && !pickedNew.current) applyDefaults(draftPlatform);
+  }, [creating, draftPlatform, applyDefaults]);
 
   // Focus the composer on mount and whenever this tab becomes visible, so you can type immediately.
   useEffect(() => {
@@ -1348,14 +1477,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
-  const curModelId = creating ? draftModel : ((activeRun ? runModel[activeRun] : undefined) ?? current?.model ?? draftModel);
+  // An open session shows its own model and effort (the thread's config, live from the Core), never the new-session ones.
+  const threadModel = v2 && sub.state.thread?.threadId === activeRun ? sub.state.thread?.model : undefined;
+  const threadEffort = v2 && sub.state.thread?.threadId === activeRun ? sub.state.thread?.effort : undefined;
+  const curModelId = creating ? draftModel : ((activeRun ? runModel[activeRun] : undefined) ?? threadModel ?? current?.model ?? draftModel);
   const modelShort = (models.find((m) => m.id === curModelId)?.label ?? prettyModelId(curModelId)).replace(/^Claude\s+/, "").replace(/\s*\(recommended\)$/i, "");
   const curModel = models.find((m) => m.id === curModelId);
   // Still finding out which providers and models there are: show a loader instead of an empty or changing list.
   const modelsLoading = !platformsLoaded || (!!activePlatform && detecting.has(activePlatform.id));
   const noModelsYet = modelsLoading && !curModel;
   const caps = modelCaps(curModel?.harness ?? activePlatform?.id, curModel);
-  const ownEffort = !creating && current?.effort && isEffort(current.effort) ? current.effort : effort;
+  const openEffort = (activeRun ? runEffort[activeRun] : undefined) ?? threadEffort ?? current?.effort;
+  const ownEffort = !creating && openEffort && isEffort(openEffort) ? openEffort : effort;
   const shownEffort = caps.efforts.includes(ownEffort) ? ownEffort : caps.efforts[caps.efforts.length - 1]!;
   const needsSetup = creating && activePlatform && (!activePlatform.available || activePlatform.health?.auth === "unauthenticated");
   // While the setup card waits, notice an install or a sign-in finished elsewhere (the terminal the card opened) without
@@ -1539,7 +1672,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         key={`${composerMode}:${creating ? "new" : "run"}`}
         mode={composerMode}
         initialMarkdown={composer || initialDraft}
-        onChange={setComposer}
+        onChange={onComposerChange}
+        onFocusChange={(f) => {
+          composerFocused.current = f;
+          draftSync.current?.setFocused(f);
+        }}
         onSubmit={(kind) => {
           if (needsSetup) return;
           send(kind);
@@ -1666,8 +1803,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         // A session keeps its provider: picking another one starts a new session with it.
                         if (!creating && current && current.adapter !== p.id) newSession();
                         setDraftPlatform(p.id);
-                        const m = p.models.find((x) => x.available) ?? p.models[0];
-                        if (m) setDraftModel(m.id);
+                        pickedNew.current = false;
+                        if (!applyDefaults(p.id)) {
+                          const m = p.models.find((x) => x.available) ?? p.models[0];
+                          if (m) setDraftModel(m.id);
+                        }
                       }}
                     >
                       <PlatformLogo id={p.id} size={14} />
@@ -2056,6 +2196,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               ctx={timelineCtx}
               threadKey={activeRun ?? "new"}
               followSignal={followSignal}
+              history={v2 ? { hasMore: !!sub.state.historyCursor, loading: sub.loadingEarlier, onLoadEarlier: sub.loadEarlier } : undefined}
               empty={!busy ? <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div> : null}
             />
             </FixContext.Provider>

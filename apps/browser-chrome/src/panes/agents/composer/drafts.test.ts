@@ -5,10 +5,13 @@ import {
   clearDraft,
   draftKey,
   loadDraft,
+  loadDraftAttachments,
+  loadDraftState,
   pasteBecomesAttachment,
   promptTooLong,
   pruneDrafts,
   saveDraft,
+  saveDraftAttachments,
   type KV,
 } from "./drafts.js";
 
@@ -89,5 +92,26 @@ describe("prompt history (ArrowUp / ArrowDown)", () => {
     h.push("b");
     expect(h.browsing).toBe(false);
     expect(h.prev("")).toBe("b");
+  });
+});
+
+describe("thread drafts kept with their sync state", () => {
+  it("every save keeps the rev and synced text it last had; a clear with nothing synced removes the record", () => {
+    const kv = memKV();
+    saveDraft("melon.agent.draft.t1", "hello", kv, 1, { rev: 3, synced: "hello" });
+    saveDraft("melon.agent.draft.t1", "hello there", kv, 2);
+    expect(loadDraftState("melon.agent.draft.t1", kv)).toEqual({ text: "hello there", rev: 3, synced: "hello" });
+    // Emptied locally but the Core still has text: keep the record (the empty text is an unsynced edit).
+    saveDraft("melon.agent.draft.t1", "", kv, 3);
+    expect(loadDraftState("melon.agent.draft.t1", kv)).toEqual({ text: "", rev: 3, synced: "hello" });
+    saveDraft("melon.agent.draft.t1", "", kv, 4, { rev: 4, synced: "" });
+    expect(kv.map.has("melon.agent.draft.t1")).toBe(false);
+  });
+  it("attachments are kept beside the text and cleared with it", () => {
+    const kv = memKV();
+    saveDraftAttachments("melon.agent.draft.t2", [{ name: "a.png", dataUrl: "data:image/png;base64,AA" }], kv, 1);
+    expect(loadDraftAttachments("melon.agent.draft.t2", kv)).toEqual([{ name: "a.png", dataUrl: "data:image/png;base64,AA" }]);
+    clearDraft("melon.agent.draft.t2", kv);
+    expect(loadDraftAttachments("melon.agent.draft.t2", kv)).toEqual([]);
   });
 });
