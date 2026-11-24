@@ -559,6 +559,24 @@ export function rowAction(n: NativeSessionInfo): RowAction {
   return { kind: "pick" };
 }
 
+/**
+ * Another program has this earlier session open right now (the live index, §9.1): "Running in Claude Code · Terminal"
+ * while it works, "Open in Codex app" while it sits idle. Picking it up still works: Melon follows it live and queues
+ * your message until it's free.
+ */
+export function heldBadge(n: Pick<NativeSessionInfo, "availability">): { text: string; running: boolean; title: string } | undefined {
+  const a = n.availability;
+  if (!a) return undefined;
+  const running = a.state === "running_external";
+  return {
+    text: `${running ? "Running in" : "Open in"} ${a.label}`,
+    running,
+    title: running
+      ? `${a.label} is working in this session. Pick it up to follow it live; a message you send waits until it's free.`
+      : `${a.label} has this session open. Pick it up to follow it; a message you send waits until it's free.`,
+  };
+}
+
 /** Where a picked-up session runs, when that isn't the Space's folder ("in ~/Projects/other"), for its tab and header. */
 export function runFolderNote(run: Pick<AgentRun, "imported"> | null | undefined): string | undefined {
   if (run?.imported?.folder) return `in ${run.imported.folder}`;

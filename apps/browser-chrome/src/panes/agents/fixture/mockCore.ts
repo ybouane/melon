@@ -1,0 +1,126 @@
+/**
+ * A stand-in Core for the fixture page: answers `/__melon/rpc` from a scene and keeps a `/__melon/events` downlink
+ * open that `window.__melonMock.emit(event, payload)` writes frames to. No Core, no network: the real pane, the real
+ * client, mocked transport.
+ */
+import type { PlatformInfo } from "@melon/types";
+import { RUN, SPACE, type Scene } from "./scenes.js";
+
+const platforms: PlatformInfo[] = [
+  {
+    id: "claude",
+    label: "Claude Code",
+    available: true,
+    auth: "oauth",
+    contextWindow: 200_000,
+    models: [
+      {
+        id: "claude-opus-5-5",
+        label: "Opus 5.5",
+        harness: "claude",
+        available: true,
+        efforts: ["low", "medium", "high", "max"],
+      },
+      {
+        id: "claude-sonnet-5",
+        label: "Sonnet 5",
+        harness: "claude",
+        available: true,
+        efforts: ["low", "medium", "high", "max"],
+      },
+    ],
+    health: {
+      status: "ready",
+      installed: true,
+      auth: "authenticated",
+      checkedAt: 0,
+      slashCommands: [{ name: "release-notes", description: "Draft release notes" }],
+    },
+    planLimits: [
+      { window: "five_hour", used: 0.42, status: "allowed", at: Date.now(), resetsAt: Date.now() + 2 * 3_600_000 },
+      { window: "seven_day", used: 0.18, status: "allowed", at: Date.now(), resetsAt: Date.now() + 4 * 86_400_000 },
+    ],
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    available: true,
+    auth: "oauth",
+    models: [{ id: "gpt-6-codex", label: "GPT-6 Codex", harness: "codex", available: true }],
+  },
+];
+
+export function installMockCore(sc: Scene): void {
+  const enc = new TextEncoder();
+  let push: ((line: string) => void) | null = null;
+  const pending: string[] = [];
+  const emit = (event: string, payload: unknown): void => {
+    const line = JSON.stringify({ t: "evt", event, payload }) + "\n";
+    if (push) push(line);
+    else pending.push(line);
+  };
+  (window as unknown as { __melonMock: unknown }).__melonMock = { emit };
+
+  const handlers: Record<string, (p: Record<string, unknown>) => unknown> = {
+    "agents.platforms": () => platforms,
+    "agents.detectModels": () => platforms[0]!.models,
+    "agents.list": () => [sc.run],
+    "agents.events": () =>
+      sc.legacyEvents
+        ? {
+            events: sc.legacyEvents.map((event, i) => ({ seq: i + 1, ts: event.at ?? 0, event })),
+            headSeq: sc.legacyEvents.length,
+          }
+        : { events: [], headSeq: 0 },
+    "agents.history": () => [],
+    "agents.searchSessions": () => ({ sessions: sc.sessions ?? [], hasMore: false, matched: sc.sessions?.length ?? 0, complete: true }),
+    "agents.nativeSessions": () => [],
+    "agents.authStatus": () => ({ installed: true, signedIn: true }),
+    "git.status": () => ({
+      branch: "fix/login-limit",
+      ahead: 1,
+      files: [
+        { path: "src/auth/form.ts", index: " ", worktree: "M" },
+        { path: "src/auth/form.test.ts", index: "?", worktree: "?" },
+      ],
+    }),
+    "search.files": (p) =>
+      ["src/auth/form.ts", "src/auth/form.test.ts", "src/server/limit.ts"].filter((f) =>
+        f.includes(String(p.query ?? "")),
+      ),
+    "secrets.list": () => ({ names: [] }),
+    "agents.commandOutput": () => ({ text: "", seq: 0 }),
+  };
+  if (sc.v2 && sc.snapshot) handlers["agents.subscribe"] = () => sc.snapshot;
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes("/__melon/rpc")) {
+      const { method, params } = JSON.parse(String(init?.body ?? "{}")) as {
+        method: string;
+        params: Record<string, unknown>;
+      };
+      const h = handlers[method];
+      const body = h
+        ? { ok: true, result: h(params ?? {}) ?? null }
+        : method.startsWith("agents.") && sc.v2
+          ? { ok: true, result: null }
+          : { ok: false, error: { message: `no handler for method ${method}` } };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    }
+    if (url.includes("/__melon/events")) {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = (line) => controller.enqueue(enc.encode(line));
+          for (const l of pending.splice(0)) push(l);
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+    }
+    if (url.includes("/__melon/stream")) return new Response("{}");
+    return realFetch(input, init);
+  };
+  void RUN;
+  void SPACE;
+}

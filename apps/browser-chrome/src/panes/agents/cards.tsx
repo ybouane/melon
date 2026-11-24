@@ -1,0 +1,297 @@
+/**
+ * The cards a turn can stop on: an approval, the plan review, the agent's questions, the plan checklist, and a failure
+ * with its one-click fix.
+ */
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useClient } from "@melon/client";
+import type { AgentFailure, AgentQuestion, PlatformInfo } from "@melon/types";
+import { describeTool, type PlanStep } from "../agentModel.js";
+import { toolURL } from "../../toolUrl.js";
+import { AssistantText } from "./markdown.js";
+import { SHIELD_SVG } from "./ui.js";
+
+/** An inline approval: what the agent wants to do, in words, with the detail one click away. */
+export function PlanList(props: { steps: PlanStep[]; explanation?: string }): ReactNode {
+  const done = props.steps.filter((s) => s.status === "completed").length;
+  return (
+    <div className="ag-plan" aria-label="Plan">
+      <div className="ag-plan__head">
+        Plan{" "}
+        <span className="ag-plan__count">
+          {done}/{props.steps.length}
+        </span>
+      </div>
+      {props.explanation && <div className="ag-plan__why">{props.explanation}</div>}
+      <ol className="ag-plan__list">
+        {props.steps.map((s, i) => (
+          <li key={i} className={`ag-plan__step is-${s.status}`}>
+            <span className="ag-plan__dot" aria-hidden />
+            {s.text}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+export function Approval(props: {
+  id: string;
+  tool: string;
+  args: unknown;
+  reason?: string;
+  onRespond: (
+    id: string,
+    allow: boolean,
+    remember?: boolean,
+    answers?: Record<string, string[]>,
+    reason?: string,
+  ) => void;
+}): ReactNode {
+  const d = describeTool(props.tool, props.args);
+  const [detail, setDetail] = useState(false);
+  const argsText =
+    props.args == null ? "" : typeof props.args === "string" ? props.args : JSON.stringify(props.args, null, 2);
+  const allowRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => allowRef.current?.focus(), []);
+  return (
+    <div className="ag-approve" role="alertdialog" aria-label="Permission needed">
+      <div className="ag-approve__head">
+        <span className="ag-approve__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
+        <span className="ag-approve__q">
+          Allow the agent to <strong>{d.ask}</strong>
+          {d.target && <span className="ag-approve__target"> {d.target}</span>}?
+        </span>
+      </div>
+      {props.reason && <div className="ag-approve__reason">{props.reason}</div>}
+      {argsText && (
+        <button className="ag-link ag-approve__more" onClick={() => setDetail((x) => !x)}>
+          {detail ? "Hide details" : "Show details"}
+        </button>
+      )}
+      {detail && <pre className="ag-code">{argsText}</pre>}
+      <div className="ag-approve__actions">
+        <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>
+          Deny
+        </button>
+        <button
+          className="mln-btn mln-btn--ghost"
+          title="Don't ask again for this kind of action this session"
+          onClick={() => props.onRespond(props.id, true, true)}
+        >
+          Always allow
+        </button>
+        <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>
+          Allow
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Plan mode's hand-off: read the plan, then start building, build with edits auto-accepted, or ask for changes. */
+export function PlanReview(props: {
+  id: string;
+  plan: string;
+  onRespond: (
+    id: string,
+    allow: boolean,
+    remember?: boolean,
+    answers?: Record<string, string[]>,
+    reason?: string,
+  ) => void;
+  onOpen: (p: string, line?: number) => void;
+}): ReactNode {
+  const [revising, setRevising] = useState(false);
+  const [note, setNote] = useState("");
+  return (
+    <div className="ag-approve ag-planreview" role="group" aria-label="Review the plan">
+      <div className="ag-ask__h">Plan</div>
+      <div className="ag-planreview__body">
+        <AssistantText text={props.plan} onOpen={props.onOpen} />
+      </div>
+      {revising && (
+        <input
+          className="ag-ask__other"
+          autoFocus
+          placeholder="What should change?"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) =>
+            e.key === "Enter" && props.onRespond(props.id, false, false, undefined, note.trim() || undefined)
+          }
+        />
+      )}
+      <div className="ag-approve__actions">
+        <button
+          className="mln-btn mln-btn--ghost"
+          onClick={() =>
+            revising ? props.onRespond(props.id, false, false, undefined, note.trim() || undefined) : setRevising(true)
+          }
+        >
+          {revising ? "Send feedback" : "Keep planning"}
+        </button>
+        <button
+          className="mln-btn mln-btn--ghost"
+          title="Start building; keep asking before edits"
+          onClick={() => props.onRespond(props.id, true, false, { mode: ["default"] })}
+        >
+          Build, ask first
+        </button>
+        <button
+          className="mln-btn mln-btn--primary"
+          title="Start building and accept file edits automatically"
+          onClick={() => props.onRespond(props.id, true, true, { mode: ["acceptEdits"] })}
+        >
+          Build
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The agent's question(s): pick an option (or type one), then the turn carries on with the answer. */
+export function QuestionCard(props: {
+  id: string;
+  questions: AgentQuestion[];
+  onRespond: (
+    id: string,
+    allow: boolean,
+    remember?: boolean,
+    answers?: Record<string, string[]>,
+    reason?: string,
+  ) => void;
+}): ReactNode {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const answerFor = (q: AgentQuestion): string[] => {
+    const typed = (other[q.id] ?? "").trim();
+    return [...(picked[q.id] ?? []), ...(typed ? [typed] : [])];
+  };
+  const ready = props.questions.every((q) => answerFor(q).length > 0);
+  const toggle = (q: AgentQuestion, label: string) =>
+    setPicked((p) => {
+      const cur = p[q.id] ?? [];
+      return {
+        ...p,
+        [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label],
+      };
+    });
+  const submit = () =>
+    props.onRespond(props.id, true, false, Object.fromEntries(props.questions.map((q) => [q.id, answerFor(q)])));
+  return (
+    <div className="ag-ask" role="group" aria-label="The agent has a question">
+      {props.questions.map((q) => (
+        <div key={q.id} className="ag-ask__q">
+          {q.header && <div className="ag-ask__h">{q.header}</div>}
+          <div className="ag-ask__t">{q.question}</div>
+          <div className="ag-ask__opts">
+            {q.options.map((o) => {
+              const on = (picked[q.id] ?? []).includes(o.label);
+              return (
+                <button
+                  key={o.label}
+                  className={`ag-ask__opt${on ? " is-on" : ""}`}
+                  aria-pressed={on}
+                  onClick={() => {
+                    toggle(q, o.label);
+                    if (!q.multiSelect) setOther((x) => ({ ...x, [q.id]: "" }));
+                  }}
+                >
+                  <span className="ag-ask__l">{o.label}</span>
+                  {o.description && <span className="ag-ask__d">{o.description}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {q.allowOther !== false && (
+            <input
+              className="ag-ask__other"
+              type={q.secret ? "password" : "text"}
+              placeholder="Or type your own answer"
+              value={other[q.id] ?? ""}
+              onChange={(e) => {
+                setOther((x) => ({ ...x, [q.id]: e.target.value }));
+                if (!q.multiSelect && e.target.value) setPicked((p) => ({ ...p, [q.id]: [] }));
+              }}
+              onKeyDown={(e) => e.key === "Enter" && ready && submit()}
+            />
+          )}
+        </div>
+      ))}
+      <div className="ag-approve__actions">
+        <button
+          className="mln-btn mln-btn--ghost"
+          title="Let the agent decide"
+          onClick={() => props.onRespond(props.id, false)}
+        >
+          Skip
+        </button>
+        <button className="mln-btn mln-btn--primary" disabled={!ready} onClick={submit}>
+          Send answer
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What a failure card needs to offer its fix: the session's provider and Space (a remote Space's terminal runs on
+ *  its host, so Sign In / Install / Update happen where the agent runs). */
+export const FixContext = createContext<{ platform?: PlatformInfo; spaceId?: string; recheck?: () => void }>({});
+
+/** A turn that ended for a known reason: the plain explanation, the provider's own words, and the one-click fix. */
+export function FailureCard({ text, failure }: { text: string; failure: AgentFailure }): ReactNode {
+  const { platform: pl, spaceId, recheck } = useContext(FixContext);
+  const client = useClient();
+  const [busy, setBusy] = useState(false);
+  const runInTerminal = (command: string) => {
+    window.open(toolURL("terminal", spaceId ? { spaceId, command } : { command }), "_blank");
+    recheck?.();
+  };
+  let fix: { label: string; run: () => void; title?: string } | null = null;
+  if (failure.action === "signin" && pl?.authHint)
+    fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
+  else if (failure.action === "install" && pl?.installHint)
+    fix = {
+      label: pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install",
+      title: `Runs ${pl.installHint}`,
+      run: () => runInTerminal(installAndSignIn(pl)),
+    };
+  else if (failure.action === "update" && pl?.updateHint)
+    fix = { label: `Update ${pl.label}`, title: `Runs ${pl.updateHint}`, run: () => runInTerminal(pl.updateHint!) };
+  else if (failure.action === "reconnect" && spaceId)
+    fix = {
+      label: "Reconnect",
+      run: () => {
+        setBusy(true);
+        void client
+          .call("remote.connectSpace", { spaceId })
+          .catch(() => {})
+          .finally(() => setBusy(false));
+      },
+    };
+  const detail = failure.detail && !text.includes(failure.detail) ? failure.detail : null;
+  return (
+    <div className="ag-fail" role="alert">
+      <div className="ag-fail__body">
+        <div className="ag-fail__text">{text}</div>
+        {detail && <div className="ag-fail__detail">{detail}</div>}
+      </div>
+      {fix && (
+        <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy} onClick={fix.run}>
+          {busy ? "Connecting…" : fix.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The account a provider's sign-in uses (its subscription). */
+export const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Cursor" };
+
+/** Install a provider's CLI, then sign in, in one terminal (npm's absence is explained instead of failing silently). */
+export function installAndSignIn(pl: PlatformInfo): string {
+  let cmd = pl.installHint!;
+  if (/^npm /.test(cmd))
+    cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again."; false; fi`;
+  return pl.authHint && pl.auth === "oauth" ? `${cmd} && ${pl.authHint}` : cmd;
+}

@@ -1,0 +1,789 @@
+/**
+ * What the timeline shows, derived from thread state (docs/AGENT-SESSIONS.md §16.1). Pure, so the wording is tested.
+ *
+ * A turn reads: the prompt, then the agent's words and its work, grouped. Consecutive work items (tool calls, reasoning,
+ * hooks, notices) form a work group with a one-line summary ("Ran 2 commands, edited 3 files"), T3's
+ * `summarizeToolGroup` (`packages/client-runtime/src/work-log/presentation.ts`). While a turn runs, its latest group stays
+ * open, and the tail of the timeline shows what is happening now: the current action in present tense ("Running npm
+ * test"), the latest thought, and "Working for 1m 05s" with the phase. Once it settles, its work folds into one row.
+ */
+import { baseName, describeTool, parseUnifiedDiff, shortPath } from "../agentModel.js";
+import { childItems, orderedTurns, supersededItems, turnItems, type ThreadState } from "./threadClient.js";
+import type { FileChangeEntry, ItemType, LivePhase, ThreadInfo, ThreadItem, ThreadRequest, ThreadTurn } from "./threadTypes.js";
+
+/** Item types that are "work": folded into a work group. */
+const WORK_TYPES = new Set<ItemType>([
+  "reasoning",
+  "command_execution",
+  "file_change",
+  "file_read",
+  "file_search",
+  "web_search",
+  "web_fetch",
+  "mcp_tool",
+  "dynamic_tool",
+  "subagent",
+  "background_task",
+  "hook",
+  "image",
+  "system_notice",
+]);
+
+/** Work that has its own place while it runs (the subagent bar), so it isn't "the current action". */
+const NOT_ACTIONS = new Set<ItemType>(["reasoning", "system_notice", "subagent", "background_task", "hook"]);
+
+export type TimelineRow =
+  | { kind: "user"; key: string; turn: ThreadTurn; text: string; item?: ThreadItem }
+  | { kind: "assistant"; key: string; item: ThreadItem; text: string; streaming: boolean }
+  | {
+      kind: "work";
+      key: string;
+      turnId: string;
+      items: ThreadItem[];
+      summary: string;
+      live: boolean;
+      failed: number;
+      tookMs?: number;
+      folded: boolean;
+    }
+  | { kind: "todo"; key: string; item: ThreadItem }
+  | { kind: "plan"; key: string; item: ThreadItem; request?: ThreadRequest }
+  | { kind: "approval"; key: string; item: ThreadItem; request?: ThreadRequest }
+  | { kind: "question"; key: string; item: ThreadItem; request?: ThreadRequest }
+  | { kind: "divider"; key: string; item: ThreadItem; text: string }
+  | { kind: "notice"; key: string; item: ThreadItem }
+  | {
+      kind: "files";
+      key: string;
+      turn: ThreadTurn;
+      files: FileChangeEntry[];
+      diff?: string;
+      tree?: string;
+      turnIndex: number;
+    }
+  | {
+      kind: "live";
+      key: string;
+      action?: { item: ThreadItem; label: string; detail?: string; elapsedMs?: number };
+      thought?: { lines: string[]; startedAt?: number; live?: boolean };
+    }
+  | { kind: "working"; key: string; since?: number; phase?: LivePhase; hint?: string }
+  /** Turns written outside Melon: the Core's own divider ("3 messages added in Claude Code (Terminal) · 10:42",
+   *  `text`), or one the pane makes for a run of external turns that has none (an older Core). */
+  | { kind: "external"; key: string; turn: ThreadTurn; label: string; count: number; text?: string }
+  /** What a `/rewind` left behind (§9.3), folded: "Earlier attempt · 2 messages, ran 1 command". */
+  | { kind: "earlier"; key: string; items: ThreadItem[]; turns: number; summary: string };
+
+const ACTIVE_TURN = new Set(["starting", "running", "waiting", "interrupting"]);
+export const isTurnActive = (t: Pick<ThreadTurn, "status">): boolean => ACTIVE_TURN.has(t.status);
+export const isItemActive = (it: Pick<ThreadItem, "status" | "streaming">): boolean =>
+  it.status === "running" || it.status === "pending" || !!it.streaming;
+
+// ── Describing one item ──────────────────────────────────────────────────────────────────────────
+
+export type WorkAction =
+  "command" | "edit" | "read" | "code-search" | "search" | "fetch" | "delegate" | "mcp" | "other" | "hook" | "notice";
+
+export function workAction(it: Pick<ThreadItem, "type" | "payload">): WorkAction {
+  switch (it.type) {
+    case "command_execution":
+    case "background_task":
+      return "command";
+    case "file_change":
+      return "edit";
+    case "file_read":
+    case "image":
+      return "read";
+    case "file_search":
+      return "code-search";
+    case "web_search":
+      return "search";
+    case "web_fetch":
+      return "fetch";
+    case "subagent":
+      return "delegate";
+    case "mcp_tool":
+      return "mcp";
+    case "hook":
+      return "hook";
+    case "system_notice":
+      return "notice";
+    default:
+      return "other";
+  }
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+const CLAUSE: Record<WorkAction, (n: number) => string> = {
+  command: (n) => `Ran ${plural(n, "command", "commands")}`,
+  edit: (n) => `Edited ${plural(n, "file", "files")}`,
+  read: (n) => `Read ${plural(n, "file", "files")}`,
+  "code-search": (n) => (n === 1 ? "Searched the code" : `Searched the code ${n} times`),
+  search: (n) => (n === 1 ? "Searched the web" : `Searched the web ${n} times`),
+  fetch: (n) => `Fetched ${plural(n, "page", "pages")}`,
+  delegate: (n) => `Delegated to ${plural(n, "subagent", "subagents")}`,
+  mcp: (n) => `Used ${plural(n, "tool", "tools")}`,
+  other: (n) => `Used ${plural(n, "tool", "tools")}`,
+  hook: (n) => `Ran ${plural(n, "hook", "hooks")}`,
+  notice: (n) => plural(n, "update", "updates"),
+};
+// Changes first, as T3 ranks them (summaryActionPriority): what the agent did to the project matters most.
+const PRIORITY: Record<WorkAction, number> = {
+  command: 0,
+  edit: 0,
+  delegate: 0,
+  read: 1,
+  "code-search": 1,
+  search: 1,
+  fetch: 1,
+  mcp: 1,
+  hook: 2,
+  other: 2,
+  notice: 3,
+};
+
+/** Files an item touched: edits count distinct paths, so "edited 3 files" means three files. */
+function editedPaths(it: ThreadItem): string[] {
+  const ch = it.payload.changes?.map((c) => c.path) ?? [];
+  if (ch.length) return ch;
+  return it.payload.path ? [it.payload.path] : [it.itemId];
+}
+
+/**
+ * The one-line summary of a work group: at most three clauses, changes first, the rest counted
+ * ("Ran 2 commands, edited 3 files, and 4 other steps"). Reasoning alone reads "Thought". Claude's own
+ * `tool_use_summary` wins when it labelled the group.
+ */
+export function summarizeWork(items: ReadonlyArray<ThreadItem>): string {
+  const own = items.map((i) => i.payload.groupLabel).find((x): x is string => typeof x === "string" && x.length > 0);
+  if (own) return own;
+  const tools = items.filter((i) => i.type !== "reasoning");
+  if (!tools.length) return items.length > 1 ? `Thought ${items.length} times` : "Thought";
+  const groups = new Map<WorkAction, { first: number; ids: Set<string> }>();
+  tools.forEach((it, i) => {
+    const a = workAction(it);
+    const g = groups.get(a) ?? { first: i, ids: new Set<string>() };
+    if (a === "edit") for (const p of editedPaths(it)) g.ids.add(p);
+    else g.ids.add(it.itemId);
+    groups.set(a, g);
+  });
+  const ranked = [...groups.entries()]
+    .map(([action, g]) => ({ action, first: g.first, count: g.ids.size }))
+    .sort((a, b) => PRIORITY[a.action] - PRIORITY[b.action] || a.first - b.first);
+  const shown = ranked.slice(0, 3).sort((a, b) => a.first - b.first);
+  const rest = ranked.slice(3).reduce((n, g) => n + g.count, 0);
+  const clauses = shown.map((g) => CLAUSE[g.action](g.count));
+  if (rest > 0) clauses.push(plural(rest, "other step", "other steps"));
+  return clauses.map((c, i) => (i === 0 ? c : c.charAt(0).toLowerCase() + c.slice(1))).join(", ");
+}
+
+/** An item's tool name and input, for the shared tool describer. */
+function toolOf(it: ThreadItem): { tool: string; args: unknown } {
+  const p = it.payload;
+  if (p.tool) {
+    // The item's own fields fill in what the tool input lacks (a Core may send `command` / `path` without the input).
+    const input = p.input && typeof p.input === "object" ? (p.input as Record<string, unknown>) : {};
+    const filled: Record<string, unknown> = { ...input };
+    if (p.command && filled.command == null) filled.command = p.command;
+    if (p.path && filled.file_path == null && filled.path == null) filled.file_path = p.path;
+    if (p.query && filled.pattern == null && filled.query == null) filled.query = p.query;
+    if (p.url && filled.url == null) filled.url = p.url;
+    if ((p.description ?? p.summary) && filled.description == null) filled.description = p.description ?? p.summary;
+    return { tool: p.tool, args: p.input != null && typeof p.input !== "object" ? p.input : filled };
+  }
+  switch (it.type) {
+    case "command_execution":
+    case "background_task":
+      return { tool: "Bash", args: { command: p.command ?? "" } };
+    case "file_change":
+      return {
+        tool: p.changes?.some((c) => c.kind === "create") ? "Write" : "Edit",
+        args: { file_path: p.path ?? p.changes?.[0]?.path },
+      };
+    case "file_read":
+      return { tool: "Read", args: { file_path: p.path } };
+    case "file_search":
+      return { tool: "Grep", args: { pattern: p.query } };
+    case "web_search":
+      return { tool: "WebSearch", args: { query: p.query } };
+    case "web_fetch":
+      return { tool: "WebFetch", args: { url: p.url } };
+    case "subagent":
+      return { tool: "Task", args: { description: p.description ?? p.summary } };
+    default:
+      return { tool: p.title ?? it.type, args: p.input ?? {} };
+  }
+}
+
+export interface ItemDescription {
+  /** Past tense ("Ran", "Edited"). */
+  verb: string;
+  /** Present tense, while it runs ("Running", "Editing"). */
+  present: string;
+  target: string;
+  icon: ReturnType<typeof describeTool>["icon"];
+  mono: boolean;
+  add?: number;
+  del?: number;
+}
+
+const PRESENT: Record<string, string> = {
+  Read: "Reading",
+  Created: "Writing",
+  Edited: "Editing",
+  Ran: "Running",
+  Listed: "Listing",
+  Searched: "Searching for",
+  "Searched the web": "Searching the web for",
+  Fetched: "Fetching",
+  Delegated: "Delegating",
+  "Updated the plan": "Updating the plan",
+};
+
+export function describeItem(it: ThreadItem, cwd?: string): ItemDescription {
+  const { tool, args } = toolOf(it);
+  const d = describeTool(tool, args);
+  const p = it.payload;
+  let target = d.target;
+  // Paths read relative to the project, as the agent's folder sees them.
+  const a = args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  const argPath = [a.file_path, a.filePath, a.path, a.notebook_path].find(
+    (x): x is string => typeof x === "string" && x.length > 0,
+  );
+  const path = p.path ?? p.changes?.[0]?.path ?? argPath;
+  if (path && (d.icon === "file" || d.icon === "edit")) target = shortPath(path, cwd);
+  if (it.type === "file_change" && (p.changes?.length ?? 0) > 1) target = `${p.changes!.length} files`;
+  if (it.type === "subagent")
+    target = [p.subagentType, p.description ?? p.summary].filter(Boolean).join(" · ") || target;
+  if (it.type === "hook") {
+    const h = p.hook ?? {};
+    return {
+      verb: `Hook ${h.name ?? ""}`.trim(),
+      present: `Running hook ${h.name ?? ""}`.trim(),
+      target: [h.event, h.outcome].filter(Boolean).join(" · "),
+      icon: "tool",
+      mono: false,
+    };
+  }
+  if (it.type === "system_notice")
+    return { verb: "Note", present: "Note", target: oneLine(p.text ?? ""), icon: "list", mono: false };
+  if (it.type === "mcp_tool" || it.type === "dynamic_tool") {
+    const name = (p.title ?? tool).replace(/^mcp__([^_]+)__/, "$1 · ");
+    return { verb: name, present: `Using ${name}`, target: d.target === name ? "" : target, icon: "tool", mono: false };
+  }
+  // Counts the item carries (per file), else what its input says (Edit's old/new strings).
+  const counted = p.changes?.some((c) => c.add != null || c.del != null);
+  const add = counted ? p.changes!.reduce((n, c) => n + (c.add ?? 0), 0) : d.edit?.add;
+  const del = counted ? p.changes!.reduce((n, c) => n + (c.del ?? 0), 0) : d.edit?.del;
+  return {
+    verb: d.verb,
+    present: PRESENT[d.verb] ?? d.verb,
+    target,
+    icon: d.icon,
+    mono: d.icon === "terminal",
+    ...(d.icon === "edit" ? { add, del } : {}),
+  };
+}
+
+const oneLine = (s: string): string =>
+  s
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean) ?? "";
+
+/** "Running npm test", "Editing src/app.ts": what the agent is doing right now. */
+export function presentTense(it: ThreadItem, cwd?: string): string {
+  const d = describeItem(it, cwd);
+  return d.target ? `${d.present} ${d.target}` : d.present;
+}
+
+/** The last `n` non-empty lines of the latest thought, markdown stripped (T3 `liveThoughtLine`). */
+export function thoughtTail(markdown: string, n = 4): string[] {
+  const lines = markdown
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/, "")
+        .replace(/`+|\*\*|~~/g, "")
+        .replace(/(^|[^\w*])[*_]([^*_\n]+)[*_](?![\w*])/g, "$1$2")
+        .trim(),
+    )
+    .filter(Boolean);
+  return lines.slice(-n);
+}
+
+// ── Elapsed time ────────────────────────────────────────────────────────────────────────────────
+
+/** "48s", "1m 05s", "2h 03m" (T3 AgentElapsed: seconds padded once minutes show). */
+export function formatElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  if (m === 0) return `${s}s`;
+  const h = Math.floor(m / 60);
+  if (h === 0) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+const PHASE_HINT: Partial<Record<LivePhase, string>> = {
+  starting: "Starting",
+  requesting: "Waiting for the model",
+  thinking: "Thinking",
+  compacting: "Compacting context",
+  waiting_on_you: "Waiting for you",
+  settling: "Finishing",
+};
+
+/** The phase hint after "Working for …": "Retrying 2/10 in 8s", "Compacting context". */
+export function phaseHint(
+  live:
+    | {
+        phase?: LivePhase;
+        hint?: string;
+        retry?: { attempt: number; max?: number; delayMs?: number; why?: string };
+        thinkingTokens?: number;
+      }
+    | null
+    | undefined,
+): string | undefined {
+  if (!live) return undefined;
+  if (live.hint) return live.hint;
+  if (live.phase === "retrying" && live.retry) {
+    const of = live.retry.max ? `${live.retry.attempt}/${live.retry.max}` : String(live.retry.attempt);
+    const wait = live.retry.delayMs ? ` in ${Math.max(1, Math.round(live.retry.delayMs / 1000))}s` : "";
+    return `${live.retry.why ? `${live.retry.why} · ` : ""}Retrying ${of}${wait}`;
+  }
+  if (live.phase === "thinking" && live.thinkingTokens) {
+    const t = live.thinkingTokens;
+    return `Thinking · ~${t >= 1000 ? `${(t / 1000).toFixed(t >= 10_000 ? 0 : 1)}k` : t} tokens`;
+  }
+  return live.phase ? PHASE_HINT[live.phase] : undefined;
+}
+
+// ── Todo / plan ─────────────────────────────────────────────────────────────────────────────────
+
+export function todoSummary(todos: ReadonlyArray<{ text: string; status: string }>): {
+  done: number;
+  total: number;
+  current?: string;
+} {
+  const done = todos.filter((t) => t.status === "completed").length;
+  const current =
+    todos.find((t) => t.status === "in_progress")?.text ?? todos.find((t) => t.status === "pending")?.text;
+  return { done, total: todos.length, ...(current && done < todos.length ? { current } : {}) };
+}
+
+// ── The timeline ────────────────────────────────────────────────────────────────────────────────
+
+export interface TimelineOptions {
+  cwd?: string;
+  /** Whether a turn is running now (the legacy Core says so through the run, a v2 Core through the turn). */
+  now?: number;
+}
+
+/** Files a turn changed: its checkpoint's diff (ground truth, counts included), else what its edit items say. */
+export function turnFiles(items: ThreadItem[]): { files: FileChangeEntry[]; diff?: string; tree?: string } {
+  const cp = [...items].reverse().find((i) => i.type === "checkpoint");
+  if (cp) {
+    const fromDiff = cp.payload.diff
+      ? parseUnifiedDiff(cp.payload.diff).map((f): FileChangeEntry => ({
+          path: f.path,
+          add: f.add,
+          del: f.del,
+          kind: f.created ? "create" : "modify",
+        }))
+      : [];
+    const files = fromDiff.length ? fromDiff : (cp.payload.changes ?? []);
+    if (files.length) return { files, diff: cp.payload.diff, tree: cp.payload.checkpoint };
+  }
+  const by = new Map<string, FileChangeEntry>();
+  for (const it of items) {
+    if (it.type !== "file_change" || it.status !== "completed") continue;
+    for (const c of it.payload.changes ?? []) {
+      const prev = by.get(c.path);
+      by.set(c.path, {
+        path: c.path,
+        kind: prev?.kind ?? c.kind,
+        add: (prev?.add ?? 0) + (c.add ?? 0),
+        del: (prev?.del ?? 0) + (c.del ?? 0),
+      });
+    }
+  }
+  return { files: [...by.values()], ...(cp ? { diff: cp.payload.diff, tree: cp.payload.checkpoint } : {}) };
+}
+
+/** The request an approval / question item stands for, when the Core sent it separately. */
+function requestFor(state: Pick<ThreadState, "requests">, it: ThreadItem): ThreadRequest | undefined {
+  const id = it.payload.requestId;
+  if (id && state.requests[id]) return state.requests[id];
+  return Object.values(state.requests).find((r) => r.itemId === it.itemId);
+}
+
+/** "Earlier attempt · 2 messages, ran 1 command": what a folded earlier branch held. */
+export function earlierSummary(items: ReadonlyArray<ThreadItem>): string {
+  const msgs = items.filter((i) => i.type === "user_message" || i.type === "assistant_message").length;
+  const work = items.filter((i) => WORK_TYPES.has(i.type) && i.type !== "system_notice");
+  const parts: string[] = [];
+  if (msgs) parts.push(plural(msgs, "message", "messages"));
+  if (work.length) {
+    const w = summarizeWork(work);
+    parts.push(parts.length ? w.charAt(0).toLowerCase() + w.slice(1) : w);
+  }
+  return parts.length ? `Earlier attempt · ${parts.join(", ")}` : "Earlier attempt";
+}
+
+const isExternalDivider = (i: ThreadItem): boolean => i.type === "divider" && i.payload.divider === "external";
+
+export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): TimelineRow[] {
+  const rows: TimelineRow[] = [];
+  const { timeline } = orderedTurns(state);
+  const lastActive = [...timeline].reverse().find(isTurnActive);
+  // What `/rewind` superseded collects here and folds into one row before whatever comes next.
+  let earlier: ThreadItem[] = [];
+  let earlierTurns = new Set<string>();
+  const flushEarlier = (): void => {
+    if (!earlier.length) return;
+    rows.push({
+      kind: "earlier",
+      key: `earlier:${earlier[0]!.itemId}`,
+      items: earlier,
+      turns: earlierTurns.size,
+      summary: earlierSummary(earlier),
+    });
+    earlier = [];
+    earlierTurns = new Set();
+  };
+  const external = (t: ThreadTurn | undefined): boolean => !!t && t.origin === "external";
+  timeline.forEach((turn, turnIndex) => {
+    const live = turn === lastActive;
+    const hidden = supersededItems(state, turn.turnId);
+    const items = turnItems(state, turn.turnId);
+    if (!items.length && hidden.length) {
+      // The whole turn was an earlier attempt.
+      earlier.push(...hidden);
+      earlierTurns.add(turn.turnId);
+      return;
+    }
+    flushEarlier();
+    const userItem = items.find((i) => i.type === "user_message");
+    const prompt = userItem?.payload.text ?? (hidden.some((i) => i.type === "user_message") ? undefined : turn.text);
+    // Turns added outside Melon: the Core's divider when it sent one; for a run of external turns without one, the
+    // pane says it at the run's first turn.
+    const coreDivider = items.find(isExternalDivider);
+    if (coreDivider)
+      rows.push({
+        kind: "external",
+        key: `item:${coreDivider.itemId}`,
+        turn,
+        label: turn.externalLabel ?? "another app",
+        count: 0,
+        text: coreDivider.payload.text ?? "",
+      });
+    else if (external(turn) && !external(timeline[turnIndex - 1])) {
+      const run: ThreadTurn[] = [];
+      for (let k = turnIndex; k < timeline.length && external(timeline[k]); k++) run.push(timeline[k]!);
+      const runItems = run.flatMap((t) => turnItems(state, t.turnId));
+      if (!runItems.some(isExternalDivider))
+        rows.push({
+          kind: "external",
+          key: `${turn.turnId}:ext`,
+          turn,
+          label: turn.externalLabel ?? "another app",
+          count: runItems.filter((i) => i.type === "user_message" || i.type === "assistant_message").length,
+        });
+    }
+    if (prompt != null && prompt !== "")
+      rows.push({ kind: "user", key: `${turn.turnId}:user`, turn, text: prompt, item: userItem });
+
+    // Work items gathered between other rows; a settled turn folds all its work into one group.
+    const settledFold =
+      !live && items.some((i) => WORK_TYPES.has(i.type) && i.type !== "reasoning" && i.type !== "system_notice");
+    let group: ThreadItem[] = [];
+    let foldAt = -1;
+    const allWork: ThreadItem[] = [];
+    const flush = (): void => {
+      if (!group.length) return;
+      if (settledFold) {
+        allWork.push(...group);
+        if (foldAt < 0) {
+          foldAt = rows.length;
+          rows.push({
+            kind: "work",
+            key: `${turn.turnId}:work`,
+            turnId: turn.turnId,
+            items: [],
+            summary: "",
+            live: false,
+            failed: 0,
+            folded: true,
+          });
+        }
+      } else {
+        rows.push({
+          kind: "work",
+          key: `${turn.turnId}:g:${group[0]!.itemId}`,
+          turnId: turn.turnId,
+          items: group,
+          summary: summarizeWork(group),
+          live: live && group.some(isItemActive),
+          failed: group.filter((i) => i.status === "failed").length,
+          folded: false,
+        });
+      }
+      group = [];
+    };
+    for (const it of items) {
+      if (it.type === "user_message" || it.type === "checkpoint") continue;
+      if (WORK_TYPES.has(it.type)) {
+        group.push(it);
+        continue;
+      }
+      flush();
+      switch (it.type) {
+        case "assistant_message":
+          if ((it.payload.text ?? "") !== "" || it.streaming)
+            rows.push({
+              kind: "assistant",
+              key: `item:${it.itemId}`,
+              item: it,
+              text: it.payload.text ?? "",
+              streaming: !!it.streaming && live,
+            });
+          break;
+        case "todo_list":
+          rows.push({ kind: "todo", key: `item:${it.itemId}`, item: it });
+          break;
+        case "proposed_plan":
+          rows.push({ kind: "plan", key: `item:${it.itemId}`, item: it, request: requestFor(state, it) });
+          break;
+        case "approval_request": {
+          const request = requestFor(state, it);
+          const pending = request ? request.status === "pending" : it.status === "pending";
+          const isPlan =
+            (request?.kind ?? "") === "plan_review" || (it.payload.tool ?? request?.payload.tool) === "ExitPlanMode";
+          if (pending) rows.push({ kind: isPlan ? "plan" : "approval", key: `item:${it.itemId}`, item: it, request });
+          break;
+        }
+        case "user_input_request": {
+          const request = requestFor(state, it);
+          const pending = request ? request.status === "pending" : it.status === "pending";
+          if (pending) rows.push({ kind: "question", key: `item:${it.itemId}`, item: it, request });
+          break;
+        }
+        case "compaction":
+          rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: compactionLabel(it) });
+          break;
+        case "divider":
+          if (!isExternalDivider(it))
+            rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: it.payload.text ?? "" });
+          break;
+        case "error":
+          rows.push({ kind: "notice", key: `item:${it.itemId}`, item: it });
+          break;
+        default:
+          break;
+      }
+    }
+    flush();
+    // A pending request no item stands for (a Core that sends requests only): its card still shows, at the turn's end.
+    const shown = new Set(items.map((i) => i.payload.requestId).filter(Boolean));
+    for (const r of Object.values(state.requests)) {
+      if (
+        r.turnId !== turn.turnId ||
+        r.status !== "pending" ||
+        shown.has(r.requestId) ||
+        (r.itemId && state.items[r.itemId])
+      )
+        continue;
+      const it: ThreadItem = {
+        itemId: `req:${r.requestId}`,
+        turnId: turn.turnId,
+        ordinal: Number.MAX_SAFE_INTEGER,
+        type: r.kind === "question" || r.kind === "elicitation" ? "user_input_request" : "approval_request",
+        status: "pending",
+        payload: {
+          requestId: r.requestId,
+          tool: r.payload.tool,
+          input: r.payload.args,
+          questions: r.payload.questions,
+        },
+      };
+      const kind =
+        r.kind === "question" || r.kind === "elicitation"
+          ? "question"
+          : r.kind === "plan_review" || r.payload.tool === "ExitPlanMode"
+            ? "plan"
+            : "approval";
+      rows.push({ kind, key: `req:${r.requestId}`, item: it, request: r } as TimelineRow);
+    }
+    if (settledFold && foldAt >= 0) {
+      const took =
+        turn.startedAt && turn.completedAt && turn.completedAt > turn.startedAt
+          ? turn.completedAt - turn.startedAt
+          : undefined;
+      rows[foldAt] = {
+        kind: "work",
+        key: `${turn.turnId}:work`,
+        turnId: turn.turnId,
+        items: allWork,
+        summary: summarizeWork(allWork),
+        live: false,
+        failed: allWork.filter((i) => i.status === "failed").length,
+        ...(took ? { tookMs: took } : {}),
+        folded: true,
+      };
+    }
+    if (hidden.length) {
+      // The tail of the turn a `/rewind` went back to.
+      earlier.push(...hidden);
+      earlierTurns.add(turn.turnId);
+    }
+    if (!live) {
+      const f = turnFiles(items);
+      if (f.files.length)
+        rows.push({
+          kind: "files",
+          key: `${turn.turnId}:files`,
+          turn,
+          files: f.files,
+          diff: f.diff,
+          tree: f.tree,
+          turnIndex,
+        });
+    } else {
+      // What is happening now: a thought that is still streaming, else the running action (subagents have their own
+      // bar), with the latest thought under it when that thought is the newest work.
+      const lastWork = [...items].reverse().find((i) => WORK_TYPES.has(i.type) && i.type !== "system_notice");
+      const thinking = lastWork?.type === "reasoning" ? lastWork : undefined;
+      const running =
+        thinking && isItemActive(thinking)
+          ? undefined
+          : [...items].reverse().find((i) => WORK_TYPES.has(i.type) && !NOT_ACTIONS.has(i.type) && isItemActive(i));
+      if (running || thinking?.payload.text) {
+        const elapsedMs = running ? (state.progress[running.itemId] ?? running.payload.elapsedMs) : undefined;
+        rows.push({
+          kind: "live",
+          key: `${turn.turnId}:live`,
+          ...(running
+            ? {
+                action: {
+                  item: running,
+                  label: presentTense(running, opts.cwd),
+                  ...(elapsedMs != null ? { elapsedMs } : {}),
+                },
+              }
+            : {}),
+          ...(thinking?.payload.text
+            ? {
+                thought: {
+                  lines: thoughtTail(thinking.payload.text),
+                  startedAt: thinking.startedAt ?? undefined,
+                  live: isItemActive(thinking),
+                },
+              }
+            : {}),
+        });
+      }
+    }
+  });
+  flushEarlier();
+  if (lastActive) {
+    rows.push({
+      kind: "working",
+      key: "working",
+      since: lastActive.startedAt ?? lastActive.requestedAt ?? state.live?.since,
+      phase: state.live?.phase,
+      hint: phaseHint(state.live),
+    });
+  }
+  return rows;
+}
+
+/**
+ * A picked-up session still reading its history (§9.2 `importProgress`): the line over the timeline and how far along
+ * it is (0–1; absent while the size isn't known). Null once it's all in.
+ */
+export function importStatus(
+  thread: Pick<ThreadInfo, "importProgress"> | null | undefined,
+): { text: string; fraction?: number; error?: string } | null {
+  const p = thread?.importProgress;
+  if (!p) return null;
+  if (p.error) return { text: "Couldn't read the whole history", error: p.error };
+  const fraction = p.bytesTotal > 0 ? Math.max(0, Math.min(1, p.bytesDone / p.bytesTotal)) : undefined;
+  const pct = fraction !== undefined ? ` · ${Math.round(fraction * 100)}%` : "";
+  switch (p.phase) {
+    case "recent":
+      return { text: "Importing history · newest messages first", ...(fraction !== undefined ? { fraction } : {}) };
+    case "history":
+      return { text: `Importing earlier history${pct}`, ...(fraction !== undefined ? { fraction } : {}) };
+    case "subagents":
+      return { text: "Importing subagent transcripts", fraction: 1 };
+    case "reparse":
+      return { text: `The session file changed outside Melon: reading it again${pct}`, ...(fraction !== undefined ? { fraction } : {}) };
+  }
+}
+
+export function compactionLabel(it: ThreadItem): string {
+  if (it.status === "running") return "Compacting context";
+  if (it.status === "failed") return "Context compaction failed";
+  const k = (n: number): string => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+  const p = it.payload;
+  return p.preTokens && p.postTokens
+    ? `Compacted · ${k(p.preTokens)} → ${k(p.postTokens)} tokens`
+    : "Compacted the conversation";
+}
+
+/** Live subagents for the bar above the composer. */
+export function liveSubagents(state: ThreadState): ThreadItem[] {
+  return Object.values(state.items).filter(
+    (i) => (i.type === "subagent" || i.type === "background_task") && isItemActive(i),
+  );
+}
+
+/** The children of a subagent row, for its expanded view. */
+export const subagentChildren = childItems;
+
+/** Pending requests ("needs you"), newest last. */
+export function pendingRequests(state: ThreadState): ThreadRequest[] {
+  return Object.values(state.requests)
+    .filter((r) => r.status === "pending")
+    .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+}
+
+/** The ThreadNow line under the header (T3 ThreadNow.tsx): needs you, background work, external holder. */
+export function threadNowLine(
+  state: ThreadState,
+  opts: { cwd?: string } = {},
+): { tone: "needs" | "busy" | "external"; text: string } | null {
+  const need = pendingRequests(state)[0];
+  const pendingItem = need
+    ? undefined
+    : Object.values(state.items).find(
+        (i) => (i.type === "approval_request" || i.type === "user_input_request") && i.status === "pending",
+      );
+  if (need || pendingItem) {
+    const tool = need?.payload.tool ?? pendingItem?.payload.tool;
+    const input = need?.payload.args ?? pendingItem?.payload.input;
+    const kind = need?.kind ?? (pendingItem?.type === "user_input_request" ? "question" : "approval");
+    if (kind === "question" || kind === "elicitation") return { tone: "needs", text: "Needs you: answer a question" };
+    if (kind === "plan_review" || tool === "ExitPlanMode") return { tone: "needs", text: "Needs you: review the plan" };
+    const d = describeTool(tool ?? "tool", input);
+    const target = d.icon === "edit" || d.icon === "file" ? baseName(d.target) : d.target;
+    return { tone: "needs", text: `Needs you: ${d.ask}${target ? ` ${target}` : ""}` };
+  }
+  const av = state.thread?.availability;
+  if (av && (av.availability === "running_external" || av.availability === "open_external") && av.holder) {
+    const busy =
+      av.availability === "running_external"
+        ? av.holder.busySince
+          ? ` · busy ${formatElapsed(Date.now() - av.holder.busySince)}`
+          : " · busy"
+        : " · idle";
+    return { tone: "external", text: `Open in ${av.holder.label}${busy}` };
+  }
+  const bg = liveSubagents(state).filter((i) => i.type === "background_task" || i.payload.background);
+  if (bg.length) return { tone: "busy", text: `${plural(bg.length, "background task", "background tasks")} running` };
+  void opts;
+  return null;
+}

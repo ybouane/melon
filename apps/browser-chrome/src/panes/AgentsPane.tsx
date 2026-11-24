@@ -10,26 +10,10 @@
  * Claude is driven by the Claude Agent SDK as one long-lived multi-turn session; the model and permission mode can
  * change mid-session, the provider can't. The tab title and favicon follow the session's state.
  */
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
-import type {
-  AgentEvent,
-  AgentFailure,
-  AgentImage,
-  AgentQuestion,
-  AgentRun,
-  AgentRunId,
-  AgentState,
-  ModelInfo,
-  NativeSessionInfo,
-  GitFileDiff,
-  GitFileStatus,
-  PlatformInfo,
-  SpaceId,
-} from "@melon/types";
+import type { AgentEvent, AgentRun, AgentRunId, AgentState, ModelInfo, NativeSessionInfo, GitFileDiff, GitFileStatus, PlatformInfo, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
@@ -38,35 +22,65 @@ import { FileDiffPanel, type DiffData, type DiffView } from "./gitDiffView.js";
 import { GIT_CSS } from "./gitStyles.js";
 import {
   baseName,
-  buildItems,
-  buildTurns,
-  describeTool,
-  duration,
   headlineWindows,
-  mentionAt,
   planWindows,
   agentTabTitle,
   mergeSessionPages,
+  heldBadge,
   relTime,
   rowAction,
   rowFolder,
   runFolderNote,
   sessionKey,
   shortPath,
-  splitMarkdownBlocks,
-  thoughtPreview,
-  type Block,
   type FileChange,
-  type Item,
-  type PlanStep,
-  type StepIcon,
-  type ThoughtItem,
-  type ToolItem,
-  type Turn,
   type PlanWindow,
   type SessionScope,
   type Usage,
 } from "./agentModel.js";
+import { ProseCtx } from "./agents/markdown.js";
+import { FixContext, SUBSCRIPTION, installAndSignIn } from "./agents/cards.js";
+import { Lightbox, PAPERCLIP_SVG, SEND_SVG, STOP_SVG, Spinner, StepGlyph, dirOf } from "./agents/ui.js";
+import { Composer, type ComposerHandle, type SlashCommand } from "./agents/composer/Composer.js";
+import { PromptHistory, clearDraft, draftKey, loadDraft, promptTooLong, saveDraft, PROMPT_MAX_CHARS } from "./agents/composer/drafts.js";
+import { Timeline } from "./agents/timeline/Timeline.js";
+import { Elapsed } from "./agents/timeline/rows.js";
+import { buildTimeline, importStatus, liveSubagents, threadNowLine } from "./agents/presentation.js";
+import { childItems, orderedTurns, type ThreadState } from "./agents/threadClient.js";
+import { legacyThread } from "./agents/legacy.js";
+import { coreSpeaksV2, useThreadSubscription, v2command } from "./agents/useThread.js";
+import { BannerStack, ImportBar, QueueStrip, SubagentBar, ThreadNow, ownershipBanner, retryBanner, usageLimitBanner, type Banner } from "./agents/banners.js";
+import { TIMELINE_CSS } from "./agents/styles.js";
+import type { DispatchMode, ThreadInfo } from "./agents/threadTypes.js";
+
+/** A v2 thread's usage in the shape the meters read. */
+function v2Usage(t: ThreadInfo | null): Usage | undefined {
+  if (!t) return undefined;
+  const u: NonNullable<ThreadInfo["usage"]> = t.usage ?? { inputTokens: 0, outputTokens: 0 };
+  const limits = (t as { limits?: Usage["limits"] }).limits;
+  if (!t.usage && !t.context && !limits) return undefined;
+  return {
+    i: u.inputTokens ?? 0,
+    o: u.outputTokens ?? 0,
+    ...(u.cachedInputTokens != null ? { cached: u.cachedInputTokens } : {}),
+    ...(u.reasoningTokens != null ? { reasoning: u.reasoningTokens } : {}),
+    ...(u.costUsd != null ? { cost: u.costUsd } : {}),
+    ...(t.context?.tokens != null ? { ctx: t.context.tokens } : {}),
+    ...(t.context?.window != null ? { win: t.context.window } : {}),
+    ...(limits ? { limits } : {}),
+  };
+}
+
+/** The badge state a v2 thread is in (tab favicon, header). */
+function v2State(s: ThreadState): AgentState {
+  const turns = Object.values(s.turns);
+  if (Object.values(s.requests).some((r) => r.status === "pending") || turns.some((t) => t.status === "waiting")) return "waiting";
+  if (turns.some((t) => t.status === "running" || t.status === "starting" || t.status === "interrupting")) return s.live?.phase === "thinking" ? "thinking" : "running";
+  const last = turns.filter((t) => t.status !== "queued").sort((a, b) => b.ordinal - a.ordinal)[0];
+  return last?.status === "failed" ? "error" : "done";
+}
+
+const NO_EVENTS: AgentEvent[] = [];
 
 const lsGet = (k: string): string | null => {
   try {
@@ -85,50 +99,7 @@ const lsSet = (k: string, v: string): void => {
 const kfmt = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
 
-marked.setOptions({ gfm: true, breaks: true });
 
-// Syntax highlighting loads on first use (it's large); prose re-renders once it's ready.
-type Hljs = typeof import("highlight.js").default;
-let hljs: Hljs | null = null;
-let hljsLoad: Promise<Hljs> | null = null;
-const loadHljs = (): Promise<Hljs> =>
-  (hljsLoad ??= import("highlight.js/lib/common").then((m) => (hljs = m.default as unknown as Hljs)));
-function useHljs(): boolean {
-  const [ready, setReady] = useState(hljs != null);
-  useEffect(() => {
-    if (!ready) void loadHljs().then(() => setReady(true));
-  }, [ready]);
-  return ready;
-}
-const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-
-marked.use({
-  renderer: {
-    code({ text, lang }) {
-      const l = (lang ?? "").trim().split(/\s+/)[0]!.toLowerCase();
-      // Diagrams are drawn after render (see AssistantText); the source stays as the fallback text.
-      if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
-      const known = l && hljs?.getLanguage(l);
-      const body = hljs ? (known ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value : escapeHtml(text)) : escapeHtml(text);
-      return `<div class="ag-pre"><button type="button" class="ag-codecopy" aria-label="Copy code">Copy</button><pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre></div>`;
-    },
-  },
-  hooks: {
-    // Wide tables scroll inside their own box instead of widening the conversation.
-    postprocess: (html) => html.replace(/<table>/g, '<div class="ag-table"><table>').replace(/<\/table>/g, "</table></div>"),
-  },
-});
-
-/** Where prose resolves relative images and file links: the run's Space + working directory. */
-const ProseCtx = createContext<{
-  spaceId?: string;
-  cwd?: string;
-  readImage?: (path: string) => Promise<string | null>;
-  /** An image a tool returned, stored by the Core (`AgentImage.ref`). */
-  readMedia?: (ref: string) => Promise<string | null>;
-  /** Open images full size, as a gallery starting at `index`. */
-  showImages?: (srcs: string[], index: number) => void;
-}>({});
 
 /** Attachments: the formats every provider accepts, downscaled like T3 (2000px longest edge) to keep context small. */
 const ATTACH_TYPES = /^image\/(png|jpeg|gif|webp)$/;
@@ -263,10 +234,6 @@ function FitPop(props: { className?: string; align?: "start" | "end"; prefer?: "
 const PLATFORM_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
 const platformName = (id: string): string => PLATFORM_NAMES[id] ?? id;
 
-/** Premium animated indicator — a dual-arc conic ring with a soft glow (not the overused spinner glyph). */
-function Spinner({ size = 14, color }: { size?: number; color?: string }): ReactNode {
-  return <span className="agent-spinner" style={{ width: size, height: size, ...(color ? { color } : {}) }} />;
-}
 
 // ── State → visual language ──────────────────────────────────────────────────────────────────
 const STATE_META: Record<AgentState, { label: string; color: string }> = {
@@ -360,118 +327,10 @@ function faviconFor(state: AgentState): string {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
-}
 
-/** A link target in agent prose that names a local file (relative, absolute or file://), with an optional line. */
-function fileTarget(href: string): { path: string; line?: number } | null {
-  if (!href || /^(https?|mailto|tel|melon|data|blob|javascript):/i.test(href) || href.startsWith("#")) return null;
-  let p = href.replace(/^file:\/\//i, "");
-  try {
-    p = decodeURIComponent(p);
-  } catch {
-    /* keep as typed */
-  }
-  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)$/.exec(p);
-  const path = m ? m[1]! : p;
-  const line = m ? Number(m[2] ?? m[3]) : undefined;
-  return path ? { path, ...(line ? { line } : {}) } : null;
-}
 
-// Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram
-// detectors ("No diagram type detected").
-import mermaidBundleUrl from "mermaid/dist/mermaid.min.js?url";
-type Mermaid = typeof import("mermaid").default;
-let mermaidLoad: Promise<Mermaid> | null = null;
-const loadMermaidScript = (): Promise<Mermaid> =>
-  new Promise((resolve, reject) => {
-    const w = window as unknown as { mermaid?: Mermaid };
-    if (w.mermaid) return resolve(w.mermaid);
-    const el = document.createElement("script");
-    el.src = mermaidBundleUrl as string;
-    el.onload = () => (w.mermaid ? resolve(w.mermaid) : reject(new Error("mermaid didn't load")));
-    el.onerror = () => reject(new Error("mermaid didn't load"));
-    document.head.appendChild(el);
-  });
-let mermaidSeq = 0;
-async function drawMermaid(root: HTMLElement): Promise<void> {
-  const blocks = Array.from(root.querySelectorAll<HTMLElement>(".ag-mermaid:not([data-drawn])"));
-  if (!blocks.length) return;
-  for (const el of blocks) el.dataset.drawn = "1";
-  // A diagram that can't be drawn keeps its source, with the reason underneath.
-  const broken = (el: HTMLElement, e: unknown): void => {
-    el.classList.add("is-broken");
-    const note = document.createElement("div");
-    note.className = "ag-mermaid__err";
-    note.textContent = `Diagram not drawn: ${String((e as Error)?.message ?? e).split("\n")[0]}`;
-    el.appendChild(note);
-  };
-  let mermaid: Mermaid;
-  try {
-    mermaid = await (mermaidLoad ??= loadMermaidScript().then((m) => {
-      const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-      // Plain SVG text labels (not HTML in foreignObject), so the sanitized SVG keeps them.
-      m.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "neutral", fontFamily: "inherit", htmlLabels: false, flowchart: { htmlLabels: false } });
-      return m;
-    }));
-  } catch (e) {
-    mermaidLoad = null;
-    for (const el of blocks) broken(el, e);
-    return;
-  }
-  for (const el of blocks) {
-    try {
-      // The source is the block's own code text (the fallback that stays visible if drawing fails).
-      const src = el.querySelector("code")?.textContent ?? "";
-      const { svg } = await mermaid.render(`ag-mmd-${++mermaidSeq}`, src);
-      el.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ["foreignObject", "style"] });
-      el.classList.add("is-drawn");
-    } catch (e) {
-      broken(el, e);
-    }
-  }
-}
 
-/** Line icons the work log needs on top of the Git tool's set (16px grid, 1.6 stroke). */
-const STEP_PATHS: Record<StepIcon, string> = {
-  file: "M4 2.25h5l3.25 3.25v8.25H4ZM9 2.25V5.5h3.25",
-  edit: "M3 13l.75-3L10.5 3.25l2.25 2.25L6 12.25ZM9.25 4.5l2.25 2.25",
-  terminal: "M2.5 3.25h11v9.5h-11ZM5 6.25 7 8l-2 1.75M8.5 10h2.5",
-  search: "M7 2.75a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5ZM10.25 10.25 13.5 13.5",
-  globe:
-    "M8 2.25a5.75 5.75 0 1 0 0 11.5 5.75 5.75 0 0 0 0-11.5ZM2.25 8h11.5M8 2.25c1.6 1.6 2.4 3.5 2.4 5.75S9.6 12.15 8 13.75M8 2.25C6.4 3.85 5.6 5.75 5.6 8s.8 4.15 2.4 5.75",
-  agent:
-    "M8 2.5l1.3 3.2L12.5 7 9.3 8.3 8 11.5 6.7 8.3 3.5 7l3.2-1.3ZM12.5 11l.55 1.45L14.5 13l-1.45.55L12.5 15l-.55-1.45L10.5 13l1.45-.55Z",
-  list: "M6 4h7M6 8h7M6 12h7M3 4h.01M3 8h.01M3 12h.01",
-  tool: "M10.75 2.75a3 3 0 0 0-2.9 3.8L3 11.4 4.6 13l4.85-4.85a3 3 0 0 0 3.8-2.9l-1.7 1.7-1.75-.25-.25-1.75Z",
-};
-function StepGlyph({ icon, size = 14 }: { icon: StepIcon; size?: number }): ReactNode {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d={STEP_PATHS[icon]} />
-    </svg>
-  );
-}
 
-const SEND_SVG =
-  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"/></svg>';
-const STOP_SVG =
-  '<svg viewBox="0 0 16 16" width="12" height="12"><rect x="3" y="3" width="10" height="10" rx="2.25" fill="currentColor"/></svg>';
-const PAPERCLIP_SVG =
-  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7.5 8.1 12.4a3 3 0 0 1-4.25-4.25l5.3-5.3a2 2 0 0 1 2.85 2.85l-5.3 5.3a1 1 0 0 1-1.4-1.4L10.2 4.7"/></svg>';
-const SHIELD_SVG =
-  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M8 2 13 4v3.5c0 3-2 5.2-5 6.5-3-1.3-5-3.5-5-6.5V4Z"/></svg>';
 
 const SESSION_PAGE = 20;
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -552,6 +411,19 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
   useEffect(() => {
     if (active) void load("reset");
   }, [active, load]);
+  // The live index (§9.1): a session started, grew or was renamed outside Melon.
+  useEffect(() => {
+    if (!active) return;
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const off = client.on("agent.sessionsChanged", () => {
+      if (t) clearTimeout(t);
+      t = setTimeout(() => void load("refresh"), 400);
+    });
+    return () => {
+      off();
+      if (t) clearTimeout(t);
+    };
+  }, [active, load, client]);
   useEffect(() => {
     if (!active) return;
     const onFront = () => document.visibilityState === "visible" && void load("refresh");
@@ -670,6 +542,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
           const folder = rowFolder(n);
           const meta =
             act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? "Folder gone" : null;
+          const held = heldBadge(n);
           return (
             <div key={key} className="ag-native__item">
               <button
@@ -701,6 +574,10 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                     <Spinner size={10} />
                   ) : meta ? (
                     <span className={act.kind === "blocked" ? "ag-native__warn" : "ag-native__warn is-soft"}>{meta}</span>
+                  ) : held ? (
+                    <span className={`ag-native__held${held.running ? " is-running" : ""}`} title={held.title}>
+                      {held.text}
+                    </span>
                   ) : (
                     <>
                       {n.sourceLabel ?? platformName(n.provider)}
@@ -804,24 +681,28 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   });
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   const [thinking, setThinking] = useState(true);
-  const [slashSel, setSlashSel] = useState(0);
-  const [slashDismissed, setSlashDismissed] = useState(false);
   const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | null>(null);
-  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string }[]>([]);
+  const [attachments, setAttachments] = useState<{ name: string; dataUrl: string; size?: number }[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ srcs: string[]; index: number } | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [mention, setMention] = useState<{ start: number; query: string; hits: string[]; sel: number } | null>(null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [changesFocus, setChangesFocus] = useState<string | null>(null);
   const [git, setGit] = useState<{ branch: string; ahead?: number; files: GitFileStatus[] } | null>(null);
-  const [now, setNow] = useState(Date.now());
   const imgInput = useRef<HTMLInputElement>(null);
-  const logRef = useRef<HTMLDivElement>(null);
-  const stickToBottom = useRef(true);
-  const taRef = useRef<HTMLTextAreaElement>(null);
-  const historyRef = useRef<string[]>([]);
-  const histIdxRef = useRef(-1);
+  const composerRef = useRef<ComposerHandle>(null);
+  const promptHistory = useRef(new PromptHistory()).current;
+  /** Bumped when you send: the conversation jumps to its end. */
+  const [followSignal, setFollowSignal] = useState(0);
+  const follow = () => setFollowSignal((n) => n + 1);
+  /** The rich (Tiptap) composer, or the plain textarea (a setting). */
+  const [composerMode, setComposerMode] = useState<"rich" | "plain">(() => (lsGet("melon.agent.composer") === "plain" ? "plain" : "rich"));
+  useEffect(() => lsSet("melon.agent.composer", composerMode), [composerMode]);
+  /** While a turn runs, Enter queues (the default) or steers; ⌘Enter does the other (T3 followUpBehavior). */
+  const [followUp, setFollowUp] = useState<"queue" | "steer">(() => (lsGet("melon.agent.followUp") === "steer" ? "steer" : "queue"));
+  useEffect(() => lsSet("melon.agent.followUp", followUp), [followUp]);
+  /** Following an external session live (read-only), and a message queued for when it's free. */
+  const [following, setFollowing] = useState(false);
 
   useEffect(() => {
     if (draftPlatform) lsSet("melon.agent.platform", draftPlatform);
@@ -963,7 +844,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const loadingRef = useRef<Set<string>>(new Set());
   const loadHistory = useCallback(
     async (runId: AgentRunId, afterSeq = 0) => {
-      if (loadingRef.current.has(runId)) return;
+      // A v2 Core streams the thread itself (agents.subscribe): the legacy log isn't needed.
+      if (loadingRef.current.has(runId) || coreSpeaksV2() === true) return;
       loadingRef.current.add(runId);
       try {
         const { events: evs, headSeq } = await client.call("agents.events", { runId, afterSeq });
@@ -1012,6 +894,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [activeRun, loadHistory]);
   // The connection to the Core came back: fetch whatever happened while it was down.
   const connected = useConnected();
+  /** The link was up once: only then is a drop worth a banner (not while the first downlink opens). */
+  const [hadLink, setHadLink] = useState(false);
+  useEffect(() => {
+    if (connected) setHadLink(true);
+  }, [connected]);
   const wasConnected = useRef(connected);
   useEffect(() => {
     if (connected && !wasConnected.current && activeRun && headRef.current[activeRun] !== undefined)
@@ -1027,33 +914,33 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [activeRun, creating]);
 
   const current = activeRun ? (runs.find((r) => r.id === activeRun) ?? null) : null;
-  const events = activeRun ? (eventsByRun[activeRun] ?? []) : [];
-  const { items, usage } = useMemo(() => buildItems(events, resolved), [events, resolved]);
-  const turns = useMemo(() => buildTurns(items), [items]);
-  const state: AgentState = current?.state ?? "done";
-  const busy = state === "thinking" || state === "running";
+  const events = (activeRun ? eventsByRun[activeRun] : undefined) ?? NO_EVENTS;
+  // A v2 Core streams the thread (agents.subscribe); today's Core sends the legacy event log, folded to the same shape.
+  const sub = useThreadSubscription(client, !creating && activeRun ? activeRun : null, connected);
+  const v2 = sub.mode === "v2";
+  const legacy = useMemo(() => (v2 ? null : legacyThread(events, current, resolved)), [v2, events, current, resolved]);
+  const thread = v2 ? sub.state : legacy!.state;
+  const usage: Usage | undefined = v2 ? v2Usage(sub.state.thread) : legacy?.usage;
+  const rows = useMemo(() => buildTimeline(thread, { cwd: current?.cwd ?? thread.thread?.cwd }), [thread, current?.cwd]);
+  const { queue: queuedTurns } = useMemo(() => orderedTurns(thread), [thread]);
+  const availability = thread.thread?.availability;
+  const external = availability?.availability === "open_external" || availability?.availability === "running_external";
+  /** After "Continue in terminal": how to carry the session on in its CLI. */
+  const [resumeCommand, setResumeCommand] = useState<{ command: string; cwd: string } | null>(null);
+  useEffect(() => setResumeCommand(null), [activeRun]);
+  const v2Active = v2 && !!Object.values(thread.turns).find((t) => t.status === "running" || t.status === "starting" || t.status === "interrupting");
+  const state: AgentState = v2 ? v2State(thread) : (current?.state ?? "done");
+  const busy = v2 ? v2Active : state === "thinking" || state === "running";
   const sessionFiles = useMemo(() => {
     const m = new Map<string, FileChange>();
-    for (const t of turns) for (const f of t.files) m.set(f.path, f);
+    for (const r of rows) if (r.kind === "files") for (const f of r.files) m.set(f.path, { path: f.path, add: f.add ?? 0, del: f.del ?? 0, created: f.kind === "create" });
     return [...m.values()];
-  }, [turns]);
-
-  // A live clock for "Working for 12s", only while something is running.
+  }, [rows]);
+  // ArrowUp walks back through this session's prompts.
   useEffect(() => {
-    if (!busy) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [busy]);
+    promptHistory.set(rows.filter((r) => r.kind === "user").map((r) => (r as { text: string }).text).reverse());
+  }, [rows, promptHistory]);
 
-  // Follow the conversation while it grows, unless you've scrolled up to read.
-  useLayoutEffect(() => {
-    const el = logRef.current;
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [items, activeRun]);
-  const onLogScroll = () => {
-    const el = logRef.current;
-    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  };
 
   // The tab title is the session's; Melon draws the working / needs-you / has-updates badge on the tab icon itself.
   useEffect(() => {
@@ -1088,7 +975,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       }
     }
     setAttachments([]);
-    return refs.length ? `${text}\n\n${refs.map((p) => `[Attached image: ${p}]`).join("\n")}` : text;
+    // Images travel as `[Attached image: path]` lines, a big paste as `[Attached file: path]`: every harness can Read a path.
+    const line = (p: string): string => (/\.txt$/i.test(p) ? `[Attached file: ${p}]` : `[Attached image: ${p}]`);
+    return refs.length ? `${text}\n\n${refs.map(line).join("\n")}` : text;
   };
 
   const startSession = async (firstPrompt: string) => {
@@ -1107,35 +996,57 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       return;
     }
     setForkFrom(null);
-    historyRef.current = [firstPrompt];
-    histIdxRef.current = -1;
-    stickToBottom.current = true;
+    promptHistory.push(firstPrompt);
+    clearDraft(draftKey(null, spaceId));
+    follow();
     setActiveRun(run.id);
     setCreating(false);
     setComposer("");
+    composerRef.current?.clear();
     refreshRuns();
     // The composer moves from the welcome screen into the conversation (a new element): keep typing in it.
-    setTimeout(() => taRef.current?.focus(), 0);
+    setTimeout(() => composerRef.current?.focus(), 0);
   };
 
-  const send = (mode: "queue" | "steer" = "queue") => {
-    const text = composer.trim();
+  /**
+   * Send what's in the composer. While a turn runs, `kind` picks queue or steer through the follow-up setting (Enter =
+   * the setting, ⌘Enter = the other). A session held by another app queues the message for when it's free (§8).
+   */
+  const send = (kind: "primary" | "alternate" = "primary") => {
+    const text = (composerRef.current?.getMarkdown() ?? composer).trim();
     if (!text && !attachments.length) return;
+    if (promptTooLong(text)) {
+      setAttachError(`That's ${text.length.toLocaleString()} characters; the limit is ${PROMPT_MAX_CHARS.toLocaleString()}. Attach it as a file instead.`);
+      return;
+    }
     if (creating || !activeRun) {
       void startSession(text);
       return;
     }
-    historyRef.current.unshift(text);
-    histIdxRef.current = -1;
-    stickToBottom.current = true;
+    const busyMode: "queue" | "steer" = kind === "primary" ? followUp : followUp === "queue" ? "steer" : "queue";
+    promptHistory.push(text);
+    follow();
     setComposer("");
+    composerRef.current?.clear();
+    clearDraft(draftKey(activeRun, spaceId));
     if (text === "/compact" && !attachments.length && !busy) {
       void client.call("agents.compact", { runId: activeRun }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
       return;
     }
+    const run = activeRun;
     void withAttachments(text)
-      .then((msg) => client.call("agents.sendMessage", { runId: activeRun, text: msg, mode }))
-      .catch(() => {});
+      .then((msg) => {
+        if (!v2) return client.call("agents.sendMessage", { runId: run, text: msg, mode: busyMode });
+        const mode: DispatchMode = external ? "queue" : busy ? busyMode : "auto";
+        return v2command(client, "agents.dispatch", { threadId: run, text: msg, mode });
+      })
+      .catch((e: unknown) => {
+        // Nothing typed is lost: a refused message goes back into the composer, with the reason.
+        const code = (e as { code?: string })?.code;
+        composerRef.current?.setMarkdown(text);
+        setComposer(text);
+        setAttachError(code === "native_session_busy" ? "This session is open in another app. Use Queue for when it's free, or fork it." : `Couldn't send: ${e instanceof Error ? e.message : String(e)}`);
+      });
   };
 
   // Claude Code runs its own slash commands; Codex's app-server doesn't, so only /compact (an RPC there) is offered.
@@ -1143,53 +1054,33 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // The open session's own mode; for a new one the saved choice, or Auto where this provider doesn't have it.
   const runPerm = !creating && current ? (current.permissionMode ?? "auto") : permMode;
   const shownPerm = !creating && current ? runPerm : permModesFor(activePlatformId).some((m) => m.id === runPerm) ? runPerm : "auto";
-  // Inline slash autocomplete: derived from the composer text when it starts with "/" and has no space yet.
-  const slashMatch = /^\/(\S*)$/.exec(composer);
-  const slashItems = slashMatch
-    ? (activePlatformId === "claude" ? SLASH_COMMANDS : SLASH_COMMANDS.filter((s) => s.cmd === "/compact")).filter((s) =>
-        s.cmd.slice(1).toLowerCase().startsWith(slashMatch[1]!.toLowerCase()),
-      )
-    : [];
-  const showSlash = slashItems.length > 0 && !slashDismissed;
-  const slashIdx = Math.min(slashSel, Math.max(0, slashItems.length - 1));
-  const selectSlash = (cmd: string) => {
-    setComposer(cmd + " ");
-    setSlashDismissed(true);
-    setSlashSel(0);
-    requestAnimationFrame(() => taRef.current?.focus());
-  };
-
-  // "@" mentions a project file: search as you type, insert the path.
-  const mentionSeq = useRef(0);
-  const updateMention = (text: string, caret: number) => {
-    const m = mentionAt(text, caret);
-    if (!m || !spaceId) {
-      setMention(null);
-      return;
+  // The "/" menu: Melon's list, plus the commands the provider reported (Claude's system/init, a v2 thread's list).
+  const slashCommands = useMemo<SlashCommand[]>(() => {
+    const base = activePlatformId === "claude" ? SLASH_COMMANDS : SLASH_COMMANDS.filter((x) => x.cmd === "/compact");
+    const seen = new Set(base.map((x) => x.cmd));
+    const extra: SlashCommand[] = [];
+    const reported = [...(thread.thread?.slashCommands ?? []), ...(platforms.find((x) => x.id === activePlatformId)?.health?.slashCommands ?? [])];
+    for (const c of reported) {
+      const cmd = c.name.startsWith("/") ? c.name : `/${c.name}`;
+      if (!seen.has(cmd)) {
+        seen.add(cmd);
+        extra.push({ cmd, desc: c.description });
+      }
     }
-    const seq = ++mentionSeq.current;
-    setMention((cur) => ({ start: m.start, query: m.query, hits: cur?.hits ?? [], sel: 0 }));
-    if (m.query.length < 1) return;
-    client
-      .call("search.files", { spaceId, query: m.query, limit: 8 })
-      .then((hits) => {
-        if (seq === mentionSeq.current) setMention({ start: m.start, query: m.query, hits, sel: 0 });
-      })
-      .catch(() => {});
-  };
-  const pickMention = (path: string) => {
-    if (!mention) return;
-    const end = mention.start + 1 + mention.query.length;
-    const next = composer.slice(0, mention.start) + "@" + path + " " + composer.slice(end);
-    setComposer(next);
-    setMention(null);
-    requestAnimationFrame(() => {
-      const ta = taRef.current;
-      if (!ta) return;
-      ta.focus();
-      const pos = mention.start + path.length + 2;
-      ta.setSelectionRange(pos, pos);
-    });
+    return [...base, ...extra];
+  }, [activePlatformId, thread.thread?.slashCommands, platforms]);
+  // "@" mentions a project file.
+  const searchFiles = useCallback(
+    (query: string) => (spaceId ? client.call("search.files", { spaceId, query, limit: 8 }) : Promise.resolve([] as string[])),
+    [client, spaceId],
+  );
+  /** A paste too big for the composer becomes a text attachment (T3 textPaste, 32 KiB). */
+  const attachText = (text: string) => {
+    if (attachments.length >= ATTACH_MAX_COUNT) return setAttachError(`Up to ${ATTACH_MAX_COUNT} attachments per message.`);
+    const bytes = new TextEncoder().encode(text);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    setAttachments((a) => [...a, { name: "pasted-text.txt", dataUrl: `data:text/plain;base64,${btoa(bin)}`, size: bytes.length }]);
   };
 
   const attachImages = async (files: FileList | File[]) => {
@@ -1214,7 +1105,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [attachError]);
 
   const stop = () => {
-    if (activeRun) void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
+    if (!activeRun) return;
+    if (v2) void v2command(client, "agents.interrupt", { threadId: activeRun, runId: activeRun }).catch(() => {});
+    else void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
   };
   // Open a file referenced in agent output as a native editor tab.
   const openFile = useCallback(
@@ -1229,20 +1122,70 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
 
   const respond = (id: string, allow: boolean, remember = false, answers?: Record<string, string[]>, reason?: string) => {
     if (!activeRun) return;
-    void client
-      .call("agents.permission", {
-        runId: activeRun,
-        requestId: id,
-        decision: allow ? { decision: "allow", ...(remember ? { remember: true } : {}), ...(answers ? { answers } : {}) } : { decision: "deny", ...(reason ? { reason } : {}) },
-      })
-      .catch(() => {});
+    const decision = allow ? { decision: "allow" as const, ...(remember ? { remember: true } : {}), ...(answers ? { answers } : {}) } : { decision: "deny" as const, ...(reason ? { reason } : {}) };
+    // The first answer wins (§12.6): a later one from another client gets `conflict`, and the panel closes anyway.
+    if (v2) void v2command(client, "agents.respond", { threadId: activeRun, requestId: id, decision }).catch(() => {});
+    else void client.call("agents.permission", { runId: activeRun, requestId: id, decision }).catch(() => {});
     // Approving a plan leaves plan mode: mirror the mode the adapter switched to.
     if (allow && answers?.["mode"]?.[0]) setPermMode(answers["mode"][0]);
     setResolved((s) => new Set(s).add(id));
   };
 
-  const [moreModels, setMoreModels] = useState(false);
   const [revertedFrom, setRevertedFrom] = useState<number | null>(null);
+  const revertedFromRef = useRef(revertedFrom);
+  revertedFromRef.current = revertedFrom;
+  // ── v2 live controls (§12) and handoff (§8) ──
+  const queueAction = (action: string, turnId?: string, extra: Record<string, unknown> = {}) => {
+    if (!activeRun) return;
+    void v2command(client, "agents.queue", { threadId: activeRun, action, ...(turnId ? { turnId } : {}), ...extra }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
+  };
+  const stopTask = (itemId: string) => {
+    if (activeRun) void v2command(client, "agents.stopTask", { threadId: activeRun, itemId }).catch(() => {});
+  };
+  const handoff = (method: string, params: Record<string, unknown> = {}) =>
+    activeRun
+      ? v2command<{ threadId?: string }>(client, method, { threadId: activeRun, ...params }).catch((e: unknown) => {
+          setAttachError(e instanceof Error ? e.message : String(e));
+          return null;
+        })
+      : Promise.resolve(null);
+  const forkNow = () =>
+    void handoff("agents.fork").then((r) => {
+      if (!r?.threadId) return;
+      refreshRuns();
+      setActiveRun(r.threadId as AgentRunId);
+    });
+  /** Carry the session on in Melon's terminal: `cd` to where it ran, then the CLI's resume command. */
+  const openInTerminal = (command: string) => {
+    const dir = resumeCommand?.cwd ?? current?.cwd ?? thread.thread?.cwd;
+    const quoted = dir ? `'${dir.replace(/'/g, `'\\''`)}'` : null;
+    window.open(toolURL("terminal", { spaceId: spaceId!, command: quoted ? `cd ${quoted} && ${command}` : command }), "_blank");
+  };
+  const subagents = useMemo(() => liveSubagents(thread), [thread]);
+  const nowLine = useMemo(() => threadNowLine(thread), [thread]);
+  const timelineCtx = useMemo(
+    () => ({
+      cwd: current?.cwd ?? thread.thread?.cwd,
+      onOpen: openFile,
+      onRespond: respond,
+      onReview: (p: string | null) => {
+        setChangesFocus(p);
+        setChangesOpen(true);
+      },
+      onRevert: (i: number, tree?: string) => revertTurn(i, tree),
+      canRevert: (i: number) => !busy && (revertedFromRef.current == null || i < revertedFromRef.current),
+      reverted: (i: number) => revertedFromRef.current != null && i >= revertedFromRef.current,
+      subscribeOutput: v2 ? sub.subscribeOutput : undefined,
+      stopTask: v2 ? stopTask : undefined,
+      childrenOf: (id: string) => childItems(thread, id),
+      progressOf: (id: string) => thread.progress[id],
+    }),
+    // The callbacks read refs; the ones that matter for what rows show are listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [current?.cwd, thread, busy, v2, sub.subscribeOutput, openFile, activeRun, revertedFrom],
+  );
+
+  const [moreModels, setMoreModels] = useState(false);
   useEffect(() => setRevertedFrom(null), [activeRun]);
   const revertTurn = (index: number, checkpoint?: string) => {
     if (!activeRun || !checkpoint) return;
@@ -1284,88 +1227,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setCreating(true);
     setActiveRun(null);
     setChangesOpen(false);
-    requestAnimationFrame(() => taRef.current?.focus());
+    requestAnimationFrame(() => composerRef.current?.focus());
   };
 
-  const onComposerKey = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (mention && mention.hits.length) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const d = e.key === "ArrowDown" ? 1 : -1;
-        setMention({ ...mention, sel: (mention.sel + d + mention.hits.length) % mention.hits.length });
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        pickMention(mention.hits[mention.sel]!);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setMention(null);
-        return;
-      }
-    }
-    // The inline slash menu owns the arrow/enter/tab keys while it's open.
-    if (showSlash) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setSlashSel((s) => (s + 1) % slashItems.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setSlashSel((s) => (s - 1 + slashItems.length) % slashItems.length);
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        selectSlash(slashItems[slashIdx]!.cmd);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setSlashDismissed(true);
-        return;
-      }
-    }
-    if (e.key === "Escape" && busy) {
-      e.preventDefault();
-      stop();
-      return;
-    }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      // While the agent works: Enter queues the message for after this turn, ⌘Enter steers the turn with it now.
-      send(busy && (e.metaKey || e.ctrlKey) ? "steer" : "queue");
-      return;
-    }
-    // ↑/↓ flip through previous prompts when the caret is at the start/end (Claude Code behaviour).
-    const ta = e.currentTarget;
-    if (e.key === "ArrowUp" && ta.selectionStart === 0 && historyRef.current.length) {
-      e.preventDefault();
-      histIdxRef.current = Math.min(histIdxRef.current + 1, historyRef.current.length - 1);
-      setComposer(historyRef.current[histIdxRef.current] ?? "");
-    } else if (e.key === "ArrowDown" && ta.selectionStart === ta.value.length && histIdxRef.current >= 0) {
-      e.preventDefault();
-      histIdxRef.current -= 1;
-      setComposer(histIdxRef.current < 0 ? "" : (historyRef.current[histIdxRef.current] ?? ""));
-    }
-  };
-
-  // Autogrow the textarea from one row up to a cap, before paint so it never flashes.
-  useLayoutEffect(() => {
-    const ta = taRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    const sh = ta.scrollHeight;
-    if (sh > 0) ta.style.height = Math.min(Math.max(sh, 24), 220) + "px";
-  }, [composer, creating]);
+  // Drafts persist per session (and for the new-session composer), so a reload or a handoff keeps what was typed.
+  const dKey = draftKey(creating ? null : activeRun, spaceId);
+  const initialDraft = useMemo(() => loadDraft(dKey), [dKey]);
+  useEffect(() => {
+    composerRef.current?.setMarkdown(initialDraft);
+    setComposer(initialDraft);
+  }, [initialDraft]);
+  useEffect(() => {
+    const t = setTimeout(() => saveDraft(dKey, composer), 300);
+    return () => clearTimeout(t);
+  }, [dKey, composer]);
 
   // Focus the composer on mount and whenever this tab becomes visible, so you can type immediately.
   useEffect(() => {
     const focus = () => {
-      if (document.visibilityState === "visible") requestAnimationFrame(() => taRef.current?.focus());
+      if (document.visibilityState === "visible") requestAnimationFrame(() => composerRef.current?.focus());
     };
     focus();
     document.addEventListener("visibilitychange", focus);
@@ -1516,6 +1396,32 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // The subscription's 5-hour / weekly usage: this session's reports, or the latest any session made on this machine.
   const sessionPlatform = platforms.find((p) => p.id === current?.adapter);
   const plan = useMemo(() => planWindows(usage?.limits, sessionPlatform?.planLimits), [usage?.limits, sessionPlatform?.planLimits]);
+  // Above the composer, most important first (T3 ComposerBannerStack): who holds the session, retries, limits, the link.
+  const queuedForFree = queuedTurns.some((t) => t.gate === "external_free");
+  const banners: Banner[] = creating
+    ? []
+    : [
+        ownershipBanner(
+          availability,
+          v2
+            ? {
+                follow: (on) => {
+                  setFollowing(on);
+                  void handoff("agents.follow", { on });
+                },
+                queueWhenFree: () => composerRef.current?.focus(),
+                forkNow,
+                takeOver: (arm) => void handoff("agents.takeOver", { arm }),
+                takeBack: () => void handoff("agents.takeOver", { arm: true }),
+                openInTerminal,
+              }
+            : {},
+          { following, queuedForFree, takeOverArmed: thread.thread?.takeOverArmed, resumeCommand },
+        ),
+        retryBanner(thread.live),
+        usageLimitBanner(plan),
+        hadLink && !connected ? { key: "link", tone: "info" as const, busy: true, title: "Reconnecting to Melon…", detail: "The agent keeps working; this view catches up when the link is back." } : null,
+      ].filter((b): b is Banner => b != null);
   // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
   // Only the plan windows are merged in, so detected model lists stay as they are.
   const planFetchedAt = useRef(0);
@@ -1542,7 +1448,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const compact = () => {
     if (activeRun) void client.call("agents.compact", { runId: activeRun }).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
   };
-  const runningFor = current && busy ? duration(now - (current.turnStartedAt ?? current.startedAt)) : null;
+  const turnSince = busy ? (current?.turnStartedAt ?? current?.startedAt ?? Object.values(thread.turns).find((t) => t.status === "running" || t.status === "starting")?.startedAt ?? undefined) : undefined;
 
   const composerCard = (
     <div
@@ -1562,18 +1468,29 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         }
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) taRef.current?.focus();
+        if (e.target === e.currentTarget) composerRef.current?.focus();
       }}
     >
       {attachments.length > 0 && (
         <div className="ag-attachments">
           {attachments.map((a, i) => (
-            <div key={i} className="ag-attach" title={a.name}>
-              <img
-                src={a.dataUrl}
-                alt={a.name}
-                onClick={() => setLightbox({ srcs: attachments.map((x) => x.dataUrl), index: i })}
-              />
+            <div key={i} className={`ag-attach ${a.dataUrl.startsWith("data:text/") ? "ag-attach--file" : ""}`} title={a.name}>
+              {a.dataUrl.startsWith("data:text/") ? (
+                <span className="ag-attach__file">
+                  <LineIcon name="text" size={14} />
+                  <span className="ag-attach__name">{a.name}</span>
+                  {a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>}
+                </span>
+              ) : (
+                <img
+                  src={a.dataUrl}
+                  alt={a.name}
+                  onClick={() => {
+                    const imgs = attachments.filter((x) => !x.dataUrl.startsWith("data:text/"));
+                    setLightbox({ srcs: imgs.map((x) => x.dataUrl), index: Math.max(0, imgs.indexOf(a)) });
+                  }}
+                />
+              )}
               <button
                 aria-label={`Remove ${a.name}`}
                 onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
@@ -1589,102 +1506,66 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           {attachError}
         </div>
       )}
-      {showSlash && (
-        <div className="ag-suggest mln-pop">
-          {slashItems.map((s, i) => (
-            <button
-              key={s.cmd}
-              className={`mln-pop__item ${i === slashIdx ? "is-active" : ""}`}
-              onMouseEnter={() => setSlashSel(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                selectSlash(s.cmd);
-              }}
-            >
-              <span className="ag-suggest__cmd">{s.cmd}</span>
-              <span className="ag-suggest__desc">{s.desc}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {mention && mention.hits.length > 0 && (
-        <div className="ag-suggest mln-pop">
-          <div className="mln-pop__label">Files</div>
-          {mention.hits.map((h, i) => (
-            <button
-              key={h}
-              className={`mln-pop__item ${i === mention.sel ? "is-active" : ""}`}
-              onMouseEnter={() => setMention({ ...mention, sel: i })}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pickMention(h);
-              }}
-            >
-              <LineIcon name={fileIconName(h)} size={14} />
-              <span className="ag-suggest__cmd">{baseName(h)}</span>
-              <span className="ag-suggest__desc">{h}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {!creating && current?.queued?.length ? (
-        <ul className="ag-queue" aria-label="Queued messages">
-          {current.queued.map((q) => (
-            <li key={q.id} className="ag-queue__item">
-              <span className="ag-queue__label">Queued</span>
-              <span className="ag-queue__text">{q.text}</span>
-              <button
-                className="ag-link"
-                title="Send it into the running turn now"
-                onClick={() => activeRun && void client.call("agents.queued", { runId: activeRun, id: q.id, action: "steer" }).catch(() => {})}
-              >
-                Steer now
-              </button>
-              <button
-                className="ag-icon ag-queue__x"
-                title="Remove from the queue"
-                aria-label="Remove queued message"
-                onClick={() => activeRun && void client.call("agents.queued", { runId: activeRun, id: q.id, action: "remove" }).catch(() => {})}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <textarea
-        ref={taRef}
-        value={composer}
-        rows={1}
-        aria-label="Message"
-        onChange={(e) => {
-          setComposer(e.target.value);
-          setSlashDismissed(false);
-          updateMention(e.target.value, e.target.selectionStart);
-        }}
-        onKeyDown={onComposerKey}
-        onPaste={(e) => {
-          // Attach pasted images. Some sources expose them as files, others only as clipboard items.
-          const dt = e.clipboardData;
-          const files = Array.from(dt.files).filter((f) => f.type.startsWith("image/"));
-          const fromItems = files.length
-            ? []
-            : Array.from(dt.items)
-                .filter((it) => it.type.startsWith("image/"))
-                .map((it) => it.getAsFile())
-                .filter((f): f is File => !!f);
-          const imgs = files.length ? files : fromItems;
-          if (imgs.length) {
-            e.preventDefault();
-            void attachImages(imgs);
+      <SubagentBar items={subagents} onStop={v2 ? stopTask : undefined} />
+      {!creating && (
+        <QueueStrip
+          queue={queuedTurns}
+          busy={busy}
+          holderLabel={availability?.holder?.label}
+          paused={thread.thread?.queuePaused ? (thread.thread.queuePaused.reason === "usage_limit" ? "Paused until the usage limit resets" : "Paused after a restart") : null}
+          onResume={v2 ? () => queueAction("resume") : undefined}
+          actions={
+            v2
+              ? {
+                  cancel: (id) => queueAction("cancel", id),
+                  steer: (id) => queueAction("promote_to_steer", id),
+                  sendNow: (id) => queueAction("send_now", id),
+                  edit: (id, text) => queueAction("edit", id, { text }),
+                  move: (id, dir) => {
+                    const i = queuedTurns.findIndex((q) => q.turnId === id);
+                    const before = dir < 0 ? queuedTurns[i - 1]?.turnId : queuedTurns[i + 2]?.turnId;
+                    queueAction("reorder", id, before ? { beforeTurnId: before } : { beforeTurnId: null });
+                  },
+                }
+              : {
+                  cancel: (id) => activeRun && void client.call("agents.queued", { runId: activeRun, id: id.replace(/^Q/, ""), action: "remove" }).catch(() => {}),
+                  steer: (id) => activeRun && void client.call("agents.queued", { runId: activeRun, id: id.replace(/^Q/, ""), action: "steer" }).catch(() => {}),
+                }
           }
+        />
+      )}
+      <Composer
+        ref={composerRef}
+        key={`${composerMode}:${creating ? "new" : "run"}`}
+        mode={composerMode}
+        initialMarkdown={composer || initialDraft}
+        onChange={setComposer}
+        onSubmit={(kind) => {
+          if (needsSetup) return;
+          send(kind);
         }}
+        onEscape={() => {
+          if (busy) {
+            stop();
+            return true;
+          }
+          return false;
+        }}
+        history={promptHistory}
+        onPasteFiles={(files) => void attachImages(files)}
+        onLargePaste={attachText}
+        slashCommands={slashCommands}
+        searchFiles={searchFiles}
         placeholder={
           creating
             ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
-            : busy
-              ? "Queue a follow-up (⌘↩ to steer this turn instead)"
-              : "Reply"
+            : external
+              ? `Queue a message for when ${availability?.holder?.label ?? "the other app"} closes`
+              : busy
+                ? followUp === "queue"
+                  ? "Queue a follow-up (⌘↩ to steer this turn instead)"
+                  : "Steer this turn (⌘↩ to queue instead)"
+                : "Reply"
         }
       />
       <div className="ag-controls">
@@ -1849,9 +1730,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {busy && (composer.trim() || attachments.length) ? (
           <button
             className="ag-send ag-send--queue"
-            title="Queue for after this turn (Return) · Steer now (⌘Return)"
-            aria-label="Queue message"
-            onClick={(e) => send(e.metaKey || e.ctrlKey ? "steer" : "queue")}
+            title={followUp === "queue" ? "Queue for after this turn (Return) · Steer now (⌘Return)" : "Steer this turn (Return) · Queue instead (⌘Return)"}
+            aria-label={followUp === "queue" ? "Queue message" : "Steer with message"}
+            onClick={(e) => send(e.metaKey || e.ctrlKey ? "alternate" : "primary")}
           >
             <span dangerouslySetInnerHTML={{ __html: SEND_SVG }} />
           </button>
@@ -1863,7 +1744,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         ) : (
           <button
             className="ag-send"
-            title={creating ? "Start (Return)" : "Send (Return)"}
+            title={creating ? "Start (Return)" : external ? "Queue for when it's free (Return)" : "Send (Return)"}
             aria-label={creating ? "Start session" : "Send"}
             onClick={() => send()}
             disabled={(!composer.trim() && !attachments.length) || !!needsSetup}
@@ -1908,11 +1789,18 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             {/* The tab's own header already names the session, so this bar is about its state. */}
             <PlatformLogo id={current.adapter} size={16} />
             <span className="ag-head__title">{activePlatform?.label ?? "Agent"}</span>
-            <span className={`ag-state is-${state}`}>
-              {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
-              {STATE_META[state].label}
-              {runningFor && <span className="ag-state__time">{runningFor}</span>}
-            </span>
+            {external ? (
+              <span className="ag-state is-running" title={`Melon won't write to it while ${availability?.holder?.label ?? "another app"} has it open`}>
+                {availability?.availability === "running_external" ? <Spinner size={11} /> : <span className="ag-state__dot" />}
+                {availability?.availability === "running_external" ? "Working elsewhere" : "Open elsewhere"}
+              </span>
+            ) : (
+              <span className={`ag-state is-${state}`}>
+                {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
+                {STATE_META[state].label}
+                {turnSince && <Elapsed className="ag-state__time" live since={turnSince} />}
+              </span>
+            )}
             {runFolderNote(current) && (
               <span className="ag-where" title={`This session runs in ${current.cwd}, the folder it was started in, not this Space's folder.`}>
                 <LineIcon name="folder" size={12} />
@@ -1942,6 +1830,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     platform={current.adapter}
                     apiKey={activePlatform?.auth === "apikey"}
                     canCompact={canCompact && !busy}
+                    categories={v2 ? thread.thread?.context?.categories : undefined}
                     onCompact={() => {
                       setMenuOpen(null);
                       compact();
@@ -2029,11 +1918,57 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   >
                     Open Source Control
                   </button>
+                  {v2 && (current?.adapter === "claude" || current?.adapter === "codex") && (
+                    <button
+                      className="mln-pop__item"
+                      disabled={busy}
+                      title="Close Melon's session so you can carry it on in Claude Code or Codex in a terminal"
+                      onClick={() => {
+                        setMenuOpen(null);
+                        void handoff("agents.release").then((r) => {
+                          const cmd = (r as { resumeCommand?: { command: string; cwd: string } } | null)?.resumeCommand;
+                          if (cmd) setResumeCommand(cmd);
+                        });
+                      }}
+                    >
+                      Continue in terminal
+                    </button>
+                  )}
+                  <div className="mln-pop__label">While it works, Return</div>
+                  {(["queue", "steer"] as const).map((m) => (
+                    <button
+                      key={m}
+                      role="menuitemradio"
+                      aria-checked={followUp === m}
+                      className={`mln-pop__item ag-pop__row ${followUp === m ? "is-active" : ""}`}
+                      onClick={() => {
+                        setFollowUp(m);
+                        setMenuOpen(null);
+                      }}
+                    >
+                      <span className="ag-pop__title">{m === "queue" ? "Queues the message" : "Steers the turn"}</span>
+                      <span className="ag-pop__desc">⌘Return {m === "queue" ? "steers" : "queues"}</span>
+                      {followUp === m && <LineIcon name="check" size={13} />}
+                    </button>
+                  ))}
+                  <button
+                    className="mln-pop__item ag-pop__row"
+                    role="menuitemcheckbox"
+                    aria-checked={composerMode === "plain"}
+                    onClick={() => {
+                      setComposerMode((m) => (m === "plain" ? "rich" : "plain"));
+                      setMenuOpen(null);
+                    }}
+                  >
+                    <span className="ag-pop__title">Plain text composer</span>
+                    <span className={`ag-switch ${composerMode === "plain" ? "is-on" : ""}`} aria-hidden />
+                  </button>
                 </FitPop>
               )}
             </div>
           </header>
         )}
+        {!creating && current && <ThreadNow line={nowLine} />}
 
         {creating ? (
           <div className="ag-welcome">
@@ -2071,8 +2006,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                         onClick={() => {
                           setActiveRun(r.id);
                           setCreating(false);
-                          stickToBottom.current = true;
-                          requestAnimationFrame(() => taRef.current?.focus());
+                          follow();
+                          requestAnimationFrame(() => composerRef.current?.focus());
                         }}
                       >
                         <span className="ag-recent__logo">
@@ -2102,51 +2037,31 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   setRuns(await client.call("agents.list", { spaceId: spaceId! }));
                   setActiveRun(runId);
                   setCreating(false);
-                  stickToBottom.current = true;
-                  requestAnimationFrame(() => taRef.current?.focus());
+                  follow();
+                  requestAnimationFrame(() => composerRef.current?.focus());
                 }}
               />
             </div>
           </div>
         ) : (
           <>
-            <FixContext.Provider value={{ platform: activePlatform, spaceId, recheck }}>
-            <div className="ag-log" ref={logRef} onScroll={onLogScroll}>
+            {importStatus(thread.thread) && (
               <div className="ag-column">
-                {turns.length === 0 && !busy && (
-                  <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div>
-                )}
-                {turns.map((t, i) => (
-                  <TurnView
-                    key={i}
-                    turn={t}
-                    live={busy && i === turns.length - 1}
-                    cwd={current?.cwd}
-                    onRespond={respond}
-                    onOpen={openFile}
-                    canRevert={!busy && (revertedFrom == null || i < revertedFrom)}
-                    reverted={revertedFrom != null && i >= revertedFrom}
-                    onRevert={() => revertTurn(i, t.checkpoint)}
-                    onReview={(p) => {
-                      setChangesFocus(p);
-                      setChangesOpen(true);
-                    }}
-                  />
-                ))}
-                {busy && (
-                  <div className="ag-working" aria-live="polite">
-                    <span className="ag-shimmer">{state === "thinking" ? "Thinking" : "Working"}</span>
-                    {runningFor && <span className="ag-working__time">{runningFor}</span>}
-                    <span className="ag-working__hint">
-                      <kbd className="mln-kbd">esc</kbd> to stop
-                    </span>
-                  </div>
-                )}
+                <ImportBar status={importStatus(thread.thread)} />
               </div>
-            </div>
+            )}
+            <FixContext.Provider value={{ platform: activePlatform, spaceId, recheck }}>
+            <Timeline
+              rows={rows}
+              ctx={timelineCtx}
+              threadKey={activeRun ?? "new"}
+              followSignal={followSignal}
+              empty={!busy ? <div className="ag-quiet">Send a message to {activePlatform?.label ?? "the agent"}.</div> : null}
+            />
             </FixContext.Provider>
             <div className="ag-dock">
               <div className="ag-column">
+                <BannerStack banners={banners} />
                 {composerCard}
                 {contextBar}
               </div>
@@ -2171,734 +2086,25 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       {lightbox && <Lightbox srcs={lightbox.srcs} index={lightbox.index} onClose={() => setLightbox(null)} />}
       <style>{GIT_CSS}</style>
       <style>{CSS}</style>
+      <style>{TIMELINE_CSS}</style>
     </div>
     </ProseCtx.Provider>
   );
 }
 
-/** One turn: the prompt, then what the agent said and did, then the files it changed. */
-function TurnView(props: {
-  turn: Turn;
-  live: boolean;
-  cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
-  onOpen: (p: string, line?: number) => void;
-  onReview: (path: string | null) => void;
-  canRevert: boolean;
-  reverted: boolean;
-  onRevert: () => void;
-}): ReactNode {
-  const { turn } = props;
-  const [showDiff, setShowDiff] = useState(false);
-  const [confirmRevert, setConfirmRevert] = useState(false);
-  const lastWork = turn.blocks.reduce((n, b, i) => (b.kind === "work" ? i : n), -1);
-  // Once the turn is over, all its work (tool calls and reasoning) folds into one row: "Worked for 2m 05s", as in T3.
-  const workAt = turn.blocks.flatMap((b, i) => (b.kind === "work" ? [i] : []));
-  const fold = !props.live && turn.blocks.some((b) => b.kind === "work" && b.steps.some((st) => st.kind === "tool"));
-  const allSteps = fold ? workAt.flatMap((i) => (turn.blocks[i] as Extract<Block, { kind: "work" }>).steps) : [];
-  const took = turn.startedAt && turn.endedAt && turn.endedAt > turn.startedAt ? turn.endedAt - turn.startedAt : undefined;
-  return (
-    <div className="ag-turn">
-      {turn.prompt != null && <UserMessage text={turn.prompt} />}
-      {turn.blocks.map((b, i) =>
-        fold && b.kind === "work" ? (
-          i === workAt[0] ? <WorkLog key={i} steps={allSteps} live={false} took={took} cwd={props.cwd} onOpen={props.onOpen} /> : null
-        ) : (
-          <BlockView
-            key={i}
-            block={b}
-            live={props.live && i === lastWork}
-            cwd={props.cwd}
-            onRespond={props.onRespond}
-            onOpen={props.onOpen}
-          />
-        ),
-      )}
-      {!props.live && turn.files.length > 0 && (
-        <div className="ag-files">
-          <div className="ag-files__head">
-            <span>
-              {turn.files.length} file{turn.files.length === 1 ? "" : "s"} changed
-            </span>
-            <Counts add={turn.files.reduce((n, f) => n + f.add, 0)} del={turn.files.reduce((n, f) => n + f.del, 0)} />
-            <span className="ag-spacer" />
-            {turn.diff && (
-              <button className="ag-link" onClick={() => setShowDiff((x) => !x)}>
-                {showDiff ? "Hide diff" : "Show diff"}
-              </button>
-            )}
-            <button className="ag-link" onClick={() => props.onReview(null)}>
-              Review changes
-            </button>
-            {turn.checkpoint &&
-              (props.reverted ? (
-                <span className="ag-quiet">Reverted</span>
-              ) : confirmRevert ? (
-                <>
-                  <button
-                    className="ag-link ag-link--danger"
-                    onClick={() => {
-                      setConfirmRevert(false);
-                      props.onRevert();
-                    }}
-                  >
-                    Undo this and later turns?
-                  </button>
-                  <button className="ag-link" onClick={() => setConfirmRevert(false)}>
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <button
-                  className="ag-link"
-                  disabled={!props.canRevert}
-                  title="Put the files back the way they were before this turn"
-                  onClick={() => setConfirmRevert(true)}
-                >
-                  Revert
-                </button>
-              ))}
-          </div>
-          {showDiff && turn.diff && <DiffText diff={turn.diff} />}
-          {turn.files.map((f) => (
-            <button
-              key={f.path}
-              className="mln-listrow ag-files__row"
-              onClick={() => props.onReview(shortPath(f.path, props.cwd))}
-            >
-              <LineIcon name={fileIconName(f.path)} size={14} />
-              <span className="ag-files__name">{baseName(f.path)}</span>
-              <span className="ag-files__dir">{dirOf(shortPath(f.path, props.cwd))}</span>
-              {f.created && <span className="ag-tag">New</span>}
-              <span className="ag-spacer" />
-              <Counts add={f.add} del={f.del} />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
-const dirOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 
-function DiffText({ diff }: { diff: string }): ReactNode {
-  const lines = diff.split("\n");
-  const shown = lines.slice(0, 800);
-  return (
-    <pre className="ag-diff" aria-label="Changes made in this turn">
-      {shown.map((l, i) => (
-        <div
-          key={i}
-          className={
-            l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ")
-              ? "is-meta"
-              : l.startsWith("@@")
-                ? "is-hunk"
-                : l.startsWith("+")
-                  ? "is-add"
-                  : l.startsWith("-")
-                    ? "is-del"
-                    : ""
-          }
-        >
-          {l || " "}
-        </div>
-      ))}
-      {lines.length > shown.length && <div className="is-meta">… {lines.length - shown.length} more lines. Use Review changes.</div>}
-    </pre>
-  );
-}
 
-function Counts({ add, del }: { add: number; del: number }): ReactNode {
-  if (!add && !del) return null;
-  return (
-    <span className="ag-counts">
-      {add > 0 && <span className="gd-add">+{add}</span>}
-      {del > 0 && <span className="gd-del">−{del}</span>}
-    </span>
-  );
-}
 
-const ATTACHED_RE = /^\[Attached image: (.+)\]$/;
-function UserMessage({ text }: { text: string }): ReactNode {
-  // Attached images travel as `[Attached image: path]` lines (every harness can Read a path); show them as images.
-  const prose = useContext(ProseCtx);
-  const lines = text.split("\n");
-  const images = lines.map((l) => ATTACHED_RE.exec(l.trim())?.[1]).filter((x): x is string => !!x);
-  const body = lines.filter((l) => !ATTACHED_RE.test(l.trim())).join("\n").trim();
-  const sources = useMemo(
-    () => images.map((p) => ({ label: baseName(p), title: p, load: () => prose.readImage?.(p) ?? Promise.resolve(null) })),
-    [images.join("\n"), prose], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  return (
-    <div className="ag-user">
-      {images.length > 0 && <ImageStrip sources={sources} className="ag-user__images" />}
-      {body && <div className="ag-user__bubble">{body}</div>}
-      <CopyButton text={text} className="ag-copy ag-copy--user" />
-    </div>
-  );
-}
 
-/** A row of images that open full size (as one gallery) on click; one that can't be read shows its name instead. */
-function ImageStrip(props: { sources: Array<{ label: string; title?: string; load: () => Promise<string | null> }>; className: string }): ReactNode {
-  const prose = useContext(ProseCtx);
-  const [urls, setUrls] = useState<Array<string | null | undefined>>([]);
-  useEffect(() => {
-    let live = true;
-    setUrls(props.sources.map(() => undefined));
-    props.sources.forEach((src, i) =>
-      void src.load().then((u) => live && setUrls((cur) => Object.assign([...cur], { [i]: u }))),
-    );
-    return () => {
-      live = false;
-    };
-  }, [props.sources]);
-  const loaded = urls.filter((u): u is string => !!u);
-  return (
-    <div className={`ag-imgs ${props.className}`}>
-      {props.sources.map((src, i) => {
-        const u = urls[i];
-        if (u === undefined) return <span key={i} className="ag-img ag-img--wait" />;
-        if (u === null)
-          return (
-            <span key={i} className="ag-img ag-img--missing" title={src.title}>
-              <StepGlyph icon="file" size={13} />
-              {src.label}
-            </span>
-          );
-        return (
-          <button key={i} className="ag-img" title={src.title} onClick={() => prose.showImages?.(loaded, loaded.indexOf(u))}>
-            <img src={u} alt={src.label} />
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
-/** The images a tool step returned or looked at. */
-function StepImages(props: { images?: AgentImage[]; path?: string }): ReactNode {
-  const prose = useContext(ProseCtx);
-  const sources = useMemo(() => {
-    const out: Array<{ label: string; title?: string; load: () => Promise<string | null> }> = [];
-    for (const img of props.images ?? []) {
-      if (img.data) out.push({ label: "image", load: () => Promise.resolve(`data:${img.mime};base64,${img.data}`) });
-      else if (img.ref) out.push({ label: "image", load: () => prose.readMedia?.(img.ref!) ?? Promise.resolve(null) });
-      else if (img.path) out.push({ label: baseName(img.path), title: img.path, load: () => prose.readImage?.(img.path!) ?? Promise.resolve(null) });
-    }
-    if (!out.length && props.path) out.push({ label: baseName(props.path), title: props.path, load: () => prose.readImage?.(props.path!) ?? Promise.resolve(null) });
-    return out;
-  }, [props.images, props.path, prose]);
-  return sources.length ? <ImageStrip sources={sources} className="ag-step__images" /> : null;
-}
 
-/** Full-size images over the pane: ←/→ through a gallery, click to zoom to actual size, Esc or the backdrop closes. */
-function Lightbox(props: { srcs: string[]; index: number; onClose: () => void }): ReactNode {
-  const [i, setI] = useState(props.index);
-  const [zoom, setZoom] = useState(false);
-  const { srcs, onClose } = props;
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-      if (e.key !== "Escape" && !step) return;
-      // Captured before the pane's own keys, so Esc closes the image instead of stopping the agent.
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === "Escape") onClose();
-      else setI((x) => Math.min(srcs.length - 1, Math.max(0, x + step)));
-    };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [srcs.length, onClose]);
-  useEffect(() => setZoom(false), [i]);
-  return (
-    <div className="ag-lightbox" role="dialog" aria-modal="true" aria-label="Image" onClick={onClose}>
-      <div className={`ag-lightbox__stage ${zoom ? "is-zoom" : ""}`} onClick={(e) => e.stopPropagation()}>
-        <img src={srcs[i]} alt="" onClick={() => setZoom((z) => !z)} title={zoom ? "Fit to window" : "Actual size"} />
-      </div>
-      {srcs.length > 1 && (
-        <>
-          <button className="ag-lightbox__nav is-prev" aria-label="Previous image" disabled={i === 0} onClick={(e) => (e.stopPropagation(), setI(i - 1))}>
-            <LineIcon name="right" size={16} />
-          </button>
-          <button className="ag-lightbox__nav is-next" aria-label="Next image" disabled={i === srcs.length - 1} onClick={(e) => (e.stopPropagation(), setI(i + 1))}>
-            <LineIcon name="right" size={16} />
-          </button>
-          <span className="ag-lightbox__count">
-            {i + 1} / {srcs.length}
-          </span>
-        </>
-      )}
-      <button className="ag-lightbox__close" aria-label="Close" onClick={onClose}>
-        <LineIcon name="close" size={14} />
-      </button>
-    </div>
-  );
-}
 
-function BlockView(props: {
-  block: Block;
-  live: boolean;
-  cwd?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
-  onOpen: (p: string, line?: number) => void;
-}): ReactNode {
-  const b = props.block;
-  if (b.kind === "text") return <AssistantText text={b.text} streaming={b.streaming} onOpen={props.onOpen} />;
-  if (b.kind === "system") return b.failure ? <FailureCard text={b.text} failure={b.failure} /> : <div className="ag-notice">{b.text}</div>;
-  if (b.kind === "perm" && b.question === "ExitPlanMode")
-    return <PlanReview id={b.id} plan={String((b.args as { plan?: unknown } | null)?.plan ?? "")} onRespond={props.onRespond} onOpen={props.onOpen} />;
-  if (b.kind === "perm") return <Approval id={b.id} tool={b.question} args={b.args} reason={b.reason} onRespond={props.onRespond} />;
-  if (b.kind === "ask") return <QuestionCard id={b.id} questions={b.questions} onRespond={props.onRespond} />;
-  if (b.kind === "plan") return <PlanList steps={b.steps} explanation={b.explanation} />;
-  return <WorkLog steps={b.steps} live={props.live} cwd={props.cwd} onOpen={props.onOpen} />;
-}
 
-/** One top-level markdown block. Memoised, so while a reply streams only its last block re-renders (T3). */
-const ProseBlock = memo(function ProseBlock(props: { text: string; streaming?: boolean }): ReactNode {
-  const ready = useHljs();
-  // An unclosed fence is still being written: highlight it once it's complete.
-  const html = useMemo(() => renderMarkdown(props.text), [props.text, ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  const prose = useContext(ProseCtx);
-  const ref = useRef<HTMLDivElement>(null);
-  // After each render: draw diagrams (once the block is complete) and load local images.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (!props.streaming) void drawMermaid(el);
-    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>("img"))) {
-      img.loading = "lazy";
-      const src = img.getAttribute("src") ?? "";
-      const t = fileTarget(src);
-      if (!t || img.dataset.local || !prose.readImage) continue;
-      img.dataset.local = "1";
-      img.removeAttribute("src");
-      void prose.readImage(t.path).then((url) => {
-        if (url) img.src = url;
-        else {
-          // Missing: say which file instead of leaving a gap.
-          const note = document.createElement("span");
-          note.className = "ag-img ag-img--missing";
-          note.textContent = baseName(t.path);
-          note.title = t.path;
-          img.replaceWith(note);
-        }
-      });
-    }
-  }, [html, props.streaming, prose]);
-  return <div ref={ref} className="ag-prose__block" dangerouslySetInnerHTML={{ __html: html }} />;
-});
 
-// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
-function AssistantText(props: {
-  text: string;
-  streaming?: boolean;
-  onOpen: (p: string, line?: number) => void;
-  /** Whole-message copy button (off for reasoning). */
-  copy?: boolean;
-}): ReactNode {
-  const prose = useContext(ProseCtx);
-  const blocks = useMemo(() => splitMarkdownBlocks(props.text), [props.text]);
-  const onClick = (e: React.MouseEvent) => {
-    const target = e.target as HTMLElement;
-    const copyBtn = target.closest<HTMLButtonElement>(".ag-codecopy");
-    if (copyBtn) {
-      const code = copyBtn.parentElement?.querySelector("pre")?.textContent ?? "";
-      void navigator.clipboard.writeText(code).then(() => {
-        copyBtn.textContent = "Copied";
-        setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
-      });
-      return;
-    }
-    // Images open full size, with every image in the message as one gallery.
-    const img = target.closest("img");
-    if (img && img.src && !img.closest(".ag-mermaid")) {
-      const all = Array.from(e.currentTarget.querySelectorAll<HTMLImageElement>(".ag-prose__block img")).map((x) => x.src).filter(Boolean);
-      prose.showImages?.(all, Math.max(0, all.indexOf(img.src)));
-      return;
-    }
-    // Links never navigate the agent tab: web links open a new tab, file links open the file in the editor.
-    const a = target.closest("a");
-    if (a) {
-      e.preventDefault();
-      const href = a.getAttribute("href") ?? "";
-      const t = fileTarget(href);
-      if (t) props.onOpen(t.path, t.line);
-      else if (/^https?:/i.test(href)) window.open(href, "_blank");
-      return;
-    }
-    const code = target.closest("code");
-    const t = code?.textContent?.trim();
-    if (t && FILE_TOKEN.test(t) && !code?.closest("pre")) {
-      e.preventDefault();
-      const [p, line] = t.split(":");
-      props.onOpen(p!, line ? Number(line) : undefined);
-    }
-  };
-  return (
-    <div className="ag-say">
-      <div className="ag-prose" onClick={onClick}>
-        {blocks.map((b, i) => (
-          <ProseBlock key={i} text={b} streaming={props.streaming && i === blocks.length - 1} />
-        ))}
-      </div>
-      {props.streaming && <span className="ag-caret" aria-hidden />}
-      {!props.streaming && props.copy !== false && <CopyButton text={props.text} className="ag-copy" />}
-    </div>
-  );
-}
 
-/** A stretch of work (tool calls and the reasoning between them) as one compact log: open while the agent works,
- *  folded to a summary once it's done ("Worked for 2m 05s" when the whole turn is folded into it). */
-function WorkLog(props: {
-  steps: Array<ToolItem | ThoughtItem>;
-  live: boolean;
-  /** How long the turn took, when this log holds all of a finished turn's work. */
-  took?: number;
-  cwd?: string;
-  onOpen: (p: string, line?: number) => void;
-}): ReactNode {
-  const [open, setOpen] = useState(props.live);
-  const [touched, setTouched] = useState(false);
-  useEffect(() => {
-    if (!touched) setOpen(props.live);
-  }, [props.live, touched]);
-  const tools = props.steps.filter((s): s is ToolItem => s.kind === "tool");
-  // Reasoning with no tool call around it reads as its own row.
-  if (!tools.length)
-    return (
-      <>
-        {props.steps.map((s, i) => (
-          <ThoughtStep key={i} thought={s as ThoughtItem} onOpen={props.onOpen} />
-        ))}
-      </>
-    );
-  const failed = tools.filter((s) => s.isError).length;
-  const verbs = Array.from(new Set(tools.map((s) => describeTool(s.tool, s.args).verb))).slice(0, 3);
-  const count = `${tools.length} step${tools.length === 1 ? "" : "s"}`;
-  return (
-    <div className={`ag-work ${open ? "is-open" : ""}`}>
-      <button
-        className="ag-work__head"
-        aria-expanded={open}
-        onClick={() => {
-          setTouched(true);
-          setOpen((o) => !o);
-        }}
-      >
-        <span className={`ag-work__chev ${open ? "is-open" : ""}`}>
-          <LineIcon name="right" size={12} />
-        </span>
-        <span className="ag-work__summary">
-          {props.live ? "Working" : props.took != null ? `Worked for ${duration(props.took)}` : count}
-          <span className="ag-work__verbs">{props.took != null && !props.live ? `${count} · ${verbs.join(", ")}` : verbs.join(", ")}</span>
-        </span>
-        {failed > 0 && <span className="ag-work__failed">{failed} failed</span>}
-      </button>
-      {open && (
-        <div className="ag-work__list">
-          {props.steps.map((s, i) =>
-            s.kind === "thought" ? (
-              <ThoughtStep key={`t${i}`} thought={s} onOpen={props.onOpen} />
-            ) : (
-              <Step key={s.id || i} step={s} cwd={props.cwd} onOpen={props.onOpen} />
-            ),
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
 
-// A lightbulb: the model's reasoning.
-const THOUGHT_PATH = "M8 2.25a4 4 0 0 0-2.4 7.2c.5.4.8.9.8 1.5v.3h3.2v-.3c0-.6.3-1.1.8-1.5A4 4 0 0 0 8 2.25ZM6.6 13.5h2.8";
 
-/** The model's reasoning as a work step: "Thought for 12s" with its opening line as a preview, the full text one
- *  click away; "Thinking" with the latest line while it streams. */
-function ThoughtStep(props: { thought: ThoughtItem; onOpen: (p: string, line?: number) => void }): ReactNode {
-  const t = props.thought;
-  const [open, setOpen] = useState(false);
-  const live = !!t.streaming;
-  const took = t.at && t.endAt ? t.endAt - t.at : 0;
-  const label = live ? "Thinking" : took >= 1000 ? `Thought for ${duration(took)}` : "Thought";
-  const preview = thoughtPreview(live ? (t.text.split("\n").filter((l) => l.trim()).pop() ?? "") : t.text);
-  return (
-    <div className="ag-step ag-thoughtstep">
-      <button className="ag-step__row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="ag-step__ic">
-          <svg viewBox="0 0 16 16" width={13} height={13} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-            <path d={THOUGHT_PATH} />
-          </svg>
-        </span>
-        <span className={`ag-step__verb ${live ? "ag-shimmer" : ""}`}>{label}</span>
-        {preview && !open && <span className="ag-step__target ag-thoughtstep__preview">{preview}</span>}
-      </button>
-      {open && (
-        <div className="ag-step__body ag-thoughtstep__body">
-          <AssistantText text={t.text} streaming={live} onOpen={props.onOpen} copy={false} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Step(props: {
-  step: Extract<Item, { kind: "tool" }>;
-  cwd?: string;
-  onOpen: (p: string, line?: number) => void;
-}): ReactNode {
-  const s = props.step;
-  const d = describeTool(s.tool, s.args);
-  const [open, setOpen] = useState(false);
-  const resultText =
-    s.result == null
-      ? ""
-      : typeof s.result === "string"
-        ? s.result
-        : (() => {
-            try {
-              return JSON.stringify(s.result, null, 2);
-            } catch {
-              return String(s.result);
-            }
-          })();
-  const argsText = s.args == null ? "" : typeof s.args === "string" ? s.args : JSON.stringify(s.args, null, 2);
-  const editArgs = (s.args ?? {}) as { old_string?: string; new_string?: string; content?: string; file_path?: string };
-  // Looking at an image file (Claude's Read, Codex's image view) shows the picture.
-  const readsImage = s.tool === "Read" && !s.isError && /\.(png|jpe?g|gif|webp)$/i.test(editArgs.file_path ?? "");
-  const showImages = s.done && (!!s.images?.length || readsImage);
-  return (
-    <div className={`ag-step ${s.isError ? "is-error" : ""}`}>
-      <button className="ag-step__row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span className="ag-step__ic">{!s.done ? <Spinner size={11} /> : <StepGlyph icon={d.icon} size={13} />}</span>
-        <span className="ag-step__verb">{d.verb}</span>
-        {d.target && <span className={`ag-step__target ${d.icon === "terminal" ? "is-mono" : ""}`}>{d.target}</span>}
-        {d.edit && <Counts add={d.edit.add} del={d.edit.del} />}
-        {s.isError && <span className="ag-step__err">Failed</span>}
-      </button>
-      {showImages && <StepImages images={s.images} path={readsImage ? editArgs.file_path : undefined} />}
-      {open && (
-        <div className="ag-step__body">
-          {d.edit && (editArgs.old_string != null || editArgs.content != null) ? (
-            <pre className="ag-code ag-code--diff">
-              {(editArgs.old_string ?? "")
-                .split("\n")
-                .filter(Boolean)
-                .map((l, i) => (
-                  <span key={`d${i}`} className="ag-dl">
-                    {"− " + l + "\n"}
-                  </span>
-                ))}
-              {(editArgs.new_string ?? editArgs.content ?? "").split("\n").map((l, i) => (
-                <span key={`a${i}`} className="ag-al">
-                  {"+ " + l + "\n"}
-                </span>
-              ))}
-            </pre>
-          ) : (
-            argsText && (
-              <div className="ag-codewrap">
-                <pre className="ag-code">{argsText}</pre>
-                <CopyButton className="ag-copy ag-copy--code" text={argsText} />
-              </div>
-            )
-          )}
-          {s.done && resultText && !readsImage && (
-            <div className="ag-codewrap">
-              <pre className="ag-code ag-code--result">{resultText.slice(0, 4000)}</pre>
-              <CopyButton className="ag-copy ag-copy--code" text={resultText} />
-            </div>
-          )}
-          {d.edit && (
-            <button className="ag-link" onClick={() => props.onOpen(shortPath(d.edit!.path, props.cwd))}>
-              Open {baseName(d.edit.path)}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** An inline approval: what the agent wants to do, in words, with the detail one click away. */
-function PlanList(props: { steps: PlanStep[]; explanation?: string }): ReactNode {
-  const done = props.steps.filter((s) => s.status === "completed").length;
-  return (
-    <div className="ag-plan" aria-label="Plan">
-      <div className="ag-plan__head">
-        Plan <span className="ag-plan__count">{done}/{props.steps.length}</span>
-      </div>
-      {props.explanation && <div className="ag-plan__why">{props.explanation}</div>}
-      <ol className="ag-plan__list">
-        {props.steps.map((s, i) => (
-          <li key={i} className={`ag-plan__step is-${s.status}`}>
-            <span className="ag-plan__dot" aria-hidden />
-            {s.text}
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-function Approval(props: {
-  id: string;
-  tool: string;
-  args: unknown;
-  reason?: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
-}): ReactNode {
-  const d = describeTool(props.tool, props.args);
-  const [detail, setDetail] = useState(false);
-  const argsText =
-    props.args == null ? "" : typeof props.args === "string" ? props.args : JSON.stringify(props.args, null, 2);
-  const allowRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => allowRef.current?.focus(), []);
-  return (
-    <div className="ag-approve" role="alertdialog" aria-label="Permission needed">
-      <div className="ag-approve__head">
-        <span className="ag-approve__ic" dangerouslySetInnerHTML={{ __html: SHIELD_SVG }} />
-        <span className="ag-approve__q">
-          Allow the agent to <strong>{d.ask}</strong>
-          {d.target && <span className="ag-approve__target"> {d.target}</span>}?
-        </span>
-      </div>
-      {props.reason && <div className="ag-approve__reason">{props.reason}</div>}
-      {argsText && (
-        <button className="ag-link ag-approve__more" onClick={() => setDetail((x) => !x)}>
-          {detail ? "Hide details" : "Show details"}
-        </button>
-      )}
-      {detail && <pre className="ag-code">{argsText}</pre>}
-      <div className="ag-approve__actions">
-        <button className="mln-btn mln-btn--ghost" onClick={() => props.onRespond(props.id, false)}>
-          Deny
-        </button>
-        <button className="mln-btn mln-btn--ghost" title="Don't ask again for this kind of action this session" onClick={() => props.onRespond(props.id, true, true)}>
-          Always allow
-        </button>
-        <button ref={allowRef} className="mln-btn mln-btn--primary" onClick={() => props.onRespond(props.id, true)}>
-          Allow
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** Plan mode's hand-off: read the plan, then start building, build with edits auto-accepted, or ask for changes. */
-function PlanReview(props: {
-  id: string;
-  plan: string;
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
-  onOpen: (p: string, line?: number) => void;
-}): ReactNode {
-  const [revising, setRevising] = useState(false);
-  const [note, setNote] = useState("");
-  return (
-    <div className="ag-approve ag-planreview" role="group" aria-label="Review the plan">
-      <div className="ag-ask__h">Plan</div>
-      <div className="ag-planreview__body">
-        <AssistantText text={props.plan} onOpen={props.onOpen} />
-      </div>
-      {revising && (
-        <input
-          className="ag-ask__other"
-          autoFocus
-          placeholder="What should change?"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && props.onRespond(props.id, false, false, undefined, note.trim() || undefined)}
-        />
-      )}
-      <div className="ag-approve__actions">
-        <button
-          className="mln-btn mln-btn--ghost"
-          onClick={() => (revising ? props.onRespond(props.id, false, false, undefined, note.trim() || undefined) : setRevising(true))}
-        >
-          {revising ? "Send feedback" : "Keep planning"}
-        </button>
-        <button className="mln-btn mln-btn--ghost" title="Start building; keep asking before edits" onClick={() => props.onRespond(props.id, true, false, { mode: ["default"] })}>
-          Build, ask first
-        </button>
-        <button className="mln-btn mln-btn--primary" title="Start building and accept file edits automatically" onClick={() => props.onRespond(props.id, true, true, { mode: ["acceptEdits"] })}>
-          Build
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** The agent's question(s): pick an option (or type one), then the turn carries on with the answer. */
-function QuestionCard(props: {
-  id: string;
-  questions: AgentQuestion[];
-  onRespond: (id: string, allow: boolean, remember?: boolean, answers?: Record<string, string[]>, reason?: string) => void;
-}): ReactNode {
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const [other, setOther] = useState<Record<string, string>>({});
-  const answerFor = (q: AgentQuestion): string[] => {
-    const typed = (other[q.id] ?? "").trim();
-    return [...(picked[q.id] ?? []), ...(typed ? [typed] : [])];
-  };
-  const ready = props.questions.every((q) => answerFor(q).length > 0);
-  const toggle = (q: AgentQuestion, label: string) =>
-    setPicked((p) => {
-      const cur = p[q.id] ?? [];
-      return { ...p, [q.id]: q.multiSelect ? (cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label]) : [label] };
-    });
-  const submit = () => props.onRespond(props.id, true, false, Object.fromEntries(props.questions.map((q) => [q.id, answerFor(q)])));
-  return (
-    <div className="ag-ask" role="group" aria-label="The agent has a question">
-      {props.questions.map((q) => (
-        <div key={q.id} className="ag-ask__q">
-          {q.header && <div className="ag-ask__h">{q.header}</div>}
-          <div className="ag-ask__t">{q.question}</div>
-          <div className="ag-ask__opts">
-            {q.options.map((o) => {
-              const on = (picked[q.id] ?? []).includes(o.label);
-              return (
-                <button
-                  key={o.label}
-                  className={`ag-ask__opt${on ? " is-on" : ""}`}
-                  aria-pressed={on}
-                  onClick={() => {
-                    toggle(q, o.label);
-                    if (!q.multiSelect) setOther((x) => ({ ...x, [q.id]: "" }));
-                  }}
-                >
-                  <span className="ag-ask__l">{o.label}</span>
-                  {o.description && <span className="ag-ask__d">{o.description}</span>}
-                </button>
-              );
-            })}
-          </div>
-          {q.allowOther !== false && (
-            <input
-              className="ag-ask__other"
-              type={q.secret ? "password" : "text"}
-              placeholder="Or type your own answer"
-              value={other[q.id] ?? ""}
-              onChange={(e) => {
-                setOther((x) => ({ ...x, [q.id]: e.target.value }));
-                if (!q.multiSelect && e.target.value) setPicked((p) => ({ ...p, [q.id]: [] }));
-              }}
-              onKeyDown={(e) => e.key === "Enter" && ready && submit()}
-            />
-          )}
-        </div>
-      ))}
-      <div className="ag-approve__actions">
-        <button className="mln-btn mln-btn--ghost" title="Let the agent decide" onClick={() => props.onRespond(props.id, false)}>
-          Skip
-        </button>
-        <button className="mln-btn mln-btn--primary" disabled={!ready} onClick={submit}>
-          Send answer
-        </button>
-      </div>
-    </div>
-  );
-}
 
 /** The project's changes beside the conversation: files this session touched first, then everything else. */
 function ChangesPanel(props: {
@@ -3129,61 +2335,6 @@ function CommitBar(props: {
   );
 }
 
-/** What a failure card needs to offer its fix: the session's provider and Space (a remote Space's terminal runs on
- *  its host, so Sign In / Install / Update happen where the agent runs). */
-const FixContext = createContext<{ platform?: PlatformInfo; spaceId?: string; recheck?: () => void }>({});
-
-/** A turn that ended for a known reason: the plain explanation, the provider's own words, and the one-click fix. */
-function FailureCard({ text, failure }: { text: string; failure: AgentFailure }): ReactNode {
-  const { platform: pl, spaceId, recheck } = useContext(FixContext);
-  const client = useClient();
-  const [busy, setBusy] = useState(false);
-  const runInTerminal = (command: string) => {
-    window.open(toolURL("terminal", spaceId ? { spaceId, command } : { command }), "_blank");
-    recheck?.();
-  };
-  let fix: { label: string; run: () => void; title?: string } | null = null;
-  if (failure.action === "signin" && pl?.authHint) fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
-  else if (failure.action === "install" && pl?.installHint)
-    fix = { label: pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install", title: `Runs ${pl.installHint}`, run: () => runInTerminal(installAndSignIn(pl)) };
-  else if (failure.action === "update" && pl?.updateHint) fix = { label: `Update ${pl.label}`, title: `Runs ${pl.updateHint}`, run: () => runInTerminal(pl.updateHint!) };
-  else if (failure.action === "reconnect" && spaceId)
-    fix = {
-      label: "Reconnect",
-      run: () => {
-        setBusy(true);
-        void client
-          .call("remote.connectSpace", { spaceId })
-          .catch(() => {})
-          .finally(() => setBusy(false));
-      },
-    };
-  const detail = failure.detail && !text.includes(failure.detail) ? failure.detail : null;
-  return (
-    <div className="ag-fail" role="alert">
-      <div className="ag-fail__body">
-        <div className="ag-fail__text">{text}</div>
-        {detail && <div className="ag-fail__detail">{detail}</div>}
-      </div>
-      {fix && (
-        <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy} onClick={fix.run}>
-          {busy ? "Connecting…" : fix.label}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** The account a provider's sign-in uses (its subscription). */
-const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Cursor" };
-
-/** Install a provider's CLI, then sign in, in one terminal (npm's absence is explained instead of failing silently). */
-function installAndSignIn(pl: PlatformInfo): string {
-  let cmd = pl.installHint!;
-  if (/^npm /.test(cmd))
-    cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again."; false; fi`;
-  return pl.authHint && pl.auth === "oauth" ? `${cmd} && ${pl.authHint}` : cmd;
-}
 
 /** A model id the list doesn't name, made readable ("claude-opus-5-5" → "Opus 5.5"). */
 function prettyModelId(id: string | undefined): string {
@@ -3352,6 +2503,8 @@ function UsagePanel(props: {
   apiKey: boolean;
   canCompact: boolean;
   onCompact: () => void;
+  /** What fills the context window (Claude getContextUsage categories, Codex's breakdown), from a v2 Core. */
+  categories?: Array<{ name: string; tokens: number }>;
 }): ReactNode {
   const u = props.usage;
   const ctxPct = u?.ctx ? Math.min(100, Math.round((u.ctx / props.window) * 100)) : null;
@@ -3371,6 +2524,18 @@ function UsagePanel(props: {
           <UsageBar pct={ctxPct} />
         </div>
       )}
+      {props.categories?.length ? (
+        <div className="ag-usagep__grid">
+          {props.categories
+            .filter((c) => c.tokens > 0)
+            .map((c) => (
+              <span key={c.name} style={{ display: "contents" }}>
+                <span className="ag-usagep__dim">{c.name}</span>
+                <span className="ag-usagep__dim">{kfmt(c.tokens)}</span>
+              </span>
+            ))}
+        </div>
+      ) : null}
       {u && (u.i > 0 || u.o > 0) && (
         <>
           <div className="mln-pop__label">This session</div>
@@ -3538,28 +2703,7 @@ function SecretField({
   );
 }
 
-const COPY_SVG =
-  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
-function CopyButton({ text, className = "ag-copy" }: { text: string; className?: string }): ReactNode {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className={className}
-      title="Copy"
-      onClick={(e) => {
-        e.stopPropagation();
-        void navigator.clipboard.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1100);
-      }}
-    >
-      {done ? <span className="ag-copied">Copied</span> : <span dangerouslySetInnerHTML={{ __html: COPY_SVG }} />}
-    </button>
-  );
-}
 
-// A token that looks like a project file path (optionally with :line) — clicked inline-code opens it.
-const FILE_TOKEN = /^[~]?[\w./@-]+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
 
 const CSS = `
 .ag{display:flex;height:100%;width:100%;background:var(--bg);color:var(--text);font:13px/1.5 var(--font-ui);overflow:hidden}

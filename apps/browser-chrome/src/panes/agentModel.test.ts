@@ -10,6 +10,7 @@ import {
   mentionAt,
   mergeSessionPages,
   rowAction,
+  heldBadge,
   rowFolder,
   shortPath,
   splitMarkdownBlocks,
@@ -294,6 +295,15 @@ describe("earlier sessions", () => {
     expect(claude.kind === "blocked" && claude.reason).toMatch(/only carry on a session in the folder it ran in/);
     const open = rowAction(row({ openIn: "Work" }));
     expect(open.kind === "blocked" && open.short).toBe("Open in Work");
+  });
+
+  it("says when another program has the session open or is running it (and it can still be picked up)", () => {
+    expect(heldBadge(row({}))).toBeUndefined();
+    const run = heldBadge(row({ availability: { state: "running_external", label: "Claude Code · Terminal" } }));
+    expect(run).toMatchObject({ text: "Running in Claude Code · Terminal", running: true });
+    const idle = heldBadge(row({ availability: { state: "open_external", label: "Codex app" } }));
+    expect(idle).toMatchObject({ text: "Open in Codex app", running: false });
+    expect(rowAction(row({ availability: { state: "running_external", label: "Claude Code" } }))).toEqual({ kind: "pick" });
   });
 
   it("appends pages without repeating a session", () => {
