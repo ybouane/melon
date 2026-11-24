@@ -64,12 +64,18 @@ struct Shimmer: ViewModifier {
 
 // MARK: - Rows
 
-struct AgentRowView: View {
+/// One timeline row. Equatable on what it shows (the row and the folder paths are shortened against), so a streamed
+/// frame redraws only the row it changed; the body never reads the thread itself.
+struct AgentRowView: View, Equatable {
     let row: AgentTimelineRow
+    let cwd: String?
     let model: AgentConversationModel
     var openOutput: (String) -> Void
 
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.row == b.row && a.cwd == b.cwd }
+
     var body: some View {
+        let _ = PerfProbe.body("Row")
         switch row.kind {
         case let .user(turn, text, _):
             UserBubble(turn: turn, raw: text)
@@ -80,13 +86,13 @@ struct AgentRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case let .work(_, items, summary, live, failed, tookMs, folded):
-            WorkGroupView(items: items, summary: summary, live: live, failed: failed, tookMs: tookMs, folded: folded, model: model, openOutput: openOutput)
+            WorkGroupView(items: items, summary: summary, live: live, failed: failed, tookMs: tookMs, folded: folded, cwd: cwd, model: model, openOutput: openOutput)
         case .todo(let item):
             TodoCard(steps: item.payload.steps, explanation: item.payload.explanation)
         case let .plan(item, request):
             let rid = request?.requestId ?? item.payload.requestId
             PlanCard(plan: request?.plan ?? item.payload.text ?? item.payload["plan"]?.string ?? AgentPresentation.previewArgs(item.payload.input),
-                     pending: rid.map(model.isPending) ?? false) { build, askFirst, feedback in
+                     pending: rid != nil && AgentConversationModel.pending(request)) { build, askFirst, feedback in
                 if let rid { Task { await model.reviewPlan(rid, build: build, askFirst: askFirst, feedback: feedback) } }
             }
         case let .approval(item, request):
@@ -95,7 +101,7 @@ struct AgentRowView: View {
             let args = request?.args ?? item.payload.input
             let d = AgentPresentation.describeTool(tool, args)
             ApprovalCard(tool: tool, summary: d.target.isEmpty ? AgentPresentation.previewArgs(args) : d.target,
-                         reason: request?.reason ?? item.payload.text, pending: model.isPending(rid)) { allow in
+                         reason: request?.reason ?? item.payload.text, pending: AgentConversationModel.pending(request)) { allow in
                 Task { await model.decide(rid, allow: allow) }
             }
         case let .question(item, request):
@@ -105,7 +111,7 @@ struct AgentRowView: View {
                             ? [.init(id: rid, header: nil, text: item.payload.text ?? "The agent has a question.", options: [], multiSelect: false, allowOther: true)]
                             : prompts.map { q in .init(id: q.id, header: q.header, text: q.question, options: q.options.map { .init(label: $0.label, description: $0.description) },
                                                        multiSelect: q.multiSelect, allowOther: q.allowOther || q.options.isEmpty) },
-                         pending: model.isPending(rid)) { answers in
+                         pending: AgentConversationModel.pending(request)) { answers in
                 Task { await model.answer(rid, answers: answers) }
             }
         case let .divider(item, text):
@@ -116,7 +122,7 @@ struct AgentRowView: View {
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.red.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
         case let .files(_, files, diff):
-            FilesRow(files: files, diff: diff, cwd: model.thread?.cwd)
+            FilesRow(files: files, diff: diff, cwd: cwd)
         case let .live(action, thought):
             LiveRow(action: action, thought: thought, openOutput: openOutput)
         case let .working(since, _, hint):
@@ -133,7 +139,7 @@ struct AgentRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 14, style: .continuous))
         case let .earlier(_, items):
-            EarlierAttempt(items: items, model: model, openOutput: openOutput)
+            EarlierAttempt(items: items, cwd: cwd, model: model, openOutput: openOutput)
         case let .external(_, label, count):
             DividerRow(text: count > 0 ? "\(count) message\(count == 1 ? "" : "s") added in \(label)" : "Continued in \(label)", symbol: "rectangle.portrait.and.arrow.right")
         }
@@ -195,6 +201,7 @@ private struct UserBubble: View {
 /// An earlier branch of a turn (rewound or rewritten outside Melon), folded behind "Earlier attempt".
 private struct EarlierAttempt: View {
     let items: [AgentThreadItem]
+    let cwd: String?
     let model: AgentConversationModel
     var openOutput: (String) -> Void
     @State private var open = false
@@ -218,7 +225,7 @@ private struct EarlierAttempt: View {
                     if it.type == "assistant_message" || it.type == "user_message" {
                         Text(it.payload.text ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(6)
                     } else {
-                        StepRow(item: it, model: model, openOutput: openOutput)
+                        StepRow(item: it, cwd: cwd, model: model, openOutput: openOutput)
                     }
                 }
                 .opacity(0.75)
@@ -230,7 +237,8 @@ private struct EarlierAttempt: View {
     }
 }
 
-/// A run of work: one summary line that expands to its steps. Open while it runs; folded once the turn settles.
+/// A run of work: one summary line (with a spinner while it runs) that expands to its steps on a tap. Folded by
+/// default, also while the agent works; a group opened or closed by hand stays that way across updates.
 private struct WorkGroupView: View {
     let items: [AgentThreadItem]
     let summary: String
@@ -238,12 +246,13 @@ private struct WorkGroupView: View {
     let failed: Int
     let tookMs: Double?
     let folded: Bool
+    let cwd: String?
     let model: AgentConversationModel
     var openOutput: (String) -> Void
-    @State private var open: Bool?
+    @State private var open = false
 
     var body: some View {
-        let isOpen = open ?? live
+        let isOpen = open
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 withAnimation(.snappy) { open = !isOpen }
@@ -267,7 +276,7 @@ private struct WorkGroupView: View {
             .accessibilityHint(tookMs.map { "Worked for \(AgentPresentation.formatElapsed($0))" } ?? "")
             if isOpen {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(items) { it in StepRow(item: it, model: model, openOutput: openOutput) }
+                    ForEach(items) { it in StepRow(item: it, cwd: cwd, model: model, openOutput: openOutput) }
                 }
                 .transition(.opacity)
             }
@@ -281,12 +290,13 @@ private struct WorkGroupView: View {
 /// One step of a work group: what it did, its status, and its detail on tap (command output, a subagent's work, a thought).
 private struct StepRow: View {
     let item: AgentThreadItem
+    let cwd: String?
     let model: AgentConversationModel
     var openOutput: (String) -> Void
     @State private var open = false
 
     var body: some View {
-        let d = AgentPresentation.describeItem(item, cwd: model.thread?.cwd)
+        let d = AgentPresentation.describeItem(item, cwd: cwd)
         VStack(alignment: .leading, spacing: 6) {
             Button(action: tap) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -376,7 +386,7 @@ private struct StepRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let desc = p.description { Text(desc).font(.caption).foregroundStyle(.secondary) }
                 let children = model.view.childItems(item.itemId)
-                ForEach(children) { c in StepRow(item: c, model: model, openOutput: openOutput) }
+                ForEach(children) { c in StepRow(item: c, cwd: cwd, model: model, openOutput: openOutput) }
                 if children.isEmpty, let out = p.output, !out.isEmpty { OutputPreview(text: out) }
                 if item.isActive {
                     Button("Stop Subagent", role: .destructive) { Task { await model.stopTask(item.itemId) } }
@@ -819,7 +829,7 @@ struct AgentStatusLine: View {
                 Text(line.text).lineLimit(1)
             } else if let turn = model.activeTurn {
                 WorkingDot()
-                let hint = AgentPresentation.phaseHint(model.view.live)
+                let hint = model.status.phaseHint
                 if let since = turn.startedAt ?? turn.requestedAt {
                     ElapsedText(since: since, prefix: "Working for ", suffix: hint.map { " · \($0)" } ?? "").lineLimit(1)
                 } else {
@@ -828,10 +838,10 @@ struct AgentStatusLine: View {
             } else if let line = model.nowLine {
                 Image(systemName: line.tone == .external ? "rectangle.portrait.and.arrow.right" : "gearshape.2").foregroundStyle(Color.accentColor)
                 Text(line.text).lineLimit(1)
-            } else if let last = model.view.timelineTurns.last, last.status == "interrupted" || last.status == "failed" {
+            } else if let last = model.status.lastTurn, last.status == "interrupted" || last.status == "failed" {
                 Image(systemName: last.status == "failed" ? "exclamationmark.triangle.fill" : "stop.circle").foregroundStyle(last.status == "failed" ? .red : .secondary)
                 Text(last.failure ?? (last.status == "failed" ? "Stopped with an error" : "Stopped")).lineLimit(1)
-                if model.client.mode == .v2 {
+                if model.status.mode == .v2 {
                     Button("Continue") { Task { await model.continueTurn() } }.font(.caption.weight(.semibold)).buttonStyle(.borderless)
                 }
             }

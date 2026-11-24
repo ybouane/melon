@@ -230,6 +230,7 @@ private struct AgentComposerBar: View {
     private var canSend: Bool { !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty) && !sending }
 
     var body: some View {
+        let _ = PerfProbe.body("ComposerBar")
         VStack(spacing: 4) {
             AttachmentStrip(attachments: $attachments)
             GlassEffectContainer(spacing: 8) {
@@ -296,31 +297,99 @@ private struct AgentComposerBar: View {
     }
 }
 
+/// The conversation: the timeline, and the composer with its banners, queue and status under it. The parts are separate
+/// views reading separate parts of the model, so streamed text redraws the timeline's changing row and nothing else.
 private struct AgentConversationView: View {
     @State var model: AgentConversationModel
     let catalog: AgentCatalog
     @State private var attachments: [AgentAttachment] = []
     @State private var attachError: String?
     @State private var outputItem: OutputItem?
+    /// Bumped on every send: the timeline follows to the end to show it.
+    @State private var sent = 0
     @FocusState private var composerFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Within reach of the newest message (the scroll-to-bottom button hides; new output keeps it in view).
-    @State private var atBottom = true
-    /// Rows are being added above: the bottom stays where it is so what's on screen doesn't move.
-    @State private var prepending = false
-    @State private var nearTop = false
 
     struct OutputItem: Identifiable { var id: String }
 
-    /// Where the scroll view is, as the paging and the button need it.
+    var body: some View {
+        let _ = PerfProbe.body("Conversation")
+        AgentTimelineList(model: model, sent: sent) { outputItem = OutputItem(id: $0) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                AgentComposerSection(model: model, catalog: catalog, attachments: $attachments, attachError: $attachError,
+                                     focused: $composerFocused) { sent &+= 1 }
+            }
+            .sheet(item: $outputItem) { o in
+                CommandOutputSheet(itemId: o.id, model: model).presentationDetents([.medium, .large])
+            }
+            .toolbar {
+                if model.client.supportsHandoff, model.thread?.availability?.availability == "melon" || model.thread?.availability?.availability == "idle" {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Continue in Terminal", systemImage: "terminal") { Task { await model.release() } }
+                            .disabled(model.isBusy)
+                    }
+                }
+                if model.client.supportsHandoff {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Fork Session", systemImage: "arrow.triangle.branch") { Task { await model.perform(.forkNow) } }
+                    }
+                }
+            }
+            .task { await model.start() }
+            .onDisappear {
+                model.client.draft.focused = false
+                model.stop()
+            }
+            .onAppear { openDemoOutputIfAsked() }
+            .onChange(of: composerFocused) { _, f in model.client.draft.focused = f }
+    }
+
+    /// `MELON_DEMO_AGENT_OUTPUT=1` (screenshots): open the running command's output sheet.
+    private func openDemoOutputIfAsked() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_OUTPUT"] == "1" else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(900))
+            if let it = model.view.items.values.first(where: { $0.type == "command_execution" && $0.isActive }) { outputItem = OutputItem(id: it.itemId) }
+        }
+        #endif
+    }
+}
+
+/// The timeline. It sticks to the newest content while you're at the end (streamed text, new rows, new turns, your
+/// own message), lets go when you scroll up to read (the arrow button then brings you back), and pages older turns in
+/// as the top nears without moving what's on screen.
+private struct AgentTimelineList: View {
+    let model: AgentConversationModel
+    /// Bumped on every send.
+    let sent: Int
+    var openOutput: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition(edge: .bottom)
+    /// Mirrors `tracker.follow.following` (only written when it flips, so scrolling doesn't redraw the list).
+    @State private var following = true
+    /// Rows are being added above: the bottom stays where it is so what's on screen doesn't move.
+    @State private var prepending = false
+    @State private var nearTop = false
+    @State private var tracker = Tracker()
+
+    /// Per-frame scroll bookkeeping, kept out of SwiftUI's state so it doesn't invalidate the view.
+    @MainActor private final class Tracker {
+        var follow = AgentScrollFollow()
+        var phase: ScrollPhase = .idle
+        var distance: CGFloat = 0
+    }
+
     private struct Metrics: Equatable {
+        var offset: CGFloat
+        /// How far the end of the content (above the composer) is below the visible area.
+        var distance: CGFloat
         var fromTop: CGFloat
-        var fromBottom: CGFloat
     }
 
     var body: some View {
-        // The Working clock lives in the status line over the composer (always in view), not as the timeline's last row.
-        let rows = model.rows.filter { if case .working = $0.kind { false } else { true } }
+        let _ = PerfProbe.body("List")
+        let rows = model.rows
+        let cwd = model.thread?.cwd
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -337,83 +406,98 @@ private struct AgentConversationView: View {
                         .accessibilityLabel("Loading earlier messages")
                     }
                     ForEach(rows) { row in
-                        AgentRowView(row: row, model: model) { outputItem = OutputItem(id: $0) }
+                        AgentRowView(row: row, cwd: cwd, model: model, openOutput: openOutput)
+                            .equatable()
                             .id(row.id)
                     }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
             }
+            .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
-            // At the bottom, growing output stays in view; while rows are added above, what's on screen stays put.
-            .defaultScrollAnchor(atBottom || prepending ? .bottom : nil, for: .sizeChanges)
+            // Following, growing content keeps the end in view; while rows are added above, what's on screen stays put.
+            .defaultScrollAnchor(following || prepending ? .bottom : nil, for: .sizeChanges)
             .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, phase in
+                PerfProbe.scroll("phase \(phase) distance \(tracker.distance)")
+                tracker.phase = phase
+                switch phase {
+                case .tracking, .interacting:
+                    if !tracker.follow.userScrolling { tracker.follow.userBegan() }
+                case .decelerating:
+                    break
+                case .idle, .animating:
+                    if tracker.follow.userScrolling { perform(tracker.follow.userEnded(distance: tracker.distance)) }
+                @unknown default:
+                    break
+                }
+            }
             .onScrollGeometryChange(for: Metrics.self) { g in
-                Metrics(fromTop: g.visibleRect.minY, fromBottom: g.contentSize.height - g.visibleRect.maxY)
+                // `visibleRect` spans the insets too (the content under the composer), and the end rests above the composer.
+                Metrics(offset: g.contentOffset.y,
+                        distance: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY,
+                        fromTop: g.contentOffset.y + g.contentInsets.top)
             } action: { _, m in
-                let bottom = m.fromBottom < 120
-                if bottom != atBottom { atBottom = bottom }
+                tracker.distance = m.distance
+                // Our own animated scroll to the end (the button) runs undisturbed.
+                if tracker.phase != .animating || tracker.follow.userScrolling {
+                    perform(tracker.follow.geometry(offset: m.offset, distance: m.distance))
+                }
                 let top = m.fromTop < 700
                 if top != nearTop { nearTop = top }
             }
             // Runs again when the top comes near, the thread finishes loading, or a page added rows.
             .task(id: nearTop && model.loaded && model.hasEarlier ? model.visibleTurns : -1) { await pageWhileNearTop() }
-            .onChange(of: rows.last) {
-                guard atBottom else { return }
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: sent) {
+                // Sending something: show where it goes, and keep following to the answer.
+                perform(tracker.follow.jumpToEnd())
             }
             .overlay(alignment: .bottom) {
-                if !atBottom, !rows.isEmpty {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    } label: {
-                        Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 40, height: 40)
+                Group {
+                    if !following, !rows.isEmpty {
+                        Button {
+                            _ = tracker.follow.jumpToEnd()
+                            syncFollowing()
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+                        } label: {
+                            Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 40, height: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .padding(.bottom, 8)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .accessibilityLabel("Scroll to the latest message")
                     }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .padding(.bottom, 8)
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    .accessibilityLabel("Scroll to the latest message")
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: following)
+            }
+            .overlay {
+                if !model.loaded { ProgressView() }
+                else if rows.isEmpty, let e = model.error {
+                    StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.start() } }
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: atBottom)
-            .task { await demoScrollIfAsked(proxy, firstRow: rows.first?.id) }
-            .onChange(of: model.sending) { _, sending in
-                // Sending something: show where it goes.
-                if sending { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
+            .task { await demoScrollIfAsked(proxy) }
         }
-        .overlay {
-            if !model.loaded { ProgressView() }
-            else if rows.isEmpty, let e = model.error {
-                StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.start() } }
-            }
+    }
+
+    /// Scroll to the end at once (no animation: streamed text must not animate every batch).
+    private func perform(_ action: AgentScrollFollow.Action) {
+        syncFollowing()
+        guard action == .scrollToEnd else { return }
+        PerfProbe.scroll("to end, distance \(tracker.distance)")
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { position.scrollTo(edge: .bottom) }
+    }
+
+    private func syncFollowing() {
+        let f = tracker.follow.following
+        if f != following {
+            PerfProbe.scroll("following \(f) distance \(tracker.distance)")
+            following = f
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        .sheet(item: $outputItem) { o in
-            CommandOutputSheet(itemId: o.id, model: model).presentationDetents([.medium, .large])
-        }
-        .toolbar {
-            if model.client.supportsHandoff, model.thread?.availability?.availability == "melon" || model.thread?.availability?.availability == "idle" {
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Continue in Terminal", systemImage: "terminal") { Task { await model.release() } }
-                        .disabled(model.isBusy)
-                }
-            }
-            if model.client.supportsHandoff {
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Fork Session", systemImage: "arrow.triangle.branch") { Task { await model.perform(.forkNow) } }
-                }
-            }
-        }
-        .task { await model.start() }
-        .onDisappear {
-            model.client.draft.focused = false
-            model.stop()
-        }
-        .onAppear { openDemoOutputIfAsked() }
-        .onChange(of: composerFocused) { _, f in model.client.draft.focused = f }
     }
 
     /// Near the top: add older turns above, one step at a time, while it stays near the top and there are more.
@@ -429,13 +513,37 @@ private struct AgentConversationView: View {
         }
     }
 
-    // MARK: Composer
+    /// `MELON_DEMO_AGENT_SCROLL=up` (screenshots): scroll to the top once loaded, as a person reading back would.
+    private func demoScrollIfAsked(_ proxy: ScrollViewProxy) async {
+        #if DEBUG
+        guard ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL"] == "up" else { return }
+        try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL_AFTER"] ?? "") ?? 1500))
+        tracker.follow.release()
+        syncFollowing()
+        // To the very top a few times: the hidden turns render, then the next page is fetched.
+        for _ in 0..<(Int(ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL_STEPS"] ?? "") ?? 3) {
+            proxy.scrollTo(model.hasEarlier ? "earlier" : (model.rows.first?.id ?? "earlier"), anchor: .top)
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
+        #endif
+    }
+}
 
-    private var composer: some View {
+/// Banners, subagents, the queue, the status line with the model chip, and the composer.
+private struct AgentComposerSection: View {
+    let model: AgentConversationModel
+    let catalog: AgentCatalog
+    @Binding var attachments: [AgentAttachment]
+    @Binding var attachError: String?
+    var focused: FocusState<Bool>.Binding
+    var didSend: () -> Void
+
+    var body: some View {
+        let _ = PerfProbe.body("Composer")
         VStack(spacing: 6) {
             ForEach(model.banners) { b in
                 AgentBannerView(banner: b) { action in
-                    if action == .queueWhenFree { composerFocused = true }
+                    if action == .queueWhenFree { focused.wrappedValue = true }
                     Task { await model.perform(action) }
                 }
                 .padding(.horizontal, 12)
@@ -455,11 +563,11 @@ private struct AgentConversationView: View {
             AgentComposerBar(text: Binding(get: { model.client.draft.text }, set: { model.client.draft.text = $0 }),
                              attachments: $attachments, error: $attachError,
                              placeholder: model.placeholder,
-                             busy: model.isBusy, sending: model.sending, focused: $composerFocused, send: { send(alternate: false) },
+                             busy: model.isBusy, sending: model.sending, focused: focused, send: { send(alternate: false) },
                              stop: { Task { await model.interrupt() } },
                              alternate: model.isBusy && !model.isExternal
                                  ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
-                             followUp: model.isBusy && !model.isExternal ? $model.followUp : nil)
+                             followUp: model.isBusy && !model.isExternal ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil)
         }
         .padding(.top, 4)
     }
@@ -501,6 +609,7 @@ private struct AgentConversationView: View {
         draft.sent()
         attachments = []
         attachError = nil
+        didSend()
         Task {
             // Nothing typed is lost: a refused message goes back into the composer, with the reason.
             if !(await model.send(text, attachments: files, alternate: alternate)), draft.text.isEmpty {
@@ -508,30 +617,6 @@ private struct AgentConversationView: View {
                 attachments = files
             }
         }
-    }
-
-    /// `MELON_DEMO_AGENT_SCROLL=up` (screenshots): scroll to the top once loaded, as a person reading back would.
-    private func demoScrollIfAsked(_ proxy: ScrollViewProxy, firstRow: String?) async {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL"] == "up" else { return }
-        try? await Task.sleep(for: .milliseconds(1500))
-        // To the very top a few times: the hidden turns render, then the next page is fetched.
-        for _ in 0..<(Int(ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_SCROLL_STEPS"] ?? "") ?? 3) {
-            proxy.scrollTo(model.hasEarlier ? "earlier" : (model.rows.first?.id ?? firstRow ?? "bottom"), anchor: .top)
-            try? await Task.sleep(for: .milliseconds(1200))
-        }
-        #endif
-    }
-
-    /// `MELON_DEMO_AGENT_OUTPUT=1` (screenshots): open the running command's output sheet.
-    private func openDemoOutputIfAsked() {
-        #if DEBUG
-        guard ProcessInfo.processInfo.environment["MELON_DEMO_AGENT_OUTPUT"] == "1" else { return }
-        Task {
-            try? await Task.sleep(for: .milliseconds(900))
-            if let it = model.view.items.values.first(where: { $0.type == "command_execution" && $0.isActive }) { outputItem = OutputItem(id: it.itemId) }
-        }
-        #endif
     }
 }
 

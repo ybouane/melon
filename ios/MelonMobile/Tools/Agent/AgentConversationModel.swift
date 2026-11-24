@@ -45,53 +45,99 @@ final class AgentConversationModel {
         self.catalog = catalog
         self.client = client ?? AgentThreadClient(session: ctx.session, threadId: runId)
         followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "queue"
+        observe()
     }
 
     // MARK: State
 
+    /// The folded thread, for actions and on-demand reads (an open sheet, a subagent's steps). View bodies read `rows`
+    /// and `status` instead, so a streamed frame doesn't invalidate everything that looks at the thread.
     var view: AgentThreadState { client.view }
-    var thread: AgentThreadInfo? { view.thread }
-    /// The timeline's rows: the newest `visibleTurns` turns only (a long thread renders its end first and grows upward
-    /// as it's scrolled), cached until the thread changes.
-    var rows: [AgentTimelineRow] {
-        let v = view
-        let key = RowKey(legacy: client.mode == .legacy, revision: client.mode == .legacy ? client.legacy.revision : v.revision,
-                         visible: visibleTurns)
-        if let c = rowCache, c.key == key { return c.rows }
-        let r = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
-        rowCache = (key, r)
-        return r
+
+    /// The timeline's rows (the Working row left out: its clock is in the status line): the newest `visibleTurns` turns
+    /// only (a long thread renders its end first and grows upward as it's scrolled). Replaced only when they change.
+    private(set) var rows: [AgentTimelineRow] = []
+    /// Everything else the conversation shows around the rows; changes far less often than the rows while text streams.
+    private(set) var status = Status()
+
+    struct Status: Equatable {
+        var thread: AgentThreadInfo?
+        var banners: [AgentBanner] = []
+        var subagents: [AgentThreadItem] = []
+        var queue: [AgentTurn] = []
+        var activeTurn: AgentTurn?
+        var nowLine: NowLine?
+        var phaseHint: String?
+        var lastTurn: AgentTurn?
+        var hasEarlier = false
+        var loadingEarlier = false
+        var loaded = false
+        var error: String?
+        var mode: AgentThreadClient.Mode = .pending
     }
-    private struct RowKey: Equatable { var legacy: Bool; var revision: Int; var visible: Int }
-    @ObservationIgnored private var rowCache: (key: RowKey, rows: [AgentTimelineRow])?
+
+    struct NowLine: Equatable {
+        var tone: AgentPresentation.NowTone
+        var text: String
+    }
+
+    /// Recompute `rows` and `status` whenever what they're made of changes (once per batch of live frames), and
+    /// publish only what differs.
+    private func observe() {
+        withObservationTracking { refresh() } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
+        }
+    }
+
+    private func refresh() {
+        let v = view
+        let r = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
+            .filter { if case .working = $0.kind { false } else { true } }
+        if r != rows { rows = r }
+        let queue = v.queue
+        var s = Status()
+        s.thread = v.thread
+        s.queue = queue
+        s.activeTurn = v.activeTurn
+        s.subagents = AgentPresentation.liveSubagents(v)
+        s.nowLine = AgentPresentation.nowLine(v).map { NowLine(tone: $0.tone, text: $0.text) }
+        s.phaseHint = AgentPresentation.phaseHint(v.live)
+        s.lastTurn = v.timelineTurns.last
+        s.hasEarlier = max(0, v.timelineTurns.count - visibleTurns) > 0 || v.historyCursor != nil
+        s.loadingEarlier = client.loadingEarlier
+        s.loaded = started && !client.isLoading
+        s.error = client.mode == .legacy ? client.legacy.error : client.error
+        s.mode = client.mode
+        s.banners = [
+            AgentPresentation.ownershipBanner(v.thread?.availability, following: client.following,
+                                              queuedForFree: queue.contains { $0.gate == "external_free" },
+                                              takeOverArmed: v.thread?.takeOverArmed ?? false, resumeCommand: client.resumeCommand,
+                                              handoff: client.supportsHandoff),
+            AgentPresentation.retryBanner(v.live),
+            AgentPresentation.pausedBanner(v.thread, queued: queue.count),
+        ].compactMap { $0 }
+        if s != status { status = s }
+    }
+
+    var thread: AgentThreadInfo? { status.thread }
 
     /// How many of the newest turns are rendered.
     private(set) var visibleTurns = AgentConversationModel.turnsPerStep
     static let turnsPerStep = 4
     /// Turns loaded but not rendered yet (above the top).
     var hiddenTurns: Int { max(0, view.timelineTurns.count - visibleTurns) }
-    var loadingEarlier: Bool { client.loadingEarlier }
-    var queue: [AgentTurn] { view.queue }
-    var activeTurn: AgentTurn? { view.activeTurn }
+    var loadingEarlier: Bool { status.loadingEarlier }
+    var queue: [AgentTurn] { status.queue }
+    var activeTurn: AgentTurn? { status.activeTurn }
     var isBusy: Bool { activeTurn != nil }
     /// Another app holds the session: messages queue for when it's free (D3).
     var isExternal: Bool { thread?.availability?.isExternal ?? false }
-    var loaded: Bool { started && !client.isLoading }
-    var error: String? { client.mode == .legacy ? client.legacy.error : client.error }
-    var subagents: [AgentThreadItem] { AgentPresentation.liveSubagents(view) }
-    var nowLine: (tone: AgentPresentation.NowTone, text: String)? { AgentPresentation.nowLine(view) }
-    var hasEarlier: Bool { hiddenTurns > 0 || view.historyCursor != nil }
-
-    var banners: [AgentBanner] {
-        [
-            AgentPresentation.ownershipBanner(thread?.availability, following: client.following,
-                                              queuedForFree: queue.contains { $0.gate == "external_free" },
-                                              takeOverArmed: thread?.takeOverArmed ?? false, resumeCommand: client.resumeCommand,
-                                              handoff: client.supportsHandoff),
-            AgentPresentation.retryBanner(view.live),
-            AgentPresentation.pausedBanner(thread, queued: queue.count),
-        ].compactMap { $0 }
-    }
+    var loaded: Bool { status.loaded }
+    var error: String? { status.error }
+    var subagents: [AgentThreadItem] { status.subagents }
+    var nowLine: NowLine? { status.nowLine }
+    var hasEarlier: Bool { status.hasEarlier }
+    var banners: [AgentBanner] { status.banners }
 
     /// The placeholder says what Send will do.
     var placeholder: String {
@@ -101,6 +147,9 @@ final class AgentConversationModel {
     }
 
     func isPending(_ requestId: String) -> Bool { view.requests[requestId].map { $0.status == "pending" } ?? true }
+
+    /// Whether a row's request still waits for an answer (from the row itself, so a row's body doesn't read the thread).
+    static func pending(_ request: AgentThreadRequest?) -> Bool { request.map { $0.status == "pending" } ?? true }
 
     // MARK: Lifecycle
 
