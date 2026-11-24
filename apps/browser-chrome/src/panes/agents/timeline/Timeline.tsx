@@ -176,10 +176,15 @@ export function Timeline(props: {
       } else if (findOpen && mod && e.key.toLowerCase() === "g") {
         e.preventDefault();
         step(e.shiftKey ? -1 : 1);
-      } else if (findOpen && e.key === "Escape" && !e.defaultPrevented) closeFind();
+      } else if (findOpen && e.key === "Escape") {
+        // The find bar is on top: Esc closes it first (and doesn't also stop the agent from the composer).
+        e.preventDefault();
+        e.stopPropagation();
+        closeFind();
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [findOpen, step, closeFind]);
   useEffect(() => closeFind, [props.threadKey, closeFind]);
   // Bring the current match into view.

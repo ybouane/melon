@@ -93,10 +93,6 @@ export function FindBar(props: {
           if (e.key === "Enter") {
             e.preventDefault();
             props.onStep(e.shiftKey ? -1 : 1);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            props.onClose();
           }
         }}
       />

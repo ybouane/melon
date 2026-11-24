@@ -1119,7 +1119,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (known) return known;
     if (!spaceId) return Promise.reject(new Error("No Space to upload into."));
     const path = attachmentPath(a.name);
-    const call = client.call as unknown as (m: string, p: Record<string, unknown>) => Promise<unknown>;
+    const call = (m: string, p: Record<string, unknown>): Promise<unknown> => (client.call as unknown as (m: string, p: unknown) => Promise<unknown>).call(client, m, p);
     const job = uploadAttachment(call, spaceId, path, a.dataUrl, (sent, total) =>
       setUploads((u) => ({ ...u, [id]: { status: sent >= total ? "done" : "uploading", sent, total } })),
     ).then(
@@ -1162,13 +1162,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setAttachments([]);
     setUploads({});
     // Images travel as `[Attached image: path]` lines, a big paste or terminal output as `[Attached file: path]`.
-    const line = (p: string, a: Attachment): string =>
-      a.kind === "terminal"
-        ? `[Attached terminal output (${a.label ?? "terminal"}): ${p}]`
-        : /\.txt$/i.test(p)
-          ? `[Attached file: ${p}]`
-          : `[Attached image: ${p}]`;
-    return `${text}\n\n${paths.map((p, i) => line(p, list[i]!)).join("\n")}`;
+    // (A terminal's output is a file named after the terminal, so the message reads the same everywhere.)
+    const line = (p: string): string => (/\.txt$/i.test(p) ? `[Attached file: ${p}]` : `[Attached image: ${p}]`);
+    return `${text}\n\n${paths.map(line).join("\n")}`;
   };
 
   const startSession = async (firstPrompt: string) => {
@@ -1311,7 +1307,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         const label = t.title || "terminal";
         setAttachments((a) => [
           ...a,
-          { id: newAttachmentId(), name: "terminal-output.txt", kind: "terminal", label, dataUrl: `data:text/plain;base64,${toBase64(bytes)}`, size: bytes.length, lines: out.lines },
+          { id: newAttachmentId(), name: `terminal-${label.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "output"}.txt`, kind: "terminal", label, dataUrl: `data:text/plain;base64,${toBase64(bytes)}`, size: bytes.length, lines: out.lines },
         ]);
       })
       .catch((e: unknown) => setAttachError(`Couldn't read that terminal: ${e instanceof Error ? e.message : String(e)}`));
@@ -1647,7 +1643,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // Focus the composer on mount and whenever this tab becomes visible, so you can type immediately.
   useEffect(() => {
     const focus = () => {
-      if (document.visibilityState === "visible") requestAnimationFrame(() => composerRef.current?.focus());
+      if (document.visibilityState !== "visible") return;
+      requestAnimationFrame(() => {
+        // Another field has the keyboard (find in the conversation, a queue edit): leave it there.
+        const a = document.activeElement;
+        if (a && a !== document.body && (a.tagName === "INPUT" || a.tagName === "TEXTAREA")) return;
+        composerRef.current?.focus();
+      });
     };
     focus();
     document.addEventListener("visibilitychange", focus);
