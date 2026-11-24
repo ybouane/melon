@@ -1,0 +1,257 @@
+import Foundation
+import MelonKit
+
+/// Agent thread fixtures for previews and `MELON_DEMO=1` (docs/AGENT-SESSIONS.md §18 WP7: "develops against DemoSession
+/// fixtures"). Each scene is the `agents.subscribe` snapshot a v2 Core would send, covering one state of the conversation
+/// and between them every row the phone draws. Pick one with `MELON_DEMO_AGENT=<scene>`; `legacy` answers like an older
+/// Core (no `agents.subscribe`), so the fallback is exercised too. The same scenes as the desktop pane's `fixture/scenes.ts`.
+nonisolated enum DemoAgentScenes {
+    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "legacy"]
+
+    static var current: String { ProcessInfo.processInfo.environment["MELON_DEMO_AGENT"] ?? "working" }
+
+    /// The running command's id in the `working` scene (its output streams).
+    static let runningCommand = "t2-cmd"
+
+    static func now() -> Double { Date().timeIntervalSince1970 * 1000 }
+
+    static let ansiOut = [
+        "\u{1B}[1m> melon@0.0.1 test\u{1B}[22m",
+        "\u{1B}[2m> vitest run src/server\u{1B}[22m",
+        "",
+        " \u{1B}[32m✓\u{1B}[39m src/server/routes.test.ts \u{1B}[2m(18 tests)\u{1B}[22m 9ms",
+        " \u{1B}[32m✓\u{1B}[39m src/server/limit.test.ts \u{1B}[2m(6 tests)\u{1B}[22m 4ms",
+        " \u{1B}[33m❯\u{1B}[39m src/server/login.test.ts \u{1B}[2m(12 tests)\u{1B}[22m",
+        "   \u{1B}[31m×\u{1B}[39m returns 429 with Retry-After after 5 tries",
+        "",
+    ].joined(separator: "\n")
+
+    static let reply = """
+    Fixed. The login form sent the password field twice, so the server rejected the second copy.
+
+    - `src/auth/form.ts` now builds the body once.
+    - Added a regression test in `src/auth/form.test.ts`.
+
+    ```ts
+    const body = new URLSearchParams({ user, password });
+    ```
+    """
+
+    // MARK: Builders
+
+    private static func turn(_ n: Int, _ text: String, status: String = "completed", start: Double, end: Double? = nil, extra: [String: JSON] = [:]) -> JSON {
+        var o: [String: JSON] = ["turnId": .string("t\(n)"), "threadId": "r-t1", "ordinal": .number(Double(n)), "origin": "user", "status": .string(status),
+                                 "text": .string(text), "mode": "auto", "providerTurnIds": [], "steers": [], "requestedAt": .number(start), "startedAt": .number(start)]
+        if let end { o["completedAt"] = .number(end) }
+        for (k, v) in extra { o[k] = v }
+        return .object(o)
+    }
+
+    private final class Ord: @unchecked Sendable { var n = 0 }
+
+    private static func item(_ ord: Ord, _ turn: String, _ id: String, _ type: String, status: String = "completed", streaming: Bool = false,
+                             start: Double? = nil, end: Double? = nil, parent: String? = nil, _ payload: JSON) -> JSON {
+        ord.n += 1
+        var o: [String: JSON] = ["itemId": .string(id), "threadId": "r-t1", "turnId": .string(turn), "ordinal": .number(Double(ord.n)), "type": .string(type),
+                                 "status": .string(status), "streaming": .bool(streaming), "updatedAt": 0, "payload": payload]
+        if let start { o["startedAt"] = .number(start) }
+        if let end { o["completedAt"] = .number(end) }
+        if let parent { o["parentItemId"] = .string(parent) }
+        return .object(o)
+    }
+
+    private static func thread(_ availability: JSON = ["availability": "melon", "sub": "ready", "checkedAt": 0], extra: [String: JSON] = [:]) -> JSON {
+        var o: [String: JSON] = ["threadId": "r-t1", "spaceId": "melon", "provider": "claude", "title": "Fix the tab strip", "cwd": "/Users/me/melon",
+                                 "model": "claude-opus-4-8", "effort": "high", "permissionMode": "auto", "origin": "melon", "availability": availability,
+                                 "lastSeq": 80, "createdAt": 0, "updatedAt": 0, "counts": ["turns": 2, "queued": 0, "pendingRequests": 0],
+                                 "context": ["tokens": 64_000, "window": 200_000]]
+        for (k, v) in extra { o[k] = v }
+        return .object(o)
+    }
+
+    /// A settled turn: thinking, a read, a search, a failing then passing test run, two edits, the reply and the turn's diff.
+    private static func settled(_ ord: Ord, start: Double) -> (JSON, [JSON]) {
+        let t = turn(1, "The login form fails on the second try. Find out why and fix it.", start: start, end: start + 125_000)
+        let items: [JSON] = [
+            item(ord, "t1", "t1-u", "user_message", ["text": "The login form fails on the second try. Find out why and fix it."]),
+            item(ord, "t1", "t1-r", "reasoning", start: start + 1000, end: start + 13_000, ["text": "**Looking at the form submit**\nThe second request carries the password twice."]),
+            item(ord, "t1", "t1-read", "file_read", ["tool": "Read", "path": "/Users/me/melon/src/auth/form.ts", "input": ["file_path": "/Users/me/melon/src/auth/form.ts"]]),
+            item(ord, "t1", "t1-grep", "file_search", ["tool": "Grep", "query": "password", "input": ["pattern": "password"]]),
+            item(ord, "t1", "t1-c1", "command_execution", status: "failed", ["tool": "Bash", "command": "npm test -- src/auth", "exitCode": 1, "durationMs": 8200, "output": .string(ansiOut)]),
+            item(ord, "t1", "t1-e1", "file_change", ["tool": "Edit", "path": "/Users/me/melon/src/auth/form.ts",
+                                                    "changes": [["path": "/Users/me/melon/src/auth/form.ts", "add": 3, "del": 5, "kind": "modify"]]]),
+            item(ord, "t1", "t1-e2", "file_change", ["tool": "Write", "path": "/Users/me/melon/src/auth/form.test.ts",
+                                                    "changes": [["path": "/Users/me/melon/src/auth/form.test.ts", "add": 24, "del": 0, "kind": "create"]]]),
+            item(ord, "t1", "t1-c2", "command_execution", ["tool": "Bash", "command": "npm test -- src/auth", "exitCode": 0, "durationMs": 7400, "output": "\u{1B}[32m✓\u{1B}[39m 2 passed"]),
+            item(ord, "t1", "t1-a", "assistant_message", ["text": .string(reply)]),
+            item(ord, "t1", "t1-cp", "checkpoint", ["checkpoint": "abc123",
+                                                   "diff": "diff --git a/src/auth/form.ts b/src/auth/form.ts\n--- a/src/auth/form.ts\n+++ b/src/auth/form.ts\n@@ -10,7 +10,5 @@\n-body.append(\"password\", p);\n-body.append(\"password\", p);\n+const body = new URLSearchParams({ user, password });\ndiff --git a/src/auth/form.test.ts b/src/auth/form.test.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/auth/form.test.ts\n@@ -0,0 +1,3 @@\n+import { test } from \"vitest\";\n+test(\"sends the password once\", () => {});\n+// …\n"]),
+        ]
+        return (t, items)
+    }
+
+    /// A running turn: a steer, tasks, thinking, reads and edits, a subagent with its own steps, a hook, an MCP tool, a
+    /// web search, and (unless `thinking`) a running test command whose output streams.
+    private static func working(_ ord: Ord, start: Double, thinking: Bool = false, extra: [String: JSON] = [:]) -> (JSON, [JSON]) {
+        let n = now()
+        var t = turn(2, "Now add a **rate limit** to the login route: 5 tries a minute, then a 429 with `Retry-After`.", status: "running", start: start,
+                     extra: ["steers": [["uuid": "s1", "text": "Use seconds for Retry-After, not a date", "status": "delivered", "at": .number(start + 20_000)]]])
+        for (k, v) in extra { if case .object(var o) = t { o[k] = v; t = .object(o) } }
+        var items: [JSON] = [
+            item(ord, "t2", "t2-u", "user_message", ["text": "Now add a **rate limit** to the login route: 5 tries a minute, then a 429 with `Retry-After`."]),
+            item(ord, "t2", "t2-todo", "todo_list", ["steps": [["text": "Find the login route", "status": "completed"], ["text": "Add the limiter middleware", "status": "completed"],
+                                                              ["text": "Return 429 with Retry-After", "status": "in_progress"], ["text": "Write the tests", "status": "pending"],
+                                                              ["text": "Run the suite", "status": "pending"]]]),
+            item(ord, "t2", "t2-r1", "reasoning", start: start + 1000, end: start + 9000, ["text": "**Planning the limiter**\nA sliding window per user keeps it fair."]),
+            item(ord, "t2", "t2-read", "file_read", ["tool": "Read", "path": "/Users/me/melon/src/server/routes.ts"]),
+            item(ord, "t2", "t2-web", "web_search", ["tool": "WebSearch", "query": "Retry-After header seconds vs date"]),
+            item(ord, "t2", "t2-edit", "file_change", ["tool": "Write", "path": "/Users/me/melon/src/server/limit.ts",
+                                                      "changes": [["path": "/Users/me/melon/src/server/limit.ts", "add": 31, "del": 0, "kind": "create"]]]),
+            item(ord, "t2", "t2-hook", "hook", ["hook": ["name": "prettier", "event": "PostToolUse", "outcome": "success", "output": "src/server/limit.ts 42ms"]]),
+            item(ord, "t2", "t2-mcp", "mcp_tool", ["tool": "mcp__github__search_issues", "server": "github", "input": ["query": "rate limit login"]]),
+            item(ord, "t2", "t2-sub", "subagent", status: "running", start: n - 62_000,
+                 ["tool": "Task", "subagentType": "Explorer", "description": "Find every caller of login()", "summary": "Reading the auth module", "toolUses": 14, "tokens": 18_400]),
+            item(ord, "t2", "t2-sub-1", "file_search", parent: "t2-sub", ["tool": "Grep", "query": "login(", "input": ["pattern": "login("]]),
+            item(ord, "t2", "t2-sub-2", "file_read", status: "running", parent: "t2-sub", ["tool": "Read", "path": "/Users/me/melon/src/auth/session.ts"]),
+        ]
+        if thinking {
+            items.append(item(ord, "t2", "t2-r2", "reasoning", status: "running", streaming: true, start: n - 12_000,
+                              ["text": "**Choosing the response**\nThe client retries on 429 if Retry-After is set.\nThe header takes seconds, not a date.\nThe middleware must run before the body parser.\nTests should fake the clock instead of sleeping."]))
+        } else {
+            items.append(item(ord, "t2", runningCommand, "command_execution", status: "running", start: n - 12_000,
+                              ["tool": "Bash", "command": "npm test -- src/server", "cwd": "/Users/me/melon", "output": .string(ansiOut)]))
+        }
+        return (t, items)
+    }
+
+    private static func snapshot(seq: Int = 80, thread: JSON, turns: [JSON], items: [JSON], requests: [JSON] = [], live: JSON = .null, queue: [JSON] = []) -> JSON {
+        ["kind": "snapshot", "seq": .number(Double(seq)), "thread": thread, "turns": .array(turns), "items": .array(items), "requests": .array(requests),
+         "live": live, "queue": .array(queue), "historyCursor": .null]
+    }
+
+    private static func queued(_ id: String, _ n: Int, _ text: String, gate: JSON = .null, pos: Double) -> JSON {
+        ["turnId": .string(id), "threadId": "r-t1", "ordinal": .number(Double(n)), "origin": "user", "status": "queued", "gate": gate, "queuePos": .number(pos),
+         "text": .string(text), "mode": "queue", "providerTurnIds": [], "steers": [], "requestedAt": .number(now())]
+    }
+
+    // MARK: Scenes
+
+    /// The snapshot for a scene (nil for `legacy`: that scene answers like an older Core).
+    static func subscribe(_ scene: String = current) -> JSON? {
+        let n = now()
+        let ord = Ord()
+        let (t1, i1) = settled(ord, start: n - 3_600_000)
+        let running: JSON = ["availability": "melon", "sub": "turn_running", "checkedAt": 0]
+        switch scene {
+        case "legacy":
+            return nil
+        case "settled":
+            // Also: an import still running, and an earlier branch (rewound in Claude Code) folded away.
+            let compaction = item(ord, "t1", "t1-compact", "compaction", ["trigger": "auto", "preTokens": 182_000, "postTokens": 41_000])
+            let old1 = item(ord, "t1", "t1-old1", "assistant_message", ["text": "The form posts twice because of a double submit handler.", "superseded": true])
+            let old2 = item(ord, "t1", "t1-old2", "command_execution", ["command": "git stash", "exitCode": 0, "superseded": true])
+            return snapshot(thread: thread(extra: ["importProgress": ["phase": "history", "bytesDone": 31_000_000, "bytesTotal": 74_000_000, "startedAt": .number(n - 8000)]]),
+                            turns: [t1], items: i1 + [compaction, old1, old2])
+        case "thinking":
+            let (t2, i2) = working(ord, start: n - 65_000, thinking: true)
+            return snapshot(thread: thread(running, extra: ["activeTurnId": "t2"]), turns: [t1, t2], items: i1 + i2,
+                            live: ["phase": "thinking", "since": .number(n - 12_000), "thinkingTokens": 1200])
+        case "needs":
+            var i2 = working(ord, start: n - 65_000).1
+            i2.removeLast()   // the command waits for the approval
+            let t2 = turn(2, "Now add a **rate limit** to the login route: 5 tries a minute, then a 429 with `Retry-After`.", status: "waiting", start: n - 65_000)
+            i2.append(item(ord, "t2", "t2-ask", "approval_request", status: "pending",
+                           ["requestId": "req-1", "tool": "Bash", "input": ["command": "npm install express-rate-limit"], "text": "Installs a new dependency"]))
+            return snapshot(thread: thread(["availability": "melon", "sub": "waiting_on_you", "checkedAt": 0], extra: ["activeTurnId": "t2"]),
+                            turns: [t1, t2], items: i1 + i2,
+                            requests: [["requestId": "req-1", "threadId": "r-t1", "turnId": "t2", "itemId": "t2-ask", "kind": "approval", "status": "pending", "resumable": false,
+                                        "createdAt": .number(n - 4000), "payload": ["tool": "Bash", "args": ["command": "npm install express-rate-limit"], "reason": "Installs a new dependency"]]],
+                            live: ["phase": "waiting_on_you", "since": .number(n - 4000)])
+        case "question":
+            let t2 = turn(2, "Set up the release workflow.", status: "waiting", start: n - 30_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": "Set up the release workflow."]),
+                item(ord, "t2", "t2-read", "file_read", ["tool": "Read", "path": "/Users/me/melon/package.json"]),
+                item(ord, "t2", "t2-q", "user_input_request", status: "pending", ["requestId": "req-q", "questions": [
+                    ["id": "q1", "header": "Release", "question": "Where should releases be published?", "multiSelect": false, "allowOther": true,
+                     "options": [["label": "GitHub Releases", "description": "Tag and attach the build"], ["label": "npm", "description": "Publish the package"]]],
+                ]]),
+            ]
+            return snapshot(thread: thread(["availability": "melon", "sub": "waiting_on_you", "checkedAt": 0], extra: ["activeTurnId": "t2"]),
+                            turns: [t1, t2], items: i1 + i2,
+                            requests: [["requestId": "req-q", "threadId": "r-t1", "turnId": "t2", "itemId": "t2-q", "kind": "question", "status": "pending", "resumable": false,
+                                        "createdAt": .number(n - 3000), "payload": ["questions": [["id": "q1", "header": "Release", "question": "Where should releases be published?",
+                                                                                                     "options": [["label": "GitHub Releases", "description": "Tag and attach the build"], ["label": "npm", "description": "Publish the package"]],
+                                                                                                     "allowOther": true]]]]],
+                            live: ["phase": "waiting_on_you", "since": .number(n - 3000)])
+        case "plan":
+            let plan = "## Rate limit the login route\n\n1. Add `express-rate-limit` behind a sliding window per user.\n2. Return **429** with `Retry-After` in seconds.\n3. Fake the clock in the tests."
+            let t2 = turn(2, "Plan the rate limit first.", status: "waiting", start: n - 40_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": "Plan the rate limit first."]),
+                item(ord, "t2", "t2-read", "file_read", ["tool": "Read", "path": "/Users/me/melon/src/server/routes.ts"]),
+                item(ord, "t2", "t2-plan", "proposed_plan", ["text": .string(plan), "requestId": "req-p"]),
+            ]
+            return snapshot(thread: thread(["availability": "melon", "sub": "waiting_on_you", "checkedAt": 0], extra: ["activeTurnId": "t2"]),
+                            turns: [t1, t2], items: i1 + i2,
+                            requests: [["requestId": "req-p", "threadId": "r-t1", "turnId": "t2", "itemId": "t2-plan", "kind": "plan_review", "status": "pending", "resumable": false,
+                                        "createdAt": .number(n - 2000), "payload": ["tool": "ExitPlanMode", "plan": .string(plan)]]],
+                            live: ["phase": "waiting_on_you", "since": .number(n - 2000)])
+        case "external":
+            let ext = turn(2, "also update the README", start: n - 50_000, end: n - 41_000, extra: ["origin": "external", "externalLabel": "Claude Code · Terminal"])
+            let i2 = [
+                item(ord, "t2", "t2-div", "divider", ["divider": "external", "text": "2 messages added in Claude Code · Terminal"]),
+                item(ord, "t2", "t2-u", "user_message", ["text": "also update the README"]),
+                item(ord, "t2", "t2-a", "assistant_message", ["text": "Updated the README's **Login** section with the new limits."]),
+            ]
+            let holder: JSON = ["availability": "running_external", "checkedAt": .number(n),
+                                "holder": ["label": "Claude Code · Terminal", "pid": 4242, "since": .number(n - 300_000), "busySince": .number(n - 40_000), "confidence": "certain"]]
+            return snapshot(thread: thread(holder), turns: [t1, ext], items: i1 + i2,
+                            queue: [queued("q1", 3, "Then bump the version and tag a release.", gate: "external_free", pos: 1)])
+        case "queued":
+            let (t2, i2) = working(ord, start: n - 65_000)
+            let bg = item(ord, "t2", "t2-bg", "background_task", status: "running", start: n - 30_000,
+                          ["tool": "Bash", "command": "npm run dev", "background": true, "description": "Dev server", "subagentType": "Background"])
+            return snapshot(thread: thread(running, extra: ["activeTurnId": "t2"]), turns: [t1, t2], items: i1 + i2 + [bg],
+                            live: ["phase": "tool", "since": .number(n - 10_000)],
+                            queue: [queued("q1", 3, "Add the limiter to /signup too.", pos: 1),
+                                    queued("q2", 4, "Write a short changelog entry.", gate: "manual", pos: 2)])
+        case "paused":
+            var (t2, i2) = working(ord, start: n - 400_000)
+            t2 = turn(2, "Now add a **rate limit** to the login route: 5 tries a minute, then a 429 with `Retry-After`.", status: "interrupted",
+                      start: n - 400_000, end: n - 30_000, extra: ["failure": ["message": "Melon restarted while this was running", "cause": "core_restart"]])
+            i2 = i2.map { j in
+                guard j["status"]?.string == "running", case .object(var o) = j else { return j }
+                o["status"] = "interrupted"; o["streaming"] = false
+                return .object(o)
+            }
+            i2.append(item(ord, "t2", "t2-div", "divider", ["divider": "restart", "text": "Melon restarted while this was running. Nothing was re-run."]))
+            i2.append(item(ord, "t2", "t2-err", "error", ["text": "The agent stopped before it finished.", "failure": ["message": "The agent stopped before it finished: Melon restarted."]]))
+            return snapshot(thread: thread(extra: ["queuePaused": ["reason": "core_restart", "since": .number(n - 30_000)], "lastTurnStatus": "interrupted"]),
+                            turns: [t1, t2], items: i1 + i2,
+                            queue: [queued("q1", 3, "Add the limiter to /signup too.", pos: 1), queued("q2", 4, "Write a short changelog entry.", gate: "manual", pos: 2)])
+        case "retry":
+            let t2 = turn(2, "Summarize what changed this week.", status: "running", start: n - 95_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": "Summarize what changed this week."]),
+                item(ord, "t2", "t2-git", "command_execution", ["tool": "Bash", "command": "git log --since=1.week --oneline", "exitCode": 0, "durationMs": 300, "output": "c1aabe3 Chromium bump skill\n6f481d6 Engine overlay for Chromium 157"]),
+                item(ord, "t2", "t2-n", "system_notice", ["notice": "retry", "text": "The API is overloaded. Retrying."]),
+            ]
+            return snapshot(thread: thread(running, extra: ["activeTurnId": "t2"]), turns: [t1, t2], items: i1 + i2,
+                            live: ["phase": "retrying", "since": .number(n - 20_000), "retry": ["attempt": 2, "max": 10, "delayMs": 8000, "why": "Overloaded"]])
+        default:
+            let (t2, i2) = working(ord, start: n - 65_000)
+            return snapshot(thread: thread(running, extra: ["activeTurnId": "t2"]), turns: [t1, t2], items: i1 + i2,
+                            live: ["phase": "tool", "since": .number(n - 12_000)])
+        }
+    }
+
+    /// The running command's output so far (the ring buffer), then a few more lines live.
+    static let liveLines = [
+        "     → expected 429, got 200\n",
+        "   \u{1B}[32m✓\u{1B}[39m returns 429 with Retry-After after 5 tries \u{1B}[2m(retry)\u{1B}[22m\n",
+        " \u{1B}[32m✓\u{1B}[39m src/server/login.test.ts \u{1B}[2m(12 tests)\u{1B}[22m 31ms\n",
+        "\n \u{1B}[1mTest Files\u{1B}[22m  \u{1B}[32m3 passed\u{1B}[39m (3)\n",
+        "      \u{1B}[1mTests\u{1B}[22m  \u{1B}[32m36 passed\u{1B}[39m (36)\n",
+    ]
+}

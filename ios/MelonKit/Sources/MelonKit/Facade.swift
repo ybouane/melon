@@ -464,7 +464,8 @@ public protocol RemoteSession: AnyObject, Sendable {
     var environmentId: String { get }
     /// Call an RPC method; params/results are the Core's JSON shapes (packages/rpc-protocol/src/methods.ts).
     func call(_ method: String, _ params: JSON) async throws -> JSON
-    /// Live bus events. After a reconnect with a gap, a synthetic `RemoteEvent(name: "melon.resync")` tells views to refetch.
+    /// Live bus events. After a reconnect with a gap, a synthetic `RemoteEvent(name: "melon.resync")` tells views to refetch;
+    /// after every reconnect, `melon.reconnected` tells per-session subscribers (agent threads) to subscribe again.
     func events() -> AsyncStream<RemoteEvent>
     /// Attach to (or start) a terminal. `resize: false` attaches without changing the shared PTY's size.
     func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream
@@ -566,6 +567,16 @@ public struct AgentRun: Codable, Hashable, Sendable, Identifiable {
     public var title: String?
     public var startedAt: Double?
     public var endedAt: Double?
+    /// When the current (or last) turn began.
+    public var turnStartedAt: Double?
+    /// Follow-ups waiting for the running turn (a Core without the thread protocol keeps them on the run).
+    public var queued: [Queued]?
+
+    public struct Queued: Codable, Hashable, Sendable {
+        public var id: String
+        public var text: String
+        public var at: Double?
+    }
 }
 
 /// One entry of an agent conversation, normalized from the Core's AgentEvent union (`t`).

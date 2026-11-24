@@ -91,6 +91,8 @@ final class EventHub: Sendable {
     func reconnected() {
         let hs = state.withLock { Array($0.reconnectHandlers.values) }
         for h in hs { h() }
+        // Per-session subscriptions (agent threads, command output) belong to the old link: views subscribe again.
+        emit(RemoteEvent(name: "melon.reconnected", payload: [:], seq: 0))
     }
 
     /// `stream.gap {streamId}`: the server skipped a terminal's output (flow control); its watchers re-attach.

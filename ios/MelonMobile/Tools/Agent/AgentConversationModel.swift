@@ -1,13 +1,16 @@
 import Foundation
 import Observation
+import UIKit
 import MelonKit
 
-/// The agent run as display entries, adapted from MelonKit's `AgentConversation` (which loads the durable log, follows
-/// `agent.event`, folds streaming deltas, deduplicates by `seq` and refetches after a resync). This layer only shapes
-/// its items for the conversation UI: a tool call carries its result, a turn shows one cumulative diff, plans render as
-/// checklists, and the in-progress message is marked as streaming.
+/// The agent thread as the conversation shows it. MelonKit's `AgentThreadClient` subscribes to the thread (snapshot,
+/// replay, live frames; the legacy event log on an older Core) and `AgentPresentation` shapes it into rows, the same
+/// rows and wording as the desktop pane (docs/AGENT-SESSIONS.md §16). This layer adds the composer's choices (queue or
+/// steer while a turn runs, queue for when it's free while another app holds the session), the banners, the queue and
+/// the handoff actions, and local failure notes.
 @Observable @MainActor
 final class AgentConversationModel {
+    /// One question of a question request, as the question card shows it.
     struct Question: Hashable, Identifiable {
         struct Option: Hashable { var label: String; var description: String? }
         var id: String
@@ -18,193 +21,194 @@ final class AgentConversationModel {
         var allowOther: Bool
     }
 
-    struct PlanStep: Hashable { var text: String; var status: String }
-
-    enum Kind: Hashable {
-        case user(String)
-        case assistant(String, streaming: Bool)
-        case thinking(String, streaming: Bool)
-        case tool(callId: String, name: String, summary: String, result: String?, isError: Bool)
-        case permission(requestId: String, tool: String, summary: String, reason: String?)
-        case question(requestId: String, questions: [Question])
-        case diff(String)
-        case plan([PlanStep])
-        case notice(String)
-    }
-
-    struct Entry: Identifiable, Hashable {
-        var id: String
-        var kind: Kind
-    }
-
     let ctx: ToolContext
     let runId: String
-    let conversation: AgentConversation
+    let client: AgentThreadClient
     private(set) var started = false
-    /// Local failures (a send that didn't go through), shown inline.
-    private(set) var notices: [Entry] = []
+    /// Local failures (a send that didn't go through), shown above the composer.
+    private(set) var note: String?
     var sending = false
+    /// Opens another thread in this tab (after Fork now).
+    @ObservationIgnored var openThread: (String) -> Void = { _ in }
 
-    init(ctx: ToolContext, runId: String) {
+    /// What Send does while a turn runs: "queue" (default) or "steer"; the Send button's menu offers the other.
+    var followUp: String {
+        didSet { UserDefaults.standard.set(followUp, forKey: "agent.followUp") }
+    }
+
+    init(ctx: ToolContext, runId: String, client: AgentThreadClient? = nil) {
         self.ctx = ctx
         self.runId = runId
-        conversation = AgentConversation(session: ctx.session, runId: runId)
+        self.client = client ?? AgentThreadClient(session: ctx.session, threadId: runId)
+        followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "queue"
     }
 
-    var state: String { conversation.state ?? "done" }
-    var isBusy: Bool { conversation.isWorking }
-    var loaded: Bool { started && !conversation.isLoading }
-    var error: String? { conversation.error }
+    // MARK: State
 
-    func isPending(_ requestId: String) -> Bool {
-        conversation.pendingRequests.contains { item in
-            switch item.kind {
-            case .permission(let rid, _, _), .question(let rid, _): rid == requestId
-            default: false
-            }
-        }
+    var view: AgentThreadState { client.view }
+    var thread: AgentThreadInfo? { view.thread }
+    var rows: [AgentTimelineRow] { AgentPresentation.timeline(view, cwd: thread?.cwd) }
+    var queue: [AgentTurn] { view.queue }
+    var activeTurn: AgentTurn? { view.activeTurn }
+    var isBusy: Bool { activeTurn != nil }
+    /// Another app holds the session: messages queue for when it's free (D3).
+    var isExternal: Bool { thread?.availability?.isExternal ?? false }
+    var loaded: Bool { started && !client.isLoading }
+    var error: String? { client.mode == .legacy ? client.legacy.error : client.error }
+    var subagents: [AgentThreadItem] { AgentPresentation.liveSubagents(view) }
+    var nowLine: (tone: AgentPresentation.NowTone, text: String)? { AgentPresentation.nowLine(view) }
+    var hasEarlier: Bool { view.historyCursor != nil }
+
+    var banners: [AgentBanner] {
+        [
+            AgentPresentation.ownershipBanner(thread?.availability, following: client.following,
+                                              queuedForFree: queue.contains { $0.gate == "external_free" },
+                                              takeOverArmed: thread?.takeOverArmed ?? false, resumeCommand: client.resumeCommand,
+                                              handoff: client.supportsHandoff),
+            AgentPresentation.retryBanner(view.live),
+            AgentPresentation.pausedBanner(thread, queued: queue.count),
+        ].compactMap { $0 }
     }
+
+    /// The placeholder says what Send will do.
+    var placeholder: String {
+        if isExternal { return "Queue for when it's free" }
+        if isBusy { return followUp == "steer" ? "Steer the running turn" : "Queue a follow-up" }
+        return "Reply to the agent"
+    }
+
+    func isPending(_ requestId: String) -> Bool { view.requests[requestId].map { $0.status == "pending" } ?? true }
 
     // MARK: Lifecycle
 
     func start() async {
-        await conversation.start()
+        await client.start()
         started = true
     }
 
-    func stop() { conversation.stop() }
+    func stop() { client.stop() }
 
-    // MARK: Actions
+    func loadEarlier() async { await client.loadEarlier() }
 
-    func send(_ text: String, attachments: [AgentAttachment] = []) async {
+    // MARK: Sending
+
+    /// Send what's in the composer. `alternate` (the Send menu, ⌘Return) does the other of queue / steer while a turn runs.
+    func send(_ text: String, attachments: [AgentAttachment] = [], alternate: Bool = false) async -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty || !attachments.isEmpty else { return }
+        guard !t.isEmpty || !attachments.isEmpty else { return false }
         sending = true
         defer { sending = false }
-        // While a turn runs it is queued (the Core's default); the desktop shows the same queue.
+        let mode: String
+        if isExternal { mode = "queue" }
+        else if isBusy { mode = alternate ? (followUp == "queue" ? "steer" : "queue") : followUp }
+        else { mode = "auto" }
         do {
             let message = try await AgentAttachment.message(t, with: attachments, session: ctx.session, spaceId: ctx.spaceId)
-            try await conversation.send(message)
-        } catch { note("Couldn't send: \(error.localizedDescription)") }
+            try await client.dispatch(message, mode: mode, followUp: followUp, targetTurnId: mode == "steer" ? activeTurn?.turnId : nil)
+            note = nil
+            return true
+        } catch {
+            note = AgentRPC.code(error) == "native_session_busy"
+                ? "This session is open in another app. Queue it for when it's free, or fork it."
+                : "Couldn't send: \(error.localizedDescription)"
+            return false
+        }
     }
 
-    /// The session's model (a change shows at once, before the Core confirms it).
-    var modelId: String? { pickedModel ?? conversation.run?.model }
+    func clearNote() { note = nil }
+
+    // MARK: Queue (§12.2)
+
+    func steerNow(_ turnId: String) async { await run { try await self.client.queue("promote_to_steer", turnId: turnId) } }
+    func sendNow(_ turnId: String) async { await run { try await self.client.queue("send_now", turnId: turnId) } }
+    func cancelQueued(_ turnId: String) async { await run { try await self.client.queue("cancel", turnId: turnId) } }
+    func editQueued(_ turnId: String, text: String) async { await run { try await self.client.queue("edit", turnId: turnId, text: text) } }
+    func resumeQueue() async { await run { try await self.client.queue("resume") } }
+    var canEditQueue: Bool { client.mode == .v2 }
+
+    /// Move a queued message up or down one place.
+    func moveQueued(_ turnId: String, by dir: Int) async {
+        let q = queue
+        guard let i = q.firstIndex(where: { $0.turnId == turnId }) else { return }
+        let before: String? = dir < 0 ? (i > 0 ? q[i - 1].turnId : nil) : (i + 2 < q.count ? q[i + 2].turnId : nil)
+        guard dir < 0 ? i > 0 : i < q.count - 1 else { return }
+        await run { try await self.client.queue("reorder", turnId: turnId, beforeTurnId: .some(before)) }
+    }
+
+    // MARK: Controls
+
+    func interrupt() async { await run { try await self.client.interrupt(turnId: self.activeTurn?.turnId) } }
+
+    func stopTask(_ itemId: String) async { await run { try await self.client.stopTask(itemId: itemId) } }
+
+    func decide(_ requestId: String, allow: Bool) async {
+        await run { try await self.client.respond(requestId: requestId, decision: allow ? ["decision": "allow"] : ["decision": "deny"]) }
+    }
+
+    func answer(_ requestId: String, answers: [String: [String]]) async {
+        let a = JSON.object(answers.mapValues { .array($0.map(JSON.string)) })
+        await run { try await self.client.respond(requestId: requestId, decision: ["decision": "allow", "answers": a]) }
+    }
+
+    /// Plan review: Build (edits accepted), Build, ask first, or Keep planning with feedback.
+    func reviewPlan(_ requestId: String, build: Bool, askFirst: Bool = false, feedback: String? = nil) async {
+        let decision: JSON = build
+            ? ["decision": "allow", "remember": .bool(!askFirst), "answers": ["mode": [.string(askFirst ? "default" : "acceptEdits")]]]
+            : (feedback.map { ["decision": "deny", "reason": .string($0)] } ?? ["decision": "deny"])
+        await run { try await self.client.respond(requestId: requestId, decision: decision) }
+    }
+
+    func continueTurn() async { await run { try await self.client.continueTurn() } }
+
+    /// A banner's button.
+    func perform(_ action: AgentBanner.Action) async {
+        switch action {
+        case .follow: await client.follow(true)
+        case .stopFollowing: await client.follow(false)
+        case .queueWhenFree: break   // the composer queues while another app holds the session; the view focuses it
+        case .forkNow:
+            do {
+                if let id = try await client.fork() { openThread(id) }
+            } catch { note = "Couldn't fork: \(error.localizedDescription)" }
+        case .takeOver: await run { try await self.client.takeOver(arm: true) }
+        case .cancelTakeOver: await run { try await self.client.takeOver(arm: false) }
+        case .takeBack: await run { try await self.client.takeOver(arm: true) }
+        case .copyCommand(let c): UIPasteboard.general.string = c
+        case .resumeQueue: await resumeQueue()
+        }
+    }
+
+    func release() async { await run { try await self.client.release() } }
+
+    // MARK: Model and effort
+
+    var modelId: String? { pickedModel ?? thread?.model }
     private var pickedModel: String?
+    var effort: String? { pickedEffort ?? thread?.effort }
+    private var pickedEffort: String?
+    var provider: String? { thread?.provider }
 
     func setModel(_ id: String) async {
         let before = pickedModel
         pickedModel = id
-        do {
-            _ = try await ctx.session.call("agents.setModel", ["runId": .string(runId), "model": .string(id)])
-        } catch {
+        do { try await client.configure(model: id) } catch {
             pickedModel = before
-            note("Couldn't change the model: \(error.localizedDescription)")
+            note = "Couldn't change the model: \(error.localizedDescription)"
         }
     }
-
-    /// The session's reasoning effort (shown at once; the agent uses it from its next turn).
-    var effort: String? { pickedEffort ?? conversation.run?.effort }
-    private var pickedEffort: String?
 
     func setEffort(_ e: String) async {
         let before = pickedEffort
         pickedEffort = e
-        do {
-            _ = try await ctx.session.call("agents.setEffort", ["runId": .string(runId), "effort": .string(e)])
-        } catch {
+        do { try await client.configure(effort: e) } catch {
             pickedEffort = before
-            note("Couldn't change the effort: \(error.localizedDescription)")
+            note = "Couldn't change the effort: \(error.localizedDescription)"
         }
     }
 
-    func interrupt() async {
-        do { try await conversation.interrupt() } catch { note(error.localizedDescription) }
-    }
+    func output(of item: AgentThreadItem) -> AgentCommandOutput { client.output(of: item) }
 
-    func decide(_ requestId: String, allow: Bool) async {
-        do {
-            if allow { try await conversation.allow(requestId: requestId) } else { try await conversation.deny(requestId: requestId) }
-        } catch { note(error.localizedDescription) }
-    }
-
-    func answer(_ requestId: String, answers: [String: [String]]) async {
-        do { try await conversation.answer(requestId: requestId, answers: answers) } catch { note(error.localizedDescription) }
-    }
-
-    private func note(_ text: String) {
-        notices.append(Entry(id: "n\(notices.count)", kind: .notice(text)))
-    }
-
-    // MARK: Shaping
-
-    var entries: [Entry] {
-        let items = conversation.items
-        let working = conversation.isWorking
-        var out: [Entry] = []
-        var lastUser = -1
-        for (index, item) in items.enumerated() {
-            let isLast = index == items.count - 1
-            switch item.kind {
-            case .message(let role, let text):
-                switch role {
-                case "user":
-                    out.append(Entry(id: item.id, kind: .user(text)))
-                    lastUser = out.count - 1
-                case "system":
-                    if !text.isEmpty { out.append(Entry(id: item.id, kind: .notice(text))) }
-                default:
-                    out.append(Entry(id: item.id, kind: .assistant(text, streaming: isLast && working)))
-                }
-            case .thinking(let text):
-                guard !text.isEmpty else { continue }
-                out.append(Entry(id: item.id, kind: .thinking(text, streaming: isLast && working)))
-            case .toolCall(let id, let name, let summary):
-                out.append(Entry(id: item.id, kind: .tool(callId: id, name: name, summary: summary, result: nil, isError: false)))
-            case .toolResult(let id, let text, let isError):
-                if let i = out.lastIndex(where: { if case .tool(id, _, _, _, _) = $0.kind { true } else { false } }),
-                   case .tool(_, let name, let summary, _, _) = out[i].kind {
-                    out[i].kind = .tool(callId: id, name: name, summary: summary, result: String(text.prefix(8000)), isError: isError)
-                }
-            case .permission(let rid, let tool, let summary):
-                out.append(Entry(id: item.id, kind: .permission(requestId: rid, tool: tool.isEmpty ? "A tool" : tool, summary: summary, reason: nil)))
-            case .question(let rid, let text):
-                var qs = conversation.questions(for: rid).map { q in
-                    Question(id: q.id, header: q.header, text: q.question, options: q.options.map { .init(label: $0.label, description: $0.description) },
-                             multiSelect: q.multiSelect, allowOther: q.allowOther || q.options.isEmpty)
-                }
-                if qs.isEmpty { qs = [Question(id: rid, header: nil, text: text, options: [], multiSelect: false, allowOther: true)] }
-                out.append(Entry(id: item.id, kind: .question(requestId: rid, questions: qs)))
-            case .diff(_, let patch):
-                guard !patch.isEmpty else { continue }
-                // The diff is cumulative for the turn: keep only the newest one per turn.
-                if let i = out.lastIndex(where: { if case .diff = $0.kind { true } else { false } }), i > lastUser {
-                    out[i] = Entry(id: item.id, kind: .diff(patch))
-                } else {
-                    out.append(Entry(id: item.id, kind: .diff(patch)))
-                }
-            case .status(let text):
-                // Plain run states drive the status line; a plan arrives as checklist lines.
-                guard let steps = Self.planSteps(text) else { continue }
-                if let i = out.lastIndex(where: { if case .plan = $0.kind { true } else { false } }) {
-                    out[i] = Entry(id: item.id, kind: .plan(steps))
-                } else {
-                    out.append(Entry(id: item.id, kind: .plan(steps)))
-                }
-            }
-        }
-        return out + notices
-    }
-
-    /// MelonKit renders `plan` events as `[x] / [~] / [ ]` lines in a status item.
-    static func planSteps(_ text: String) -> [PlanStep]? {
-        let lines = text.split(separator: "\n").map(String.init)
-        let steps: [PlanStep] = lines.compactMap { line in
-            for (mark, status) in [("[x] ", "completed"), ("[~] ", "in_progress"), ("[ ] ", "pending")] where line.hasPrefix(mark) {
-                return PlanStep(text: String(line.dropFirst(mark.count)), status: status)
-            }
-            return nil
-        }
-        return steps.isEmpty ? nil : steps
+    private func run(_ work: @escaping () async throws -> Void) async {
+        do { try await work(); note = nil } catch { note = error.localizedDescription }
     }
 }

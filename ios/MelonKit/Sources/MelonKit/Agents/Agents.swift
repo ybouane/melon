@@ -80,7 +80,10 @@ public enum AgentItemMapper {
 
 /// One question of a `question` request (Claude's AskUserQuestion, Codex's request_user_input).
 public struct AgentQuestionPrompt: Hashable, Sendable, Identifiable {
-    public struct Option: Hashable, Sendable { public var label: String; public var description: String? }
+    public struct Option: Hashable, Sendable {
+        public var label: String; public var description: String?
+        public init(label: String, description: String? = nil) { self.label = label; self.description = description }
+    }
     public var id: String
     public var header: String?
     public var question: String
@@ -88,15 +91,23 @@ public struct AgentQuestionPrompt: Hashable, Sendable, Identifiable {
     public var multiSelect: Bool
     public var allowOther: Bool
     public var secret: Bool
+
+    public init(id: String, header: String? = nil, question: String, options: [Option] = [], multiSelect: Bool = false, allowOther: Bool = false, secret: Bool = false) {
+        self.id = id; self.header = header; self.question = question; self.options = options; self.multiSelect = multiSelect
+        self.allowOther = allowOther; self.secret = secret
+    }
 }
 
 /// Folds a run's ordered events into conversation items: deltas grow the in-progress assistant message (or thinking)
-/// and the final `message`/`thinking` replaces what streamed. Deduplicates by `seq`.
+/// and the final `message`/`thinking` replaces what streamed. Deduplicates by `seq`. This is the legacy path (a Core
+/// without `agents.subscribe`); `AgentThreadClient` uses it through `AgentLegacyAdapter`.
 struct AgentFolder {
     var items: [AgentItem] = []
     var lastSeq = 0
     var pending: [String: AgentItem] = [:]          // open permission / question requests by id
     var questions: [String: [AgentQuestionPrompt]] = [:]
+    /// The raw event behind a tool call, request or plan item (by item id): the thread adapter reads its arguments.
+    var raw: [String: JSON] = [:]
     private var streamingText: Int?
     private var streamingThinking: Int?
 
@@ -138,6 +149,7 @@ struct AgentFolder {
             if role == "user" { streamingThinking = nil; pending = [:] }
         default:
             items.append(item)
+            if ["tool_call", "permission_request", "question", "plan"].contains(t) { raw[item.id] = e }
             switch item.kind {
             case .permission(let rid, _, _):
                 pending[rid] = item
@@ -172,7 +184,9 @@ struct AgentFolder {
 public final class AgentConversation {
     public let runId: String
     public private(set) var items: [AgentItem] = []
-    public private(set) var run: AgentRun?
+    public private(set) var run: AgentRun? { didSet { revision &+= 1 } }
+    /// Bumped whenever the items, the open requests or the run change (a cheap key for derived views).
+    public private(set) var revision = 0
     /// Permission and question requests the agent is waiting on (oldest first).
     public private(set) var pendingRequests: [AgentItem] = []
     public private(set) var isLoading = false
@@ -195,6 +209,12 @@ public final class AgentConversation {
 
     /// The question prompts of an open `question` request.
     public func questions(for requestId: String) -> [AgentQuestionPrompt] { folder.questions[requestId] ?? [] }
+
+    /// The raw event behind an item (a tool call's arguments, a request's reason), when it has one.
+    public func rawEvent(for itemId: String) -> JSON? { folder.raw[itemId] }
+
+    /// Whether a permission / question request is still open.
+    public func isPending(_ requestId: String) -> Bool { folder.pending[requestId] != nil }
 
     /// Load the history and follow live events. Safe to call again (it refetches what's missing).
     public func start() async {
@@ -243,6 +263,7 @@ public final class AgentConversation {
     }
 
     private func publish() {
+        revision &+= 1
         items = folder.items
         pendingRequests = folder.items.filter { item in
             switch item.kind {
@@ -292,6 +313,13 @@ public final class AgentConversation {
 
     public func deny(requestId: String) async throws {
         try await session.agentDeny(runId: runId, requestId: requestId)
+        folder.resolve(requestId)
+        publish()
+    }
+
+    /// Answer any request with a `PermissionDecision` (`{decision: "allow" | "deny", answers?, remember?, reason?}`).
+    public func respond(requestId: String, decision: JSON) async throws {
+        _ = try await session.call("agents.permission", ["runId": .string(runId), "requestId": .string(requestId), "decision": decision])
         folder.resolve(requestId)
         publish()
     }

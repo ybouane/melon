@@ -56,6 +56,24 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "agents.start":
             return ["id": "r-new", "spaceId": params["spaceId"] ?? "melon", "adapter": "claude", "cwd": "/", "state": "thinking",
                     "title": .string(String(params["request"]?["prompt"]?.string?.prefix(60) ?? ""))]
+        case "agents.subscribe", "agents.follow":
+            // `MELON_DEMO_AGENT=legacy` answers like an older Core, so the conversation falls back to `agents.events`.
+            guard let snap = DemoAgentScenes.subscribe() else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
+            return snap
+        case "agents.unsubscribe", "agents.unfollow":
+            return .null
+        case "agents.commandOutput":
+            guard DemoAgentScenes.current != "legacy" else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
+            return ["chunks": [["itemId": params["itemId"] ?? "", "seq": 0, "chunk": .string(DemoAgentScenes.ansiOut)]], "done": false]
+        case "agents.items", "agents.historyPage":
+            return method == "agents.items" ? [] : ["turns": [], "items": [], "requests": [], "cursor": .null]
+        case "agents.dispatch", "agents.queue", "agents.respond", "agents.configure", "agents.takeOver", "agents.release", "agents.stopTask", "agents.continue":
+            guard DemoAgentScenes.current != "legacy" else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
+            var r: [String: JSON] = ["commandId": params["commandId"] ?? "", "seq": 80, "threadId": "r-t1", "outcome": "noop"]
+            if method == "agents.release" { r["resumeCommand"] = ["command": "claude --resume 7f3c2a10-5b1e-4c8e-9d2a-3e4f5a6b7c8d", "cwd": "/Users/me/melon"] }
+            return .object(r)
+        case "agents.fork":
+            return ["commandId": params["commandId"] ?? "", "seq": 80, "threadId": "r-fork", "outcome": "forked"]
         case "agents.list":
             return [["id": "r-t1", "spaceId": "melon", "adapter": "claude", "cwd": "/", "state": "waiting", "title": "Fix the tab strip"]]
         case "agents.events":
@@ -72,7 +90,22 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         }
     }
 
-    func events() -> AsyncStream<RemoteEvent> { AsyncStream { _ in } }
+    /// The `working` scene's running command keeps printing (its output sheet shows it live).
+    func events() -> AsyncStream<RemoteEvent> {
+        AsyncStream { cont in
+            guard DemoAgentScenes.current == "working" else { return }
+            let t = Task {
+                for (i, line) in DemoAgentScenes.liveLines.enumerated() {
+                    try? await Task.sleep(for: .milliseconds(1400))
+                    if Task.isCancelled { return }
+                    cont.yield(RemoteEvent(name: "agent.commandOutput", payload: ["threadId": "r-t1", "chunk": [
+                        "itemId": .string(DemoAgentScenes.runningCommand), "seq": .number(Double(i + 1)), "chunk": .string(line),
+                    ]], seq: 0))
+                }
+            }
+            cont.onTermination = { _ in t.cancel() }
+        }
+    }
 
     func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream {
         DemoTerminal(cols: 80, rows: 24)
