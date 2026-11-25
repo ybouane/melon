@@ -14,6 +14,12 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type Reac
 import { NoteSession, type NoteHost, type SaveStatus } from "./session.js";
 import "./editor.css";
 
+// Task-list checkboxes (editor.css `.nte-check`): a rounded square, filled with the accent when done.
+const UNCHECKED =
+  '<svg class="nte-check" viewBox="0 0 18 18" aria-hidden="true"><rect x="1.75" y="1.75" width="14.5" height="14.5" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+const CHECKED =
+  '<svg class="nte-check is-on" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="1" width="16" height="16" rx="5" fill="currentColor"/><path d="M5.3 9.2l2.5 2.5 4.9-5.2" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 export interface NoteEditorHandle {
   /** Put the caret in the editor (at the start, or where it was). */
   focus(atStart?: boolean): void;
@@ -109,6 +115,7 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
               onUpload: () => Promise.reject(new Error("Images are added by link")),
             },
             [Crepe.Feature.LinkTooltip]: { inputPlaceholder: "Paste a link" },
+            [Crepe.Feature.ListItem]: { checkBoxCheckedIcon: CHECKED, checkBoxUncheckedIcon: UNCHECKED },
           },
         });
         crepe.editor

@@ -28,7 +28,7 @@
   --crepe-color-on-secondary: var(--text);
   --crepe-color-inverse: var(--text);
   --crepe-color-on-inverse: var(--bg);
-  --crepe-color-inline-code: var(--danger);
+  --crepe-color-inline-code: var(--text);
   --crepe-color-error: var(--danger);
   --crepe-color-hover: var(--bg-hover);
   --crepe-color-selected: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -110,7 +110,7 @@
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--bg-sunken);
-  color: var(--danger);
+  color: var(--text);
   font: 0.85em/1.45 var(--font-mono);
 }
 .nte-root .milkdown .ProseMirror blockquote {
@@ -140,13 +140,33 @@
 .nte-root .milkdown .milkdown-list-item-block .label-wrapper .label.checked {
   color: var(--accent);
 }
+/* Checkboxes: Melon's own (NoteEditor's list item icons), 18px, a soft rounded square; filled with the accent when done. */
+.nte-root .milkdown .milkdown-list-item-block .nte-check {
+  display: block;
+  width: 18px;
+  height: 18px;
+  color: var(--border-strong);
+  transition: color 0.12s var(--ease), transform 0.12s var(--ease);
+}
+.nte-root .milkdown .milkdown-list-item-block .label:hover .nte-check {
+  color: var(--text-faint);
+}
+.nte-root .milkdown .milkdown-list-item-block .label:active .nte-check {
+  transform: scale(0.92);
+}
+.nte-root .milkdown .milkdown-list-item-block .nte-check.is-on {
+  color: var(--accent);
+}
+.nte-root .milkdown .milkdown-list-item-block .nte-check.is-on path {
+  stroke: var(--on-accent);
+}
 
 /* Code blocks: a sunken well, the CodeMirror theme's own background dropped. */
 .nte-root .milkdown .milkdown-code-block {
   margin: 6px 0;
   padding: 8px 14px 10px;
   border-radius: 10px;
-  background: var(--bg-sunken);
+  background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 .nte-root .milkdown .milkdown-code-block .cm-editor,
@@ -190,14 +210,43 @@
   box-shadow: 0 0 0 0.5px var(--border);
 }
 
-/* Tables. */
+/* Tables: one rounded hairline frame, quiet inner rules, a tinted header row. */
+.nte-root .milkdown .milkdown-table-block {
+  margin: 10px 0;
+}
+.nte-root .milkdown .milkdown-table-block table {
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
 .nte-root .milkdown .milkdown-table-block th,
 .nte-root .milkdown .milkdown-table-block td {
-  border-color: var(--border) !important;
+  border: 0 !important;
+  border-right: 1px solid var(--border-subtle) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  padding: 7px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  vertical-align: top;
+}
+.nte-root .milkdown .milkdown-table-block tr > :last-child {
+  border-right: 0 !important;
+}
+.nte-root .milkdown .milkdown-table-block tr:last-child > * {
+  border-bottom: 0 !important;
 }
 .nte-root .milkdown .milkdown-table-block th {
-  background: var(--bg-elevated);
+  background: var(--bg);
+  color: var(--text-muted);
   font-weight: 600;
+  font-size: 13px;
+  text-align: left;
+}
+.nte-root .milkdown .milkdown-table-block th p,
+.nte-root .milkdown .milkdown-table-block td p {
+  padding: 0;
 }
 
 /* Floating parts: menus, the selection toolbar, the link tooltip, the block handle. */
