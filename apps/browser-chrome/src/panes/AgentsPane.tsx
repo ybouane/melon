@@ -783,8 +783,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   /** The rich (Tiptap) composer, or the plain textarea (a setting). */
   const [composerMode, setComposerMode] = useState<"rich" | "plain">(() => (lsGet("melon.agent.composer") === "plain" ? "plain" : "rich"));
   useEffect(() => lsSet("melon.agent.composer", composerMode), [composerMode]);
-  /** While a turn runs, Enter queues (the default) or steers; ⌘Enter does the other (T3 followUpBehavior). */
-  const [followUp, setFollowUp] = useState<"queue" | "steer">(() => (lsGet("melon.agent.followUp") === "steer" ? "steer" : "queue"));
+  /** While a turn runs, Enter steers (the default, as in T3) or queues; ⌘Enter does the other (T3 followUpBehavior). */
+  const [followUp, setFollowUp] = useState<"queue" | "steer">(() => (lsGet("melon.agent.followUp") === "queue" ? "queue" : "steer"));
   useEffect(() => lsSet("melon.agent.followUp", followUp), [followUp]);
 
   useEffect(() => {

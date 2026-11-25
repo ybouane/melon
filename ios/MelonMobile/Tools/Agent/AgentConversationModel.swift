@@ -46,7 +46,7 @@ final class AgentConversationModel {
         self.client = client ?? AgentThreadClient(session: ctx.session, threadId: runId)
         // Opened again later, the conversation shows at once from the phone's copy while it catches up.
         if client == nil { self.client.cacheEnabled = true }
-        followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "queue"
+        followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "steer"
         observe()
     }
 
