@@ -453,6 +453,8 @@ final class ChromeBackgroundView: NSView {
         }
         grain.opacity = Float(bg.grainOpacity)
         CATransaction.commit()
+        glassTint = (bg.style == .glass && bg.isTranslucent) ? ink.withAlphaComponent(tint) : nil
+        updateInactiveTint()
         let finish = { [weak self] in
             guard let self, self.generation == gen else { return }
             if !bg.isTranslucent { self.glass.isHidden = true }
@@ -465,4 +467,44 @@ final class ChromeBackgroundView: NSView {
         }
     }
     private var generation = 0
+
+    /// Liquid Glass drops its tint while its window isn't the active one, so a Glass Space's window went grey whenever
+    /// another app was in front. While inactive, the tint is laid on as a layer of its own (on macOS 26 the surface
+    /// layer is otherwise empty in Glass), and taken off again when the window is active.
+    private var glassTint: NSColor?
+    private var inactiveTint: NSView?
+    private var windowObservers: [NSObjectProtocol] = []
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers = []
+        guard let window else { return }
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
+                     NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            let object: Any? = name.rawValue.hasPrefix("NSApplication") ? nil : window
+            windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateInactiveTint() }
+            })
+        }
+        updateInactiveTint()
+    }
+
+    private func updateInactiveTint() {
+        guard #available(macOS 26, *) else { return }
+        // The window that owns the chrome (a child panel such as the peeking sidebar follows its parent).
+        let owner = window.map { $0.parent ?? $0 }
+        let active = NSApp.isActive && (owner?.isMainWindow ?? false || owner?.isKeyWindow ?? false)
+        guard let tint = glassTint, !active else { inactiveTint?.isHidden = true; return }
+        if inactiveTint == nil {
+            let v = NSView(frame: bounds)
+            v.wantsLayer = true
+            v.autoresizingMask = [.width, .height]
+            addSubview(v, positioned: .above, relativeTo: glass)
+            inactiveTint = v
+        }
+        inactiveTint?.layer?.backgroundColor = tint.cgColor
+        inactiveTint?.isHidden = false
+    }
 }
