@@ -379,3 +379,26 @@ test("claude: interleaved chains (a background continuation) are not a rewind: a
   const { events: evs } = await events("claude", p);
   assert.equal(evs.filter((e) => e.t === "branch").length, 0);
 });
+
+test("claude: a message sent while a turn runs (a queued_command attachment) is a user message in that turn", async () => {
+  const dir = tmp("melon-natc-");
+  const log = new ClaudeLog(uid(), "/tmp/q");
+  log.turn("first", "one");
+  log.user("go");
+  log.tool("Bash", { command: "make" });
+  log.rec({ type: "attachment", attachment: { type: "queued_command", prompt: "also fix the tint", source_uuid: "s-1", commandMode: "prompt", origin: { kind: "human" } } });
+  // Not the person's words: other attachments, and commands queued by something else.
+  log.rec({ type: "attachment", attachment: { type: "queued_command", prompt: "<task-notification>done</task-notification>", origin: { kind: "task-notification" } } });
+  log.rec({ type: "attachment", attachment: { type: "edited_text_file", filename: "a.ts" } });
+  log.text("done", "end_turn");
+  const p = log.pathIn(dir);
+  log.write(p);
+  const { events: evs } = await events("claude", p);
+  const users = items(evs).filter((i) => i.type === "user_message");
+  assert.equal(users.length, 1);
+  assert.equal(users[0]!.payload.text, "also fix the tint");
+  assert.deepEqual(users[0]!.payload.steer, { uuid: "s-1", status: "delivered" });
+  const turns = evs.filter((e) => e.t === "turn");
+  assert.equal(users[0]!.turn, turns[turns.length - 1]!.turn, "it stays in the running turn");
+  assert.equal(turns.length, 2, "it starts no turn of its own");
+});

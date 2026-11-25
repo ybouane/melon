@@ -12,6 +12,7 @@
  *    `<session>/subagents/agent-<id>.jsonl` (+ `.meta.json` naming the tool call), read with `ClaudeSubagentParser`.
  *  - `/rewind`: records form a tree through `parentUuid`. A new turn whose parent is not the current head, with items
  *    after that parent, is a branch: the items after it are an earlier attempt.
+ *  - A message sent while a turn runs is an `attachment` record (`queued_command`): a user message inside that turn.
  *  - `summary`, `ai-title`, `custom-title` change metadata only.
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
@@ -180,6 +181,7 @@ export class ClaudeLogParser implements NativeParser {
     const uuid = str(r.uuid);
     const parent = r.parentUuid === null ? null : str(r.parentUuid);
     if (type === "user") this.user(r, uuid, parent ?? null, l, at, out);
+    else if (type === "attachment") this.attachment(r, uuid, l, at, out);
     else if (type === "assistant") this.assistant(r, uuid, l, at, out);
     else if (type === "system") this.system(r, uuid, l, at, out);
     if (uuid) this.chain(uuid);
@@ -286,6 +288,25 @@ export class ClaudeLogParser implements NativeParser {
     out.push({ t: "turn", turn: id, text, ...(at ? { at } : {}), offset: l.offset, nativeId: id, ...(images ? { images } : {}) });
     this.s.items++;
     this.s.lastItem = id;
+  }
+
+  /**
+   * A message the person sent while a turn ran (Claude Code folds it into the running turn): an `attachment` record of
+   * type `queued_command`, not a `user` record. It shows in the turn where it landed, as a steer does.
+   */
+  private attachment(r: Record<string, unknown>, uuid: string | undefined, l: NativeLine, at: number | undefined, out: NativeEvent[]): void {
+    const a = obj(r.attachment);
+    if (a.type !== "queued_command") return;
+    if (a.commandMode !== undefined && a.commandMode !== "prompt") return;
+    const origin = obj(a.origin);
+    if (origin.kind !== undefined && origin.kind !== "human") return;
+    const raw = typeof a.prompt === "string" ? a.prompt : resultText(a.prompt).text;
+    const text = raw ? cleanUserText(raw) : null;
+    if (!text) return;
+    const turn = this.ensureTurn(l, at, out);
+    const id = uuid ?? `Q${l.offset}`;
+    const steer = str(a.source_uuid) ?? id;
+    this.emitItem(out, { t: "item", turn, id, type: "user_message", status: "completed", payload: { text, steer: { uuid: steer, status: "delivered" } }, ...(at ? { at } : {}), offset: l.offset });
   }
 
   private fromRing(uuid: string): { lastItem: string; items: number; turns: number } | undefined {
