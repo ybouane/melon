@@ -96,6 +96,19 @@ export function fileTarget(href: string): { path: string; line?: number } | null
   return path ? { path, ...(line ? { line } : {}) } : null;
 }
 
+/** `path` made absolute against the conversation's folder (the agent's cwd), `..` and `.` folded; absolute paths and
+ *  `~` stay. Relative links in agent prose are relative to where the agent works, not to the Space's folder. */
+export function resolveAgainst(path: string, cwd: string | null | undefined): string {
+  if (!cwd || path.startsWith("/") || path.startsWith("~")) return path;
+  const out: string[] = [];
+  for (const part of `${cwd}/${path}`.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") out.pop();
+    else out.push(part);
+  }
+  return `/${out.join("/")}`;
+}
+
 // Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram
 // detectors ("No diagram type detected").
 type Mermaid = typeof import("mermaid").default;

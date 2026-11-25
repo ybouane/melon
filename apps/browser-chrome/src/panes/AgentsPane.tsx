@@ -38,7 +38,7 @@ import {
   type SessionScope,
   type Usage,
 } from "./agentModel.js";
-import { ProseCtx } from "./agents/markdown.js";
+import { ProseCtx, resolveAgainst } from "./agents/markdown.js";
 import { FixContext, SUBSCRIPTION, installAndSignIn } from "./agents/cards.js";
 import { Lightbox, PAPERCLIP_SVG, SEND_SVG, STOP_SVG, Spinner, StepGlyph, dirOf } from "./agents/ui.js";
 import { Composer, type ComposerHandle, type SlashCommand } from "./agents/composer/Composer.js";
@@ -1343,15 +1343,17 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (v2) void v2command(client, "agents.interrupt", { threadId: activeRun, runId: activeRun }).catch(() => {});
     else void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
   };
-  // Open a file referenced in agent output as a native editor tab.
+  // Open a file referenced in agent output as a native editor tab; a relative path is relative to the conversation's
+  // folder (the agent's cwd), not the Space's.
+  const linkCwd = thread.thread?.cwd ?? current?.cwd;
   const openFile = useCallback(
     (path: string, line?: number) => {
-      const params: Record<string, string> = { path };
+      const params: Record<string, string> = { path: resolveAgainst(path, linkCwd) };
       if (spaceId) params.spaceId = spaceId;
       if (line) params.line = String(line);
       window.open(toolURL("editor", params), "_blank");
     },
-    [spaceId],
+    [spaceId, linkCwd],
   );
 
   const respond = (id: string, allow: boolean, remember = false, answers?: Record<string, string[]>, reason?: string) => {

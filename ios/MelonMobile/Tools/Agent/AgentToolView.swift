@@ -328,6 +328,9 @@ private struct AgentConversationView: View {
     @FocusState private var composerFocused: Bool
 
     struct OutputItem: Identifiable { var id: String }
+    /// A file a link in the conversation names, opened here in Melon's file view.
+    struct FileLink: Identifiable { var id: String { path }; var path: String }
+    @State private var fileLink: FileLink?
 
     var body: some View {
         let _ = PerfProbe.body("Conversation")
@@ -338,6 +341,19 @@ private struct AgentConversationView: View {
             }
             .sheet(item: $outputItem) { o in
                 CommandOutputSheet(itemId: o.id, model: model).presentationDetents([.medium, .large])
+            }
+            // A link to a file opens it in Melon, its path taken relative to the conversation's folder (the agent's
+            // working directory), not the Space's; web links open as before.
+            .environment(\.openURL, OpenURLAction { url in
+                guard let target = AgentFileLink.target(url.absoluteString) else { return .systemAction }
+                fileLink = FileLink(path: AgentFileLink.resolve(target.path, cwd: model.thread?.cwd))
+                return .handled
+            })
+            .sheet(item: $fileLink) { f in
+                NavigationStack {
+                    FileEditorView(ctx: model.ctx, path: f.path)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { fileLink = nil } } }
+                }
             }
             .toolbar {
                 if model.client.supportsHandoff, model.thread?.availability?.availability == "melon" || model.thread?.availability?.availability == "idle" {

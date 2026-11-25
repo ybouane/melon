@@ -656,3 +656,14 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     b.stop()
     AgentThreadCache.remove(environmentId: "fake", threadId: tid)
 }
+
+@Test func fileLinksResolveAgainstTheConversationsDirectory() {
+    #expect(AgentFileLink.target("https://x.dev/a") == nil)
+    #expect(AgentFileLink.target("#top") == nil)
+    #expect(AgentFileLink.target("src/a.ts:12") == .init(path: "src/a.ts", line: 12))
+    #expect(AgentFileLink.target("file:///p/a%20b.ts#L3-L9") == .init(path: "/p/a b.ts", line: 3))
+    #expect(AgentFileLink.resolve("src/a.ts", cwd: "/repo/app") == "/repo/app/src/a.ts")
+    #expect(AgentFileLink.resolve("../lib/./b.ts", cwd: "/repo/app/") == "/repo/lib/b.ts")
+    #expect(AgentFileLink.resolve("/abs/c.ts", cwd: "/repo") == "/abs/c.ts")
+    #expect(AgentFileLink.resolve("src/a.ts", cwd: nil) == "src/a.ts")
+}
