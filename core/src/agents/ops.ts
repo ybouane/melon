@@ -259,7 +259,7 @@ export function settle(
     delete thread.releaseAtSettle;
     tx.addEffect(thread.threadId, "runtime.release", { reason: "release" });
     setAvailability(tx, thread, { availability: "released" });
-  } else if (a.conflict && a.availability === "melon") {
+  } else if (a.conflict && a.availability === "melon" && thread.provider !== "claude") {
     // §7.5: another process opened the session during the turn: let it have it now.
     tx.addEffect(thread.threadId, "runtime.release", { reason: "second_writer" });
     setAvailability(tx, thread, { availability: "open_external", holder: a.conflict });

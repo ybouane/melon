@@ -610,7 +610,14 @@ function observe(tx: Tx, cmd: Extract<AgentCommand, { type: "ownership.observe" 
   let outcome = "unchanged";
   if (o.state === "open_external" || o.state === "running_external") {
     const holder = o.holder ?? o.secondWriter!;
-    if (a.availability === "melon" || active) {
+    if ((a.availability === "melon" || active) && t.provider === "claude") {
+      // Claude Code lets two processes write one session (T3 keeps its process too): Melon's own stays, with a note of
+      // who else has it open, instead of being closed after every turn (which made each message start a new process).
+      if (!a.conflict || a.conflict.pid !== holder.pid) {
+        setAvailability(tx, t, { ...a, availability: "melon", conflict: holder });
+        outcome = "conflict";
+      }
+    } else if (a.availability === "melon" || active) {
       if (active) {
         // §7.5: keep the turn, say so, release at settle.
         if (!a.conflict || a.conflict.pid !== holder.pid) {

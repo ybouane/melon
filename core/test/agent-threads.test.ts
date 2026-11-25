@@ -675,14 +675,14 @@ test("guard: another app holding a Claude session doesn't stop a send (T3): it r
   }
 });
 
-test("two writers (§7.5): an idle Melon process yields at once; during a Melon turn → conflict banner, released at settle", async () => {
+test("two writers (Claude, as T3): Melon's process stays when another one opens the session; the next message uses it", async () => {
   const fakeHome = await mkdtemp(join(tmpdir(), "melon-athtw-"));
   const h = await harness({ fakeHome, monitorExec: undefined });
   const ext = sleeper();
   try {
     await until(() => !!ext.pid);
     await sleep(100);
-    // Idle Melon process.
+    // An idle Melon process, then another process opens the same session (a terminal's `claude --resume`).
     const sidA = randomUUID();
     const a = newThread(h, { nativeId: sidA });
     send(h, a, "one", "start");
@@ -691,20 +691,27 @@ test("two writers (§7.5): an idle Melon process yields at once; during a Melon 
     await until(() => thread(h, a).availability.sub === "ready");
     sessionFile(fakeHome, ext.pid!, sidA, { procStart: lstartOf(ext.pid!) });
     await h.svc.monitor.check(a);
-    await until(() => h.fakes[0]!.released, 5000, "Melon released");
-    assert.equal(thread(h, a).availability.availability, "open_external");
-    // A Melon turn running.
+    await sleep(200);
+    assert.equal(h.fakes[0]!.released, false, "Melon's process is kept");
+    assert.equal(thread(h, a).availability.availability, "melon");
+    assert.equal(thread(h, a).availability.conflict?.pid, ext.pid, "noted who else has it open");
+    // The next message goes to the same process: no new spawn.
+    send(h, a, "two", "auto");
+    await until(() => h.fakes[0]!.dispatched.length === 2);
+    assert.equal(h.fakes.length, 1);
+    // A Melon turn running when another process opens it: kept through the turn and after it.
     const sidB = randomUUID();
     const b = newThread(h, { nativeId: sidB });
     send(h, b, "long", "start");
     await until(running(h, b));
     sessionFile(fakeHome, ext.pid!, sidB, { procStart: lstartOf(ext.pid!) });
     await h.svc.monitor.check(b);
-    assert.equal(thread(h, b).availability.availability, "melon");
     assert.equal(thread(h, b).availability.conflict?.pid, ext.pid);
     h.fakes[1]!.settle();
-    await until(() => h.fakes[1]!.released, 5000, "auto-release at settle");
-    assert.equal(thread(h, b).availability.availability, "open_external");
+    await until(() => !thread(h, b).activeTurnId);
+    await sleep(200);
+    assert.equal(h.fakes[1]!.released, false, "not released at settle");
+    assert.equal(thread(h, b).availability.availability, "melon");
   } finally {
     ext.kill("SIGKILL");
     await h.stop();
