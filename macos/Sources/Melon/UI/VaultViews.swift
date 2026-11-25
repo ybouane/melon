@@ -114,7 +114,7 @@ struct RecoveryKeyView: View {
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DialogTheme.bg)
+        .dialogSurface()
     }
 
     /// The words as text: numbered, one per line, with a reminder of what they are.
@@ -227,7 +227,7 @@ struct RecoveryEntryView: View {
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DialogTheme.bg)
+        .dialogSurface()
     }
 
     private var wordCount: Int { text.split(whereSeparator: { $0.isWhitespace }).count }
@@ -281,7 +281,7 @@ struct ResetSyncView: View {
         }
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DialogTheme.bg)
+        .dialogSurface()
     }
 
     private func reset() {
@@ -323,7 +323,7 @@ struct VaultWaitingCard: View {
             }
         }
         .padding(16)
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(DialogTheme.stroke))
     }
 }

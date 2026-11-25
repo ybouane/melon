@@ -381,11 +381,10 @@ private struct SpaceEditorView: View {
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 22).padding(.vertical, 16)
-            .background(DialogTheme.bg)
             .overlay(Rectangle().fill(DialogTheme.stroke).frame(height: 1), alignment: .top)
         }
         .frame(width: 500, height: 640)
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .overlay { if confirmingStop { stopConfirmation } }
         // Dimmed while a location dialog is open over it.
         .overlay { if subDialog.isOpen { Color.black.opacity(0.35).allowsHitTesting(false).transition(.opacity) } }

@@ -118,7 +118,7 @@ private struct SettingsDialogView: View {
             .animation(Motion.anim(.easeOut(duration: 0.2)), value: state.pane)
         }
         .frame(width: SettingsDialog.size.width, height: SettingsDialog.size.height)
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }

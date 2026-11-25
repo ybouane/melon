@@ -133,7 +133,7 @@ struct ApprovalCard<Content: View>: View {
             .disabled(busy)
         }
         .padding(16)
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(DialogTheme.stroke))
     }
 

@@ -18,13 +18,7 @@ final class PromptCard: NSView {
         self.promptId = promptId
         self.onChoice = onChoice
         super.init(frame: NSRect(x: 0, y: 0, width: 340, height: 120))
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.13, alpha: 1).cgColor
-        layer?.cornerRadius = 12
-        layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.08).cgColor
-        layer?.borderWidth = 1
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.35; layer?.shadowRadius = 18; layer?.shadowOffset = NSSize(width: 0, height: -6)
+        GlassBackdrop.install(in: self, cornerRadius: 16)
         setAccessibilityElement(true); setAccessibilityRole(.group); setAccessibilityLabel(title)
 
         let glyph: NSView
@@ -35,17 +29,17 @@ final class PromptCard: NSView {
             glyph = iv
         } else {
             let iv = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
-            iv.contentTintColor = NSColor(calibratedRed: 0.55, green: 0.78, blue: 0.45, alpha: 1)
+            iv.contentTintColor = GlassBackdrop.symbolTint
             iv.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
             glyph = iv
         }
-        let titleLabel = label(title, size: 13, weight: .semibold, color: .white)
+        let titleLabel = label(title, size: 13, weight: .semibold, color: .labelColor)
         titleLabel.lineBreakMode = .byTruncatingTail
         let titleRow = NSStackView(views: [glyph, titleLabel]); titleRow.spacing = 8; titleRow.alignment = .centerY
 
         var rows: [NSView] = [titleRow]
         for l in lines where !l.isEmpty {
-            let t = label(l, size: 12, weight: .regular, color: NSColor(calibratedWhite: 0.7, alpha: 1))
+            let t = label(l, size: 12, weight: .regular, color: .secondaryLabelColor)
             t.maximumNumberOfLines = 6; t.lineBreakMode = .byWordWrapping
             t.preferredMaxLayoutWidth = 300
             rows.append(t)
@@ -60,6 +54,7 @@ final class PromptCard: NSView {
         ok.bezelStyle = .rounded; ok.keyEquivalent = "\r"; ok.font = .systemFont(ofSize: 12, weight: .semibold)
         let no = NSButton(title: secondary, target: self, action: #selector(decline))
         no.bezelStyle = .rounded; no.font = .systemFont(ofSize: 12); no.keyEquivalent = "\u{1b}"
+        if #available(macOS 26, *) { ok.bezelStyle = .glass; no.bezelStyle = .glass; ok.bezelColor = .controlAccentColor }
         let actions = NSStackView(views: [ok, no]); actions.spacing = 8
         rows.append(actions)
 

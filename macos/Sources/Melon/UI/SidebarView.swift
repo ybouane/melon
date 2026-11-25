@@ -1343,8 +1343,7 @@ private struct UpdateReadyRow: View {
             }
             .foregroundStyle(Theme.frameText(accentHex))
             .frame(maxWidth: .infinity).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.frameText(accentHex).opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.frameText(accentHex).opacity(0.08), lineWidth: 0.5))
+            .sidebarGlass(RoundedRectangle(cornerRadius: 9, style: .continuous), light: Theme.frameIsLight(accentHex), shadow: false)
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: accentHex, radius: 9))
             .onTapGesture { updater.restartToUpdate() }
@@ -1378,8 +1377,7 @@ private struct CrashNoticeRow: View {
             .foregroundStyle(Theme.frameText(accentHex))
             .padding(.leading, 10).padding(.trailing, 7)
             .frame(maxWidth: .infinity).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.frameText(accentHex).opacity(0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.frameText(accentHex).opacity(0.08), lineWidth: 0.5))
+            .sidebarGlass(RoundedRectangle(cornerRadius: 9, style: .continuous), light: Theme.frameIsLight(accentHex), shadow: false)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Melon quit unexpectedly")
         }

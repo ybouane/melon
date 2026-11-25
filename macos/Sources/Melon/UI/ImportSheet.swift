@@ -1063,7 +1063,7 @@ private struct ImportDialogView: View {
             .overlay(Rectangle().fill(DialogTheme.stroke).frame(height: 1), alignment: .top)
         }
         .frame(width: 600, height: 640)
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }

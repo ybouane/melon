@@ -105,10 +105,9 @@ struct LocationDialogFrame<Body: View, Footer: View>: View {
                 .frame(maxHeight: .infinity, alignment: .top)
             HStack(spacing: 10) { footer }
                 .padding(.horizontal, 20).padding(.vertical, 14)
-                .background(DialogTheme.bg)
                 .overlay(Rectangle().fill(DialogTheme.stroke).frame(height: 1), alignment: .top)
         }
-        .background(DialogTheme.bg)
+        .dialogSurface()
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }

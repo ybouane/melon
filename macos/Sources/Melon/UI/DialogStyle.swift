@@ -42,6 +42,21 @@ extension EnvironmentValues {
     }
 }
 
+extension View {
+    /// A floating dialog's surface: Liquid Glass under a dark veil on macOS 26, so the window behind shows through
+    /// faintly while text keeps its contrast; the plain dark card with Reduce Transparency or on earlier systems.
+    @ViewBuilder
+    func dialogSurface(cornerRadius r: CGFloat = 16) -> some View {
+        let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
+        if #available(macOS 26, *), !A11y.reduceTransparency {
+            self.background(shape.fill(DialogTheme.bg.opacity(0.80)))
+                .glassEffect(.regular.tint(Color.black.opacity(0.25)), in: shape)
+        } else {
+            self.background(DialogTheme.bg)
+        }
+    }
+}
+
 struct SoftButton: ButtonStyle {
     var prominent: Bool
     /// Fixed primary fill — DELIBERATELY independent of the space accent, so the Save button never changes

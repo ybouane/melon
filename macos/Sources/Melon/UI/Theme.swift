@@ -179,14 +179,17 @@ extension View {
     /// Floating chrome (command bar, tab switcher, find bar, panels) on Liquid Glass where the system has it: the glass
     /// shows what's behind, and a veil of the surface color on top keeps text legible over bright pages. Earlier systems
     /// get the opaque raised surface.
+    /// `glassTint` colors the glass itself (the Space color, faintly), under the veil. With Reduce Transparency the veil
+    /// goes nearly opaque, so text never sits on a busy backdrop.
     @ViewBuilder
-    func glassSurface(cornerRadius r: CGFloat, tint: Color? = nil, veil: Double = 0.55, shadow: Bool = true) -> some View {
+    func glassSurface(cornerRadius r: CGFloat, tint: Color? = nil, veil: Double = 0.55, shadow: Bool = true,
+                      glassTint: Color? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: r, style: .continuous)
         let base = tint ?? Theme.raised
         if #available(macOS 26, *) {
-            self.background(shape.fill(base.opacity(veil)))
+            self.background(shape.fill(base.opacity(A11y.reduceTransparency ? max(veil, 0.96) : veil)))
                 .clipShape(shape)
-                .glassEffect(.regular, in: shape)
+                .glassEffect(glassTint.map { .regular.tint($0) } ?? .regular, in: shape)
                 .environment(\.colorScheme, Theme.isLight && tint == nil ? .light : .dark)
                 .shadow(color: .black.opacity(shadow ? 0.3 : 0), radius: 26, y: 12)
         } else {

@@ -23,15 +23,7 @@ final class PasswordSaveBanner: NSView {
         self.promptId = promptId
         self.onChoice = onChoice
         super.init(frame: NSRect(x: 0, y: 0, width: 330, height: 108))
-        wantsLayer = true
-        layer?.backgroundColor = NSColor(calibratedWhite: 0.13, alpha: 1).cgColor
-        layer?.cornerRadius = 12
-        layer?.borderColor = NSColor(calibratedWhite: 1, alpha: 0.08).cgColor
-        layer?.borderWidth = 1
-        layer?.shadowColor = NSColor.black.cgColor
-        layer?.shadowOpacity = 0.35
-        layer?.shadowRadius = 18
-        layer?.shadowOffset = NSSize(width: 0, height: -6)
+        GlassBackdrop.install(in: self, cornerRadius: 16)
         setAccessibilityIdentifier("melon.passwordSaveBanner")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -40,14 +32,14 @@ final class PasswordSaveBanner: NSView {
         promptSummary = (isUpdate ? "Update password?" : "Save password?") + " " + (username.isEmpty ? host : "\(username), \(host)")
 
         let key = NSImageView(image: NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage())
-        key.contentTintColor = NSColor(calibratedRed: 0.55, green: 0.78, blue: 0.45, alpha: 1)
+        key.contentTintColor = GlassBackdrop.symbolTint
         key.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
 
-        let title = label(isUpdate ? "Update password?" : "Save password?", size: 13, weight: .semibold, color: .white)
+        let title = label(isUpdate ? "Update password?" : "Save password?", size: 13, weight: .semibold, color: .labelColor)
         let titleRow = NSStackView(views: [key, title]); titleRow.spacing = 8; titleRow.alignment = .centerY
 
         let sub = label(username.isEmpty ? host : "\(username) · \(host)", size: 12, weight: .regular,
-                        color: NSColor(calibratedWhite: 0.66, alpha: 1))
+                        color: .secondaryLabelColor)
         sub.lineBreakMode = .byTruncatingTail
 
         let save = button(isUpdate ? "Update" : "Save", primary: true, action: #selector(save))
@@ -55,7 +47,7 @@ final class PasswordSaveBanner: NSView {
         let never = button("Never", primary: false, action: #selector(never))
         let dismiss = button("✕", primary: false, action: #selector(notNow))
         dismiss.setAccessibilityLabel("Dismiss"); dismiss.toolTip = "Dismiss"
-        dismiss.isBordered = false; dismiss.contentTintColor = NSColor(calibratedWhite: 0.6, alpha: 1)
+        dismiss.isBordered = false; dismiss.contentTintColor = .secondaryLabelColor
         let actions = NSStackView(views: isUpdate ? [save, notNowBtn] : [save, notNowBtn, never]); actions.spacing = 8
 
         let stack = NSStackView(views: [titleRow, sub, actions])
@@ -102,7 +94,8 @@ final class PasswordSaveBanner: NSView {
     private func button(_ title: String, primary: Bool, action: Selector) -> NSButton {
         let b = NSButton(title: title, target: self, action: action)
         b.bezelStyle = .rounded; b.font = .systemFont(ofSize: 12, weight: primary ? .semibold : .regular)
-        b.contentTintColor = primary ? .white : NSColor(calibratedWhite: 0.7, alpha: 1)
+        if #available(macOS 26, *) { b.bezelStyle = .glass }
+        if primary { b.bezelColor = .controlAccentColor }
         if primary { b.keyEquivalent = "\r" }
         return b
     }
