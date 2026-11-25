@@ -200,3 +200,18 @@ describe("thread client reducer", () => {
     expect(start().draft).toBeUndefined();
   });
 });
+
+describe("a resumed queue", () => {
+  it("drops the paused notice: the Core's whole-thread upsert replaces the thread, so a removed field goes", () => {
+    const base = { threadId: "th1", provider: "claude", title: "T", queuePaused: { reason: "core_restart", since: 1 } };
+    let s = reduceThread(emptyThreadState(), { kind: "event", seq: 1, event: { type: "thread.upserted", thread: base } as unknown as ThreadEvent });
+    expect(s.thread?.queuePaused).toBeTruthy();
+    const { queuePaused: _gone, ...resumed } = base;
+    s = reduceThread(s, { kind: "event", seq: 2, event: { type: "thread.upserted", thread: resumed } as unknown as ThreadEvent });
+    expect(s.thread?.queuePaused).toBeUndefined();
+    // A partial upsert (an older shape, no provider) still merges.
+    s = reduceThread(s, { kind: "event", seq: 3, event: { type: "thread.upserted", thread: { threadId: "th1", title: "Renamed" } } as unknown as ThreadEvent });
+    expect(s.thread?.provider).toBe("claude");
+    expect(s.thread?.title).toBe("Renamed");
+  });
+});

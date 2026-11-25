@@ -116,7 +116,9 @@ function upsertItem(state: ThreadState, item: ThreadItem): ThreadState {
 export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
   switch (ev.type) {
     case "thread.upserted":
-      return { ...state, thread: { ...state.thread, ...ev.thread } };
+      // The whole thread as it is now (the Core sends all of it): a field it dropped (a resumed queue's `queuePaused`)
+      // must go here too, which a merge would keep.
+      return { ...state, thread: ev.thread.provider ? ev.thread : { ...state.thread, ...ev.thread } };
     case "turn.upserted": {
       // A turn older than the loaded window (an import writing history below it, a replay carrying it): it comes in
       // with its page instead, or the view would fill with the whole session.

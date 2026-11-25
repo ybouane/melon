@@ -74,7 +74,9 @@ public struct AgentThreadState: Sendable, Equatable {
         revision &+= 1
         switch event {
         case .thread(let j):
-            threadJSON = Self.merge(threadJSON, j)
+            // The Core sends the whole thread: it replaces ours, so a dropped field (a resumed queue's `queuePaused`)
+            // goes too. Only a partial upsert (no provider) merges.
+            threadJSON = j["provider"] != nil ? j : Self.merge(threadJSON, j)
             if let t = AgentThreadInfo(json: threadJSON) { thread = t }
         case .turn(let t):
             turns[t.turnId] = t
