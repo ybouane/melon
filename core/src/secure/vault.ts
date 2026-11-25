@@ -59,6 +59,11 @@ export const recordsKey = (k: Keyring, e: number): Buffer | null => {
   const ak = accountKey(k, e);
   return ak ? hkdf(ak, "records") : null;
 };
+/** `NK[e] = HKDF(AK[e], "notes", 32)` (docs/NOTES.md §2): seals `notes` / `noteops` records. */
+export const notesKey = (k: Keyring, e: number): Buffer | null => {
+  const ak = accountKey(k, e);
+  return ak ? hkdf(ak, "notes") : null;
+};
 
 function aeadSeal(key: Buffer, nonce: Buffer, aad: Buffer, pt: Buffer): Buffer {
   return chachaSeal(key, nonce, aad, pt);
@@ -110,6 +115,27 @@ export function openRecord(k: Keyring, collection: string, id: string, rec: unkn
   const r = rec as SealedRecord;
   if (!r || r.v !== 2 || !Number.isSafeInteger(r.e) || typeof r.n !== "string" || typeof r.c !== "string") return null;
   const key = recordsKey(k, r.e);
+  if (!key) return null;
+  const pt = aeadOpen(key, Buffer.from(r.n, "base64url"), recordAad(collection, id, r.e), Buffer.from(r.c, "base64url"));
+  if (!pt) return null;
+  try {
+    return JSON.parse(pt.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Seals a notes record with `NK[e]` (given, not derived: the Core holds notes keys, never the keyring). */
+export function sealWithKey(key: Buffer, e: number, collection: string, id: string, data: unknown, nonce: Buffer = randomBytes(12)): SealedRecord {
+  const c = aeadSeal(key, nonce, recordAad(collection, id, e), paddedJson(data));
+  return { v: 2, e, n: nonce.toString("base64url"), c: c.toString("base64url") };
+}
+
+/** Opens a record sealed with `sealWithKey`, `keys` by epoch; null as `openRecord`. Never throws. */
+export function openWithKeys(keys: ReadonlyMap<number, Buffer>, collection: string, id: string, rec: unknown): unknown | null {
+  const r = rec as SealedRecord;
+  if (!r || r.v !== 2 || !Number.isSafeInteger(r.e) || typeof r.n !== "string" || typeof r.c !== "string") return null;
+  const key = keys.get(r.e);
   if (!key) return null;
   const pt = aeadOpen(key, Buffer.from(r.n, "base64url"), recordAad(collection, id, r.e), Buffer.from(r.c, "base64url"));
   if (!pt) return null;

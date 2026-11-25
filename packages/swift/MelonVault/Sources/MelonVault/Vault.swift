@@ -75,6 +75,19 @@ public struct Keyring: Codable, Hashable, Sendable {
         accountKey(epoch: e).map { Vault.hkdf($0, "records") }
     }
 
+    /// `NK[e] = HKDF(AK[e], "notes", 32)` (docs/NOTES.md §2): seals `notes` and `noteops` records, and is all a notes
+    /// host (the Core) is given. nil when the keyring doesn't hold that epoch.
+    public func notesKeyData(epoch e: Int) -> Data? {
+        accountKey(epoch: e).map { Vault.hkdf($0, "notes") }
+    }
+
+    /// Every epoch's notes key, `{ "<epoch>": b64u(NK[epoch]) }`, for handing to the Core.
+    public var notesKeys: [String: String] {
+        var out: [String: String] = [:]
+        for k in keys.keys { if let e = Int(k), let nk = notesKeyData(epoch: e) { out[k] = B64U.encode(nk) } }
+        return out
+    }
+
     /// The keyring as a JSON value (what `canon` is applied to when it is sealed).
     public var jsonValue: JSONValue {
         .object([
@@ -275,6 +288,24 @@ public enum Vault {
     /// `openRecord` for an already-decoded `SealedRecord`.
     public static func openRecord(_ keyring: Keyring, collection: String, id: String, sealed r: SealedRecord) -> JSONValue? {
         guard r.v == 2, let key = keyring.recordsKeyData(epoch: r.e), let n = B64U.decode(r.n), let c = B64U.decode(r.c),
+              let pt = Crypto.aeadOpen(key: key, nonce: n, aad: recordAad(collection, id, r.e), ciphertext: c)
+        else { return nil }
+        return JSONValue.parse(pt)
+    }
+
+    /// Seals a notes record (`notes` / `noteops`) with `NK[e]` instead of `RK[e]`; otherwise exactly `sealRecord`.
+    public static func sealNotesRecord(key: Data, epoch e: Int, collection: String, id: String, data: JSONValue,
+                                       nonce: Data? = nil) throws -> SealedRecord {
+        let n = nonce ?? randomBytes(12)
+        guard n.count == 12 else { throw VaultError.badNonce }
+        let c = try Crypto.aeadSeal(key: key, nonce: n, aad: recordAad(collection, id, e), plaintext: paddedJSON(data))
+        return SealedRecord(e: e, n: B64U.encode(n), c: B64U.encode(c))
+    }
+
+    /// Opens a notes record with the notes key of its epoch (`keys[e]`); nil as `openRecord`.
+    public static func openNotesRecord(keys: [Int: Data], collection: String, id: String, record: JSONValue) -> JSONValue? {
+        guard let r = SealedRecord(json: record), r.v == 2, let key = keys[r.e], let n = B64U.decode(r.n),
+              let c = B64U.decode(r.c),
               let pt = Crypto.aeadOpen(key: key, nonce: n, aad: recordAad(collection, id, r.e), ciphertext: c)
         else { return nil }
         return JSONValue.parse(pt)
