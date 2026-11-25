@@ -59,7 +59,6 @@ import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
 import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
 import { attachmentPath, toBase64, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
-import { terminalText } from "./agents/terminalText.js";
 
 /** Something attached to the message being written: an image, a big paste, a terminal's output. `path` once uploaded. */
 interface Attachment {
@@ -68,10 +67,6 @@ interface Attachment {
   dataUrl: string;
   size?: number;
   path?: string;
-  kind?: "terminal";
-  /** A terminal's title, and how many lines of its output. */
-  label?: string;
-  lines?: number;
 }
 const newAttachmentId = (): string => Math.random().toString(36).slice(2, 10);
 import { buildTimeline, importStatus, liveSubagents, newTimelineCache, threadNowLine } from "./agents/presentation.js";
@@ -766,7 +761,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   });
   const [effort, setEffort] = useState<Effort>(() => (lsGet("melon.agent.effort") as Effort) ?? "high");
   const [thinking, setThinking] = useState(true);
-  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | "terminal" | null>(null);
+  const [menuOpen, setMenuOpen] = useState<"perm" | "model" | "more" | "usage" | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   /** Each attachment's upload, by id: started when it's added, awaited when the message is sent. */
   const [uploads, setUploads] = useState<Record<string, UploadProgress>>({});
@@ -1166,7 +1161,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     const paths = await Promise.all(list.map((a) => ensureUpload(a)));
     setAttachments([]);
     setUploads({});
-    // Images travel as `[Attached image: path]` lines, a big paste or terminal output as `[Attached file: path]`.
+    // Images travel as `[Attached image: path]` lines, a big paste as `[Attached file: path]`.
     // (A terminal's output is a file named after the terminal, so the message reads the same everywhere.)
     const line = (p: string): string => (/\.txt$/i.test(p) ? `[Attached file: ${p}]` : `[Attached image: ${p}]`);
     return `${text}\n\n${paths.map(line).join("\n")}`;
@@ -1289,32 +1284,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     let bin = "";
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     setAttachments((a) => [...a, { id: newAttachmentId(), name: "pasted-text.txt", dataUrl: `data:text/plain;base64,${btoa(bin)}`, size: bytes.length }]);
-  };
-  /** A terminal's recent output, attached for the agent to read (T3 terminal context). */
-  const [terminals, setTerminals] = useState<{ id: string; title: string; cwd: string }[] | null>(null);
-  const listTerminals = () => {
-    setTerminals(null);
-    if (!spaceId) return setTerminals([]);
-    client
-      .call("pty.list", { spaceId: spaceId as SpaceId })
-      .then((list) => setTerminals(list.filter((t) => t.alive).map((t) => ({ id: t.id, title: t.title, cwd: t.cwd }))))
-      .catch(() => setTerminals([]));
-  };
-  const attachTerminal = (t: { id: string; title: string }) => {
-    setMenuOpen(null);
-    if (attachments.length >= ATTACH_MAX_COUNT) return setAttachError(`Up to ${ATTACH_MAX_COUNT} attachments per message.`);
-    (client.call as unknown as (m: string, p: unknown) => Promise<{ scrollback?: string }>)("pty.attach", { id: t.id })
-      .then((r) => {
-        const out = terminalText(r?.scrollback ?? "");
-        if (!out.text) return setAttachError("That terminal has no output yet.");
-        const bytes = new TextEncoder().encode(out.text);
-        const label = t.title || "terminal";
-        setAttachments((a) => [
-          ...a,
-          { id: newAttachmentId(), name: `terminal-${label.replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "output"}.txt`, kind: "terminal", label, dataUrl: `data:text/plain;base64,${toBase64(bytes)}`, size: bytes.length, lines: out.lines },
-        ]);
-      })
-      .catch((e: unknown) => setAttachError(`Couldn't read that terminal: ${e instanceof Error ? e.message : String(e)}`));
   };
 
   const attachImages = async (files: FileList | File[]) => {
@@ -1896,13 +1865,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             >
               {a.dataUrl.startsWith("data:text/") ? (
                 <span className="ag-attach__file">
-                  <LineIcon name={a.kind === "terminal" ? "terminal" : "text"} size={14} />
-                  <span className="ag-attach__name">{a.kind === "terminal" ? (a.label ?? "Terminal") : a.name}</span>
-                  {a.kind === "terminal" && a.lines != null ? (
-                    <span className="ag-attach__size">{a.lines} line{a.lines === 1 ? "" : "s"}</span>
-                  ) : (
-                    a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>
-                  )}
+                  <LineIcon name="text" size={14} />
+                  <span className="ag-attach__name">{a.name}</span>
+                  {a.size != null && <span className="ag-attach__size">{kfmt(a.size)}B</span>}
                 </span>
               ) : (
                 <img
@@ -2045,41 +2010,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             e.currentTarget.value = "";
           }}
         />
-        {spaceId && (
-          <div className="ag-menuwrap">
-            <button
-              className={`ag-icon ${menuOpen === "terminal" ? "is-on" : ""}`}
-              title="Attach terminal output"
-              aria-label="Attach terminal output"
-              aria-haspopup="menu"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (menuOpen === "terminal") return setMenuOpen(null);
-                listTerminals();
-                setMenuOpen("terminal");
-              }}
-            >
-              <LineIcon name="terminal" size={15} />
-            </button>
-            {menuOpen === "terminal" && (
-              <FitPop label="Attach terminal output">
-                <div className="mln-pop__label">Attach terminal output</div>
-                {terminals === null ? (
-                  <div className="mln-pop__item ag-pop__row ag-quiet">Looking for terminals…</div>
-                ) : terminals.length === 0 ? (
-                  <div className="mln-pop__item ag-pop__row ag-quiet">No open terminals in this Space</div>
-                ) : (
-                  terminals.map((t) => (
-                    <button key={t.id} role="menuitem" className="mln-pop__item ag-pop__row" onClick={() => attachTerminal(t)}>
-                      <span className="ag-pop__title">{t.title || "Terminal"}</span>
-                      <span className="ag-pop__desc">{t.cwd}</span>
-                    </button>
-                  ))
-                )}
-              </FitPop>
-            )}
-          </div>
-        )}
         <div className="ag-menuwrap">
           <button
             className={`ag-chip ${shownPerm === "bypassPermissions" ? "is-warn" : ""} ${shownPerm === "plan" ? "is-plan" : ""}`}
