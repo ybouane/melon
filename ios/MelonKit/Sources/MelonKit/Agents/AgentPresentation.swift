@@ -463,6 +463,9 @@ public struct AgentTimelineRow: Identifiable, Hashable, Sendable {
         case importing(AgentImportProgress)
         /// A turn's earlier branch, collapsed ("Earlier attempt").
         case earlier(turnId: String, items: [AgentThreadItem])
+        /// A message sent into the running turn (a steer), where it landed between the turn's work. `first`: the first of
+        /// back-to-back steers (they share one label).
+        case steer(item: AgentThreadItem, text: String, status: String, first: Bool)
     }
 
     public var id: String
@@ -486,14 +489,22 @@ extension AgentPresentation {
         for turn in turns {
             let live = turn.turnId == lastActive?.turnId
             let items = state.turnItems(turn.turnId)
-            let userItem = items.first { $0.type == "user_message" }
+            let userItem = items.first { $0.type == "user_message" && $0.payload.steer == nil }
             let prompt = userItem?.payload.text ?? turn.text
+            // Every later user message is a steer: it shows where it was read, splitting the work around it (as on the Mac).
+            let steerItems = items.filter { $0.type == "user_message" && $0.itemId != userItem?.itemId && !($0.payload.text ?? "").isEmpty }
+            let inline = Set(steerItems.compactMap { $0.payload.steer?.uuid })
             // The Core's own divider ("3 messages added in Claude Code") says it already.
             if turn.origin == "external", !items.contains(where: { $0.type == "divider" && $0.payload.divider == "external" }) {
                 let count = items.filter { $0.type == "user_message" || $0.type == "assistant_message" }.count
                 rows.append(.init(id: "\(turn.turnId):ext", kind: .external(turn: turn, label: turn.externalLabel ?? "another app", count: count)))
             }
-            if !prompt.isEmpty { rows.append(.init(id: "\(turn.turnId):user", kind: .user(turn: turn, text: prompt, item: userItem))) }
+            if !prompt.isEmpty {
+                // Steers with a row of their own leave the prompt's chips (the rest are still on their way).
+                var shown = turn
+                shown.steers.removeAll { inline.contains($0.uuid) }
+                rows.append(.init(id: "\(turn.turnId):user", kind: .user(turn: shown, text: prompt, item: userItem)))
+            }
             let earlier = state.supersededItems(turn.turnId)
             if !earlier.isEmpty { rows.append(.init(id: "\(turn.turnId):earlier", kind: .earlier(turnId: turn.turnId, items: earlier))) }
 
@@ -518,7 +529,16 @@ extension AgentPresentation {
                 group = []
             }
             for it in items {
-                if it.type == "user_message" || it.type == "checkpoint" { continue }
+                if it.type == "checkpoint" { continue }
+                if it.type == "user_message" {
+                    guard steerItems.contains(where: { $0.itemId == it.itemId }) else { continue }
+                    flush()
+                    var first = true
+                    if let last = rows.last, case .steer = last.kind { first = false }
+                    rows.append(.init(id: "item:\(it.itemId)", kind: .steer(item: it, text: it.payload.text ?? "",
+                                                                         status: it.payload.steer?.status ?? "delivered", first: first)))
+                    continue
+                }
                 if workTypes.contains(it.type) { group.append(it); continue }
                 flush()
                 let key = "item:\(it.itemId)"

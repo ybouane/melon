@@ -79,6 +79,8 @@ struct AgentRowView: View, Equatable {
         switch row.kind {
         case let .user(turn, text, _):
             UserBubble(turn: turn, raw: text)
+        case let .steer(_, text, status, first):
+            SteerBubble(raw: text, status: status, first: first)
         case let .assistant(_, text, streaming):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownText(text)
@@ -143,6 +145,40 @@ struct AgentRowView: View, Equatable {
         case let .external(_, label, count):
             DividerRow(text: count > 0 ? "\(count) message\(count == 1 ? "" : "s") added in \(label)" : "Continued in \(label)", symbol: "rectangle.portrait.and.arrow.right")
         }
+    }
+}
+
+/// A message steered into the running turn, where the agent read it: a smaller bubble with a "Steered" label.
+struct SteerBubble: View {
+    let raw: String
+    let status: String
+    let first: Bool
+
+    var body: some View {
+        let (text, files) = EntryHelpers.splitAttachments(raw)
+        HStack {
+            Spacer(minLength: 64)
+            VStack(alignment: .trailing, spacing: 4) {
+                if first {
+                    Label(status == "sent" ? "Steering…" : status == "unread" ? "Sent as the next message" : "Steered",
+                          systemImage: "arrow.up.forward.circle")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                }
+                if !text.isEmpty {
+                    Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+                        .font(.callout)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
+                        .textSelection(.enabled)
+                }
+                ForEach(files, id: \.path) { f in
+                    Label((f.path as NSString).lastPathComponent, systemImage: f.image ? "photo" : "doc")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("You steered: \(text)")
     }
 }
 
