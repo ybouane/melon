@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
-import { logWarn } from "../log.js";
+import { logDebug, logWarn } from "../log.js";
 import { openText, sealText } from "../secrets-store.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshEnv } from "../remote/sshAuth.js";
@@ -137,13 +137,93 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (changed) ctx.bus.emit("pty.resized", { spaceId: t.spaceId, id, ...(t.sid ? { sid: t.sid } : {}), cols, rows });
   };
 
+  // ── Warm shells: a terminal shows its prompt as soon as it opens ─────────────────────────────────────────────
+  // A login shell's rc files (nvm, pyenv, …) often take a second or more before the first prompt. One spare shell per
+  // local Space waits, already started in its folder; the next terminal there takes it over (with what it printed),
+  // and another one starts behind it. At most a few, and each goes after a while unused.
+  interface Spare {
+    pty: IPtyLike;
+    spaceId: string;
+    cwd: string;
+    shell: string;
+    buf: string;
+    sink: ((d: string) => void) | null;
+    exit: ((e: { exitCode: number }) => void) | null;
+    timer: ReturnType<typeof setTimeout> | null;
+  }
+  const spares = new Map<string, Spare>();
+  const SPARE_TTL_MS = Number(processEnv.MELON_PTY_WARM_TTL_MS) || 10 * 60_000;
+  const MAX_SPARES = 3;
+  let disposed = false;
+  const warmEnabled = () => processEnv.MELON_PTY_WARM !== "0" && !disposed;
+  const dropSpare = (spaceId: string): void => {
+    const s = spares.get(spaceId);
+    if (!s) return;
+    spares.delete(spaceId);
+    if (s.timer) clearTimeout(s.timer);
+    try {
+      s.pty.kill();
+    } catch {
+      /* already gone */
+    }
+  };
+  const warm = async (spaceId: string): Promise<boolean> => {
+    if (!warmEnabled() || spares.has(spaceId)) return false;
+    const space = await ctx.requireSpace(spaceId as Parameters<typeof ctx.requireSpace>[0]).catch(() => null);
+    // Local folders only: an SSH Space's shell is a connection, and a Space on a server runs its terminals there.
+    if (!space || space.folder?.ssh || space.folder?.environmentId) return false;
+    const lib = await ptyLib().catch(() => null);
+    if (!lib || spares.has(spaceId) || !warmEnabled()) return false;
+    const cwd = space.folder?.path ?? processEnv.HOME ?? ".";
+    const shell = processEnv.SHELL ?? "/bin/zsh";
+    let pty: IPtyLike;
+    try {
+      pty = lib.spawn(shell, [], { name: "xterm-color", cols: 80, rows: 24, cwd, env: withUtf8Locale(processEnv) });
+    } catch (e) {
+      logDebug("pty", `couldn't start a warm shell for ${spaceId}`, e);
+      return false;
+    }
+    const s: Spare = { pty, spaceId, cwd, shell, buf: "", sink: null, exit: null, timer: null };
+    pty.onData((d) => {
+      if (s.sink) s.sink(d);
+      else s.buf = (s.buf + d).slice(-SCROLLBACK_CAP);
+    });
+    pty.onExit((e) => {
+      if (s.exit) s.exit(e);
+      else if (spares.get(spaceId) === s) {
+        spares.delete(spaceId);
+        if (s.timer) clearTimeout(s.timer);
+      }
+    });
+    s.timer = setTimeout(() => {
+      if (spares.get(spaceId) === s) dropSpare(spaceId);
+    }, SPARE_TTL_MS);
+    s.timer.unref?.();
+    spares.set(spaceId, s);
+    // The oldest goes when there are too many.
+    while (spares.size > MAX_SPARES) dropSpare(spares.keys().next().value!);
+    return true;
+  };
+  /** The waiting shell for a new terminal in `cwd` with `shell`, taken out of the pool (null when there's none). */
+  const takeSpare = (spaceId: string, cwd: string, shell: string): Spare | null => {
+    const s = spares.get(spaceId);
+    if (!s || s.cwd !== cwd || s.shell !== shell) return null;
+    spares.delete(spaceId);
+    if (s.timer) clearTimeout(s.timer);
+    return s;
+  };
+  // The next one starts right away (a timer here could wait: macOS throttles a background app's timers).
+  const warmSoon = (spaceId: string): void => {
+    setImmediate(() => void warm(spaceId));
+  };
+
   // Expose live terminals to the activity module (PLAN.md §13).
   ctx.runtime.listTerminals = () => [...terms.values()].map((t) => t.session);
 
   return {
     name: "pty",
     handlers: {
-      "pty.create": async ({ spaceId, cwd, cols, rows, shell, sid }) => {
+      "pty.create": async ({ spaceId, cwd, cols, rows, shell, sid, warm: acceptsWarm }) => {
         const space = await ctx.requireSpace(spaceId);
         // A terminal is owned by the Core, not by whichever client opened it. If a live one already exists for
         // this stable sid (a client reconnected / reopened the tab), re-attach to it instead of spawning a
@@ -164,6 +244,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const remote = space.folder?.ssh;
         if (remote && !isSafeSshHost(remote)) throw new Error("invalid ssh host");
         let p: IPtyLike;
+        let warmed = "";
         let sessionCwd: string;
         let sessionShell: string;
         if (remote) {
@@ -209,9 +290,29 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         } else {
           const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? processEnv.HOME ?? ".");
           const sh = shell ?? processEnv.SHELL ?? "/bin/zsh";
-          p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: withUtf8Locale(processEnv) });
+          // Only a client that shows `warmOutput` takes a waiting shell (it printed its prompt before the client came).
+          const spare = acceptsWarm ? takeSpare(spaceId, dir, sh) : null;
+          if (spare) {
+            // Already started: its prompt (and whatever its rc printed) comes with it.
+            warmed = spare.buf;
+            spare.pty.resize(cols, rows);
+            p = {
+              onData: (cb) => {
+                spare.sink = cb;
+              },
+              onExit: (cb) => {
+                spare.exit = cb;
+              },
+              write: (d) => spare.pty.write(d),
+              resize: (c, r) => spare.pty.resize(c, r),
+              kill: () => spare.pty.kill(),
+            };
+          } else {
+            p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: withUtf8Locale(processEnv) });
+          }
           sessionCwd = dir;
           sessionShell = sh;
+          warmSoon(spaceId);
         }
         const session: TerminalSession = {
           id: id as TerminalSession["id"],
@@ -223,7 +324,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           alive: true,
           createdAt: Date.now(),
         };
-        terms.set(id, { pty: p, session, spaceId, sid, ring: "" });
+        terms.set(id, { pty: p, session, spaceId, sid, ring: warmed });
+        if (warmed && sid) appendScroll(sid, warmed);
         ctx.runtime.ptySpaces.set(id, spaceId);
         p.onData((data) => {
           const t = terms.get(id);
@@ -243,8 +345,15 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           ctx.runtime.ptySpaces.delete(id);
         });
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
-        // Hand back the prior scrollback so the view can paint history before the fresh shell runs.
-        return priorScrollback ? { ...session, scrollback: priorScrollback } : session;
+        // Hand back the prior scrollback so the view can paint history before the fresh shell runs (and a warm shell's
+        // prompt, which it printed before this terminal opened).
+        return { ...session, ...(priorScrollback ? { scrollback: priorScrollback } : {}), ...(warmed ? { warmOutput: warmed } : {}) };
+      },
+      // A Space was opened: have a shell ready in its folder for its first terminal.
+      "pty.prewarm": async ({ spaceId }) => ({ warming: await warm(spaceId) }),
+      "pty.prewarmDrop": ({ spaceId }) => {
+        dropSpare(spaceId);
+        return {};
       },
       "pty.attach": ({ id, cols, rows }) => {
         const t = terms.get(id);
@@ -274,7 +383,10 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     init() {
       // A deleted Space's shells would otherwise keep running with nothing left to show them.
       unsubscribe = ctx.bus.subscribe((event, payload) => {
-        if (event === "space.removed") killSpace((payload as { id: string }).id);
+        if (event === "space.removed") {
+          killSpace((payload as { id: string }).id);
+          dropSpare((payload as { id: string }).id);
+        }
       });
     },
     onStreamData(streamId, data) {
@@ -282,6 +394,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     },
     dispose() {
       unsubscribe?.();
+      disposed = true;
+      for (const id of [...spares.keys()]) dropSpare(id);
       for (const sid of rings.keys()) flush(sid); // persist scrollback before the Core exits
       for (const t of terms.values()) {
         try {

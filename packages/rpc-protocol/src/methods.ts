@@ -179,10 +179,15 @@ export interface RpcMethods {
 
   // ── pty (I/O flows over streams; these are control ops) ─────────────────────
   "pty.create": {
-    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string; sid?: string };
-    /** `scrollback` (when present) is the prior session's output to replay before the fresh shell. */
-    result: TerminalSession & { scrollback?: string };
+    /** `warm`: this client shows `warmOutput`, so it may take a shell already started in the Space's folder. */
+    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string; sid?: string; warm?: boolean };
+    /** `scrollback` (when present) is the prior session's output to replay before the fresh shell. `warmOutput`: what a
+     *  shell that was already waiting printed (its prompt), to show as live output. */
+    result: TerminalSession & { scrollback?: string; warmOutput?: string };
   };
+  /** Start a shell in a local Space's folder ahead of its first terminal (one per Space; the next terminal takes it). */
+  "pty.prewarm": { params: { spaceId: SpaceId }; result: { warming: boolean } };
+  "pty.prewarmDrop": { params: { spaceId: SpaceId }; result: Record<string, never> };
   /** Re-attach a client to a live, Core-owned terminal: returns its bounded scrollback; output keeps streaming. */
   "pty.attach": {
     params: { id: string; cols?: number; rows?: number };

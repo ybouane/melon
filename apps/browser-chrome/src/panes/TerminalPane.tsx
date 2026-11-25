@@ -421,7 +421,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       setConnStatus(null);
       setPhase({ kind: "connecting" });
       void client
-        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid })
+        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid, warm: true })
         .then((created) => {
           if (disposed) return;
           termId = created.id;
@@ -436,6 +436,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
             // Visually separate the recovered buffer from the live session that resumes below.
             term.writeln("\r\n\x1b[90m──────── session recovered · new output below ────────\x1b[0m");
             restored = true;
+            markLive();
+          }
+          // A shell that was already waiting: its prompt is here now, as live output.
+          if (created.warmOutput) {
+            term.write(created.warmOutput);
             markLive();
           }
           unsub = client.onStream(created.id, (data) => {
