@@ -1038,6 +1038,21 @@ final class CloudSync: ObservableObject {
             if let b = Self.accountBinding(s.id, record: d) { model.updateSpace(s.id, ["folder": b]) }
             else if let b = Self.sshFolder(record: d) { model.updateSpace(s.id, ["folder": b]) }
         }
+        // A copy already bound to its server follows a new server identity: the record's server (its owner writes the one
+        // it runs now), else, for a folder on another Mac, the server that Mac lists in the device directory. Without this
+        // a copy kept dialing the old identity's dead tunnel after the owner Mac's identity was replaced.
+        for s in model.spaces where s.sync?.isOwnedHere == false && s.folder?.ssh == nil {
+            guard let bound = s.folder?.environmentId, bound.hasPrefix("ms2_"), explicitLocation(s.id) == nil,
+                  let d = Self.object(state.base["spaces/\(s.id)"]?.data) else { continue }
+            var target = (d["environmentId"] as? String).flatMap { $0.hasPrefix("ms2_") ? $0 : nil }
+            if target == nil || target == bound, (d["environment"] as? [String: Any])?["kind"] as? String == "local" || d["environment"] == nil,
+               let owner = s.sync?.ownerDeviceId ?? d["ownerDeviceId"] as? String, let current = directoryServerId(owner) {
+                target = current
+            }
+            guard let target, target != bound, let f = s.folder else { continue }
+            NSLog("%@", "[Melon] Space \(s.id) moves from server \(bound) to \(target) (its owner's server now)")
+            model.updateSpace(s.id, ["folder": ["path": f.path ?? "~", "environmentId": target, "remoteSpaceId": f.remoteSpaceId ?? s.id]])
+        }
     }
 
     /// Spaces with no folder from before locations (no explicit `location`): every device makes its copy its own, with no
