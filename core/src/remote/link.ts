@@ -684,16 +684,26 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const sid = this.rec.serverId;
     if (!d || !sid || !this.rec.edPub) return;
     const cached = d.cache.newest(sid);
-    if (cached) this.applyLease(cached);
+    let changed = cached ? this.applyLease(cached) : false;
+    let asked = false;
     for (const p of d.resolvers()) {
       try {
+        asked = true;
         const l = await p.resolve(sid);
-        if (l && d.cache.offer(this.rec.edPub, l) === null) this.applyLease(l);
+        if (l && d.cache.offer(this.rec.edPub, l) === null) changed = this.applyLease(l) || changed;
       } catch (e) {
         this.log("info", `discovery via ${p.name} failed: ${(e as Error).message}`);
       }
     }
+    // The tunnel's name no longer resolves and Melon Cloud has nothing newer for this server: say so once, since then
+    // the server itself is gone or runs under another identity (the Space's record or the device directory moves on).
+    const dnsGone = /ENOTFOUND|EAI_AGAIN/.test(this.lastError ?? "");
+    if (asked && dnsGone && !changed && this.noNewerLogged !== this.lastError) {
+      this.noNewerLogged = this.lastError;
+      this.log("warn", `Melon Cloud has no newer address for ${this.rec.name}: it may be offline, or running under a new identity`);
+    }
   }
+  private noNewerLogged: string | undefined;
 
   // ── route probing / selection ────────────────────────────────────────────────────────────────────
   private routes(): RouteConfig[] {
