@@ -51,7 +51,7 @@ describe("legacy event log → thread", () => {
     const rows = buildTimeline(state, { cwd: "/p" });
     expect(rows.map((r) => r.kind)).toEqual(["user", "work", "assistant", "files"]);
     const work = rows[1] as Extract<(typeof rows)[number], { kind: "work" }>;
-    expect(work.summary).toBe("Ran 1 command, edited 1 file");
+    expect(work.summary).toBe("Ran 1 command, edited a.ts");
     expect(work.tookMs).toBe(8000);
   });
 

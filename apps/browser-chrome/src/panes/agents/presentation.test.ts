@@ -153,8 +153,29 @@ describe("the timeline", () => {
     const work = rows[1] as Extract<TimelineRow, { kind: "work" }>;
     expect(work.folded).toBe(true);
     expect(work.tookMs).toBe(125_000);
-    expect(work.summary).toBe("Ran 1 command, edited 1 file");
+    expect(work.summary).toBe("Ran 1 command, edited a.ts");
     expect(work.items).toHaveLength(3);
+  });
+
+  it("a message sent into the running turn sits where it landed, splitting the work around it", () => {
+    const items = [
+      it_("user_message", { text: "go" }),
+      cmd("make"),
+      it_("user_message", { text: "also the tint", steer: { uuid: "s1", status: "delivered" } }),
+      it_("user_message", { text: "and the docs", steer: { uuid: "s2", status: "delivered" } }),
+      edit("a.ts"),
+      cmd("npm test", { status: "running", startedAt: 5000 }),
+    ];
+    const t = { ...turn("t1", 1, "running"), steers: [
+      { uuid: "s1", text: "also the tint", status: "delivered" as const, at: 1 },
+      { uuid: "s3", text: "not placed yet", status: "sent" as const, at: 2 },
+    ] };
+    const rows = buildTimeline(state([t], items, { live: { phase: "tool" } }));
+    expect(kinds(rows).slice(0, 5)).toEqual(["user", "work", "steer", "steer", "work"]);
+    const [a, b] = [rows[2], rows[3]] as Extract<TimelineRow, { kind: "steer" }>[];
+    expect([a!.text, a!.first, b!.text, b!.first]).toEqual(["also the tint", true, "and the docs", false]);
+    // The prompt's chips keep only the steer that has no row of its own.
+    expect((rows[0] as Extract<TimelineRow, { kind: "user" }>).inline).toEqual(["s1", "s2"]);
   });
 
   it("a running turn keeps its groups open and shows what's happening and for how long", () => {
@@ -167,6 +188,7 @@ describe("the timeline", () => {
     const rows = buildTimeline(s);
     expect(kinds(rows)).toEqual(["user", "work", "live", "working"]);
     expect((rows[1] as Extract<TimelineRow, { kind: "work" }>).live).toBe(true);
+    expect((rows[1] as Extract<TimelineRow, { kind: "work" }>).summary).toBe("Edited a.ts, ran 1 command, 1 still running");
     expect((rows[2] as Extract<TimelineRow, { kind: "live" }>).action?.label).toBe("Running npm test");
     expect((rows[3] as Extract<TimelineRow, { kind: "working" }>).since).toBe(1000);
   });

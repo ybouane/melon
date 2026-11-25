@@ -258,7 +258,7 @@ class Applier {
     }
     this.putNewItem(turn, nativeItemId(turn.turnId, ev.id), ev.type, ev.status, ev.payload, ev.at ?? tx.now, ev.id, parent?.itemId);
     if (ev.type === "user_message" || ev.type === "assistant_message") this.stats.messages++;
-    if (ev.type === "user_message" && !turn.text && ev.payload.text) {
+    if (ev.type === "user_message" && !turn.text && ev.payload.text && !ev.payload.steer) {
       const fresh = tx.turn(turn.turnId) ?? turn;
       fresh.text = ev.payload.text;
       tx.putTurn(fresh);

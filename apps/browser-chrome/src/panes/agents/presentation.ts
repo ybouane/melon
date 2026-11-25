@@ -33,7 +33,10 @@ const WORK_TYPES = new Set<ItemType>([
 const NOT_ACTIONS = new Set<ItemType>(["reasoning", "system_notice", "subagent", "background_task", "hook"]);
 
 export type TimelineRow =
-  | { kind: "user"; key: string; turn: ThreadTurn; text: string; item?: ThreadItem }
+  /** `inline`: steers shown as their own rows further down the turn (the prompt's chips leave them out). */
+  | { kind: "user"; key: string; turn: ThreadTurn; text: string; item?: ThreadItem; inline?: string[] }
+  /** A message sent into the running turn (a steer), where it landed between the turn's work (T3's steer rows). */
+  | { kind: "steer"; key: string; item: ThreadItem; text: string; status: "sent" | "delivered" | "unread"; first: boolean }
   /** `at`: when the turn finished, on its last answer (the message's time). */
   | { kind: "assistant"; key: string; item: ThreadItem; text: string; streaming: boolean; at?: number }
   | {
@@ -116,10 +119,11 @@ export function workAction(it: Pick<ThreadItem, "type" | "payload">): WorkAction
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-const CLAUSE: Record<WorkAction, (n: number) => string> = {
+/** `one`: the file's name when the clause covers a single file ("Read AppDelegate.swift", as Claude Code says it). */
+const CLAUSE: Record<WorkAction, (n: number, one?: string) => string> = {
   command: (n) => `Ran ${plural(n, "command", "commands")}`,
-  edit: (n) => `Edited ${plural(n, "file", "files")}`,
-  read: (n) => `Read ${plural(n, "file", "files")}`,
+  edit: (n, one) => (n === 1 && one ? `Edited ${one}` : `Edited ${plural(n, "file", "files")}`),
+  read: (n, one) => (n === 1 && one ? `Read ${one}` : `Read ${plural(n, "file", "files")}`),
   "code-search": (n) => (n === 1 ? "Searched the code" : `Searched the code ${n} times`),
   search: (n) => (n === 1 ? "Searched the web" : `Searched the web ${n} times`),
   fetch: (n) => `Fetched ${plural(n, "page", "pages")}`,
@@ -165,17 +169,25 @@ export function summarizeWork(items: ReadonlyArray<ThreadItem>): string {
   tools.forEach((it, i) => {
     const a = workAction(it);
     const g = groups.get(a) ?? { first: i, ids: new Set<string>() };
+    // Files count once each, however often they were read or edited.
     if (a === "edit") for (const p of editedPaths(it)) g.ids.add(p);
+    else if (a === "read" && it.payload.path) g.ids.add(it.payload.path);
     else g.ids.add(it.itemId);
     groups.set(a, g);
   });
+  const fileName = (ids: Set<string>): string | undefined => {
+    const [only] = [...ids];
+    return ids.size === 1 && only && only.includes("/") ? only.slice(only.lastIndexOf("/") + 1) : ids.size === 1 && only && /\.\w+$/.test(only) ? only : undefined;
+  };
   const ranked = [...groups.entries()]
-    .map(([action, g]) => ({ action, first: g.first, count: g.ids.size }))
+    .map(([action, g]) => ({ action, first: g.first, count: g.ids.size, one: action === "edit" || action === "read" ? fileName(g.ids) : undefined }))
     .sort((a, b) => PRIORITY[a.action] - PRIORITY[b.action] || a.first - b.first);
   const shown = ranked.slice(0, 3).sort((a, b) => a.first - b.first);
   const rest = ranked.slice(3).reduce((n, g) => n + g.count, 0);
-  const clauses = shown.map((g) => CLAUSE[g.action](g.count));
+  const clauses = shown.map((g) => CLAUSE[g.action](g.count, g.one));
   if (rest > 0) clauses.push(plural(rest, "other step", "other steps"));
+  const running = tools.filter(isItemActive).length;
+  if (running > 0) clauses.push(`${running} still running`);
   return clauses.map((c, i) => (i === 0 ? c : c.charAt(0).toLowerCase() + c.slice(1))).join(", ");
 }
 
@@ -608,7 +620,7 @@ function turnRows(
   run: { count: number; divided: boolean } | undefined,
   opts: TimelineOptions,
 ): void {
-  const userItem = items.find((i) => i.type === "user_message");
+  const userItem = items.find((i) => i.type === "user_message" && !i.payload.steer);
   const prompt = userItem?.payload.text ?? (hidden.some((i) => i.type === "user_message") ? undefined : turn.text);
   // Turns added outside Melon: the Core's divider when it sent one; for a run of external turns without one, the
   // pane says it at the run's first turn.
@@ -630,8 +642,11 @@ function turnRows(
       label: turn.externalLabel ?? "another app",
       count: run.count,
     });
+  // Every later user message is a steer: it lands where it was read, splitting the work around it.
+  const steerItems = items.filter((i) => i.type === "user_message" && i !== userItem && (i.payload.text ?? "") !== "");
+  const inline = steerItems.map((i) => i.payload.steer?.uuid).filter((u): u is string => !!u);
   if (prompt != null && prompt !== "")
-    rows.push({ kind: "user", key: `${turn.turnId}:user`, turn, text: prompt, item: userItem });
+    rows.push({ kind: "user", key: `${turn.turnId}:user`, turn, text: prompt, item: userItem, ...(inline.length ? { inline } : {}) });
 
   // Work items gathered between other rows; a settled turn folds all its work into one group.
   const settledFold =
@@ -671,7 +686,22 @@ function turnRows(
     group = [];
   };
   for (const it of items) {
-    if (it.type === "user_message" || it.type === "checkpoint") continue;
+    if (it.type === "checkpoint") continue;
+    if (it.type === "user_message") {
+      if (!steerItems.includes(it)) continue;
+      flush();
+      const prev = rows[rows.length - 1];
+      rows.push({
+        kind: "steer",
+        key: `item:${it.itemId}`,
+        item: it,
+        text: it.payload.text ?? "",
+        status: it.payload.steer?.status ?? "delivered",
+        // Back-to-back steers carry one label.
+        first: prev?.kind !== "steer",
+      });
+      continue;
+    }
     if (WORK_TYPES.has(it.type)) {
       group.push(it);
       continue;
@@ -918,6 +948,7 @@ export function threadNowLine(
 export function rowSearchText(row: TimelineRow, cwd?: string): string {
   switch (row.kind) {
     case "user":
+    case "steer":
     case "assistant":
     case "divider":
       return row.text;

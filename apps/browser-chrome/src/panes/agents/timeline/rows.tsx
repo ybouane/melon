@@ -727,6 +727,8 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
   const t = row.turn;
   // External turns sit under their own divider ("3 messages added in Claude Code"), so they need no badge.
   const badge = t.origin === "mcp" ? "Sent by an agent" : t.origin === "continuation" ? "Continue" : null;
+  // Steers that have their own row further down the turn aren't repeated here.
+  const chips = (t.steers ?? []).filter((s) => !row.inline?.includes(s.uuid));
   return (
     <div className="ag-userrow">
       {badge && <span className="ag-origin">{badge}</span>}
@@ -735,9 +737,9 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
         renderMarkdown={(md) => <AssistantText text={md} onOpen={ctx.onOpen} copy={false} />}
         meta={<Stamp at={t.requestedAt} align="end" />}
       />
-      {t.steers?.length ? (
+      {chips.length ? (
         <div className="ag-steers">
-          {t.steers.map((s) => (
+          {chips.map((s) => (
             <span key={s.uuid} className={`ag-steer is-${s.status}`} title={s.text}>
               <span className="ag-steer__label">
                 {s.status === "delivered" ? "Steered" : s.status === "sent" ? "Steering" : "Became the next message"}
@@ -747,6 +749,22 @@ function UserRow({ row }: { row: Extract<TimelineRow, { kind: "user" }> }): Reac
           ))}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** A message sent into the running turn, at the point the agent read it. */
+function SteerRow({ row }: { row: Extract<TimelineRow, { kind: "steer" }> }): ReactNode {
+  const ctx = useTl();
+  const label = row.status === "sent" ? "Steering" : row.status === "unread" ? "Became the next message" : "Steered";
+  return (
+    <div className={`ag-userrow ag-steerrow is-${row.status}`}>
+      {row.first && <span className="ag-origin">{label}</span>}
+      <UserMessage
+        text={row.text}
+        renderMarkdown={(md) => <AssistantText text={md} onOpen={ctx.onOpen} copy={false} />}
+        meta={<Stamp at={row.item.startedAt ?? row.item.updatedAt} align="end" />}
+      />
     </div>
   );
 }
@@ -775,6 +793,8 @@ export const TimelineRowView = memo(function TimelineRowView({ row }: { row: Tim
   switch (row.kind) {
     case "user":
       return <UserRow row={row} />;
+    case "steer":
+      return <SteerRow row={row} />;
     case "assistant":
       return row.at ? (
         <div className="ag-answer">
