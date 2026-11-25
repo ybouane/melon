@@ -10,6 +10,9 @@ struct NoteScreen: View {
     @State private var bridge: NoteEditorBridge?
     @State private var title = ""
     @State private var pickingIcon = false
+    @State private var moving = false
+    @State private var confirmingDelete = false
+    @Environment(\.dismiss) private var dismiss
     @State private var renameTask: Task<Void, Never>?
     @FocusState private var titleFocused: Bool
     @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 44
@@ -37,6 +40,23 @@ struct NoteScreen: View {
         // The page header shows the title (and edits it); the bar stays clear.
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let node {
+                ToolbarItem(placement: .topBarTrailing) { moreMenu(node) }
+            }
+        }
+        .sheet(isPresented: $moving) {
+            if let node { NoteMoveSheet(node: node, spaceId: spaceId) { model.notes.move(id: node.id, parentId: $0) } }
+        }
+        .confirmationDialog("Delete “\(node?.shownTitle ?? "")”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete Note", role: .destructive) {
+                model.notes.delete(id: noteId)
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's deleted on every device.")
+        }
         .sheet(isPresented: $pickingIcon) {
             NoteIconPicker(current: node?.icon, isFolder: false) { model.notes.setIcon(id: noteId, icon: $0) }
         }
@@ -56,6 +76,35 @@ struct NoteScreen: View {
         .onChange(of: colorScheme) { _, s in bridge?.setTheme(s == .dark ? "dark" : "light") }
         .onChange(of: node?.title) { _, t in if !titleFocused, let t { title = t } }
         .onDisappear { bridge?.stop() }
+    }
+
+    /// The note's ⋯ menu: what the list's long-press menu offers, plus copy and share of its Markdown.
+    private func moreMenu(_ node: NoteNode) -> some View {
+        Menu {
+            Section {
+                Button("Change Icon", systemImage: "face.smiling") { pickingIcon = true }
+                Button("Move…", systemImage: "folder") { commitTitle(); moving = true }
+            }
+            Section {
+                Button("Copy as Markdown", systemImage: "doc.on.doc") { UIPasteboard.general.string = markdownExport(node) }
+                ShareLink(item: markdownExport(node), subject: Text(node.shownTitle)) {
+                    Label("Share…", systemImage: "square.and.arrow.up")
+                }
+            }
+            Section {
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+    }
+
+    /// The note as one Markdown document: its title as the heading, then the editor's text.
+    private func markdownExport(_ node: NoteNode) -> String {
+        let body = model.notes.markdown(noteId: node.id) ?? ""
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? body : "# \(t)\n\n\(body)"
     }
 
     private func header(_ node: NoteNode) -> some View {
