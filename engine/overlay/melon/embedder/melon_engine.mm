@@ -135,9 +135,11 @@
 // Reading/writing the per-Space permission state shown in the tool menu (camera/mic/location/…), via
 // chrome's per-Profile content settings.
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "components/content_settings/core/browser/cookie_settings.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/content_settings.h"
 #include "components/content_settings/core/common/content_settings_types.h"
+#include "components/content_settings/core/common/pref_names.h"
 // Chrome's real password engine per WebContents (see MelonPasswordManagerClient).
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "chrome/browser/password_manager/factories/password_manager_settings_service_factory.h"
@@ -5068,6 +5070,17 @@ inline void MelonEnsureWebRtcPrefs(Profile* profile) {
   }
 }
 
+// Third-party cookies are allowed outside private windows, as in Chrome and Arc. ungoogled-chromium registers
+// kBlockThirdParty, which broke sign-ins and captchas that run in a third-party frame (hCaptcha on epicgames.com
+// answered "Incorrect response"). Only the DEFAULT changes: a person who chose to block them keeps that.
+inline void MelonEnsureCookiePrefs(Profile* profile) {
+  PrefService* prefs = profile ? profile->GetPrefs() : nullptr;
+  if (prefs) {
+    prefs->SetDefaultPrefValue(prefs::kCookieControlsMode,
+                               base::Value(static_cast<int>(content_settings::CookieControlsMode::kIncognitoOnly)));
+  }
+}
+
 // ── Content blocking ────────────────────────────────────────────────────────────────────────────────
 // Ads and trackers are blocked by Chromium's own declarativeNetRequest engine, driven by a hidden component extension
 // (no UI, can't be removed) that holds one dynamic rule: block requests to the listed domains when they're third
@@ -5358,6 +5371,7 @@ inline void MelonEnsureProfileDefaults(Profile* profile) {
   MelonEnsureSessionRestorePref(profile);
   MelonEnsureDownloadPrefs(profile);
   MelonEnsureWebRtcPrefs(profile);
+  MelonEnsureCookiePrefs(profile);
   ApplyContentBlocker(profile);
 }
 
