@@ -1150,7 +1150,10 @@ final class CloudSync: ObservableObject {
         var l = loc
         switch loc.kind {
         case .device:
-            l.serverId = l.serverId ?? localServerId
+            // This Mac is the host, so the server is this Mac's own, as it answers now: when its identity was replaced
+            // (its key became unreadable), the record must follow, or every other device keeps looking for a server
+            // that no longer exists.
+            l.serverId = localServerId ?? l.serverId
             l.serverName = l.serverName ?? CloudConfig.deviceName
             l.serverSpaceId = l.serverSpaceId ?? s.id
         case .ssh:
