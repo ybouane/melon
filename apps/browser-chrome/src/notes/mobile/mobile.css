@@ -1,7 +1,8 @@
-/* The phone editor page: full-width text, safe areas, the page scrolls itself. */
+/* The phone editor page: full-width text, safe areas, the page scrolls itself. The web view is clear, so the page
+   sits on the app's own system background (black in dark mode), the same as the note's native header above it. */
 html,
 body {
-  background: var(--bg-panel);
+  background: transparent !important;
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: contain;
