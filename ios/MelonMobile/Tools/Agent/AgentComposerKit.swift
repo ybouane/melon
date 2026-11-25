@@ -211,7 +211,16 @@ struct AgentAttachment: Identifiable, Hashable {
         guard let jpeg = scaled.jpegData(compressionQuality: 0.82) else { return nil }
         let base = (name as NSString).deletingPathExtension
         return AgentAttachment(name: (base.isEmpty ? "photo" : base) + ".jpg", data: jpeg, isImage: true,
-                               thumbnail: scaled.preparingThumbnail(of: CGSize(width: 120, height: 120)) ?? scaled)
+                               thumbnail: thumb(scaled))
+    }
+
+    /// A sharp tile image: the picture's own proportions (the tile crops it), its short side at the tile's pixel size.
+    static func thumb(_ image: UIImage, side: CGFloat = 64) -> UIImage {
+        let px = side * 3
+        let w = image.size.width * image.scale, h = image.size.height * image.scale
+        guard w > 0, h > 0, min(w, h) > px else { return image }
+        let k = px / min(w, h)
+        return image.preparingThumbnail(of: CGSize(width: (w * k).rounded(), height: (h * k).rounded())) ?? image
     }
 
     static func file(at url: URL) throws -> AgentAttachment {
@@ -224,7 +233,7 @@ struct AgentAttachment: Identifiable, Hashable {
             return small
         }
         return AgentAttachment(name: url.lastPathComponent, data: data, isImage: isImage,
-                               thumbnail: isImage ? UIImage(data: data)?.preparingThumbnail(of: CGSize(width: 120, height: 120)) : nil)
+                               thumbnail: isImage ? UIImage(data: data).map { thumb($0) } : nil)
     }
 
     enum AttachmentError: LocalizedError {
@@ -297,7 +306,9 @@ struct AttachmentStrip: View {
     }
 }
 
-/// The paperclip: Photos, the camera, or Files. Adds what was picked to `attachments`.
+/// The + button: Photos, the camera, Files, or an image on the clipboard. Adds what was picked to `attachments`.
+/// The pickers hang off a sibling of the menu and open once it has closed: presented from the menu itself, a picker
+/// opened while the menu was dismissing never showed.
 struct AttachButton: View {
     @Binding var attachments: [AgentAttachment]
     @Binding var error: String?
@@ -308,38 +319,55 @@ struct AttachButton: View {
 
     var body: some View {
         Menu {
-            Button("Photo Library", systemImage: "photo.on.rectangle") { photosShown = true }
+            Button("Photo Library", systemImage: "photo.on.rectangle") { open { photosShown = true } }
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("Take Photo", systemImage: "camera") { cameraShown = true }
+                Button("Take Photo", systemImage: "camera") { open { cameraShown = true } }
             }
-            Button("Choose File", systemImage: "folder") { filesShown = true }
+            Button("Choose File", systemImage: "folder") { open { filesShown = true } }
+            if UIPasteboard.general.hasImages {
+                Button("Paste Image", systemImage: "doc.on.clipboard") {
+                    Self.add(images: UIPasteboard.general.images ?? [], to: $attachments, error: $error)
+                }
+            }
         } label: {
-            Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 46, height: 46)
+            Image(systemName: "plus").font(.system(size: 18, weight: .regular))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(Color.primary.opacity(0.08), in: .circle)
+                .contentShape(.circle)
         }
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.plain)
         .accessibilityLabel("Attach images or files")
-        .photosPicker(isPresented: $photosShown, selection: $photoItems, maxSelectionCount: AgentAttachment.maxCount, matching: .images)
+        .background {
+            Color.clear
+                .photosPicker(isPresented: $photosShown, selection: $photoItems, maxSelectionCount: AgentAttachment.maxCount, matching: .images)
+                .fileImporter(isPresented: $filesShown, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    switch result {
+                    case .success(let urls):
+                        for url in urls {
+                            do { add(try AgentAttachment.file(at: url)) } catch { self.error = error.localizedDescription }
+                        }
+                    case .failure(let e):
+                        error = e.localizedDescription
+                    }
+                }
+                .fullScreenCover(isPresented: $cameraShown) {
+                    CameraPicker { image in
+                        if let image, let a = AgentAttachment.image(image, name: "photo") { add(a) }
+                    }
+                    .ignoresSafeArea()
+                }
+        }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
             Task { await addPhotos(items) }
         }
-        .fileImporter(isPresented: $filesShown, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                for url in urls {
-                    do { add(try AgentAttachment.file(at: url)) } catch { self.error = error.localizedDescription }
-                }
-            case .failure(let e):
-                error = e.localizedDescription
-            }
-        }
-        .fullScreenCover(isPresented: $cameraShown) {
-            CameraPicker { image in
-                if let image, let a = AgentAttachment.image(image, name: "photo") { add(a) }
-            }
-            .ignoresSafeArea()
-        }
+    }
+
+    /// After the menu has gone away.
+    private func open(_ show: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: show)
     }
 
     private func add(_ a: AgentAttachment) {
@@ -348,6 +376,21 @@ struct AttachButton: View {
             return
         }
         attachments.append(a)
+    }
+
+    /// Pasted images (the prompt field's Paste, or Paste Image here).
+    static func add(images: [UIImage], to attachments: Binding<[AgentAttachment]>, error: Binding<String?>) {
+        for (i, img) in images.enumerated() {
+            guard attachments.wrappedValue.count < AgentAttachment.maxCount else {
+                error.wrappedValue = "Up to \(AgentAttachment.maxCount) attachments per message."
+                return
+            }
+            guard let a = AgentAttachment.image(img, name: "pasted-\(attachments.wrappedValue.count + 1 + i)") else {
+                error.wrappedValue = "Couldn't read the pasted image."
+                continue
+            }
+            attachments.wrappedValue.append(a)
+        }
     }
 
     private func addPhotos(_ items: [PhotosPickerItem]) async {

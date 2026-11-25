@@ -232,74 +232,86 @@ private struct AgentComposerBar: View {
     /// The other follow-up ("Steer Now" / "Queue After This Turn") while a turn runs.
     var alternate: (String, () -> Void)? = nil
     var followUp: Binding<String>? = nil
+    /// The model pill next to +, in a conversation.
+    var chip: AnyView? = nil
 
     private var canSend: Bool { !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty) && !sending }
 
     var body: some View {
         let _ = PerfProbe.body("ComposerBar")
-        VStack(spacing: 4) {
+        // One card, as in the Claude app: attachments, the prompt, then + · model … send.
+        VStack(alignment: .leading, spacing: 0) {
             AttachmentStrip(attachments: $attachments)
-            GlassEffectContainer(spacing: 8) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    AttachButton(attachments: $attachments, error: $error)
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .lineLimit(1...6)
-                        .focused(focused)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
-                        .onKeyPress(.return, phases: .down) { press in
-                            // Return sends on a hardware keyboard; Shift-Return makes a new line; ⌘Return does the other follow-up.
-                            guard !press.modifiers.contains(.shift) else { return .ignored }
-                            if press.modifiers.contains(.command), let alternate { alternate.1(); return .handled }
-                            send(); return .handled
-                        }
-                    if let stop, busy && text.isEmpty && attachments.isEmpty {
-                        Button(action: stop) {
-                            Image(systemName: "stop.fill").font(.body.weight(.bold)).frame(width: 46, height: 46)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(.red.opacity(0.5)).interactive(), in: .circle)
-                        .accessibilityLabel("Stop the agent")
-                        .keyboardShortcut(".", modifiers: .command)
-                    } else if let alternate, canSend {
-                        Menu {
-                            Button(alternate.0, systemImage: alternate.0.hasPrefix("Steer") ? "arrow.up.forward.circle" : "text.append", action: alternate.1)
-                            if let followUp {
-                                Picker("Send While the Agent Works", selection: followUp) {
-                                    Label("Queues It", systemImage: "text.append").tag("queue")
-                                    Label("Steers the Turn", systemImage: "arrow.up.forward.circle").tag("steer")
-                                }
-                                .pickerStyle(.menu)
-                            }
-                        } label: {
-                            Image(systemName: followUp?.wrappedValue == "steer" ? "arrow.up.forward" : "arrow.up").font(.body.weight(.bold))
-                                .frame(width: 46, height: 46)
-                        } primaryAction: {
-                            send()
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .circle)
-                        .accessibilityLabel(followUp?.wrappedValue == "steer" ? "Steer" : "Queue")
-                        .accessibilityHint("Hold for \(alternate.0)")
-                    } else {
-                        Button(action: send) {
-                            Group {
-                                if sending { ProgressView() } else { Image(systemName: "arrow.up").font(.body.weight(.bold)) }
-                            }
-                            .frame(width: 46, height: 46)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(canSend ? Color.accentColor : nil).interactive(), in: .circle)
-                        .disabled(!canSend)
-                        .accessibilityLabel("Send")
-                    }
-                }
+                .padding(.horizontal, 10)
+            PromptTextView(text: $text, placeholder: placeholder, focused: focused,
+                           pasteImages: { images in AttachButton.add(images: images, to: $attachments, error: $error) },
+                           send: send, alternate: alternate?.1)
+                .padding(.horizontal, 18)
+                .padding(.top, attachments.isEmpty ? 16 : 10)
+                .padding(.bottom, 10)
+            HStack(spacing: 8) {
+                AttachButton(attachments: $attachments, error: $error)
+                if let chip { chip }
+                Spacer(minLength: 0)
+                trailing
             }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 10)
         }
+        .glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .padding(.top, 4)
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if let stop, busy && text.isEmpty && attachments.isEmpty {
+            Button(action: stop) {
+                Image(systemName: "stop.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.red.opacity(0.85), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop the agent")
+            .keyboardShortcut(".", modifiers: .command)
+        } else if let alternate, canSend {
+            Menu {
+                Button(alternate.0, systemImage: alternate.0.hasPrefix("Steer") ? "arrow.up.forward.circle" : "text.append", action: alternate.1)
+                if let followUp {
+                    Picker("Send While the Agent Works", selection: followUp) {
+                        Label("Queues It", systemImage: "text.append").tag("queue")
+                        Label("Steers the Turn", systemImage: "arrow.up.forward.circle").tag("steer")
+                    }
+                    .pickerStyle(.menu)
+                }
+            } label: {
+                sendCircle(followUp?.wrappedValue == "steer" ? "arrow.up.forward" : "arrow.up", enabled: true)
+            } primaryAction: {
+                send()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(followUp?.wrappedValue == "steer" ? "Steer" : "Queue")
+            .accessibilityHint("Hold for \(alternate.0)")
+        } else {
+            Button(action: send) {
+                if sending {
+                    ProgressView().tint(.white).frame(width: 40, height: 40).background(Color.accentColor, in: .circle)
+                } else {
+                    sendCircle("arrow.up", enabled: canSend)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+        }
+    }
+
+    private func sendCircle(_ symbol: String, enabled: Bool) -> some View {
+        Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white.opacity(enabled ? 1 : 0.55))
+            .frame(width: 40, height: 40)
+            .background(Color.accentColor.opacity(enabled ? 1 : 0.38), in: .circle)
+            .contentShape(.circle)
     }
 }
 
@@ -478,8 +490,28 @@ private struct AgentTimelineList: View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: following)
             }
+            .overlay(alignment: .top) {
+                if model.status.refreshing {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Updating").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+                    .accessibilityLabel("Updating the conversation")
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.status.refreshing)
             .overlay {
-                if !model.loaded { ProgressView() }
+                if !model.loaded {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading conversation…").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 else if rows.isEmpty, let e = model.error {
                     StateView(symbol: "sparkles", title: "Can't Load the Conversation", message: e, actionTitle: "Try Again") { Task { await model.start() } }
                 }
@@ -556,12 +588,9 @@ private struct AgentComposerSection: View {
             }
             SubagentBar(items: model.subagents, stop: model.client.supportsHandoff ? { id in Task { await model.stopTask(id) } } : nil)
             QueueStrip(model: model)
-            HStack(spacing: 8) {
-                AgentStatusLine(model: model)
-                Spacer(minLength: 0)
-                modelChip
-            }
-            .padding(.horizontal, 12)
+            AgentStatusLine(model: model)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
             if let e = attachError ?? model.note {
                 Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
@@ -573,7 +602,8 @@ private struct AgentComposerSection: View {
                              stop: { Task { await model.interrupt() } },
                              alternate: model.isBusy
                                  ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
-                             followUp: model.isBusy ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil)
+                             followUp: model.isBusy ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil,
+                             chip: AnyView(modelChip))
         }
         .padding(.top, 4)
     }
@@ -592,17 +622,18 @@ private struct AgentComposerSection: View {
                 .pickerStyle(.inline)
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "cpu").font(.caption2)
-                Text("\(catalog.label(for: model.modelId)) · \(level.map(AgentCatalog.effortTitle) ?? "Default")").lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold))
+            HStack(spacing: 6) {
+                Text(catalog.label(for: model.modelId)).foregroundStyle(.primary)
+                Text(level.map(AgentCatalog.effortTitle) ?? "Default").foregroundStyle(.secondary)
             }
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Color.primary.opacity(0.08), in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Model, \(catalog.label(for: model.modelId))")
         .accessibilityHint("Changes the model from the next turn")
     }
