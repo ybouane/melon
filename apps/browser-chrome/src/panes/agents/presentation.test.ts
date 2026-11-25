@@ -268,7 +268,7 @@ describe("the timeline", () => {
 });
 
 describe("ThreadNow", () => {
-  it("needs you first, then an external holder, then background work", () => {
+  it("needs you first, then background work; another app holding the session shows nothing (T3)", () => {
     const needs = state([turn("t1", 1, "waiting")], [], {
       requests: [
         {
@@ -291,7 +291,7 @@ describe("ThreadNow", () => {
         },
       },
     });
-    expect(threadNowLine(ext)).toEqual({ tone: "external", text: "Open in Codex app · idle" });
+    expect(threadNowLine(ext)).toBeNull();
     const bg = state([turn("t1", 1, "completed")], [it_("background_task", { command: "dev" }, { status: "running" })]);
     expect(threadNowLine(bg)).toEqual({ tone: "busy", text: "1 background task running" });
     expect(threadNowLine(state([], []))).toBeNull();

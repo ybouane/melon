@@ -791,8 +791,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   /** While a turn runs, Enter queues (the default) or steers; ⌘Enter does the other (T3 followUpBehavior). */
   const [followUp, setFollowUp] = useState<"queue" | "steer">(() => (lsGet("melon.agent.followUp") === "steer" ? "steer" : "queue"));
   useEffect(() => lsSet("melon.agent.followUp", followUp), [followUp]);
-  /** Following an external session live (read-only), and a message queued for when it's free. */
-  const [following, setFollowing] = useState(false);
 
   useEffect(() => {
     if (draftPlatform) lsSet("melon.agent.platform", draftPlatform);
@@ -1067,6 +1065,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const { queue: queuedTurns } = useMemo(() => orderedTurns(thread), [thread]);
   const availability = thread.thread?.availability;
   const external = availability?.availability === "open_external" || availability?.availability === "running_external";
+  // Open in another app: its file is tailed so what happens there shows here; sending still works (T3).
+  useEffect(() => {
+    if (!v2 || !external || !activeRun) return;
+    const threadId = activeRun;
+    void v2command(client, "agents.follow", { threadId }).catch(() => {});
+    return () => void v2command(client, "agents.unfollow", { threadId }).catch(() => {});
+  }, [v2, external, activeRun, client]);
   /** After "Continue in terminal": how to carry the session on in its CLI. */
   const [resumeCommand, setResumeCommand] = useState<{ command: string; cwd: string } | null>(null);
   useEffect(() => setResumeCommand(null), [activeRun]);
@@ -1225,7 +1230,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }
     const run = activeRun;
     // Idle session: the message shows right away. (A queued or steered one shows in the queue strip or as a steer.)
-    const optKey = v2 && !busy && !external ? Math.random().toString(36).slice(2) : null;
+    const optKey = v2 && !busy ? Math.random().toString(36).slice(2) : null;
     if (optKey) setOptimistic((o) => [...o, { key: optKey, text, at: Date.now(), threadId: run }]);
     const dropOptimistic = (): void => {
       if (optKey) setOptimistic((o) => o.filter((x) => x.key !== optKey));
@@ -1233,7 +1238,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     void withAttachments(text)
       .then(async (msg) => {
         if (!v2) return client.call("agents.sendMessage", { runId: run, text: msg, mode: busyMode });
-        const mode: DispatchMode = external ? "queue" : busy ? busyMode : "auto";
+        const mode: DispatchMode = busy ? busyMode : "auto";
         const r = await v2command<{ turnId?: string; outcome?: string }>(client, "agents.dispatch", { threadId: run, text: msg, mode });
         // Hand the stand-in over to the real turn (it disappears once that turn is in the view); an outcome that made
         // no turn of its own (queued behind another, a duplicate) drops it.
@@ -1246,10 +1251,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch((e: unknown) => {
         dropOptimistic();
         // Nothing typed is lost: a refused message goes back into the composer, with the reason.
-        const code = (e as { code?: string })?.code;
         composerRef.current?.setMarkdown(text);
         setComposer(text);
-        setAttachError(code === "native_session_busy" ? "This session is open in another app. Use Queue for when it's free, or fork it." : `Couldn't send: ${e instanceof Error ? e.message : String(e)}`);
+        setAttachError(`Couldn't send: ${e instanceof Error ? e.message : String(e)}`);
       });
   };
 
@@ -1805,7 +1809,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const sessionPlatform = platforms.find((p) => p.id === current?.adapter);
   const plan = useMemo(() => planWindows(usage?.limits, sessionPlatform?.planLimits), [usage?.limits, sessionPlatform?.planLimits]);
   // Above the composer, most important first (T3 ComposerBannerStack): who holds the session, retries, limits, the link.
-  const queuedForFree = queuedTurns.some((t) => t.gate === "external_free");
   const banners: Banner[] = creating
     ? []
     : [
@@ -1813,18 +1816,12 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           availability,
           v2
             ? {
-                follow: (on) => {
-                  setFollowing(on);
-                  void handoff("agents.follow", { on });
-                },
-                queueWhenFree: () => composerRef.current?.focus(),
                 forkNow,
-                takeOver: (arm) => void handoff("agents.takeOver", { arm }),
                 takeBack: () => void handoff("agents.takeOver", { arm: true }),
                 openInTerminal,
               }
             : {},
-          { following, queuedForFree, takeOverArmed: thread.thread?.takeOverArmed, resumeCommand },
+          { resumeCommand },
         ),
         retryBanner(thread.live),
         usageLimitBanner(plan),
@@ -2019,9 +2016,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         placeholder={
           creating
             ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
-            : external
-              ? `Queue a message for when ${availability?.holder?.label ?? "the other app"} closes`
-              : busy
+            : busy
                 ? followUp === "queue"
                   ? "Queue a follow-up (⌘↩ to steer this turn instead)"
                   : "Steer this turn (⌘↩ to queue instead)"
@@ -2246,7 +2241,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         ) : (
           <button
             className="ag-send"
-            title={creating ? "Start (Return)" : external ? "Queue for when it's free (Return)" : "Send (Return)"}
+            title={creating ? "Start (Return)" : "Send (Return)"}
             aria-label={creating ? "Start session" : "Send"}
             onClick={() => send()}
             disabled={(!composer.trim() && !attachments.length) || !!needsSetup}
@@ -2291,18 +2286,11 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             {/* The tab's own header already names the session, so this bar is about its state. */}
             <PlatformLogo id={current.adapter} size={16} />
             <span className="ag-head__title">{activePlatform?.label ?? "Agent"}</span>
-            {external ? (
-              <span className="ag-state is-running" title={`Melon won't write to it while ${availability?.holder?.label ?? "another app"} has it open`}>
-                {availability?.availability === "running_external" ? <Spinner size={11} /> : <span className="ag-state__dot" />}
-                {availability?.availability === "running_external" ? "Working elsewhere" : "Open elsewhere"}
-              </span>
-            ) : (
-              <span className={`ag-state is-${state}`}>
-                {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
-                {STATE_META[state].label}
-                {turnSince && <Elapsed className="ag-state__time" live since={turnSince} />}
-              </span>
-            )}
+            <span className={`ag-state is-${state}`}>
+              {busy ? <Spinner size={11} /> : <span className="ag-state__dot" />}
+              {STATE_META[state].label}
+              {turnSince && <Elapsed className="ag-state__time" live since={turnSince} />}
+            </span>
             {runFolderNote(current) && (
               <span className="ag-where" title={`This session runs in ${current.cwd}, the folder it was started in, not this Space's folder.`}>
                 <LineIcon name="folder" size={12} />

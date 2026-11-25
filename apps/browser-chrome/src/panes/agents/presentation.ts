@@ -928,16 +928,6 @@ export function threadNowLine(
     const target = d.icon === "edit" || d.icon === "file" ? baseName(d.target) : d.target;
     return { tone: "needs", text: `Needs you: ${d.ask}${target ? ` ${target}` : ""}` };
   }
-  const av = state.thread?.availability;
-  if (av && (av.availability === "running_external" || av.availability === "open_external") && av.holder) {
-    const busy =
-      av.availability === "running_external"
-        ? av.holder.busySince
-          ? ` · busy ${formatElapsed(Date.now() - av.holder.busySince)}`
-          : " · busy"
-        : " · idle";
-    return { tone: "external", text: `Open in ${av.holder.label}${busy}` };
-  }
   const bg = liveSubagents(state).filter((i) => i.type === "background_task" || i.payload.background);
   if (bg.length) return { tone: "busy", text: `${plural(bg.length, "background task", "background tasks")} running` };
   void opts;

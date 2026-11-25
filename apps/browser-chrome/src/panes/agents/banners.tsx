@@ -25,28 +25,16 @@ export interface Banner {
 }
 
 export interface HandoffActions {
-  follow?: (on: boolean) => void;
-  queueWhenFree?: () => void;
   forkNow?: () => void;
-  takeOver?: (arm: boolean) => void;
   takeBack?: () => void;
   openInTerminal?: (command: string) => void;
   release?: () => void;
 }
 
-/** How to end an external session, so Take over can happen (Melon never kills it). */
-export function howToClose(label: string): string {
-  if (/codex/i.test(label)) return "Quit it or close the thread in the Codex app, then Melon takes over.";
-  if (/claude/i.test(label)) return "End it there with /exit or Ctrl-D, then Melon takes over.";
-  return "Close it there, then Melon takes over.";
-}
-
-/** The ownership banner for a thread held elsewhere (§7.1), with the D3 choices instead of "continue anyway". */
+/** The ownership banner: a session handed off to the terminal, or one that can't be carried on. Another app having the
+ *  session open shows nothing: sending still works, as in T3 (Claude resumes from the file; Codex refuses with its own
+ *  reason, shown on the turn). */
 export interface OwnershipView {
-  following: boolean;
-  queuedForFree: boolean;
-  /** "Take over when it closes" is armed (the thread's `takeOverArmed`). */
-  takeOverArmed?: boolean;
   /** After a release: the command that carries the session on in its CLI. */
   resumeCommand?: { command: string; cwd: string } | null;
 }
@@ -57,53 +45,7 @@ export function ownershipBanner(
   view: OwnershipView,
 ): Banner | null {
   if (!av) return null;
-  const { following, queuedForFree } = view;
   const state = av.availability;
-  const label = av.holder?.label ?? (state === "released" ? "the terminal" : "another app");
-  if (state === "open_external" || state === "running_external") {
-    const running = state === "running_external";
-    const busyFor = running && av.holder?.busySince ? ` · busy ${formatElapsed(Date.now() - av.holder.busySince)}` : "";
-    return {
-      key: "ownership",
-      tone: "accent",
-      busy: running,
-      title: running ? `Running in ${label}${busyFor}` : `Open in ${label}${/codex/i.test(label) ? " (idle)" : ""}`,
-      detail: view.takeOverArmed
-        ? `Melon takes over when it closes. ${howToClose(label)}`
-        : queuedForFree
-          ? "Your message is queued: it goes when the session there closes."
-          : "Melon won't write to a session another app has open. Follow it here, queue a message for when it's free, or fork it.",
-      actions: [
-        ...(a.follow
-          ? [
-              {
-                label: following ? "Stop following" : "Follow live",
-                onClick: () => a.follow!(!following),
-                primary: !following,
-              },
-            ]
-          : []),
-        ...(a.queueWhenFree && !queuedForFree ? [{ label: "Queue for when it's free", onClick: a.queueWhenFree }] : []),
-        ...(a.forkNow
-          ? [
-              {
-                label: "Fork now",
-                onClick: a.forkNow,
-                title: "A new session from where it is now; the original stays followable",
-              },
-            ]
-          : []),
-        ...(a.takeOver
-          ? [
-              {
-                label: view.takeOverArmed ? "Don't take over" : "Take over when it closes",
-                onClick: () => a.takeOver!(!view.takeOverArmed),
-              },
-            ]
-          : []),
-      ],
-    };
-  }
   if (state === "released") {
     const cmd = view.resumeCommand?.command;
     return {
@@ -133,16 +75,6 @@ export function ownershipBanner(
       title: "This session can't be carried on here",
       detail: av.reasonText ?? av.reason,
       actions: a.forkNow ? [{ label: "Fork into this Space", onClick: a.forkNow, primary: true }] : [],
-    };
-  }
-  // §7.5: a Melon turn runs and another process opened the same session.
-  const other = av.conflict ?? (state === "melon" ? av.holder : undefined);
-  if (state === "melon" && other) {
-    return {
-      key: "ownership",
-      tone: "warn",
-      title: `Also open in ${other.label}`,
-      detail: "Anything sent there won't reach this turn. Melon hands the session over when the turn ends.",
     };
   }
   return null;
