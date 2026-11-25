@@ -15,6 +15,7 @@ import { IdentityUnavailableError, resetIdentity } from "./remote/identity.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { startBlocklistUpdater } from "./blocklist.js";
 import { pinSecretKeyFromEnv, secretsLocked } from "./secrets-store.js";
+import { pinCloudBuildFromEnv } from "./remote/cloud.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 import { isCompiled } from "./host-runtime.js";
 
@@ -113,6 +114,7 @@ const isMain =
   !isCompiled && (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts"));
 if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
+  pinCloudBuildFromEnv(); // and the official build's cloud key
   // One forgotten catch in any module must not take every terminal and agent down with the process.
   process.on("unhandledRejection", (reason) => {
     console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);

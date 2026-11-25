@@ -288,6 +288,7 @@ async function main(): Promise<number> {
 async function serve(args: Args, home: string): Promise<number> {
   const { boot } = await import("./index.js");
   (await import("./secrets-store.js")).pinSecretKeyFromEnv();
+  (await import("./remote/cloud.js")).pinCloudBuildFromEnv();
   const managed = (str(args, "managed") ?? (args.flags["ephemeral"] ? "ephemeral" : "foreground")) as
     "service" | "ephemeral" | "foreground";
   const host = str(args, "host") ?? process.env.MELON_BIND ?? "127.0.0.1";

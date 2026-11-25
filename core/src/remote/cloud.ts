@@ -21,6 +21,17 @@ export function setCloudBuild(b: { version: string; key: string } | null): void 
   buildOverride = b && b.version && b.key && b.key.length >= 32 ? { version: b.version, key: b.key } : null;
 }
 
+/**
+ * Move the shell-vended build proof out of `process.env` into memory, as the secret key is: every terminal, agent and
+ * language server the Core starts inherits its environment, and the key must not reach them (or what they run).
+ */
+export function pinCloudBuildFromEnv(): void {
+  const version = process.env.MELON_CLOUD_VERSION?.trim();
+  const key = process.env.MELON_CLOUD_BUILD_KEY?.trim();
+  if (version && key) setCloudBuild({ version, key });
+  delete process.env.MELON_CLOUD_BUILD_KEY;
+}
+
 export function cloudBuild(env: NodeJS.ProcessEnv = process.env): { version: string; key: string } | null {
   const version = env.MELON_CLOUD_VERSION?.trim();
   const key = env.MELON_CLOUD_BUILD_KEY?.trim();
