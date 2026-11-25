@@ -630,10 +630,6 @@ extension AgentPresentation {
             let target = d.icon == .edit || d.icon == .file ? baseName(d.target) : d.target
             return (.needs, "Needs you: \(d.ask)\(target.isEmpty ? "" : " \(target)")")
         }
-        if let av = state.thread?.availability, av.isExternal, let h = av.holder {
-            let busy = av.availability == "running_external" ? (h.busySince.map { " · busy \(formatElapsed(now - $0))" } ?? " · busy") : " · idle"
-            return (.external, "Open in \(h.label)\(busy)")
-        }
         let bg = liveSubagents(state).filter { $0.type == "background_task" || $0.payload.background }
         if !bg.isEmpty { return (.busy, "\(plural(bg.count, "background task", "background tasks")) running") }
         return nil
@@ -662,40 +658,12 @@ public struct AgentBanner: Identifiable, Hashable, Sendable {
 }
 
 extension AgentPresentation {
-    /// How to end an external session, so Take over can happen (Melon never kills it).
-    public static func howToClose(_ label: String) -> String {
-        let l = label.lowercased()
-        if l.contains("codex") { return "Quit it or close the thread in the Codex app, then Melon takes over." }
-        if l.contains("claude") { return "End it there with /exit or Ctrl-D, then Melon takes over." }
-        return "Close it there, then Melon takes over."
-    }
-
-    /// The ownership banner for a thread held elsewhere (§7.1): Follow live, Queue for when it's free, Fork now, Take over,
-    /// never "continue anyway" (D3). `handoff: false` (an older Core) leaves the buttons out.
-    public static func ownershipBanner(_ av: AgentAvailability?, following: Bool, queuedForFree: Bool, takeOverArmed: Bool,
-                                       resumeCommand: AgentResumeCommand?, handoff: Bool = true,
-                                       now: Double = Date().timeIntervalSince1970 * 1000) -> AgentBanner? {
+    /// The ownership banner: a session handed off to the terminal, or one that can't be carried on. Another app having
+    /// the session open shows nothing: sending still works, as in T3 (Claude resumes from the file; Codex refuses with its
+    /// own reason, shown on the turn). `handoff: false` (an older Core) leaves the buttons out.
+    public static func ownershipBanner(_ av: AgentAvailability?, resumeCommand: AgentResumeCommand?, handoff: Bool = true) -> AgentBanner? {
         guard let av else { return nil }
-        let label = av.holder?.label ?? (av.availability == "released" ? "the terminal" : "another app")
         switch av.availability {
-        case "open_external", "running_external":
-            let running = av.availability == "running_external"
-            let busyFor = running ? (av.holder?.busySince.map { " · busy \(formatElapsed(now - $0))" } ?? "") : ""
-            let detail = takeOverArmed ? "Melon takes over when it closes. \(howToClose(label))"
-                : queuedForFree ? "Your message is queued: it goes when the session there closes."
-                : "Melon won't write to a session another app has open. Follow it here, queue a message for when it's free, or fork it."
-            var buttons: [AgentBanner.Button] = []
-            if handoff {
-                buttons.append(following ? .init(label: "Stop Following", action: .stopFollowing, primary: false)
-                                         : .init(label: "Follow Live", action: .follow, primary: true))
-                if !queuedForFree { buttons.append(.init(label: "Queue for When It's Free", action: .queueWhenFree, primary: false)) }
-                buttons.append(.init(label: "Fork Now", action: .forkNow, primary: false))
-                buttons.append(takeOverArmed ? .init(label: "Don't Take Over", action: .cancelTakeOver, primary: false)
-                                             : .init(label: "Take Over When It Closes", action: .takeOver, primary: false))
-            }
-            return .init(id: "ownership", tone: .accent,
-                         title: running ? "Running in \(label)\(busyFor)" : "Open in \(label)\(label.lowercased().contains("codex") ? " (idle)" : "")",
-                         detail: detail, busy: running, buttons: buttons)
         case "released":
             var buttons: [AgentBanner.Button] = []
             if let c = resumeCommand?.command { buttons.append(.init(label: "Copy Command", action: .copyCommand(c), primary: true)) }
@@ -706,10 +674,6 @@ extension AgentPresentation {
             return .init(id: "ownership", tone: .warn, title: "This session can't be carried on here", detail: av.reasonText ?? av.reason,
                          busy: false, buttons: handoff ? [.init(label: "Fork into This Space", action: .forkNow, primary: true)] : [])
         default:
-            if av.availability == "melon", let other = av.conflict ?? av.holder {
-                return .init(id: "ownership", tone: .warn, title: "Also open in \(other.label)",
-                             detail: "Anything sent there won't reach this turn. Melon hands the session over when the turn ends.", busy: false, buttons: [])
-            }
             return nil
         }
     }

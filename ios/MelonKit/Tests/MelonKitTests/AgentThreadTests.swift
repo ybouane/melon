@@ -461,23 +461,18 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(AgentPresentation.timeline(state).contains { if case .approval = $0.kind { true } else { false } })
     state = AgentThreadState(thread: AgentThreadInfo(threadId: "th1", availability: AgentAvailability(availability: "running_external",
                              holder: AgentHolder(label: "Claude Code · Terminal", busySince: 0))), turns: [], items: [])
-    #expect(AgentPresentation.nowLine(state, now: 40_000)?.text == "Open in Claude Code · Terminal · busy 40s")
+    #expect(AgentPresentation.nowLine(state, now: 40_000) == nil)   // another app holding it shows nothing (T3)
 }
 
-@Test func theOwnershipBannerOffersTheHandoffChoices() throws {
+@Test func theOwnershipBannerStaysOutOfTheWayOfAnotherApp() throws {
+    // Another app having the session open shows nothing: sending still works (T3).
     let av = AgentAvailability(availability: "open_external", holder: AgentHolder(label: "Codex app"))
-    let b = try #require(AgentPresentation.ownershipBanner(av, following: false, queuedForFree: false, takeOverArmed: false, resumeCommand: nil))
-    #expect(b.title == "Open in Codex app (idle)")
-    #expect(b.buttons.map(\.action) == [.follow, .queueWhenFree, .forkNow, .takeOver])
-    let armed = try #require(AgentPresentation.ownershipBanner(av, following: true, queuedForFree: true, takeOverArmed: true, resumeCommand: nil))
-    #expect(armed.buttons.map(\.action) == [.stopFollowing, .forkNow, .cancelTakeOver])
-    #expect(armed.detail?.contains("Quit it or close the thread in the Codex app") == true)
-    // An older Core: the banner says who holds it, without buttons it can't serve.
-    #expect(AgentPresentation.ownershipBanner(av, following: false, queuedForFree: false, takeOverArmed: false, resumeCommand: nil, handoff: false)?.buttons.isEmpty == true)
-    let released = try #require(AgentPresentation.ownershipBanner(AgentAvailability(availability: "released"), following: false, queuedForFree: false,
-                                                                  takeOverArmed: false, resumeCommand: AgentResumeCommand(command: "claude --resume abc", cwd: "/p")))
+    #expect(AgentPresentation.ownershipBanner(av, resumeCommand: nil) == nil)
+    #expect(AgentPresentation.ownershipBanner(AgentAvailability(availability: "running_external", holder: AgentHolder(label: "Claude Code")), resumeCommand: nil) == nil)
+    let released = try #require(AgentPresentation.ownershipBanner(AgentAvailability(availability: "released"),
+                                                                  resumeCommand: AgentResumeCommand(command: "claude --resume abc", cwd: "/p")))
     #expect(released.buttons.map(\.action) == [.copyCommand("claude --resume abc"), .takeBack])
-    #expect(AgentPresentation.ownershipBanner(AgentAvailability(availability: "melon", sub: "ready"), following: false, queuedForFree: false, takeOverArmed: false, resumeCommand: nil) == nil)
+    #expect(AgentPresentation.ownershipBanner(AgentAvailability(availability: "melon", sub: "ready"), resumeCommand: nil) == nil)
 }
 
 @Test func importProgressEarlierAttemptsAndExternalDividers() {

@@ -89,6 +89,9 @@ final class AgentConversationModel {
         }
     }
 
+    /// The follow state last asked for (so a refresh before the call lands doesn't ask again).
+    private var followWanted: Bool?
+
     private func refresh() {
         let v = view
         let r = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
@@ -109,14 +112,17 @@ final class AgentConversationModel {
         s.error = client.mode == .legacy ? client.legacy.error : client.error
         s.mode = client.mode
         s.banners = [
-            AgentPresentation.ownershipBanner(v.thread?.availability, following: client.following,
-                                              queuedForFree: queue.contains { $0.gate == "external_free" },
-                                              takeOverArmed: v.thread?.takeOverArmed ?? false, resumeCommand: client.resumeCommand,
-                                              handoff: client.supportsHandoff),
+            AgentPresentation.ownershipBanner(v.thread?.availability, resumeCommand: client.resumeCommand, handoff: client.supportsHandoff),
             AgentPresentation.retryBanner(v.live),
             AgentPresentation.pausedBanner(v.thread, queued: queue.count),
         ].compactMap { $0 }
         if s != status { status = s }
+        // Open in another app: tail its file so what happens there shows here; sending still works (T3).
+        let external = v.thread?.availability?.isExternal ?? false
+        if client.supportsHandoff, external != (followWanted ?? client.following) {
+            followWanted = external
+            Task { await client.follow(external) }
+        }
     }
 
     var thread: AgentThreadInfo? { status.thread }
@@ -130,8 +136,6 @@ final class AgentConversationModel {
     var queue: [AgentTurn] { status.queue }
     var activeTurn: AgentTurn? { status.activeTurn }
     var isBusy: Bool { activeTurn != nil }
-    /// Another app holds the session: messages queue for when it's free (D3).
-    var isExternal: Bool { thread?.availability?.isExternal ?? false }
     var loaded: Bool { status.loaded }
     var error: String? { status.error }
     var subagents: [AgentThreadItem] { status.subagents }
@@ -141,7 +145,6 @@ final class AgentConversationModel {
 
     /// The placeholder says what Send will do.
     var placeholder: String {
-        if isExternal { return "Queue for when it's free" }
         if isBusy { return followUp == "steer" ? "Steer the running turn" : "Queue a follow-up" }
         return "Reply to the agent"
     }
@@ -186,8 +189,7 @@ final class AgentConversationModel {
         sending = true
         defer { sending = false }
         let mode: String
-        if isExternal { mode = "queue" }
-        else if isBusy { mode = alternate ? (followUp == "queue" ? "steer" : "queue") : followUp }
+        if isBusy { mode = alternate ? (followUp == "queue" ? "steer" : "queue") : followUp }
         else { mode = "auto" }
         do {
             let message = try await AgentAttachment.message(t, with: attachments, session: ctx.session, spaceId: ctx.spaceId)
@@ -195,9 +197,7 @@ final class AgentConversationModel {
             note = nil
             return true
         } catch {
-            note = AgentRPC.code(error) == "native_session_busy"
-                ? "This session is open in another app. Queue it for when it's free, or fork it."
-                : "Couldn't send: \(error.localizedDescription)"
+            note = "Couldn't send: \(error.localizedDescription)"
             return false
         }
     }

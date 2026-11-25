@@ -571,9 +571,9 @@ private struct AgentComposerSection: View {
                              placeholder: model.placeholder,
                              busy: model.isBusy, sending: model.sending, focused: focused, send: { send(alternate: false) },
                              stop: { Task { await model.interrupt() } },
-                             alternate: model.isBusy && !model.isExternal
+                             alternate: model.isBusy
                                  ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
-                             followUp: model.isBusy && !model.isExternal ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil)
+                             followUp: model.isBusy ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil)
         }
         .padding(.top, 4)
     }
