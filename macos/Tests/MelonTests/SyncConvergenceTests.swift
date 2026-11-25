@@ -47,7 +47,10 @@ final class SyncConvergenceTests: XCTestCase {
             let snap = snapshot()
             var out: [String: String?] = [:]
             for (k, v) in snap where base[k] != v { out[k] = .some(v) }
-            for k in base.keys where snap[k] == nil && base[k] != nil { out[k] = .some(nil) }
+            // Another device's tool tabs and splits aren't this Mac's to delete when it doesn't have them (`ownsWhenMissing`).
+            for k in base.keys where snap[k] == nil && base[k] != nil && !k.hasPrefix("tooltabs/") && !k.hasPrefix("splits/") {
+                out[k] = .some(nil)
+            }
             for (k, v) in out { base[k] = v }
             return out
         }
@@ -182,5 +185,62 @@ final class SyncConvergenceTests: XCTestCase {
         XCTAssertFalse(CloudSync.ownsWhenMissing("splits/x", hlc: "001730000000123-0000-dev_a", device: "dev_b"))
         XCTAssertTrue(CloudSync.ownsWhenMissing("tooltabs/x", hlc: "001730000000123-0000-dev_b", device: "dev_b"))
         XCTAssertTrue(CloudSync.ownsWhenMissing("tabs/x", hlc: "001730000000123-0000-dev_a", device: "dev_b"))
+    }
+
+    // MARK: Splits, folders and tool tabs between two Macs
+
+    private func splitId(_ d: Device, _ id: UUID) -> UUID? { d.browser.info(id)?.splitId }
+
+    /// A split made on one Mac shows on the other; separated on the other, it's gone on the first; then all is quiet.
+    func testASplitMadeOnOneMacShowsOnTheOtherAndSeparatesBack() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let x = add(a, "X", "s1"), y = add(a, "Y", "s1")
+        settle(a, b)
+        let g = UUID()
+        a.browser.applySyncedSplits([x: g, y: g], layouts: [:])
+        settle(a, b)
+        XCTAssertEqual(splitId(b, x), g)
+        XCTAssertEqual(splitId(b, y), g)
+        XCTAssertEqual(settle(a, b), [0], "quiet once agreed")
+
+        b.browser.applySyncedSplits([x: nil, y: nil], layouts: [:])
+        settle(a, b)
+        XCTAssertNil(splitId(a, x))
+        XCTAssertNil(splitId(a, y))
+        XCTAssertEqual(settle(a, b), [0])
+    }
+
+    /// A split with a tab only one Mac has (its own agent tab): the other Mac shows its tab alone, and never pushes the
+    /// tab out of the split.
+    func testASplitWithAnotherMacsToolTabStaysWhole() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let x = add(a, "X", "s1")
+        let agent = UUID()
+        a.browser.insertSyncedToolTab(id: agent, kind: "agents", params: ["run": "r1"], title: "Agent", spaceId: "s1", folderId: nil)
+        let g = UUID()
+        a.browser.applySyncedSplits([x: g, agent: g], layouts: [:])
+        settle(a, b)
+        XCTAssertNil(b.browser.info(agent), "another Mac's agent tab doesn't open here")
+        XCTAssertNil(splitId(b, x), "a split of one doesn't show")
+        XCTAssertEqual(CloudSync.object(b.base["tabs/\(x.uuidString)"])?["splitId"] as? String, g.uuidString, "the record keeps it")
+        XCTAssertEqual(splitId(a, x), g)
+        XCTAssertEqual(splitId(a, agent), g)
+        XCTAssertEqual(settle(a, b), [0])
+    }
+
+    /// The same tool tab on both Macs: moved into a folder on one, it's in that folder on the other too (it used to be
+    /// ignored there, then pushed back out).
+    func testAToolTabMovedIntoAFolderFollowsOnTheOtherMac() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let f = UUID()
+        a.browser.upsertSyncedFolder(id: f, name: "Work", spaceId: "s1", collapsed: false)
+        let agent = UUID()
+        for d in [a, b] { d.browser.insertSyncedToolTab(id: agent, kind: "agents", params: ["run": "r1"], title: "Agent", spaceId: "s1", folderId: nil) }
+        settle(a, b)
+        a.browser.setFolder(agent, f)
+        settle(a, b)
+        XCTAssertEqual(b.browser.info(agent)?.folderId, f)
+        XCTAssertEqual(a.browser.info(agent)?.folderId, f, "not pushed back out")
+        XCTAssertEqual(settle(a, b), [0])
     }
 }

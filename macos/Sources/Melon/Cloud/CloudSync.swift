@@ -103,8 +103,8 @@ final class CloudSync: ObservableObject {
         }
         load()
         VaultTestHook.start()
-        Publishers.Merge4(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () },
-                          browser.$splitLayouts.map { _ in () })
+        Publishers.Merge5(browser.$tabs.map { _ in () }, browser.$folders.map { _ in () }, model.$spaces.map { _ in () },
+                          browser.$splitLayouts.map { _ in () }, browser.$pinnedOrder.map { _ in () })
             .sink { [weak self] _ in self?.scheduleScan() }
             .store(in: &bag)
         // A remote Space that just connected: its record learns its server link right away.
@@ -507,9 +507,16 @@ final class CloudSync: ObservableObject {
         // folder" is a change this Mac never made, and pushing it would empty the folder on every device.
         let folderIds = Set(browser.folders.map(\.id))
         var waiting: [UUID: [String: Any]] = [:]
-        for t in ts where t.folderId == nil && !t.listPinned && !t.pinned {
-            if let p = prior("tabs/\(t.id.uuidString)"), let f = (p["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+        for t in ts + tools where t.folderId == nil && !t.listPinned && !t.pinned {
+            if let p = prior(Self.rowKey(t)), let f = (p["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                !folderIds.contains(f) { waiting[t.id] = p }
+        }
+        // A split this Mac can't show (its other members aren't here: another computer's agent tab) stays as agreed in
+        // the record; one it could show and doesn't any more was separated here, and that's what goes up.
+        func agreedSplit(_ t: TabInfo) -> String? {
+            guard t.splitId == nil, let g = prior(Self.rowKey(t))?["splitId"] as? String else { return nil }
+            let othersHere = (ts + tools).contains { $0.id != t.id && (prior(Self.rowKey($0))?["splitId"] as? String) == g }
+            return othersHere ? nil : g
         }
         // The sidebar's lines, top to bottom, in groups whose rows are ordered among themselves only: the Favorites, each
         // container of the Pinned section (folders and tabs mix there), then Today with web and tool tabs as they sit.
@@ -564,18 +571,19 @@ final class CloudSync: ObservableObject {
             if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
             // A pinned tab's own page, so every device (and the phone) knows where it belongs when it browsed away.
             if let pu = t.pinnedURL { d["pinnedURL"] = pu; if let pt = t.pinnedTitle { d["pinnedTitle"] = pt } }
-            if toolsSync, let g = t.splitId { d["splitId"] = g.uuidString }
-            // A split this Mac never received (it doesn't rebuild other devices' splits) stays as agreed.
-            else if t.splitId == nil, let g = p?["splitId"] { d["splitId"] = g }
+            if let g = t.splitId { d["splitId"] = g.uuidString } else if let g = agreedSplit(t) { d["splitId"] = g }
             out[k] = Self.canonical(d)
         }
         for t in tools {
             let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
-            var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "order": order["tooltabs/\(t.id.uuidString)"]!]
+            var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title,
+                                    "order": order["tooltabs/\(t.id.uuidString)"] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
             if let f = t.folderId { d["folderId"] = f.uuidString }
+            // It waits in Today for a folder this Mac doesn't have yet: the record keeps it there.
+            if let w = waiting[t.id], let f = w["folderId"] { d["folderId"] = f }
             if t.listPinned { d["listPinned"] = true }
             if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
-            if let g = t.splitId { d["splitId"] = g.uuidString }
+            if let g = t.splitId { d["splitId"] = g.uuidString } else if let g = agreedSplit(t) { d["splitId"] = g }
             // Which live session the tab shows: the terminal's PTY, the agent's run, the editor's file.
             let q = URLComponents(string: t.url)?.queryItems ?? []
             for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
@@ -588,6 +596,11 @@ final class CloudSync: ObservableObject {
             let members = Dictionary(grouping: ts + tools, by: { $0.splitId })
             for (gid, group) in members {
                 guard let gid, group.count > 1, let tree = browser.paneTreeForGroup(gid, members: group.map(\.id)) else { continue }
+                // Another computer's split with members this Mac doesn't have: its layout stays whole, as agreed.
+                if let p = prior("splits/\(gid.uuidString)"), let pt = p["tree"] as? [String: Any], Self.treeLeaves(pt) > group.count {
+                    out["splits/\(gid.uuidString)"] = Self.canonical(p)
+                    continue
+                }
                 let saved = tree.saved
                 let l = browser.splitLayouts[gid]
                 var d: [String: Any] = ["spaceId": sid, "tree": Self.treeDict(saved),
@@ -886,6 +899,13 @@ final class CloudSync: ObservableObject {
         for c in changed where c.col == "tooltabs" {
             guard let tid = UUID(uuidString: c.id) else { continue }
             if let d = c.data {
+                // A tool tab this Mac has too (the same session), changed on another device: its place follows.
+                if browser.info(tid)?.kind == .tool {
+                    browser.updateSyncedToolTab(id: tid, spaceId: d["spaceId"] as? String,
+                                                folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+                                                listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+                    continue
+                }
                 guard browser.info(tid) == nil, opensTool(d), let kind = d["kind"] as? String else { continue }
                 var params: [String: String] = [:]
                 for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
@@ -904,14 +924,29 @@ final class CloudSync: ObservableObject {
         let arrived = Set(changed.filter { $0.col == "folders" && $0.data != nil }.compactMap { UUID(uuidString: $0.id) })
         if !arrived.isEmpty {
             for t in browser.tabs where t.folderId == nil && !t.listPinned && !t.pinned {
-                guard let f = (record("tabs/\(t.id.uuidString)")?["folderId"] as? String).flatMap(UUID.init(uuidString:)),
+                guard let f = (record(rowKey(t))?["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                       arrived.contains(f), browser.folders.contains(where: { $0.id == f && $0.spaceId == t.spaceId }) else { continue }
                 browser.setFolder(t.id, f)
-                if let rec = record("tabs/\(t.id.uuidString)"), let pu = rec["pinnedURL"] as? String {
+                if t.kind != .tool, let rec = record("tabs/\(t.id.uuidString)"), let pu = rec["pinnedURL"] as? String {
                     browser.adoptSyncedPinnedURL(t.id, pu, title: rec["pinnedTitle"] as? String)
                 }
             }
         }
+        // Splits made on another Mac show here too: the tabs its records put in a split (the ones this Mac has) form it,
+        // laid out as that Mac's split record says; a tab its record takes out of a split leaves it here.
+        var wanted: [UUID: UUID?] = [:]
+        for c in changed where (c.col == "tabs" || c.col == "tooltabs") && c.data != nil {
+            guard let tid = UUID(uuidString: c.id), browser.info(tid) != nil else { continue }
+            wanted[tid] = (c.data?["splitId"] as? String).flatMap(UUID.init(uuidString:))
+        }
+        var layouts: [UUID: SavedSplitLayout] = [:]
+        for c in changed where c.col == "splits" {
+            guard let gid = UUID(uuidString: c.id), let d = c.data else { continue }
+            layouts[gid] = SavedSplitLayout(axisVertical: d["axisVertical"] as? Bool ?? false, fractions: d["fractions"] as? [Double] ?? [],
+                                            tree: (d["tree"] as? [String: Any]).flatMap(savedTree))
+        }
+        if !wanted.isEmpty || !layouts.isEmpty { browser.applySyncedSplits(wanted, layouts: layouts) }
+
         var tabOrder: [UUID: Double] = [:], folderOrder: [UUID: Double] = [:]
         for t in browser.tabs {
             if let o = position(rowKey(t), stayed: groupBefore[t.id] == group(t)) { tabOrder[t.id] = o }
@@ -1774,6 +1809,17 @@ final class CloudSync: ObservableObject {
         guard parts.count >= 2, let ms = Int64(parts[0]), let c = Int(parts[1], radix: 16) else { return }
         if ms > state.clockMs { state.clockMs = ms; state.clockCounter = c }
         else if ms == state.clockMs { state.clockCounter = max(state.clockCounter, c) }
+    }
+
+    /// A split record's tree back as a saved layout (nil when it isn't one).
+    static func savedTree(_ d: [String: Any]) -> PaneNode.Saved? {
+        let kids = (d["children"] as? [[String: Any]])?.compactMap(savedTree)
+        guard d["tab"] is String || !(kids ?? []).isEmpty else { return nil }
+        return PaneNode.Saved(tab: d["tab"] as? String, vertical: d["vertical"] as? Bool, children: kids, fractions: d["fractions"] as? [Double])
+    }
+    /// How many tabs a split record's tree lays out.
+    static func treeLeaves(_ d: [String: Any]) -> Int {
+        d["tab"] is String ? 1 : ((d["children"] as? [[String: Any]]) ?? []).reduce(0) { $0 + treeLeaves($1) }
     }
 
     static func treeDict(_ t: PaneNode.Saved) -> [String: Any] {

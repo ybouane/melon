@@ -192,7 +192,7 @@ final class PaneNode {
     // MARK: Codable mirror (persistence)
 
     /// A pure-value mirror for JSON persistence (the class is @MainActor + non-Codable on purpose).
-    struct Saved: Codable {
+    struct Saved: Codable, Equatable {
         var tab: String?                 // leaf id
         var vertical: Bool?              // split axis
         var children: [Saved]?

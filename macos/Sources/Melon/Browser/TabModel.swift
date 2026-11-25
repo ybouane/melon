@@ -2693,6 +2693,42 @@ extension BrowserModel {
         persistSession()
     }
 
+    /// Another device's edit to a tool tab this Mac has too: where it sits (folder, Pinned section) and its name.
+    func updateSyncedToolTab(id: UUID, spaceId: String?, folderId: UUID?, listPinned: Bool, customTitle: String?) {
+        guard let i = tabs.firstIndex(where: { $0.id == id && $0.kind == .tool }) else { return }
+        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
+        guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let f = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        let lp = listPinned && f == nil && !tabs[j].pinned
+        guard tabs[j].folderId != f || tabs[j].listPinned != lp || tabs[j].customTitle != customTitle else { return }
+        tabs[j].folderId = f
+        tabs[j].listPinned = lp
+        tabs[j].customTitle = customTitle
+        persistSession()
+    }
+
+    /// Splits as other devices' records have them: `wanted` is each tab's split (nil = none), `layouts` their layouts.
+    /// A split with fewer than two of its tabs here doesn't show (its records keep it whole for the other devices).
+    func applySyncedSplits(_ wanted: [UUID: UUID?], layouts: [UUID: SavedSplitLayout]) {
+        var changed = false
+        for (id, g) in wanted {
+            guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].splitId != g, !tabs[i].incognito else { continue }
+            tabs[i].splitId = g
+            changed = true
+        }
+        for (gid, l) in layouts {
+            var n = l
+            if let old = splitLayouts[gid] { n.name = n.name ?? old.name; n.icon = n.icon ?? old.icon }
+            if splitLayouts[gid].map({ $0.tree != n.tree || $0.axisVertical != n.axisVertical || $0.fractions != n.fractions }) ?? true {
+                splitLayouts[gid] = n
+                changed = true
+            }
+        }
+        guard changed else { return }
+        healSplitGroups()
+        persistSession()
+    }
+
     /// Run many tab and folder changes (an import) and save the session once at the end, not after each one.
     func performBatch(_ body: () -> Void) {
         let was = restoring
