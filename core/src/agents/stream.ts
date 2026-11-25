@@ -38,6 +38,13 @@ interface Limits {
   bytes: number;
 }
 
+/** A client's smaller first snapshot, never above the defaults (whole numbers ≥ 1). */
+export function snapshotLimits(first?: Partial<Limits>): Limits {
+  const pick = (v: unknown, max: number): number =>
+    typeof v === "number" && Number.isFinite(v) ? Math.max(1, Math.min(max, Math.floor(v))) : max;
+  return { turns: pick(first?.turns, SNAPSHOT_LIMITS.turns), items: pick(first?.items, SNAPSHOT_LIMITS.items), bytes: pick(first?.bytes, SNAPSHOT_LIMITS.bytes) };
+}
+
 /** Where a page starts: before a turn, or inside one (its items below `below`, then the turns before it). */
 type Before = { kind: "turn"; ordinal: number } | { kind: "partial"; turn: Turn; below: number } | null;
 
@@ -79,14 +86,15 @@ export class ThreadStreamHub {
     this.bus.emit("agent.live", { threadId, frame });
   }
 
-  subscribe(threadId: string, afterSeq?: number): ThreadSubscribeResult {
+  /** `first` makes a snapshot smaller than the default (a phone opens with the turns it shows; the rest pages in). */
+  subscribe(threadId: string, afterSeq?: number, first?: Partial<Limits>): ThreadSubscribeResult {
     const t = this.store.getThread(threadId);
     if (!t || t.deletedAt) throw new RpcError("not_found", "That session is no longer available.");
     if (afterSeq !== undefined && afterSeq >= 0) {
       const r = this.replay(t, afterSeq);
       if (r) return r;
     }
-    return this.snapshot(t);
+    return this.snapshot(t, first);
   }
 
   /** A replay when the gap is small and still in the log; null → send a snapshot instead. */
@@ -103,8 +111,8 @@ export class ThreadStreamHub {
     return { kind: "replay", events, seq: events.length ? events[events.length - 1]!.seq : afterSeq, live: this.liveSource.live(t.threadId) };
   }
 
-  snapshot(t: ThreadRow): ThreadSnapshot {
-    const page = this.page(t.threadId, null, SNAPSHOT_LIMITS, true);
+  snapshot(t: ThreadRow, first?: Partial<Limits>): ThreadSnapshot {
+    const page = this.page(t.threadId, null, snapshotLimits(first), true);
     return {
       kind: "snapshot",
       seq: t.lastSeq,

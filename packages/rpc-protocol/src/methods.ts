@@ -297,7 +297,8 @@ export interface RpcMethods {
   // `GET /__melon/events?sub=<id>` (a remote session's own id is used instead, whatever it sends). After subscribing,
   // `agent.thread` / `agent.live` events for the thread reach that downlink only. Dedupe by seq; resubscribe with
   // `afterSeq` after a reconnect.
-  "agents.subscribe": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string }; result: ThreadSubscribeResult };
+  /** `snapshot`: a smaller first snapshot (each bound at most the default); a phone opens with the turns it shows. */
+  "agents.subscribe": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string; snapshot?: { turns?: number; items?: number; bytes?: number } }; result: ThreadSubscribeResult };
   "agents.unsubscribe": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
   /** The shell stream: thread summaries of a Space (or every Space), then `agent.shell` events as they change. */
   "agents.subscribeSpace": {
@@ -343,7 +344,7 @@ export interface RpcMethods {
   /** "Take over when it closes" (arm) or disarm it. On an idle or released thread it takes the session now. */
   "agents.takeOver": { params: { commandId: string; threadId: ThreadId; arm: boolean }; result: CommandResult };
   /** Follow an external session live (read-only): a subscription, with the holder rechecked now. */
-  "agents.follow": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string }; result: ThreadSubscribeResult };
+  "agents.follow": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string; snapshot?: { turns?: number; items?: number; bytes?: number } }; result: ThreadSubscribeResult };
   /** Stop following (= `agents.unsubscribe`). */
   "agents.unfollow": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
   /** Continue an interrupted turn (D8): sends the continuation prompt. */

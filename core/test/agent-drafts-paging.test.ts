@@ -18,7 +18,7 @@ import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
 import { AgentService } from "../src/agents/service.js";
 import type { DispatchTurn, ProviderRuntime, SpawnSpec } from "../src/agents/runtimes.js";
-import { SNAPSHOT_LIMITS } from "../src/agents/stream.js";
+import { SNAPSHOT_LIMITS, snapshotLimits } from "../src/agents/stream.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { ClaudeLog, uid } from "../../packages/agent-adapters/test/native-fixtures.js";
 
@@ -195,6 +195,26 @@ test("paging: the snapshot holds the last few turns within its bounds; a turn to
     // Old clients' ordinal cursors still page.
     const old = h.svc.hub.history(id, `o${snap.turns[0]!.ordinal}`);
     assert.equal(old.turns.at(-1)!.text, "after 2");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("paging: a client's smaller first snapshot (a phone's) holds only the turns it asked for; bounds never grow", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    for (let i = 0; i < 8; i++) await turn(h, id, `t ${i}`, 2);
+    const small = h.svc.hub.subscribe(id, undefined, { turns: 3, items: 80, bytes: 96 * 1024 });
+    assert.ok(small.kind === "snapshot");
+    if (small.kind !== "snapshot") return;
+    assert.deepEqual(small.turns.map((t) => t.text), ["t 5", "t 6", "t 7"]);
+    assert.ok(small.historyCursor, "the rest pages in");
+    const page = h.svc.hub.history(id, small.historyCursor!);
+    assert.equal(page.turns.at(-1)!.text, "t 4");
+    // Asking for more than the default gets the default; nonsense is ignored.
+    assert.deepEqual(snapshotLimits({ turns: 500, items: 1e9, bytes: 1e12 }), { ...SNAPSHOT_LIMITS });
+    assert.deepEqual(snapshotLimits({ turns: -4, items: Number.NaN }), { turns: 1, items: SNAPSHOT_LIMITS.items, bytes: SNAPSHOT_LIMITS.bytes });
   } finally {
     await h.stop();
   }

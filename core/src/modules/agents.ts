@@ -921,7 +921,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const sub = subscriberOf(params);
         if (sub) ctx.runtime.agentSubs.subscribe(sub, threadId);
         const afterSeq = typeof params.afterSeq === "number" && Number.isInteger(params.afterSeq) ? params.afterSeq : undefined;
-        const r = service.hub.subscribe(threadId, afterSeq);
+        const r = service.hub.subscribe(threadId, afterSeq, params.snapshot && typeof params.snapshot === "object" ? params.snapshot : undefined);
         markSeen(threadId);
         // Opened: anything the session gained outside Melon since it was last read comes in now (§9.3).
         service.native.onOpen(threadId);
@@ -1068,7 +1068,8 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         await service.precheck(threadId);
         // Follow live (§8): the native file is tailed (fs.watch, 300 ms debounce) while this client follows it.
         service.native.follow(threadId, sub ?? callerOf(params).client, { subscriber: !!sub });
-        return service.hub.subscribe(threadId, typeof params.afterSeq === "number" ? params.afterSeq : undefined);
+        return service.hub.subscribe(threadId, typeof params.afterSeq === "number" ? params.afterSeq : undefined,
+          params.snapshot && typeof params.snapshot === "object" ? params.snapshot : undefined);
       },
       "agents.unfollow": (params) => {
         const sub = subscriberOf(params);
