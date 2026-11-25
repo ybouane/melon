@@ -595,3 +595,64 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(f.geometry(offset: 0, distance: -200) == .none)
     #expect(f.following)
 }
+
+@Test func aSteerShowsWhereItLandedNotUnderThePrompt() {
+    let state = AgentThreadState(
+        thread: AgentThreadInfo(threadId: "th1", cwd: "/p"),
+        turns: [AgentTurn(turnId: "t1", ordinal: 1, status: "running", startedAt: 100_000, text: "Fix the bug",
+                          steers: [AgentSteer(uuid: "s1", text: "also add a test", status: "delivered", requeuedAs: nil)])],
+        items: [item("u0", "user_message", turn: "t1", ["text": "Fix the bug"]),
+                item("i1", "command_execution", turn: "t1", ["command": "npm test"]),
+                item("u1", "user_message", turn: "t1", ["text": "also add a test", "steer": ["uuid": "s1", "status": "delivered"]]),
+                item("i2", "assistant_message", turn: "t1", ["text": "Adding one"])])
+    let rows = AgentPresentation.timeline(state, cwd: "/p")
+    let kinds = rows.map { row -> String in
+        switch row.kind {
+        case .user(let turn, _, _): "user(\(turn.steers.count))"
+        case .steer(_, let text, _, let first): "steer:\(text):\(first)"
+        case .work: "work"; case .assistant: "assistant"; default: "other"
+        }
+    }
+    // The prompt keeps no chip for it; the steer sits after the work it followed and before the answer to it.
+    #expect(Array(kinds.prefix(4)) == ["user(0)", "work", "steer:also add a test:true", "assistant"])
+}
+
+@MainActor @Test func aCachedConversationShowsAtOnceThenCatchesUpFromItsSeq() async {
+    let tid = "cache-\(UUID().uuidString)"
+    let core = FakeCore()
+    core.handler = { core, method, params in
+        guard method == "agents.subscribe" else { return .null }
+        if params["afterSeq"]?.int == 12 {
+            return ["kind": "replay", "seq": 13, "events": [ev(13, ["type": "turn.upserted", "turn": turnJSON("t3", 3, status: "completed")])]]
+        }
+        return snapshot(seq: 10, turns: [turnJSON("t1", 1, status: "completed")], items: [])
+    }
+    // First open: a snapshot, then a live event; both are kept.
+    let a = AgentThreadClient(session: core, threadId: tid)
+    a.cacheEnabled = true
+    await a.start()
+    #expect(core.calls("agents.subscribe").first?["snapshot"]?["turns"]?.int == 4, "a phone asks for a small first snapshot")
+    core.emit("agent.thread", ["threadId": .string(tid), "seq": 12, "event": ev(12, ["type": "turn.upserted", "turn": turnJSON("t2", 2, status: "completed")])])
+    await until("live event") { a.view.timelineTurns.count == 2 }
+    a.stop()
+    try? await Task.sleep(for: .milliseconds(300))
+
+    // Opened again: the copy shows before the Core answers, and only what changed is asked for.
+    let gate = AsyncStream<Void>.makeStream()
+    let core2 = FakeCore()
+    core2.handler = { _, method, params in
+        guard method == "agents.subscribe" else { return .null }
+        for await _ in gate.stream { break }
+        return try await core.handler(core, method, params)
+    }
+    let b = AgentThreadClient(session: core2, threadId: tid)
+    b.cacheEnabled = true
+    let opening = Task { await b.start() }
+    await until("cached turns") { b.view.timelineTurns.count == 2 && b.showingCached }
+    gate.continuation.yield(())
+    await opening.value
+    #expect(core2.calls("agents.subscribe").first?["afterSeq"]?.int == 12)
+    #expect(b.view.timelineTurns.count == 3 && !b.showingCached)
+    b.stop()
+    AgentThreadCache.remove(environmentId: "fake", threadId: tid)
+}

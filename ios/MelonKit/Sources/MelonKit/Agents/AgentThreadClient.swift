@@ -64,6 +64,14 @@ public final class AgentThreadClient {
     /// The thread as the v2 stream folds it.
     public private(set) var state = AgentThreadState()
     public private(set) var isLoading = true
+    /// Showing the conversation as this phone last saw it while the Core catches it up (an "Updating" indicator).
+    public private(set) var showingCached = false
+    /// Keep the conversation in Caches so it opens at once next time (the app turns it on; tests leave it off).
+    @ObservationIgnored public var cacheEnabled = false
+    /// The first snapshot a phone asks for: the turns it shows; older ones page in as you scroll up.
+    @ObservationIgnored public var firstSnapshot: JSON? = ["turns": 4, "items": 80, "bytes": 98_304]
+    @ObservationIgnored private var cache: AgentThreadCache?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
     public private(set) var error: String?
     /// Following an external session live (§8).
     public private(set) var following = false
@@ -142,12 +150,66 @@ public final class AgentThreadClient {
             isLoading = false
             return
         }
+        if cacheEnabled, state.seq == 0, cache == nil { await restoreCache() }
         await subscribe(after: state.seq > 0 ? state.seq : nil)
+    }
+
+    // MARK: Cache
+
+    /// Show what was cached right away; the subscribe that follows asks only for what changed since.
+    private func restoreCache() async {
+        guard let c = await AgentThreadCache.load(environmentId: session.environmentId, threadId: threadId),
+              let snap = c.restorable, state.seq == 0 else { return }
+        state.apply(snap)
+        for e in c.events {
+            if let seq = e["seq"]?.int { _ = state.apply(AgentThreadEvent(json: e), seq: seq) }
+        }
+        cache = c
+        if !state.timelineTurns.isEmpty || state.thread != nil { showingCached = true }
+    }
+
+    private func cacheSnapshot(_ r: JSON) {
+        guard cacheEnabled else { return }
+        cache = AgentThreadCache(snapshot: r, events: [])
+        scheduleSave()
+    }
+
+    private func cacheEvents(_ events: [JSON]) {
+        guard cacheEnabled, var c = cache, !events.isEmpty else { return }
+        c.events += events
+        if c.events.count > AgentThreadCache.maxEvents {
+            // Too much to replay quickly: start again from the next snapshot.
+            cache = nil
+            AgentThreadCache.remove(environmentId: session.environmentId, threadId: threadId)
+            return
+        }
+        cache = c
+        scheduleSave()
+    }
+
+    /// Written a moment after the last change (and when the conversation closes).
+    private func scheduleSave() {
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.saveTask = nil
+            self.saveCache()
+        }
+    }
+
+    private func saveCache() {
+        guard cacheEnabled else { return }
+        if state.deleted { AgentThreadCache.remove(environmentId: session.environmentId, threadId: threadId); return }
+        if let cache { AgentThreadCache.save(cache, environmentId: session.environmentId, threadId: threadId) }
     }
 
     public func stop() {
         started = false
         flushPending()
+        saveTask?.cancel()
+        saveTask = nil
+        saveCache()
         listener?.cancel()
         listener = nil
         retryTask?.cancel()
@@ -169,12 +231,18 @@ public final class AgentThreadClient {
         defer { subscribing = false }
         var p: [String: JSON] = ["threadId": .string(threadId)]
         if let after, after > 0 { p["afterSeq"] = .number(Double(after)) }
+        if let firstSnapshot { p["snapshot"] = firstSnapshot }
         do {
             let r = try await session.call(method, .object(p))
             guard let result = AgentSubscribeResult(json: r) else { throw MelonKitError.protocolError("The agent stream answered in a shape this app doesn't know.") }
             mode = .v2
             state.apply(result)
             ready = true
+            switch result {
+            case .snapshot: cacheSnapshot(r)
+            case .replay: cacheEvents(r["events"]?.array ?? [])
+            }
+            showingCached = false
             // The shared draft: in the snapshot (a Core with drafts), else asked for (a replay doesn't carry it).
             if case .object(let o) = r, o["kind"]?.string == "snapshot", let d = o["draft"] { draft.receive(json: d) }
             else { Task { await draft.fetch() } }
@@ -225,6 +293,10 @@ public final class AgentThreadClient {
             guard e.payload["threadId"]?.string == threadId, let ev = e.payload["event"] else { return }
             let seq = e.payload["seq"]?.int ?? ev["seq"]?.int ?? 0
             let event = AgentThreadEvent(json: ev)
+            if cache != nil, case .object(var o) = ev {
+                o["seq"] = .number(Double(seq))
+                cacheEvents([.object(o)])
+            }
             if !ready { buffer.append(.event(seq, event)); trimBuffer(); return }
             enqueue(.event(seq, event))
         case "agent.live":

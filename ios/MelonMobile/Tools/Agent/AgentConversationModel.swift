@@ -44,6 +44,8 @@ final class AgentConversationModel {
         self.runId = runId
         self.catalog = catalog
         self.client = client ?? AgentThreadClient(session: ctx.session, threadId: runId)
+        // Opened again later, the conversation shows at once from the phone's copy while it catches up.
+        if client == nil { self.client.cacheEnabled = true }
         followUp = UserDefaults.standard.string(forKey: "agent.followUp") ?? "queue"
         observe()
     }
@@ -72,6 +74,8 @@ final class AgentConversationModel {
         var hasEarlier = false
         var loadingEarlier = false
         var loaded = false
+        /// Showing the phone's copy while the Core catches it up.
+        var refreshing = false
         var error: String?
         var mode: AgentThreadClient.Mode = .pending
     }
@@ -108,7 +112,8 @@ final class AgentConversationModel {
         s.lastTurn = v.timelineTurns.last
         s.hasEarlier = max(0, v.timelineTurns.count - visibleTurns) > 0 || v.historyCursor != nil
         s.loadingEarlier = client.loadingEarlier
-        s.loaded = started && !client.isLoading
+        s.loaded = client.showingCached || (started && !client.isLoading)
+        s.refreshing = client.showingCached
         s.error = client.mode == .legacy ? client.legacy.error : client.error
         s.mode = client.mode
         s.banners = [
