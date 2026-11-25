@@ -43,6 +43,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return owner(NSApp.keyWindow) ?? owner(NSApp.mainWindow)
             ?? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? MainWindowController }.first
     }
+    private static var devToolsObserverInstalled = false
     static var all: [MainWindowController] { NSApp.windows.compactMap { $0.windowController as? MainWindowController } }
 
     convenience init(role: Role = .primary) {
@@ -1022,6 +1023,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         // Dev: --melon-test-delete-space seeds notes in the active Space, opens Notes, reloads it (logging the reload), then
         // asks to delete the Space (the dialog stays up for a screenshot; nothing is deleted unless someone clicks).
+        // Dev: --melon-test-devtools opens and closes a second window (which used to take the DevTools observer with it),
+        // then opens a page and docks DevTools on it; MELON_SHOT_PATH gets a capture.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-devtools") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.newWindowCommand(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    AppDelegate.extraWindows.first?.window?.performClose(nil)
+                    self.window?.makeKeyAndOrderFront(nil)
+                    let id = self.browser.newTab(url: URL(string: "data:text/html,<h1 style='font:48px sans-serif'>Inspected page</h1>"))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        self.browser.hostView?.toggleDevTools(for: id)
+                        NSLog("%@", "[Melon] devtools-test: toggled, hasDevTools=\(self.browser.hostView?.paneWithDevTools != nil)")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                            WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-devtools.png")
+                        }
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
@@ -1135,8 +1156,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The DevTools front-end's own ⋮ "Dock side" menu + close button: when the user picks one
         // from inside DevTools, the engine relays the action so we can re-lay (or close) the split —
         // this is what makes docked DevTools feel native (close/dock-right/etc. all work from within).
-        EngineBridge.shared.engine?.setDevToolsDockObserver? { [weak self] action in
-            DispatchQueue.main.async { self?.browser.hostView?.applyDevToolsDockAction(action) }
+        // The engine holds ONE observer for the app, so it's installed once and routes each action to the window whose
+        // DevTools sent it (a per-window closure was replaced by every new window and lost when that window closed, so
+        // the docked front-end never got its layout and stayed hidden behind the page:).
+        if !Self.devToolsObserverInstalled {
+            Self.devToolsObserverInstalled = true
+            EngineBridge.shared.engine?.setDevToolsDockObserver? { action in
+                DispatchQueue.main.async {
+                    let hosts = MainWindowController.all.compactMap { $0.browser.hostView }
+                    let key = MainWindowController.frontmost?.browser.hostView
+                    let owner = (key.map { [$0] } ?? []).first { $0.ownsDevTools } ?? hosts.first { $0.ownsDevTools }
+                    owner?.applyDevToolsDockAction(action)
+                }
+            }
         }
         // Context-menu / renderer actions the engine can't do itself (Melon owns tabs + the print
         // path): Open Link/Image in New Tab, Search the web, target=_blank, window.open, View Page

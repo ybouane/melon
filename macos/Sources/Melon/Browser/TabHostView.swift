@@ -415,6 +415,8 @@ final class TabHostView: NSView {
     }
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
+    /// This view has a docked DevTools or one undocked into its window (so the engine's dock actions are for it).
+    var ownsDevTools: Bool { paneWithDevTools != nil || undockedTabId != nil }
 
     /// The CARD (web-content) area of pane `id` in SCREEN coordinates — for anchoring the find bar at
     /// the content's top-right (below the address bar, left of the right rail, per-pane in splits).
@@ -873,8 +875,13 @@ final class PaneView: NSView {
                 // Flip top-left (web) → bottom-left (AppKit). r is in DIPs within the card.
                 content?.frame = NSRect(x: r.minX, y: cb.height - r.minY - r.height,
                                         width: r.width, height: r.height)
+            } else if inspectedPageRect == nil {
+                // No layout from the front-end yet: give it the bottom of the card so DevTools shows at once
+                // (the page, in front, would otherwise cover it until — or if never — the bounds arrive).
+                let dh = (cb.height * 0.4).rounded()
+                content?.frame = NSRect(x: 0, y: dh, width: cb.width, height: cb.height - dh)
             } else {
-                content?.frame = cb   // no/stale bounds → page fills the card
+                content?.frame = cb   // stale bounds (window resized) → page fills the card until fresh ones
             }
         } else {
             content?.frame = card.bounds
