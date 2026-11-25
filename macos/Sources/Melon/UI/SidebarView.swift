@@ -1103,6 +1103,7 @@ struct SidebarView: View {
                favorite: { browser.togglePin(tab.id) },
                remove: { browser.requestCloseTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
+               reload: browser.awakeTabs.contains(tab.id) ? ({ browser.reload(tab.id) } as () -> Void) : nil,
                copyLink: { browser.copyLink(tab.id) },
                closeOthers: { browser.closeOthers(tab.id) },
                moveUp: { browser.moveTab(tab.id, by: -1) },
@@ -1211,6 +1212,8 @@ struct SidebarView: View {
             }
             Divider()
         }
+        Button("Reload") { browser.reload(tab.id) }.disabled(!browser.awakeTabs.contains(tab.id))
+        Divider()
         Button("Rename…") {
             let start = tab.customTitle ?? tab.displayTitle
             // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
@@ -1276,10 +1279,8 @@ struct SidebarView: View {
         SpaceEditor.present(space: space, model: model, over: w)
     }
     private func confirmDeleteSpace(_ space: Space) {
-        let alert = NSAlert(); alert.messageText = "Delete “\(space.name)”?"
-        alert.informativeText = "This removes the Space and its tabs from the sidebar."
-        alert.addButton(withTitle: "Delete"); alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { model.deleteSpace(space.id) }
+        SpaceDeleteDialog.present(space: space, tabCount: browser.tabs.filter { $0.spaceId == space.id }.count, model: model,
+                                  over: browser.hostView?.window)
     }
 
     private var newTabButton: some View {
@@ -2072,6 +2073,8 @@ private struct TabRow: View {
     /// Delete a Pinned-section tab (closing one only puts it to sleep).
     var remove: () -> Void = {}
     var duplicate: () -> Void
+    /// Reload the tab's page (web or tool); nil while it's asleep.
+    var reload: (() -> Void)? = nil
     var copyLink: () -> Void
     var closeOthers: () -> Void
     var moveUp: () -> Void
@@ -2397,6 +2400,8 @@ private struct TabRow: View {
                 }
                 Divider()
             }
+            Button("Reload") { reload?() }.disabled(reload == nil)
+            Divider()
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
             Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
@@ -3275,7 +3280,7 @@ private struct SidebarNavCluster: View {
             button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) { if let id { browser.back(id) } }
             button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) { if let id { browser.forward(id) } }
             let loading = info?.isLoading == true && !isTool
-            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil && !isTool) {
+            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
                 if let id { if loading { browser.stop(id) } else { browser.reload(id) } }
             }
         }
@@ -3377,6 +3382,7 @@ private struct SidebarAddressField: View {
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .onTapGesture(perform: activate)
         .contextMenu {
+            if let id { Button("Reload") { browser.reload(id) } }
             if !isTool, hasURL, let id, let u = info?.url { Button("Copy Link") { CopyLinkFeedback.shared.copy(u, tab: id) } }
             if let id, browser.isSplit { Button("Separate Tab") { browser.separateFromSplit(id) } }
         }

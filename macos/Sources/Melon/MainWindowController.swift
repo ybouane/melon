@@ -984,6 +984,54 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let kind = Self.argValue("--melon-open-tool") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.openTool(kind) }
         }
+        // Dev: --melon-test-delete-space seeds notes in the active Space, opens Notes, reloads it (logging the reload), then
+        // asks to delete the Space (the dialog stays up for a screenshot; nothing is deleted unless someone clicks).
+        if CommandLine.arguments.contains("--melon-test-delete-space") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                struct Made: Decodable { struct N: Decodable { let id: String }; let node: N }
+                Task { @MainActor in
+                    var tries = 0
+                    if self.model.spaces.isEmpty { self.model.createSpace(name: "Garden Club", folder: nil, icon: "🌱", accent: "#7AC74F") }
+                    while self.model.spaces.isEmpty, tries < 60 { tries += 1; try? await Task.sleep(nanoseconds: 500_000_000) }
+                    if let first = self.model.spaces.first?.id, self.model.activeSpaceId == nil { self.switchToSpace(first) }
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard let sid = self.browser.currentSpaceId ?? self.model.activeSpaceId ?? self.model.spaces.first?.id else {
+                        NSLog("%@", "[Melon] delete-space-test: no Space"); return
+                    }
+                    let c = self.model.client
+                    func make(_ p: [String: Any]) async -> String? {
+                        await c.tryCall("notes.create", params: p.merging(["spaceId": sid]) { a, _ in a }, as: Made.self)?.node.id
+                    }
+                    let first = await make(["parentId": NSNull(), "kind": "note", "title": "Roadmap", "icon": "🚀"])
+                    NSLog("%@", "[Melon] delete-space-test: seeded \(first ?? "nothing")")
+                    let f = await make(["parentId": NSNull(), "kind": "folder", "title": "Meetings"])
+                    _ = await make(["parentId": f ?? NSNull(), "kind": "note", "title": "Standup, Monday"])
+                    _ = await make(["parentId": f ?? NSNull(), "kind": "note", "title": "Design review", "icon": "🎨"])
+                    _ = await make(["parentId": NSNull(), "kind": "note", "title": ""])
+                    let tab = self.browser.newToolTab("notes")
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    // A reload gives the page a new time origin (evaluateJS returns the value JSON-encoded).
+                    @MainActor func origin() async -> String? {
+                        let host = self.browser.host(for: tab)
+                        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+                            MainActor.assumeIsolated {
+                                if let host { host.evaluateJS("({t: performance.timeOrigin})") { c.resume(returning: $0) } }
+                                else { c.resume(returning: nil) }
+                            }
+                        }
+                    }
+                    let before = await origin()
+                    self.browser.reload(tab)
+                    try? await Task.sleep(nanoseconds: 4_000_000_000)
+                    let after = await origin()
+                    NSLog("%@", "[Melon] delete-space-test: notes tab reload \(before != nil && after != nil && before != after ? "ran" : "did NOT run") (\(before ?? "nil") → \(after ?? "nil"))")
+                    guard let space = self.model.spaces.first(where: { $0.id == sid }) else { return }
+                    SpaceDeleteDialog.present(space: space, tabCount: self.browser.tabs.filter { $0.spaceId == sid }.count,
+                                              model: self.model, over: self.window)
+                }
+            }
+        }
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
             let pane = Self.argValue("--melon-settings-pane").flatMap(SettingsDialog.Pane.init(rawValue:))
