@@ -1312,14 +1312,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     if (v2) void v2command(client, "agents.interrupt", { threadId: activeRun, runId: activeRun }).catch(() => {});
     else void client.call("agents.interrupt", { runId: activeRun }).catch(() => {});
   };
-  // Open a file referenced in agent output as a native editor tab; a relative path is relative to the conversation's
-  // folder (the agent's cwd), not the Space's.
+  // Open a file referenced in agent output in Little Melon (the editor, as a peek); a relative path is relative to the
+  // conversation's folder (the agent's cwd), not the Space's.
   const linkCwd = thread.thread?.cwd ?? current?.cwd;
   const openFile = useCallback(
     (path: string, line?: number) => {
       const params: Record<string, string> = { path: resolveAgainst(path, linkCwd) };
       if (spaceId) params.spaceId = spaceId;
       if (line) params.line = String(line);
+      // In Little Melon (the shell's peek window), which keeps Open as Tab.
+      params.peek = "1";
       window.open(toolURL("editor", params), "_blank");
     },
     [spaceId, linkCwd],

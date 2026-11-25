@@ -1225,6 +1225,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var params: [String: String] = [:]
         for it in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         where it.name != "tool" { if let v = it.value { params[it.name] = v } }
+        // `peek=1` (a file an agent's message links to): a quick look in Little Melon, which can still make it a tab.
+        if params.removeValue(forKey: "peek") == "1" {
+            openLittleArc(BrowserModel.toolURL(kind, params: params))
+            return true
+        }
         browser.newToolTab(kind, params: params, activate: activate)
         return true
     }
