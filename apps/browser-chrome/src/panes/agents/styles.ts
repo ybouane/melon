@@ -39,7 +39,8 @@ ${COMPOSER_CSS}
 .ag-loading:not(.is-error){flex-direction:row}
 .ag-loading__why{font-size:12px;color:var(--text-faint);max-width:52ch;overflow-wrap:anywhere}
 .ag-answer{display:flex;flex-direction:column;gap:4px}
-.ag-stamp{font-size:11px;line-height:14px;color:var(--text-faint,var(--text-muted));font-variant-numeric:tabular-nums;opacity:.85}
+.ag-stamp{font-size:11px;line-height:14px;color:var(--text-faint,var(--text-muted));font-variant-numeric:tabular-nums;opacity:0;transition:opacity .14s var(--ease)}
+.ag-userrow:hover .ag-stamp,.ag-answer:hover .ag-stamp,.ag-userrow:focus-within .ag-stamp,.ag-answer:focus-within .ag-stamp{opacity:.85}
 .ag-stamp.is-end{align-self:flex-end}
 .ag-user__foot{display:flex;align-items:center;justify-content:flex-end;gap:2px;align-self:flex-end}
 .ag-user__foot .ag-copy--user{margin:0}
