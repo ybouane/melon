@@ -113,7 +113,8 @@ final class Updater: ObservableObject {
     private var relaunchAfterInstall = false
 
     static let startupDelay: TimeInterval = 15
-    static let pollInterval: TimeInterval = 60 * 60
+    /// Hourly on stable; every 10 minutes on dev, where builds ship several times a day.
+    static var pollInterval: TimeInterval { CloudConfig.updateChannel == "dev" ? 10 * 60 : 60 * 60 }
 
     var currentVersion: String { CloudConfig.appVersion }
 
