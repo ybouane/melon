@@ -984,6 +984,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let kind = Self.argValue("--melon-open-tool") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.openTool(kind) }
         }
+        // Dev: --melon-test-term-timing <folder> opens a terminal in a Space on that folder and logs how long each step
+        // took: the page starting after the tab was made, its font, the shell asked for, created, and its first output.
+        if let folder = Self.argValue("--melon-test-term-timing") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    if self.model.spaces.isEmpty { self.model.createSpace(name: "Timing", folder: folder, icon: "⏱️", accent: "#4F8FF7") }
+                    var tries = 0
+                    while self.model.spaces.isEmpty, tries < 60 { tries += 1; try? await Task.sleep(nanoseconds: 500_000_000) }
+                    if let first = self.model.spaces.first?.id { self.switchToSpace(first) }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    for run in 1...3 {
+                        let t0 = Date().timeIntervalSince1970 * 1000
+                        let tab = self.browser.newToolTab("terminal", params: ["sid": "timing-\(run)-\(UUID().uuidString.prefix(6))"])
+                        // Poll what's on screen: the terminal's grid, then its first output (a prompt), every 50 ms.
+                        var page: Double?, grid: Double?, text: Double?
+                        let probe = "({g: !!document.querySelector('.xterm-screen'), t: /Running/.test((document.body || {}).innerText || '') ? 1 : 0})"
+                        while Date().timeIntervalSince1970 * 1000 - t0 < 15_000 && text == nil {
+                            let now = Date().timeIntervalSince1970 * 1000 - t0
+                            if let host = self.browser.host(for: tab) {
+                                let r: String? = await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+                                    MainActor.assumeIsolated { host.evaluateJS(probe) { c.resume(returning: $0) } }
+                                }
+                                if let r, page == nil { page = now }
+                                if let r, r.contains("\"g\":true"), grid == nil { grid = now }
+                                if let r, r.range(of: #""t":[1-9]"#, options: .regularExpression) != nil { text = now }
+                            }
+                            try? await Task.sleep(nanoseconds: 50_000_000)
+                        }
+                        NSLog("%@", "[Melon] term-timing run \(run): page answers \(Int(page ?? -1)) ms, grid \(Int(grid ?? -1)) ms, first output \(Int(text ?? -1)) ms")
+                        self.browser.requestCloseTab(tab, force: true)
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-delete-space seeds notes in the active Space, opens Notes, reloads it (logging the reload), then
         // asks to delete the Space (the dialog stays up for a screenshot; nothing is deleted unless someone clicks).
         if CommandLine.arguments.contains("--melon-test-delete-space") {
@@ -1820,6 +1856,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 // Force EVERY pane's focus-outline to the new accent: a reused pane whose ring/split state
                 // didn't change skips updateBorder() in refreshContent, so its outline kept the old color.
                 self.browser.hostView?.refreshPaneAccents()
+                self.prewarmShell(for: id)
             }
             .store(in: &cancellables)
         // ALSO react to the spaces list changing (e.g. a Space's color edited, or spaces arriving from
@@ -2369,6 +2406,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The same switch as clicking a Space in the sidebar.
+    /// A local Space's terminal opens with its prompt already there: the Core starts a shell in its folder ahead of time
+    /// (one per Space, gone after a while unused). Spaces on a server or over SSH run theirs elsewhere.
+    private func prewarmShell(for id: String?) {
+        guard let id, role == .primary, !isPrivate, let s = model.spaces.first(where: { $0.id == id }),
+              let path = s.folder?.path, !path.isEmpty, s.folder?.ssh == nil, s.folder?.environmentId == nil else { return }
+        struct Warm: Decodable { let warming: Bool }
+        let client = model.client
+        Task { _ = await client.tryCall("pty.prewarm", params: ["spaceId": id], as: Warm.self) }
+    }
+
     private func switchToSpace(_ id: String) {
         guard id != model.activeSpaceId else { return }
         model.activeSpaceId = id
