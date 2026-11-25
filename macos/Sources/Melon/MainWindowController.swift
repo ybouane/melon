@@ -1433,6 +1433,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let bg = isPrivate ? SpaceBackground(style: .flat, tone: .dark) : p.effectiveBackground(space: background ?? space?.background)
         let second = isPrivate || bg.style == .glass ? nil : (hex2 ?? space?.accent2)
         let toneChanged = Theme.look.background.isLight != bg.isLight
+        // Ink (black or white) depends on the whole visible frame: Glass's see-through and the color, not only the tone.
+        // Views that already drew under the old look (tool glyphs, recolored favicons) only redraw on a refresh.
+        let lookChanged = Theme.look.background != bg || Theme.look.accentHex != accentHex || Theme.look.accent2Hex != second
         Theme.look.background = bg
         Theme.look.accentHex = accentHex
         Theme.look.accent2Hex = second
@@ -1451,10 +1454,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.window?.isOpaque = true
             self?.window?.backgroundColor = Theme.nsFrame(accentHex)
         }
-        if toneChanged {
-            A11yState.shared.refresh()   // the light tone flips ink and floating surfaces, and SwiftUI won't see that on its own
-            browser.pushToolTheme()
-        }
+        // SwiftUI can't see Theme.look change on its own: a row drawn before this (a Space switch renders the sidebar
+        // first, launch draws with the default look) would keep the wrong ink until something else redrew it.
+        if toneChanged || lookChanged { A11yState.shared.refresh() }
+        if toneChanged { browser.pushToolTheme() }
         placeTrafficLights()
     }
 
