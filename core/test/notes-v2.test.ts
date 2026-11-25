@@ -134,6 +134,14 @@ test("tree: create, order, update, move, remove a folder with its descendants, s
   assert.throws(() => store.open(inG.id, "c1"), /no such note/);
   assert.deepEqual(store.search(S, "hello"), []);
   store.remove(f.id); // already gone: no-op
+
+  // Deleting the Space removes its whole tree (and only its own): notes counted, the other Space untouched.
+  events.length = 0;
+  assert.equal(store.removeSpace(S), 3);
+  assert.deepEqual(store.tree(S), []);
+  assert.equal(store.tree("sp_2").length, 1);
+  assert.deepEqual(events, [{ event: "notes.changed", payload: { spaceId: S } }]);
+  assert.equal(store.removeSpace(S), 0);
 });
 
 test("documents: open, push, two concurrent editors merge, seed until the first push", () => {

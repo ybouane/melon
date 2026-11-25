@@ -373,6 +373,25 @@ export class NotesStore {
     this.onLocalChange();
   }
 
+  /** Remove every note and folder of a Space (the Space is being deleted). Returns how many notes went. */
+  removeSpace(spaceId: string): number {
+    if (typeof spaceId !== "string" || !spaceId) return 0;
+    let notes = 0;
+    this.db.transaction(() => {
+      const tomb = this.db.prepare("UPDATE nodes SET data_json=NULL, hlc=?, pending=1 WHERE id=?");
+      for (const x of this.tree(spaceId)) {
+        tomb.run(this.tick(), x.id);
+        if (x.kind === "note") {
+          notes++;
+          this.dropNoteOps(x.id);
+        }
+      }
+    })();
+    this.ev.changed(spaceId);
+    this.onLocalChange();
+    return notes;
+  }
+
   /** A note removed here: pieces Melon Cloud has (or is receiving) become tombstones to upload, the rest go. */
   private dropNoteOps(noteId: string): void {
     for (const r of this.db.prepare("SELECT id, pushed, tomb FROM ops WHERE note_id=?").all(noteId) as OpRow[]) {
