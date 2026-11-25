@@ -17,6 +17,12 @@ enum GlassBackdrop {
             glass.cornerRadius = r
             glass.tintColor = raised.withAlphaComponent(Theme.isLight ? 0.55 : 0.62)
             glass.autoresizingMask = [.width, .height]
+            // Over a web page the glass's backdrop shows as a light square past its rounded corners: mask it to its shape
+            // (the card's shadow then follows the rounded glass too).
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = r
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
             card.addSubview(glass, positioned: .below, relativeTo: nil)
             card.layer?.backgroundColor = nil
             card.layer?.borderWidth = 0

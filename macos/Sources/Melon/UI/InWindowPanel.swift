@@ -40,37 +40,48 @@ final class InWindowPanel {
 
         let box = PanelContainer(frame: NSRect(x: x, y: originY(120), width: width, height: 120))
         box.wantsLayer = true
-        let exp = ProcessInfo.processInfo.environment["MELON_PANEL_EXP"] ?? ""
-        if exp.contains("noshadow") { box.layer?.shadowOpacity = 0 } else {
-        box.layer?.shadowColor = NSColor.black.cgColor
-        box.layer?.shadowOpacity = 0.32
-        box.layer?.shadowRadius = 22
-        box.layer?.shadowOffset = NSSize(width: 0, height: -8)
-        box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
-        }
-        // The content is clipped to the rounded shape by its own layer: unclipped, the glass and its backdrop drew past
-        // the corners and the shadow (on the outer box, which can't clip without losing it) showed them as square corners.
-        let clip = NSView(frame: box.bounds)
-        clip.wantsLayer = true
-        clip.layer?.cornerRadius = Self.radius
-        clip.layer?.cornerCurve = .continuous
-        clip.layer?.masksToBounds = true
-        clip.autoresizingMask = [.width, .height]
-        if exp.contains("mask") {
-            clip.layer?.masksToBounds = false; clip.layer?.cornerRadius = 0
-            let m = CAShapeLayer(); m.path = CGPath(roundedRect: clip.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
-            clip.layer?.mask = m
-        }
-        let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, veil: veil, glassTint: glassTint, content: content()) { [weak box] h in
+        // macOS 26: the system's own glass view is the panel, lightly tinted. SwiftUI glass under a heavy veil didn't
+        // read as glass at all.
+        let nativeGlass: Bool
+        if #available(macOS 26, *) { nativeGlass = !A11y.reduceTransparency } else { nativeGlass = false }
+        let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, veil: veil, glassTint: glassTint,
+                                                       nativeGlass: nativeGlass, content: content()) { [weak box] h in
             guard let box else { return }
             box.frame = NSRect(x: x, y: originY(h), width: width, height: h)
             box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
-            if let m = clip.layer?.mask as? CAShapeLayer { m.frame = clip.bounds; m.path = CGPath(roundedRect: clip.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil) }
         })
-        host.frame = clip.bounds
-        host.autoresizingMask = [.width, .height]
-        clip.addSubview(host)
-        box.addSubview(clip)
+        box.layer?.shadowColor = NSColor.black.cgColor
+        box.layer?.shadowOpacity = nativeGlass ? 0.22 : 0.32
+        box.layer?.shadowRadius = 22
+        box.layer?.shadowOffset = NSSize(width: 0, height: -8)
+        box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        if #available(macOS 26, *), nativeGlass {
+            let glass = NSGlassEffectView(frame: box.bounds)
+            glass.cornerRadius = Self.radius
+            glass.appearance = NSAppearance(named: Theme.isLight ? .aqua : .darkAqua)
+            glass.tintColor = Self.glassTint(veil: veil, tint: glassTint)
+            glass.autoresizingMask = [.width, .height]
+            host.frame = glass.bounds
+            glass.contentView = host
+            // Over a web page the glass's backdrop shows as a light square past its rounded corners (Chromium's content
+            // is a remote layer): mask the glass to its shape. That clips its own shadow too, so the box casts one.
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = Self.radius
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
+            box.addSubview(glass)
+        } else {
+            let clip = NSView(frame: box.bounds)
+            clip.wantsLayer = true
+            clip.layer?.cornerRadius = Self.radius
+            clip.layer?.cornerCurve = .continuous
+            clip.layer?.masksToBounds = true
+            clip.autoresizingMask = [.width, .height]
+            host.frame = clip.bounds
+            host.autoresizingMask = [.width, .height]
+            clip.addSubview(host)
+            box.addSubview(clip)
+        }
         root.addSubview(box)
 
         self.catcher = catcher
@@ -94,6 +105,14 @@ final class InWindowPanel {
             group.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer.add(group, forKey: "appear")
         }
+    }
+
+    /// The glass's tint: the raised surface, a little of the Space color mixed in, at about half the old veil, so text
+    /// keeps its contrast over bright pages while the glass still shows.
+    private static func glassTint(veil: Double, tint: Color?) -> NSColor {
+        var base = NSColor(Theme.raised)
+        if let tint, let mixed = base.blended(withFraction: 0.35, of: NSColor(tint).withAlphaComponent(1)) { base = mixed }
+        return base.withAlphaComponent(min(0.6, veil * (Theme.isLight ? 0.7 : 0.75)))
     }
 
     /// Hides the panel and its click-catcher while something is dragged out of it, so the view under it (a web page)
@@ -135,6 +154,8 @@ private struct PanelChrome<Content: View>: View {
     let maxHeight: CGFloat
     var veil: Double = 0.72
     var glassTint: Color?
+    /// The panel sits in the system's glass view, which draws the surface: only clip the content to its shape.
+    var nativeGlass = false
     let content: Content
     var onHeight: (CGFloat) -> Void
     @State private var natural: CGFloat = 0
@@ -147,11 +168,25 @@ private struct PanelChrome<Content: View>: View {
         }
         .scrollDisabled(natural <= maxHeight)
         .frame(width: width, height: natural > 0 ? min(natural, maxHeight) : nil)
-        .glassSurface(cornerRadius: InWindowPanel.radius, veil: veil, shadow: false, glassTint: glassTint)
+        .modifier(PanelSurface(native: nativeGlass, veil: veil, glassTint: glassTint))
         .onPreferenceChange(PanelHeightKey.self) { h in
             guard h > 0, h != natural else { return }
             natural = h
             onHeight(min(h, maxHeight))
+        }
+    }
+}
+
+private struct PanelSurface: ViewModifier {
+    let native: Bool
+    let veil: Double
+    let glassTint: Color?
+    func body(content: Content) -> some View {
+        if native {
+            content.clipShape(RoundedRectangle(cornerRadius: InWindowPanel.radius, style: .continuous))
+                .environment(\.colorScheme, Theme.isLight ? .light : .dark)
+        } else {
+            content.glassSurface(cornerRadius: InWindowPanel.radius, veil: veil, shadow: false, glassTint: glassTint)
         }
     }
 }
