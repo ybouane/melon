@@ -562,6 +562,13 @@ inline bool MelonSpeaking() {
 // calls + onUpdated) and fires `g_engineTabAdoptObserver` with the tab's NSView so the shell shows it as
 // a Little-Melon peek.
 inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url, BOOL asPeek) = nil;
+// A page opened a new browsing context (window.open / target=_blank). The engine keeps the WebContents Chromium made for
+// it (so window.opener, a later `w.location = …` and the popup's own navigation all land in it) and hands its view to
+// the shell with the view of the page that opened it: `g_adoptOpenedContents` puts it in the opener's host strip and
+// returns false when it can't (then the old open-by-URL path runs); `g_openedPageObserver` shows it.
+inline std::function<bool(content::WebContents* opener, std::unique_ptr<content::WebContents>& contents, bool background)>
+    g_adoptOpenedContents;
+inline void (^g_openedPageObserver)(NSView* view, NSView* opener, NSString* url, BOOL background) = nil;
 // "Close the UI hosting this view." Fired when a tab's WebContents asks to close — chrome.tabs.remove and
 // window.close() both route through WebContents::Close() → the delegate's CloseContents (below), which
 // hands the WebContents to `g_closeContentsHandler`; the engine maps it to its NSView and posts this so
@@ -4538,6 +4545,14 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       const blink::mojom::WindowFeatures& window_features,
       bool user_gesture,
       bool* was_blocked) override {
+    // Keep Chromium's new WebContents: pages that open a blank window and then point it somewhere (link shims such
+    // as Meta's), and popups that talk back through window.opener (sign-in windows), only work in that same
+    // browsing context. Tool views keep the URL path (a melon:// tool opens as a tool tab).
+    const bool background = (disposition == WindowOpenDisposition::kNewBackgroundTab);
+    if (!internal_ && new_contents && !target_url.SchemeIs("melon") && g_adoptOpenedContents &&
+        g_adoptOpenedContents(source, new_contents, background)) {
+      return nullptr;
+    }
     GURL url = target_url;
     if ((url.is_empty() || !url.is_valid()) && new_contents) {
       url = new_contents->GetVisibleURL();
@@ -5413,6 +5428,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)onHostStripInserted:(content::WebContents*)wc;
 - (void)onHostStripRemoved:(content::WebContents*)wc;
 - (nullable NSView*)adoptStripWebContents:(content::WebContents*)raw;
+- (BOOL)adoptOpenedContents:(std::unique_ptr<content::WebContents>&)contents
+                     opener:(content::WebContents*)opener
+                 background:(BOOL)background;
 - (void)hostBrowserGone:(Browser*)browser profile:(Profile*)profile;
 // WebContents::Close() (window.close() / chrome.tabs.remove) → close the hosting peek / sidebar tab.
 - (void)handleCloseContents:(content::WebContents*)wc;
@@ -7210,6 +7228,53 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   melon::g_engineTabAdoptObserver = [handler copy];
   NSLog(@"[MelonEngine] ENGINE_TAB_ADOPT observer %@", handler ? @"installed" : @"cleared");
 }
+- (void)setOpenedPageObserver:(void (^)(NSView* view, NSView* opener, NSString* url, BOOL background))handler {
+  melon::g_openedPageObserver = [handler copy];
+  if (!handler) {
+    melon::g_adoptOpenedContents = nullptr;
+    return;
+  }
+  __weak MelonEngine* weakSelf = self;
+  melon::g_adoptOpenedContents = [weakSelf](content::WebContents* opener,
+                                            std::unique_ptr<content::WebContents>& contents, bool background) {
+    MelonEngine* s = weakSelf;
+    return s ? [s adoptOpenedContents:contents opener:opener background:background] == YES : false;
+  };
+}
+
+// Put a page-opened WebContents in its opener's host strip (a real Browser tab, like every shell tab), wrap it as a
+// MelonTab and tell the shell. NO leaves `contents` untouched, for the caller's fallback.
+- (BOOL)adoptOpenedContents:(std::unique_ptr<content::WebContents>&)contents
+                     opener:(content::WebContents*)opener
+                 background:(BOOL)background {
+  NSView* openerView = opener ? [self viewForContents:opener] : nil;
+  if (!contents || !openerView || !melon::g_openedPageObserver) {
+    return NO;
+  }
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  Browser* host = profile ? [self hostBrowserForProfile:profile] : nullptr;
+  if (!host) {
+    return NO;
+  }
+  content::WebContents* raw = contents.get();
+  melon::MelonAttachPasswordEngine(raw, profile);
+  _shellInitiatedInserts.insert(raw);   // the shell is told below; the strip observer must not adopt it again
+  host->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/false);
+  NSView* view = [self adoptStripWebContents:raw];
+  if (!view) {
+    return YES;   // it's in the strip now; nothing more to show
+  }
+  NSString* url = base::SysUTF8ToNSString(raw->GetVisibleURL().spec());
+  NSView* heldView = view;
+  NSView* heldOpener = openerView;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (melon::g_openedPageObserver) {
+      melon::g_openedPageObserver(heldView, heldOpener, url, background);
+    }
+  });
+  return YES;
+}
+
 - (void)setEngineTabDropObserver:(void (^)(NSView* view))handler {
   melon::g_engineTabDropObserver = [handler copy];
 }

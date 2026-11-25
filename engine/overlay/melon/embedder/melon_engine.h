@@ -112,6 +112,10 @@ NS_ASSUME_NONNULL_BEGIN
 // on the main thread with (NSView, url) when an extension opens a tab — the shell shows the view as a
 // Little-Melon peek (the WebContents stays in the strip so the extension's tab id keeps working). `drop`
 // fires with (NSView) when the extension closes that tab — the shell closes the peek. Pass nil to clear.
+// A page opened a new window or tab (window.open / target=_blank): `view` hosts the page Chromium made for it (opener
+// kept), `opener` is the view of the page that opened it. Selector: setOpenedPageObserver:.
+- (void)setOpenedPageObserver:(nullable void (^)(NSView* view, NSView* opener, NSString* url, BOOL background))handler
+    NS_SWIFT_NAME(setOpenedPageObserver(_:));
 - (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url, BOOL asPeek))handler
     NS_SWIFT_NAME(setEngineTabAdoptObserver(_:));
 - (void)setEngineTabDropObserver:(nullable void (^)(NSView* view))handler

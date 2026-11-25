@@ -1043,6 +1043,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-open-blank opens a page that does what link shims do (window.open() a blank window, then set
+        // its location); the Little Melon must end up on the target page, not about:blank. MELON_SHOT_PATH gets a capture.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-open-blank") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let id = self.browser.newTab(url: URL(string: "data:text/html,<h1>Opener</h1>"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    // As a click would (a popup without a user gesture is blocked).
+                    (self.browser.host(for: id) as? EngineWebTab)?.evaluateJSWithGesture(
+                        "(() => { const w = window.open('', '_blank'); setTimeout(() => { w.location = 'https://example.com/'; }, 300); return {opened: !!w}; })()"
+                    ) { NSLog("%@", "[Melon] open-blank-test: \($0 ?? "nil")") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                        WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-open-blank.png")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
@@ -1185,6 +1202,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 let target = Self.all.first { !$0.isPrivate } ?? self
                 if asPeek { target?.peekAdoptedEngineTab(view, url) }   // chrome-extension:// → Little Melon
                 else { target?.browser.adoptEngineViewAsTab(view: view, url: url) }  // http(s) → regular tab
+            }
+        }
+        // A page opened a window or tab: the engine kept the page Chromium made (opener and all), so it shows in a Little
+        // Melon of the opener's window (a background open becomes a tab there).
+        EngineBridge.shared.engine?.setOpenedPageObserver? { view, opener, url, background in
+            DispatchQueue.main.async {
+                var w = opener.window
+                while let c = w, !(c.windowController is MainWindowController) { w = c.parent }
+                guard let target = (w?.windowController as? MainWindowController) ?? Self.frontmost else { return }
+                if background { target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false) }
+                else { target.peekAdoptedEngineTab(view, url) }
             }
         }
         EngineBridge.shared.engine?.setEngineTabDropObserver? { view in

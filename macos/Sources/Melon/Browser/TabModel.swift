@@ -720,7 +720,7 @@ final class BrowserModel: ObservableObject {
     /// Adopt an EXTENSION-created tab (chrome.tabs.create on an http(s) URL) as a REGULAR sidebar tab —
     /// wrapping the engine view the engine already built (so the tab id stays valid), inserted after the
     /// active tab and focused. (chrome-extension:// URLs take the Little-Melon peek path instead.)
-    func adoptEngineViewAsTab(view: NSView, url: String) {
+    func adoptEngineViewAsTab(view: NSView, url: String, activate: Bool = true) {
         let id = UUID()
         let host = TabFactory.makeAdopting(view: view, id: id, spaceId: currentSpaceId, url: url)
         host.onChange = { [weak self] info in self?.apply(info) }
@@ -732,7 +732,7 @@ final class BrowserModel: ObservableObject {
         } else {
             tabs.append(host.info)
         }
-        select(id)
+        if activate { select(id) }
         persistSession()
     }
 
