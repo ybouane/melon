@@ -167,6 +167,16 @@ export function recount(tx: Tx, thread: ThreadRow): void {
 
 /** Make `turn` the active turn and hand it to the provider after commit (the `provider-turn.start` effect). */
 export function startTurn(tx: Tx, thread: ThreadRow, turn: Turn): void {
+  // The transcript lists turns by ordinal, so the turn starting now takes the lowest ordinal among it and the turns still
+  // waiting: a turn put at the head of the queue (an unread steer) was numbered after the ones it overtakes, and would
+  // otherwise sit above the turns that ran before it while its replies streamed in the middle of the conversation.
+  const pool = [turn, ...queued(tx, thread.threadId).filter((t) => t.turnId !== turn.turnId)];
+  const ords = pool.map((t) => t.ordinal).sort((a, b) => a - b);
+  pool.forEach((t, i) => {
+    if (t.ordinal === ords[i]) return;
+    t.ordinal = ords[i]!;
+    if (t !== turn) tx.putTurn(t);
+  });
   turn.status = "starting";
   delete turn.gate;
   delete turn.queuePos;
@@ -216,11 +226,12 @@ export function settle(
   else if (status === "interrupted" && !turn.failure) turn.failure = { message: "Stopped.", cause: "user_interrupt" };
   // Steers the provider never read: delivered as the next message instead (§12.3).
   const unread = turn.steers.filter((s) => s.status === "sent");
-  let head = queuePosition(tx, thread.threadId, "head");
-  for (const s of unread.reverse()) {
+  // Ahead of anything already queued, in the order they were sent (so their ordinals follow that order too).
+  const head = queuePosition(tx, thread.threadId, "head") - unread.length + 1;
+  for (const [i, s] of unread.entries()) {
     s.status = "unread";
     const next = newTurn(tx, thread, { text: s.text, mode: "queue", origin: "user", status: "queued", client: turn.client });
-    next.queuePos = head--;
+    next.queuePos = head + i;
     s.requeuedAs = next.turnId;
     tx.putTurn(next);
     const it = tx.item(`${turn.turnId}:steer-${s.uuid}`);

@@ -624,6 +624,12 @@ export class Tx {
     };
     const ordered = [...this.dirty.values()];
     const threads = ordered.filter((d) => d.kind === "thread");
+    // Turns whose ordinal changed (a turn started ahead of ones queued before it) swap numbers: park the old rows on
+    // free negative ordinals first, or the first upsert would collide on (thread, ordinal).
+    for (const d of ordered) {
+      if (d.kind !== "turn") continue;
+      db.prepare("UPDATE ag_turns SET ordinal = -ordinal - 1 WHERE turn_id=? AND ordinal>0 AND ordinal<>?").run(d.v.turnId, d.v.ordinal);
+    }
     for (const d of ordered) {
       if (d.kind === "thread") continue;
       this.store.writeHook();

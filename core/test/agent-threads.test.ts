@@ -41,6 +41,8 @@ class FakeRuntime implements ProviderRuntime {
   autoStart = true;
   confirmInterrupt = true;
   steerFails = false;
+  /** Steers are taken but never read (the turn ends first). */
+  steerHolds = false;
   private n = 0;
   private closed = false;
   private resolveDone!: () => void;
@@ -71,7 +73,7 @@ class FakeRuntime implements ProviderRuntime {
   async steer(text: string, uuid: string): Promise<void> {
     if (this.steerFails) throw new Error("turn ended");
     this.steers.push(text);
-    this.emit({ t: "steer.delivered", promptUuid: uuid });
+    if (!this.steerHolds) this.emit({ t: "steer.delivered", promptUuid: uuid });
   }
   async interrupt(id?: string): Promise<void> {
     this.interrupts.push(id);
@@ -400,6 +402,32 @@ test("steer: a steer the provider couldn't take becomes the next queued turn (he
     assert.deepEqual(h.svc.hub.queue(id).map((t) => t.text), ["now please", "later"]);
     const active = h.svc.store.getTurn(thread(h, id).activeTurnId!)!;
     assert.equal(active.steers[0]!.status, "unread");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("steer: unread steers run next in the order they were sent, and the transcript lists turns in the order they ran", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    send(h, id, "run", "start");
+    await until(running(h, id));
+    const fake = h.fakes[0]!;
+    send(h, id, "later", "queue");
+    fake.steerHolds = true;
+    for (const t of ["s1", "s2", "s3"]) send(h, id, t, "steer");
+    await until(() => fake.steers.length === 3);
+    fake.settle();
+    await until(() => fake.dispatched.length === 2);
+    assert.deepEqual(h.svc.hub.queue(id).map((t) => t.text), ["s2", "s3", "later"]);
+    for (let n = 3; n <= 5; n++) {
+      fake.settle();
+      await until(() => fake.dispatched.length === n);
+    }
+    assert.deepEqual(fake.dispatched.map((t) => t.text), ["run", "s1", "s2", "s3", "later"]);
+    const listed = h.svc.store.turnsWhere(id, ["starting", "running", "completed"]).sort((a, b) => a.ordinal - b.ordinal);
+    assert.deepEqual(listed.map((t) => t.text), ["run", "s1", "s2", "s3", "later"]);
   } finally {
     await h.stop();
   }
