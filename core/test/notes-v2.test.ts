@@ -93,7 +93,7 @@ test("tree: create, order, update, move, remove a folder with its descendants, s
   assert.equal(b.icon, "📝");
   const c = store.create({ spaceId: S, parentId: null, kind: "note", afterId: a.id });
   assert.equal(c.order, 1.5);
-  assert.equal(c.title, "Untitled");
+  assert.equal(c.title, "");
   const d = store.create({ spaceId: S, parentId: null, kind: "note", afterId: b.id });
   assert.equal(d.order, 3);
   const f = store.create({ spaceId: S, parentId: null, kind: "folder", title: "Folder" });

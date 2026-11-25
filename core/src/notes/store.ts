@@ -112,11 +112,12 @@ const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 
 const invalid = (m: string) => new RpcError("invalid_params", m);
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+/** An empty title stays empty: clients show "Untitled" as a placeholder (it isn't text a person types after). */
 function cleanTitle(t: unknown): string {
-  if (typeof t !== "string") return "Untitled";
+  if (typeof t !== "string") return "";
   // eslint-disable-next-line no-control-regex
   const s = t.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 500);
-  return s || "Untitled";
+  return s;
 }
 function cleanIcon(i: unknown): string | null {
   if (i === null || i === undefined) return null;
