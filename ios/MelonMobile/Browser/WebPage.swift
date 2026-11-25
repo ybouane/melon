@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WebKit
 import MelonKit
 
@@ -79,7 +80,17 @@ final class WebPage: NSObject {
         webView.scrollView.keyboardDismissMode = .interactive
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // Pull down at the top to reload, as in Safari.
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(pulledToRefresh(_:)), for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
         observe()
+    }
+
+    @objc private func pulledToRefresh(_ control: UIRefreshControl) {
+        reload()
+        // The page's own progress takes over; the spinner goes once the reload is under way (or right away if it can't).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak control] in control?.endRefreshing() }
     }
 
     // MARK: Loading
