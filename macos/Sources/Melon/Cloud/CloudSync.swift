@@ -1652,7 +1652,13 @@ final class CloudSync: ObservableObject {
         let dk = keyring?.discoveryKey
         let access = await accountAccessKeys()
         let accessStamp = access.map { a in "\(a.epoch):" + (a.keys.keys.sorted().joined(separator: ",")) } ?? "-"
-        let stamp = "\(publishLocal)|\(token)|\(dk.map { B64U.encode(Data(SHA256.hash(data: Data($0.utf8)))) } ?? "-")|\(accessStamp)"
+        // Notes sync (docs/NOTES.md §4): the notes key of every epoch (never the keyring) and the Spaces synced here.
+        let notesKeys = keyring?.notesKeys
+        let notesSpaces = model.spaces.filter(\.isSynced).map(\.id).sorted()
+        let notesStamp = (notesKeys.map { k in k.keys.sorted().map { "\($0):\(k[$0]!)" }.joined(separator: ",") } ?? "-")
+            + "/" + notesSpaces.joined(separator: ",")
+        let stamp = "\(publishLocal)|\(token)|\(dk.map { B64U.encode(Data(SHA256.hash(data: Data($0.utf8)))) } ?? "-")|\(accessStamp)|"
+            + B64U.encode(Data(SHA256.hash(data: Data(notesStamp.utf8))))
         if stamp == handedSession { return }
         var p: [String: Any] = ["url": base.absoluteString, "accessToken": token, "version": CloudConfig.appVersion, "publishLocal": publishLocal]
         if let k = CloudConfig.buildKey { p["buildKey"] = k }
@@ -1660,6 +1666,9 @@ final class CloudSync: ObservableObject {
         if let dk { p["discoveryKey"] = dk }
         // Account access: one derived key per server (never the keyring), at the keyring's current epoch.
         if let access { p["accountAccess"] = ["epoch": access.epoch, "keys": access.keys] }
+        if let notesKeys, !notesKeys.isEmpty { p["notesKeys"] = notesKeys }
+        p["notesSpaces"] = notesSpaces
+        if let device = CloudAccount.shared.session?.deviceId { p["deviceId"] = device }
         do {
             _ = try await client.callRaw("remote.cloudSession", params: p, timeout: 60)
             handedSession = stamp
