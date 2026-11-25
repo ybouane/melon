@@ -19,6 +19,7 @@ enum TestKeys {
                 case "key": post(keyCode: UInt16(arg) ?? 36, chars: arg == "36" || arg == "76" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : "")
                 case "shot": kill(getpid(), SIGUSR1)
                 case "state": note(arg)
+                case "quit": NSLog("[Melon] test keys: quit"); NSApp.terminate(nil)
                 case "activate":
                     NSApp.activate(ignoringOtherApps: true)
                     (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.makeKeyAndOrderFront(nil)
