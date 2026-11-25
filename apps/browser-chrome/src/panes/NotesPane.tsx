@@ -1285,13 +1285,14 @@ function ConfirmDelete(props: {
 const CSS = `
 .nt-grid{display:grid;grid-template-columns:248px minmax(0,1fr);flex:1;min-height:0;container-type:inline-size}
 .nt-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-right:1px solid var(--border-subtle);background:var(--bg)}
-.nt-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg-panel)}
+.nt-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg)}
 .nt-side .mln-bar{gap:2px;padding:0 6px 0 8px}
 .nt-barbtn{width:28px;height:28px;flex:none}
 .nt-barbtn svg{width:16px;height:16px}
 .nt-search{position:relative;display:flex;flex:1;min-width:0;margin-right:4px}
 .nt-search__icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);color:var(--text-faint);pointer-events:none}
-.nt-search__input{padding-left:27px}
+.nt-search__input{height:30px;padding-left:27px;border:0;box-shadow:inset 0 0 0 .5px var(--border)}
+.nt-search__input:focus{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
 .nt-tree{padding:4px 6px 0;outline:none}
 .nt-tree.is-drop{box-shadow:inset 0 0 0 1.5px var(--accent-line);border-radius:8px}
 .nt-tail{height:40px}
