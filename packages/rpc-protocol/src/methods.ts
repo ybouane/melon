@@ -14,6 +14,8 @@ import type {
   AgentRunId,
   AvailabilityState,
   Backlink,
+  NoteNode,
+  NoteSearchHit,
   CommandOutputChunk,
   CommandResult,
   DispatchParams,
@@ -379,6 +381,32 @@ export interface RpcMethods {
   "notes.backlinks": { params: { spaceId: SpaceId; path: string }; result: Backlink[] };
   "notes.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
   "notes.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
+  // Notes v2 (docs/NOTES.md §4). `update`/`state` are base64 Yjs updates; `clientId` names the editor that sent it.
+  "notes.tree": { params: { spaceId: SpaceId }; result: { nodes: NoteNode[] } };
+  "notes.create": {
+    params: {
+      spaceId: SpaceId;
+      parentId: string | null;
+      kind: "folder" | "note";
+      title?: string;
+      icon?: string | null;
+      /** Put it right after this sibling (default: last). */
+      afterId?: string;
+      /** Seeds a new note's document (import): the first editor that opens it loads this Markdown. */
+      markdown?: string;
+    };
+    result: { node: NoteNode };
+  };
+  "notes.updateNode": {
+    params: { id: string; title?: string; icon?: string | null; parentId?: string | null; order?: number };
+    result: { node: NoteNode };
+  };
+  "notes.remove": { params: { id: string }; result: Record<string, never> };
+  "notes.open": { params: { id: string; clientId: string }; result: { state: string; seed?: string } };
+  "notes.push": { params: { id: string; update: string; markdown?: string; clientId: string }; result: Record<string, never> };
+  "notes.close": { params: { id: string; clientId: string }; result: Record<string, never> };
+  "notes.markdown": { params: { id: string }; result: { markdown: string } };
+  "notes.search": { params: { spaceId: SpaceId; q: string }; result: { hits: NoteSearchHit[] } };
 
   // ── tasks ──────────────────────────────────────────────────────────────────
   "tasks.list": { params: { spaceId: SpaceId }; result: Task[] };
@@ -482,6 +510,12 @@ export interface RpcMethods {
           /** Account access (docs/ACCOUNT-ACCESS.md): the account access key SEED (32 bytes, b64u) of each server this
            *  device may need, at the keyring's current epoch. Never the keyring itself. */
           accountAccess?: { epoch: number; keys: Record<string, string> };
+          /** Notes sync (docs/NOTES.md §4): the notes key of every epoch the keyring holds, `{"<epoch>": b64u(NK)}`,
+           *  and the Spaces this Mac syncs. Never the keyring itself. */
+          notesKeys?: Record<string, string>;
+          notesSpaces?: string[];
+          /** This device's id at Melon Cloud (HLC suffix for the records the Core pushes). */
+          deviceId?: string;
         }
       | { signedOut: true };
     result: { discovery: boolean; publishing: string[] };

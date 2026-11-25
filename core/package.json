@@ -30,7 +30,8 @@
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "vscode-jsonrpc": "^9.0.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yjs": "^13.6.33"
   },
   "optionalDependencies": {
     "node-pty": "^1.0.0"

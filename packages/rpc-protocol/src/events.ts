@@ -88,7 +88,10 @@ export interface CoreEvents {
    *  (`agents.searchSessions`). Debounced; sent while a client listed sessions in the last 10 minutes. */
   "agent.sessionsChanged": { at: number };
   "task.updated": { spaceId: string; task: Task };
+  /** v1: a note file changed; v2: the Space's notes tree changed (a node added, renamed, moved, removed). */
   "notes.changed": { spaceId: string };
+  /** v2: an update was applied to a note (`clientId` of the editor that pushed it, or "cloud"): open editors apply it. */
+  "notes.update": { id: string; update: string; clientId: string };
   "activity.updated": { snapshot: ActivitySnapshot };
   /** A connection to `host` needs its password: the app asks and answers with `ssh.answerPassword`. */
   "ssh.passwordRequest": { requestId: string; host: string; attempt: number };
