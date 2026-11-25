@@ -5,10 +5,12 @@ import Testing
 
 /// A scripted Melon Cloud behind URLProtocol: records every request, answers by method + path.
 final class MockCloud: URLProtocol, @unchecked Sendable {
-    struct Seen: Sendable { var host: String; var method: String; var path: String; var headers: [String: String]; var body: JSON? }
+    struct Seen: Sendable { var host: String; var method: String; var path: String; var headers: [String: String]; var body: JSON?; var query: String? = nil }
     static let seen = Mutex<[Seen]>([])
     /// host → "GET /v1/shares" → answer (each test uses its own host, so tests can run in parallel).
     static let routes = Mutex<[String: [String: JSON]]>([:])
+    /// host → "GET /v1/sync/pull" → answers given once each, in order, before `routes` (scripted sequences).
+    static let queued = Mutex<[String: [String: [JSON]]]>([:])
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host?.hasSuffix(".test") == true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -28,9 +30,16 @@ final class MockCloud: URLProtocol, @unchecked Sendable {
         let path = r.url!.path, host = r.url!.host!
         Self.seen.withLock {
             $0.append(Seen(host: host, method: r.httpMethod ?? "GET", path: path, headers: r.allHTTPHeaderFields ?? [:],
-                           body: body.flatMap { try? JSON.parse($0) }))
+                           body: body.flatMap { try? JSON.parse($0) }, query: r.url!.query))
         }
-        var answer = Self.routes.withLock { $0[host]?["\(r.httpMethod ?? "GET") \(path)"] }
+        let route = "\(r.httpMethod ?? "GET") \(path)"
+        var answer = Self.queued.withLock { q -> JSON? in
+            guard var list = q[host]?[route], !list.isEmpty else { return nil }
+            let first = list.removeFirst()
+            q[host]![route] = list
+            return first
+        }
+        if answer == nil { answer = Self.routes.withLock { $0[host]?[route] } }
         if answer == nil, path.hasPrefix("/v1/purges/") { answer = [:] }
         if answer == nil, path == "/v1/sync/push", let ops = body.flatMap({ try? JSON.parse($0) })?["ops"]?.array {
             answer = ["results": .array(ops.map { ["collection": $0["collection"]!, "id": $0["id"]!, "accepted": true, "seq": 9] }), "cursor": 9]

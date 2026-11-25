@@ -652,6 +652,8 @@ public final class MelonServices {
     public let spaces = SyncedSpacesStore()
     public let environments = EnvironmentHub()
     public let vault = SyncVault()
+    /// Notes of every synced Space (docs/NOTES.md §7), on this phone and synced end to end encrypted.
+    public let notes = NotesStore()
     let runtime = ServicesRuntime()
 
     public init() {

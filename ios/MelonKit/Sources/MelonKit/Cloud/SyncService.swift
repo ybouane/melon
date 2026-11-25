@@ -50,6 +50,12 @@ final class SyncService: SyncImpl {
     var onSharesChanged: (() -> Void)?
     /// Told when a server published a new endpoint lease (live `{"type":"endpoint","serverId"}`).
     var onEndpoint: ((String) -> Void)?
+    /// Told on every live `changed` frame (notes keep their own cursor and pull then too, docs/NOTES.md §7.1).
+    var onCloudChanged: (() -> Void)?
+    /// Told after each round that had the account key (notes catch up once the key arrives).
+    var onKeyedRound: (() -> Void)?
+    /// Told when the vault was reset (every synced record is gone, notes included).
+    var onVaultReset: (() -> Void)?
 
     private let cacheFile: URL
 
@@ -155,6 +161,7 @@ final class SyncService: SyncImpl {
             }
             if Date().timeIntervalSince(lastDevicesFetch) > 600 { await fetchDeviceNames() }
             store?.status = .upToDate(at: Date())
+            if keyring != nil { onKeyedRound?() }
         } catch let e as CloudError where e.code == "offline" {
             store?.status = .offline
         } catch let e as CloudError where e.code == "signed_out" {
@@ -329,6 +336,7 @@ final class SyncService: SyncImpl {
         cache.cursor = 0
         rebuild()
         save()
+        onVaultReset?()
     }
 
     /// Re-upload a batch of records the phone writes (web tabs) that are still sealed under an older epoch.
@@ -628,7 +636,7 @@ final class SyncService: SyncImpl {
                         let msg = try await ws.receive()
                         backoff = 2
                         guard case .string(let s) = msg else { continue }
-                        if s.contains("\"changed\"") { self.syncSoon() }
+                        if s.contains("\"changed\"") { self.syncSoon(); self.onCloudChanged?() }
                         if s.contains("\"vault-"), let m = try? JSON.parse(s), m["type"]?.string?.hasPrefix("vault-") == true {
                             self.vault?.live(m)
                         }

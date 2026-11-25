@@ -26,10 +26,20 @@ import Foundation
     sync.onSharesChanged = { [weak env] in env?.sharesChanged() }
     sync.onEndpoint = { [weak env] serverId in env?.endpointChanged(serverId: serverId) }
     sync.onAccountAccessChanged = { [weak env] spaceId, on in env?.accountAccessChanged(spaceId: spaceId, on: on) }
-    account.onChange = { [weak sync, weak env] in
+    // Notes (docs/NOTES.md §7.1): their own cursor and queue, sealed with the notes key, pushed for synced Spaces only.
+    let notes = NotesSync(api: api, store: services.notes, keyring: { [weak vault] in vault?.keyring })
+    services.notes.syncedSpaces = { [weak spaces = services.spaces] in
+        Set((spaces?.spaces ?? []).filter { !$0.isDetached }.map(\.id))
+    }
+    sync.onCloudChanged = { [weak notes] in notes?.cloudChanged() }
+    sync.onKeyedRound = { [weak notes] in notes?.keyringMayHaveChanged() }
+    sync.onVaultReset = { [weak notes] in notes?.vaultWasReset() }
+    services.runtime.notes = notes
+    account.onChange = { [weak sync, weak env, weak notes] in
         Task { @MainActor in
             await sync?.accountChanged()
             env?.sharesChanged()
+            await notes?.accountChanged()
         }
     }
     services.account.impl = account
@@ -44,6 +54,7 @@ import Foundation
     var sync: SyncService?
     var environments: EnvironmentService?
     var vault: VaultService?
+    var notes: NotesSync?
 }
 
 /// Melon Cloud settings baked into the app's Info.plist (`MelonCloudURL`, `MelonCloudBuildKey`, `MelonCloudVersion`),
