@@ -486,6 +486,21 @@ extension AgentPresentation {
         let all = state.timelineTurns
         let turns = lastTurns.map { Array(all.suffix(max(1, $0))) } ?? all
         let lastActive = turns.last(where: \.isActive)
+        // Turns written outside Melon come in runs: one "N messages added in …" row at a run's first turn, counting the
+        // whole run (none when the Core already marked it with a divider), as on the Mac.
+        var extRuns: [String: (count: Int, divided: Bool)] = [:]
+        for (k, t) in turns.enumerated() where t.origin == "external" && (k == 0 || turns[k - 1].origin != "external") {
+            var count = 0, divided = false
+            var j = k
+            while j < turns.count, turns[j].origin == "external" {
+                for i in state.turnItems(turns[j].turnId) {
+                    if i.type == "divider" && i.payload.divider == "external" { divided = true }
+                    if i.type == "user_message" || i.type == "assistant_message" { count += 1 }
+                }
+                j += 1
+            }
+            extRuns[t.turnId] = (count, divided)
+        }
         for turn in turns {
             let live = turn.turnId == lastActive?.turnId
             let items = state.turnItems(turn.turnId)
@@ -495,9 +510,8 @@ extension AgentPresentation {
             let steerItems = items.filter { $0.type == "user_message" && $0.itemId != userItem?.itemId && !($0.payload.text ?? "").isEmpty }
             let inline = Set(steerItems.compactMap { $0.payload.steer?.uuid })
             // The Core's own divider ("3 messages added in Claude Code") says it already.
-            if turn.origin == "external", !items.contains(where: { $0.type == "divider" && $0.payload.divider == "external" }) {
-                let count = items.filter { $0.type == "user_message" || $0.type == "assistant_message" }.count
-                rows.append(.init(id: "\(turn.turnId):ext", kind: .external(turn: turn, label: turn.externalLabel ?? "another app", count: count)))
+            if let run = extRuns[turn.turnId], !run.divided {
+                rows.append(.init(id: "\(turn.turnId):ext", kind: .external(turn: turn, label: turn.externalLabel ?? "another app", count: run.count)))
             }
             if !prompt.isEmpty {
                 // Steers with a row of their own leave the prompt's chips (the rest are still on their way).
