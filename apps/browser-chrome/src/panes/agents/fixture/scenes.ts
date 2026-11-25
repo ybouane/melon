@@ -577,3 +577,25 @@ export function scene(name: SceneName): Scene {
     }
   }
 }
+
+
+/** A real thread exported to `thread.json` (not committed): `json` opens like the Core's snapshot (newest turns, the
+ *  rest paged in), `jsonall` with every item loaded (a pane left open for hours). For measuring the pane on long threads. */
+export function jsonScene(data: { thread: SnapshotResult["thread"]; turns: ThreadTurn[]; items: ThreadItem[] }, all: boolean): Scene {
+  const turns = [...data.turns].sort((a, b) => a.ordinal - b.ordinal);
+  const shown = all ? turns : turns.slice(-10);
+  const ids = new Set(shown.map((t) => t.turnId));
+  return {
+    v2: true,
+    run: run({ id: data.thread.threadId as AgentRun["id"] }),
+    history: { turns, items: data.items },
+    snapshot: {
+      kind: "snapshot",
+      seq: 10_000,
+      thread: { ...data.thread, threadId: RUN as SnapshotResult["thread"]["threadId"] },
+      turns: shown,
+      items: data.items.filter((i) => ids.has(i.turnId)),
+      historyCursor: all ? null : `t${shown[0]!.turnId}`,
+    },
+  };
+}

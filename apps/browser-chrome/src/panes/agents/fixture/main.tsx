@@ -9,12 +9,15 @@ import "@melon/ui/tokens.css";
 import "../../../styles.css";
 import { AgentsPane } from "../../AgentsPane.js";
 import { installMockCore } from "./mockCore.js";
-import { RUN, SPACE, scene, type SceneName } from "./scenes.js";
+import { RUN, SPACE, jsonScene, scene, type SceneName } from "./scenes.js";
 import { draftKey, saveDraft } from "../composer/drafts.js";
 
 const q = new URLSearchParams(location.search);
-const name = (q.get("scene") ?? "working") as SceneName;
-const sc = scene(name);
+const name = (q.get("scene") ?? "working") as SceneName | "json" | "jsonall";
+const sc =
+  name === "json" || name === "jsonall"
+    ? jsonScene(await (await fetch("/thread.json")).json(), name === "jsonall")
+    : scene(name);
 document.documentElement.dataset.theme = q.get("theme") === "dark" ? "dark" : "light";
 // The Space's colour (SinglePane sets it for a real tool tab).
 document.documentElement.style.setProperty("--accent", q.get("accent") ?? "hsl(152 52% 40%)");
@@ -30,6 +33,8 @@ if (!sc.creating && !q.has("run")) {
   history.replaceState(null, "", u.href);
 }
 installMockCore(sc);
+// The newest turn, for tests that stream into it (`window.__melonMock.emit`).
+(window as unknown as { __fixtureTurn?: string }).__fixtureTurn = sc.snapshot?.turns.filter((t) => t.status === "running").at(-1)?.turnId ?? sc.snapshot?.turns.at(-1)?.turnId;
 const paneProps = { params: { spaceId: SPACE } } as unknown as IDockviewPanelProps;
 // `?click=Show diff,…`: press buttons by their text once the pane has drawn (screenshots of opened states).
 const clicks = (q.get("click") ?? "").split(",").filter(Boolean);
