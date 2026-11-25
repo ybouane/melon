@@ -1220,6 +1220,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "open-peek", "open-window":
             if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
         case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
+        case "copy-link":     NSPasteboard.general.copyURL(url)   // Copy Link Address, without its trackers
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
         case "hover-url":        browser.hoveredLink = url   // engine UpdateTargetURL → bottom-left link pill

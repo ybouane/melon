@@ -2043,7 +2043,7 @@ final class BrowserModel: ObservableObject {
     func copyLinkAsMarkdown(_ id: UUID) {
         guard let t = info(id), !t.url.isEmpty else { return }
         let title = t.displayTitle.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
-        let url = t.url.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
+        let url = LinkCleaner.clean(t.url).replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("[\(title)](\(url))", forType: .string)
     }
@@ -2815,7 +2815,7 @@ extension NSPasteboard {
             .replacingOccurrences(of: " ", with: "%20")
         guard !s.isEmpty else { return }
         clearContents()
-        setString(s, forType: .string)
+        setString(LinkCleaner.clean(s), forType: .string)
     }
 }
 
