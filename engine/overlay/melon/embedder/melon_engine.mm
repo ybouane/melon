@@ -1850,9 +1850,14 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
       break;
     case kMelonCtxCopyLinkAddress: {
       NSLog(@"[MelonEngine] context menu: Copy Link Address");
-      NSPasteboard* pb = [NSPasteboard generalPasteboard];
-      [pb clearContents];
-      [pb setString:base::SysUTF8ToNSString(_linkURL) forType:NSPasteboardTypeString];
+      // The shell copies it, without the link's tracking parameters; written here only when no shell listens.
+      if (melon::g_contextMenuObserver) {
+        melon::MelonFireContextAction(@"copy-link", base::SysUTF8ToNSString(_linkURL));
+      } else {
+        NSPasteboard* pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        [pb setString:base::SysUTF8ToNSString(_linkURL) forType:NSPasteboardTypeString];
+      }
       break;
     }
     case kMelonCtxCopyImageAddress: {
