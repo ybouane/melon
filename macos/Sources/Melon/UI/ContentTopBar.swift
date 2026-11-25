@@ -262,7 +262,7 @@ struct PaneHeader: View {
 
     @ViewBuilder private var downloadsButton: some View {
         if !downloads.items.isEmpty {
-            Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads) } label: {
+            Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads, browser: browser, accentHex: accent) } label: {
                 Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
                     .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                     .foregroundStyle(downloads.hasActive ? Theme.frameText(accent) : Theme.frameTextMuted(accent))
@@ -270,6 +270,7 @@ struct PaneHeader: View {
             }
             .buttonStyle(ChromeButtonStyle(accentHex: accent))
             .background(PanelAnchorReader(anchor: downloadsAnchor))
+            .onAppear { if focused { DownloadsPopover.currentAnchor = downloadsAnchor } }
             .accessibilityLabel("Downloads")
             .accessibilityValue(downloads.hasActive ? "In progress" : "")
             .help("Downloads")

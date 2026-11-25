@@ -3264,11 +3264,12 @@ private struct SidebarNavCluster: View {
     var body: some View {
         HStack(spacing: 0) {
             if !downloads.items.isEmpty {
-                Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads) } label: {
+                Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
                     icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true)
                 }
                 .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
                 .background(PanelAnchorReader(anchor: downloadsAnchor))
+                .onAppear { DownloadsPopover.currentAnchor = downloadsAnchor }
                 .help("Downloads").accessibilityLabel("Downloads")
             }
             button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) { if let id { browser.back(id) } }

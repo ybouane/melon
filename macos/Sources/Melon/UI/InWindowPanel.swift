@@ -16,7 +16,9 @@ final class InWindowPanel {
     static let radius: CGFloat = 14
 
     /// Shows `content` next to `anchor`: under it when there's room to line up with its right edge, else beside it (the sidebar's field).
-    static func show<Content: View>(owner: AnyHashable, from anchor: NSView, width: CGFloat = 320, onClose: (() -> Void)? = nil,
+    /// `veil` is how much of the surface color covers the glass (less shows more of it); `glassTint` colors the glass.
+    static func show<Content: View>(owner: AnyHashable, from anchor: NSView, width: CGFloat = 320, veil: Double = 0.72,
+                                    glassTint: Color? = nil, onClose: (() -> Void)? = nil,
                                     @ViewBuilder content: () -> Content) {
         dismiss()
         guard let root = anchor.window?.contentView else { return }
@@ -38,11 +40,14 @@ final class InWindowPanel {
 
         let box = PanelContainer(frame: NSRect(x: x, y: originY(120), width: width, height: 120))
         box.wantsLayer = true
+        let exp = ProcessInfo.processInfo.environment["MELON_PANEL_EXP"] ?? ""
+        if exp.contains("noshadow") { box.layer?.shadowOpacity = 0 } else {
         box.layer?.shadowColor = NSColor.black.cgColor
         box.layer?.shadowOpacity = 0.32
         box.layer?.shadowRadius = 22
         box.layer?.shadowOffset = NSSize(width: 0, height: -8)
         box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        }
         // The content is clipped to the rounded shape by its own layer: unclipped, the glass and its backdrop drew past
         // the corners and the shadow (on the outer box, which can't clip without losing it) showed them as square corners.
         let clip = NSView(frame: box.bounds)
@@ -51,10 +56,16 @@ final class InWindowPanel {
         clip.layer?.cornerCurve = .continuous
         clip.layer?.masksToBounds = true
         clip.autoresizingMask = [.width, .height]
-        let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, content: content()) { [weak box] h in
+        if exp.contains("mask") {
+            clip.layer?.masksToBounds = false; clip.layer?.cornerRadius = 0
+            let m = CAShapeLayer(); m.path = CGPath(roundedRect: clip.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+            clip.layer?.mask = m
+        }
+        let host = NSHostingView(rootView: PanelChrome(width: width, maxHeight: maxHeight, veil: veil, glassTint: glassTint, content: content()) { [weak box] h in
             guard let box else { return }
             box.frame = NSRect(x: x, y: originY(h), width: width, height: h)
             box.layer?.shadowPath = CGPath(roundedRect: box.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+            if let m = clip.layer?.mask as? CAShapeLayer { m.frame = clip.bounds; m.path = CGPath(roundedRect: clip.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil) }
         })
         host.frame = clip.bounds
         host.autoresizingMask = [.width, .height]
@@ -66,8 +77,9 @@ final class InWindowPanel {
         self.container = box
         self.ownerID = owner
         self.onClose = onClose
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            guard e.keyCode == 53 else { return e }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak root] e in
+            // Only Escape in this window: one in a panel of its own (Quick Look) is that panel's.
+            guard e.keyCode == 53, e.window == nil || e.window === root?.window else { return e }
             dismiss()
             return nil
         }
@@ -82,6 +94,13 @@ final class InWindowPanel {
             group.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer.add(group, forKey: "appear")
         }
+    }
+
+    /// Hides the panel and its click-catcher while something is dragged out of it, so the view under it (a web page)
+    /// can take the drop; showing it again if the drag was cancelled.
+    static func setHiddenForDrag(_ hidden: Bool) {
+        catcher?.isHidden = hidden
+        container?.isHidden = hidden
     }
 
     static func dismiss() {
@@ -114,6 +133,8 @@ private struct PanelHeightKey: PreferenceKey {
 private struct PanelChrome<Content: View>: View {
     let width: CGFloat
     let maxHeight: CGFloat
+    var veil: Double = 0.72
+    var glassTint: Color?
     let content: Content
     var onHeight: (CGFloat) -> Void
     @State private var natural: CGFloat = 0
@@ -126,7 +147,7 @@ private struct PanelChrome<Content: View>: View {
         }
         .scrollDisabled(natural <= maxHeight)
         .frame(width: width, height: natural > 0 ? min(natural, maxHeight) : nil)
-        .glassSurface(cornerRadius: InWindowPanel.radius, veil: 0.72, shadow: false)
+        .glassSurface(cornerRadius: InWindowPanel.radius, veil: veil, shadow: false, glassTint: glassTint)
         .onPreferenceChange(PanelHeightKey.self) { h in
             guard h > 0, h != natural else { return }
             natural = h

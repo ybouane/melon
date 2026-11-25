@@ -964,6 +964,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let sid = self.browser.currentSpaceId ?? self.model.activeSpaceId
             _ = EngineBridge.shared.engine?.searchEngines?(forProfileId: sid.flatMap { SpaceProfiles.map[$0] } ?? sid ?? "default")
         }
+        // Dev: --melon-test-downloads <dir> fills the downloads list (the files in <dir> as finished downloads, plus an
+        // active, a paused and a failed one) and opens the popover; --melon-test-downloads-menu <row> then opens that
+        // row's context menu (its items written to --melon-test-downloads-out), --melon-test-downloads-ql <row> Quick Looks it.
+        if let dir = Self.argValue("--melon-test-downloads") {
+            let delay = Self.argValue("--melon-eval-delay").flatMap { Double($0) } ?? 5
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                if dir != "-" { DownloadsManager.shared.seedForTest(dir: URL(fileURLWithPath: dir)) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    DownloadsPopover.testShow(browser: self.browser,
+                                              menuRow: Self.argValue("--melon-test-downloads-menu").flatMap { Int($0) },
+                                              quickLookRow: Self.argValue("--melon-test-downloads-ql").flatMap { Int($0) },
+                                              dump: Self.argValue("--melon-test-downloads-out"))
+                }
+            }
+        }
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
             let pane = Self.argValue("--melon-settings-pane").flatMap(SettingsDialog.Pane.init(rawValue:))
