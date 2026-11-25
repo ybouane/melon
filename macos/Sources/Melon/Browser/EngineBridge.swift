@@ -213,6 +213,10 @@ final class EngineBridge {
     /// Register a callback for Chromium-engine downloads (guid, filename, path, progress 0…1 or -1, state
     /// "active"|"paused"|"done"|"failed", error text). ObjC selector `setDownloadObserver:`.
     @objc optional func setDownloadObserver(_ handler: @escaping (String, String, String, Double, String, String) -> Void)
+    /// Companion of `setDownloadObserver`, fired right after it with a dictionary: guid, url, sourceURL, referrer, mime,
+    /// receivedBytes, totalBytes (-1 unknown), speed (bytes/s), timeRemaining (s, -1 unknown), canResume, startTime,
+    /// dangerous. ObjC selector `setDownloadDetailObserver:`.
+    @objc optional func setDownloadDetailObserver(_ handler: @escaping (NSDictionary) -> Void)
     /// Chrome's password engine offers to save/update a submitted login: `(promptId, view, origin, username,
     /// isUpdate)`. The shell shows a native banner and replies once via `respondToPasswordPrompt` with
     /// "save" | "never" | "notnow". ObjC selector `setPasswordSaveObserver:`.

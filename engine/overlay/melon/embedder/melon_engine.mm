@@ -3000,6 +3000,11 @@ std::string MelonSanitizeProfileDirName(const std::string& profile_id) {
 // Installed via -setDownloadObserver:. Args: guid, filename, full path, progress (0-1, -1 unknown),
 // state ("active"|"paused"|"done"|"failed"), error text ("" unless failed).
 inline void (^g_downloadObserver)(NSString*, NSString*, NSString*, double, NSString*, NSString*) = nil;
+// Optional richer companion, installed via -setDownloadDetailObserver: and fired right after
+// g_downloadObserver for the same update. Keys: guid, url, sourceURL (the tab's page), referrer, mime,
+// receivedBytes, totalBytes (-1 unknown), speed (bytes/s), timeRemaining (seconds, -1 unknown),
+// canResume, startTime (seconds since 1970), dangerous.
+inline void (^g_downloadDetailObserver)(NSDictionary*) = nil;
 
 class MelonDownloadReporter : public content::DownloadManager::Observer,
                               public download::DownloadItem::Observer {
@@ -3037,11 +3042,43 @@ class MelonDownloadReporter : public content::DownloadManager::Observer,
         else if (action == "resume") item->Resume(/*user_resume=*/true);
         else if (action == "cancel") item->Cancel(/*user_cancel=*/true);
         else if (action == "remove") item->Remove();
+        else if (action == "retry") return Retry(entry.first, item);
         else return false;
         return true;
       }
     }
     return false;
+  }
+
+  // Resume an interrupted download when Chromium can; otherwise start it again from its URL in the same
+  // profile (what Chrome's "Retry" does for a cancelled / non-resumable download).
+  static bool Retry(content::DownloadManager* dm, download::DownloadItem* item) {
+    if (item->GetState() == download::DownloadItem::INTERRUPTED && item->CanResume()) {
+      item->Resume(/*user_resume=*/true);
+      return true;
+    }
+    GURL url = item->GetURL();
+    if (!dm || !url.is_valid()) return false;
+    net::NetworkTrafficAnnotationTag annotation =
+        net::DefineNetworkTrafficAnnotation("melon_download_retry", R"(
+          semantics {
+            sender: "Melon downloads"
+            description: "Downloading a file again after it failed or was cancelled."
+            trigger: "User chooses Retry on a download in the downloads popover."
+            data: "None."
+            destination: WEBSITE
+          }
+          policy {
+            cookies_allowed: YES
+            cookies_store: "user"
+            setting: "Triggered only by an explicit Retry."
+            policy_exception_justification: "Not implemented."
+          })");
+    auto params = std::make_unique<download::DownloadUrlParameters>(url, annotation);
+    if (item->GetReferrerUrl().is_valid()) params->set_referrer(item->GetReferrerUrl());
+    params->set_download_source(download::DownloadSource::RETRY);
+    dm->DownloadUrl(std::move(params), /*blob_url_loader_factory=*/nullptr);
+    return true;
   }
 
   void OnDownloadCreated(content::DownloadManager*, download::DownloadItem* item) override {
@@ -3081,6 +3118,24 @@ class MelonDownloadReporter : public content::DownloadManager::Observer,
     NSString* name = base::SysUTF8ToNSString(item->GetFileNameToReportUser().AsUTF8Unsafe());
     g_downloadObserver(base::SysUTF8ToNSString(item->GetGuid()), name,
                        base::SysUTF8ToNSString(path.AsUTF8Unsafe()), progress, state, error);
+    if (g_downloadDetailObserver) {
+      base::TimeDelta remaining;
+      double left = item->TimeRemaining(&remaining) ? remaining.InSecondsF() : -1.0;
+      g_downloadDetailObserver(@{
+        @"guid" : base::SysUTF8ToNSString(item->GetGuid()),
+        @"url" : base::SysUTF8ToNSString(item->GetURL().spec()),
+        @"sourceURL" : base::SysUTF8ToNSString(item->GetTabUrl().spec()),
+        @"referrer" : base::SysUTF8ToNSString(item->GetReferrerUrl().spec()),
+        @"mime" : base::SysUTF8ToNSString(item->GetMimeType()),
+        @"receivedBytes" : @(item->GetReceivedBytes()),
+        @"totalBytes" : @(total > 0 ? total : -1),
+        @"speed" : @(item->CurrentSpeed()),
+        @"timeRemaining" : @(left),
+        @"canResume" : @(item->CanResume()),
+        @"startTime" : @(item->GetStartTime().InSecondsFSinceUnixEpoch()),
+        @"dangerous" : @(item->IsDangerous()),
+      });
+    }
   }
 
   raw_ptr<content::DownloadManager> manager_;
@@ -6781,6 +6836,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)setDownloadObserver:(void (^)(NSString* guid, NSString* filename, NSString* path, double progress,
                                       NSString* state, NSString* error))handler {
   melon::g_downloadObserver = [handler copy];
+}
+
+// Companion detail observer (bytes, speed, time left, source URLs); see g_downloadDetailObserver.
+- (void)setDownloadDetailObserver:(void (^)(NSDictionary* detail))handler {
+  melon::g_downloadDetailObserver = [handler copy];
 }
 
 // Pause / resume / cancel / remove (from the list) a Chromium-engine download by guid. NO if it's gone.
