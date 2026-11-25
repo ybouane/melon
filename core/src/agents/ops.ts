@@ -187,7 +187,8 @@ export function drain(tx: Tx, thread: ThreadRow): Turn | undefined {
   if (activeTurn(tx, thread)) return undefined;
   if (thread.queuePaused) return undefined;
   const a = thread.availability;
-  if (isExternal(a) || a.availability === "unavailable" || a.conflict) return undefined;
+  // Another app having the session open doesn't hold the queue (T3): only a session that can't be resumed does.
+  if (a.availability === "unavailable") return undefined;
   if (tx.requestsOf(thread.threadId, "pending").length) return undefined;
   const next = queued(tx, thread.threadId).find((t) => t.gate !== "manual");
   if (!next) return undefined;

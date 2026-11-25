@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
-import type { CommandResult, NativeSessionBusyDetails, ThreadId, Turn } from "@melon/types";
+import type { CommandResult, ThreadId, Turn } from "@melon/types";
 import { asAgentRunId, asSpaceId } from "@melon/types";
 import { type AgentCommand, type Caller, CONTINUE_PROMPT, idleAvailability, type ThreadRow } from "./model.js";
 import {
@@ -33,18 +33,6 @@ import { applyNative } from "./native/apply.js";
 export type Decision = Omit<CommandResult, "commandId" | "seq">;
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-
-export function busyError(thread: ThreadRow): RpcError {
-  const a = thread.availability;
-  const holder = a.holder ?? { label: "another program", since: a.checkedAt, confidence: "unknown" as const };
-  const details: NativeSessionBusyDetails = {
-    state: a.availability === "running_external" ? "running_external" : "open_external",
-    holder,
-    choices: ["follow", "queue", "fork", "take_over"],
-  };
-  const what = a.availability === "running_external" ? "is working in" : "is open in";
-  return new RpcError("native_session_busy", `This session ${what} ${holder.label}. Queue your message for when it's free, follow it live, or fork it.`, details as unknown as Record<string, unknown>);
-}
 
 /** The CLI command that carries a released session on (§8 Release). */
 export function resumeCommandFor(thread: ThreadRow, nativeId?: string): CommandResult["resumeCommand"] | undefined {
@@ -85,7 +73,6 @@ export function decide(tx: Tx, cmd: AgentCommand, caller: Caller): Decision {
     case "thread.compact": {
       const t = requireThread(tx, cmd.threadId);
       if (activeTurn(tx, t)) throw new RpcError("busy", "Wait for the agent to finish this turn first.");
-      if (isExternal(t.availability)) throw busyError(t);
       const turn = newTurn(tx, t, { text: "/compact", mode: "start", origin: "user", status: "starting", client: caller.client });
       turn.compact = true;
       startTurn(tx, t, turn);
@@ -304,12 +291,9 @@ function dispatch(tx: Tx, cmd: Extract<AgentCommand, { type: "turn.dispatch" }>,
     const started = drain(tx, t);
     return finish({ threadId: t.threadId, turnId: turn.turnId, outcome: started?.turnId === turn.turnId ? "started" : outcome });
   };
+  // Open in another app (Claude Code, the Claude app): send anyway, as T3 does. The provider resumes the session from
+  // its file; Codex itself refuses a second writer, and that refusal fails the turn with its reason (startFailed).
   const a = t.availability;
-  if (isExternal(a)) {
-    if (cmd.mode === "queue") return enqueue("external_free");
-    if (cmd.mode === "defer") return enqueue("manual", "tail", "deferred");
-    throw busyError(t);
-  }
   if (a.availability === "unavailable") {
     if (cmd.mode === "defer") return enqueue("manual", "tail", "deferred");
     throw new RpcError("unavailable", a.reasonText ?? "This session can't be resumed.", { reason: a.reason });
@@ -418,7 +402,6 @@ function queueOp(tx: Tx, cmd: Extract<AgentCommand, { type: "queue" }>, caller: 
 }
 
 function sendNow(tx: Tx, t: ThreadRow, turn: Turn, done: (o: string, id?: string) => Decision): Decision {
-  if (isExternal(t.availability)) throw busyError(t);
   if (activeTurn(tx, t)) {
     turn.gate = null;
     turn.queuePos = queuePosition(tx, t.threadId, "head");
@@ -601,21 +584,12 @@ function startFailed(tx: Tx, cmd: Extract<AgentCommand, { type: "turn.startFaile
   const turn = tx.turn(cmd.turnId);
   if (!turn || turn.status !== "starting") return { outcome: "noop" };
   if (cmd.code === "native_session_busy") {
-    // The guard refused (§7.4): the message waits for the session to be free instead of being lost.
-    turn.status = "queued";
-    turn.gate = "external_free";
-    turn.queuePos = queuePosition(tx, t.threadId, "head");
-    tx.putTurn(turn);
-    const userItem = tx.item(`${turn.turnId}:user`);
-    if (userItem) {
-      // It will be added again when the turn really starts.
-      userItem.payload = { ...userItem.payload, superseded: true };
-      tx.putItem(userItem);
-    }
-    if (t.activeTurnId === turn.turnId) delete t.activeTurnId;
-    const holder = cmd.holder ?? { label: "another program", since: tx.now, confidence: "unknown" as const };
+    // Codex refused a second writer (T3 CodexAdapterV2): the turn fails with Codex's reason; the user quits the other
+    // client and sends again. Nothing is queued behind the other app.
+    endWithoutProvider(tx, t, turn, "failed", { message: cmd.message, cause: "native_session_busy" });
+    addNotice(tx, t, cmd.message, { type: "error", turn });
+    const holder = cmd.holder ?? { label: "another Codex client", since: tx.now, confidence: "unknown" as const };
     setAvailability(tx, t, { availability: cmd.observedState === "running_external" ? "running_external" : "open_external", holder });
-    addNotice(tx, t, `This session is open in ${holder.label}, so your message waits until it's free.`, { notice: "info" });
   } else {
     endWithoutProvider(tx, t, turn, "failed", { message: cmd.message, cause: cmd.code === "unavailable" ? undefined : "provider_exited" });
     addNotice(tx, t, cmd.message, { type: "error", turn });
@@ -623,7 +597,7 @@ function startFailed(tx: Tx, cmd: Extract<AgentCommand, { type: "turn.startFaile
   }
   recount(tx, t);
   tx.putThread(t);
-  return { threadId: t.threadId, turnId: turn.turnId, outcome: cmd.code === "native_session_busy" ? "queued" : "failed" };
+  return { threadId: t.threadId, turnId: turn.turnId, outcome: "failed" };
 }
 
 // ── ownership (§7.2) ──────────────────────────────────────────────────────────────────────────────────────────────

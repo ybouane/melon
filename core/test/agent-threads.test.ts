@@ -644,7 +644,7 @@ test("detection (Codex, real lsof): a child holding the lock file open is found"
 
 // ── the guard ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-test("guard: never a second provider process — refused while another process holds it, queued for when it's free, one spawn per session", async () => {
+test("guard: another app holding a Claude session doesn't stop a send (T3): it resumes from the file; one spawn per session", async () => {
   const fakeHome = await mkdtemp(join(tmpdir(), "melon-athg-"));
   const h = await harness({ fakeHome, monitorExec: undefined });
   const holder = sleeper();
@@ -654,39 +654,17 @@ test("guard: never a second provider process — refused while another process h
     const sid = randomUUID();
     const id = newThread(h, { nativeId: sid });
     sessionFile(fakeHome, holder.pid!, sid, { procStart: lstartOf(holder.pid!), status: "idle" });
-    // The RPC path checks first: native_session_busy with the D3 choices, nothing spawned.
     await h.svc.precheck(id);
-    assert.throws(
-      () => send(h, id, "hi", "auto"),
-      (e: { code?: string; details?: { choices?: string[]; holder?: { pid?: number } } }) =>
-        e.code === "native_session_busy" && e.details?.holder?.pid === holder.pid && !!e.details?.choices?.includes("queue"),
-    );
-    assert.equal(h.svc.registry.spawns, 0);
-    // Queue for when it's free.
-    const q = send(h, id, "when free", "queue");
-    assert.equal(h.svc.store.getTurn(q.turnId!)!.gate, "external_free");
-    // The race: a thread Melon thinks is idle — the guard inside acquire still refuses, and the message waits.
-    const sid2 = randomUUID();
-    const id2 = newThread(h, { nativeId: sid2 });
-    sessionFile(fakeHome, process.pid, sid2, {}); // no procStart: heuristic holder, still counts
-    const r2 = send(h, id2, "racing", "start");
-    await until(() => h.svc.store.getTurn(r2.turnId!)!.status === "queued", 8000, "guard requeue");
-    assert.equal(h.svc.store.getTurn(r2.turnId!)!.gate, "external_free");
-    assert.equal(h.svc.registry.spawns, 0, "the guard refused before any spawn");
-    // The holder exits: the gate opens, one process starts and gets the queued message.
-    holder.kill("SIGKILL");
-    await new Promise((r) => holder.once("exit", r));
-    await h.svc.monitor.check(id);
+    assert.equal(thread(h, id).availability.availability, "open_external");
+    // Sent at once, no refusal and no queue: Claude resumes the session from its file.
+    const r = send(h, id, "hi", "auto");
+    assert.equal(r.outcome, "started");
     await until(() => h.fakes.length === 1 && h.fakes[0]!.dispatched.length === 1);
-    assert.equal(h.fakes[0]!.dispatched[0]!.text, "when free");
+    assert.equal(h.fakes[0]!.dispatched[0]!.text, "hi");
     assert.equal(h.fakes[0]!.spec.mode, "resume");
     assert.equal(h.fakes[0]!.spec.resumeId, sid);
-    // Attach: more turns use the same process; concurrent acquires share one spawn.
-    h.fakes[0]!.settle();
-    await until(() => !thread(h, id).activeTurnId);
-    send(h, id, "again", "start");
-    await until(() => h.fakes[0]!.dispatched.length === 2);
     assert.equal(h.svc.registry.spawns, 1);
+    // Concurrent acquires share one spawn.
     const id3 = newThread(h);
     const [x, y] = await Promise.all([h.svc.registry.acquire(id3, "a"), h.svc.registry.acquire(id3, "b")]);
     assert.equal(x, y);

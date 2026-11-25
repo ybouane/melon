@@ -69,5 +69,5 @@ async function busy(t: ThreadRow, deps: CodexRuntimeDeps, e: CodexThreadBusyErro
     holder,
     choices: ["follow", "queue", "fork", "take_over"],
   };
-  return new RpcError("native_session_busy", seen ? `This session is open in ${holder.label}.` : e.message, details as unknown as Record<string, unknown>);
+  return new RpcError("native_session_busy", e.message, details as unknown as Record<string, unknown>);
 }

@@ -151,13 +151,14 @@ test("codex: a resumed thread runs a turn into typed items; the runtime is reuse
   }
 });
 
-test("codex: the app-server's active-writer refusal is native_session_busy — the message waits (external_free) instead of failing", async () => {
+test("codex: the app-server's active-writer refusal fails the turn with Codex's reason (T3), nothing queued", async () => {
   const h = await harness({ busy: true, turns: [] });
   try {
     h.send("Hello");
-    await until(() => h.turns()[0]?.status === "queued", 8000, "the turn is queued");
+    await until(() => h.turns()[0]?.status === "failed", 8000, "the turn fails");
     const t = h.turns()[0]!;
-    assert.equal(t.gate, "external_free");
+    assert.equal(t.gate, undefined);
+    assert.match(t.failure?.message ?? "", /open in another Codex client.*Quit that client, then send your message again/);
     assert.equal(h.thread().availability.availability, "open_external");
     assert.equal(h.thread().availability.holder?.label, "another Codex client");
     assert.equal(h.fake.log().filter((l) => l.method === "turn/start").length, 0, "nothing ran");

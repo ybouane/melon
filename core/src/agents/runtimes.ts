@@ -300,16 +300,9 @@ export class RuntimeRegistry {
     }
     const again = this.live.get(thread.threadId);
     if (again && !again.releasing) return again.runtime;
-    // 3. Detect synchronously: another process holds it → refuse (the orchestrator turns this into D3's choices).
+    // 3. Check the session. Another app having it open doesn't stop Melon (T3): Claude resumes from its file, and
+    //    Codex's own writer lock refuses a second client (native_session_busy from the runtime).
     const obs = await this.hooks.check(thread.threadId);
-    if (obs.state === "open_external" || obs.state === "running_external") {
-      const holder = obs.holder!;
-      throw new RpcError("native_session_busy", `This session is open in ${holder.label}.`, {
-        state: obs.state,
-        holder,
-        choices: ["follow", "queue", "fork", "take_over"],
-      });
-    }
     // 4. Can't be resumed.
     if (obs.state === "unavailable") throw new RpcError("unavailable", obs.reasonText ?? "This session can't be resumed.", { reason: obs.reason });
     const t = this.store.getThread(thread.threadId) ?? thread;

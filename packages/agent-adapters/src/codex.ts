@@ -155,7 +155,7 @@ export function mapCodexItem(item: Obj, phase: "started" | "completed"): AgentEv
 }
 
 export const CODEX_THREAD_IN_USE =
-  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI or an IDE extension. Codex lets one client write to a conversation at a time. Close it there, then send your message again.";
+  "This conversation is open in another Codex client, such as the Codex app, the Codex CLI, or an IDE extension. Codex lets one client write to a conversation at a time. Quit that client, then send your message again.";
 
 /** Codex's plan windows as `rate_limit` events: primary (5-hour) and secondary (weekly), percent used. */
 export function codexRateLimits(snap: Obj): AgentEvent[] {
