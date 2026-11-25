@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import { generateEd25519, signMessage } from "./crypto.js";
-import { getSecret, setSecret } from "../secrets-store.js";
+import { getSecret, secretsLocked, setSecret as storeSecret } from "../secrets-store.js";
 import { logWarn } from "../log.js";
 import { x25519FromPrivate, x25519Generate, type KeyPair } from "../secure/noise.js";
 import type { SessionIdentity } from "../secure/session.js";
@@ -59,9 +59,17 @@ export function loadOrCreateDevice(home: string, name?: string): DeviceIdentity 
     meta = null;
   }
   let priv = getSecret(home, SECRET);
+  // Saved with another master key than this process has: the keys are there, just not readable here. Nothing is
+  // written or replaced (a new identity would break every server paired with this Mac); this run uses
+  // throwaway keys that pair with nothing.
+  const locked = secretsLocked(home);
+  if (locked) logWarn("device", "device keys are saved with another secret key: using temporary keys for this run, replacing nothing");
+  const setSecret = (h: string, n: string, v: string): void => {
+    if (!locked) storeSecret(h, n, v);
+  };
   let regenerated: DeviceIdentity["regenerated"];
   if (!meta || !priv) {
-    if (meta && !priv) {
+    if (meta && !priv && !locked) {
       regenerated = { previousPublicKey: meta.publicKey, at: Date.now() };
       logWarn("device", "device key unreadable: created a new device identity; servers paired with the old one must pair again");
     }
@@ -87,7 +95,7 @@ export function loadOrCreateDevice(home: string, name?: string): DeviceIdentity 
     staticPublicKey: noise.publicKey.toString("base64url"),
     encPublicKey: encPair.publicKey.toString("base64url"),
   };
-  if (JSON.stringify(next) !== JSON.stringify(meta) || !existsSync(f)) {
+  if (!locked && (JSON.stringify(next) !== JSON.stringify(meta) || !existsSync(f))) {
     writeFileSync(`${f}.tmp`, JSON.stringify(next), { mode: 0o600 });
     renameSync(`${f}.tmp`, f);
   }

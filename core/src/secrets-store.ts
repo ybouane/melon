@@ -10,7 +10,7 @@
  * layer can inject them into agent processes (local) or into the remote command's env (remote — for the
  * process lifetime only, never written to the remote disk).
  */
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,8 +22,14 @@ function keyFile(home: string): string {
 function blobFile(home: string): string {
   return join(home, "secrets.json");
 }
+/** Which master key the store was written with (a hash, never the key). */
+function keyIdFile(home: string): string {
+  return join(home, "secrets.keyid");
+}
 
 let pinnedEnvKey: Buffer | null = null;
+/** The shell just created the master key (none existed in the Keychain): a store written with another key may start over. */
+let freshKey = process.env.MELON_SECRET_KEY_FRESH === "1";
 
 /**
  * Move the shell-vended master key out of `process.env` into memory. Every terminal, agent and language server
@@ -36,6 +42,31 @@ export function pinSecretKeyFromEnv(): void {
   const buf = Buffer.from(fromEnv, "base64");
   if (buf.length === 32) pinnedEnvKey = buf;
   delete process.env.MELON_SECRET_KEY;
+  if (process.env.MELON_SECRET_KEY_FRESH === "1") freshKey = true;
+  delete process.env.MELON_SECRET_KEY_FRESH;
+}
+
+const keyId = (home: string): string => createHash("sha256").update(masterKey(home)).digest("hex").slice(0, 16);
+
+/**
+ * The store was written with a different master key than this process has, so its secrets can't be read here — and
+ * must not be replaced: the right key may come back (the Keychain prompt answered, the right app launched), and a
+ * process with another key (a test run on this folder, a fallback key file) must never write over them. Then a key
+ * that can't be read is "locked", not "missing": identities aren't regenerated (they'd break every pairing). Only a
+ * key the shell has just created (the Keychain was reset: nothing can be read again) lets the store start over.
+ */
+export function secretsLocked(home: string): boolean {
+  if (freshKey) return false;
+  let stored: string | null = null;
+  try {
+    stored = readFileSync(keyIdFile(home), "utf8").trim() || null;
+  } catch {
+    stored = null;
+  }
+  if (stored) return stored !== keyId(home);
+  // An older store (no key id yet): locked when it holds secrets and not one of them opens with this key.
+  const entries = Object.values(readBlob(home));
+  return entries.length > 0 && !entries.some((p) => decrypt(home, p) != null);
 }
 
 /** The 32-byte master key: from the shell-vended env var, else a local 0600 key file (created on demand). */
@@ -98,10 +129,12 @@ function readBlob(home: string): Record<string, string> {
 }
 
 function writeBlob(home: string, blob: Record<string, string>): void {
+  if (secretsLocked(home)) throw new Error("Melon's secrets were saved with another key: nothing was changed (open Melon itself, or reset the keychain item)");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const tmp = blobFile(home) + ".tmp";
   writeFileSync(tmp, JSON.stringify(blob), { mode: 0o600 });
   renameSync(tmp, blobFile(home)); // atomic: a crash mid-write can't truncate the store
+  writeFileSync(keyIdFile(home), keyId(home), { mode: 0o600 });
   try {
     chmodSync(blobFile(home), 0o600);
   } catch {

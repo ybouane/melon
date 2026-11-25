@@ -14,7 +14,7 @@ import { RemoteRuntime, type ListenOptions } from "./remote/runtime.js";
 import { IdentityUnavailableError, resetIdentity } from "./remote/identity.js";
 import { EnvironmentSupervisor } from "./remote/supervisor.js";
 import { startBlocklistUpdater } from "./blocklist.js";
-import { pinSecretKeyFromEnv } from "./secrets-store.js";
+import { pinSecretKeyFromEnv, secretsLocked } from "./secrets-store.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 import { isCompiled } from "./host-runtime.js";
 
@@ -46,7 +46,11 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   } catch (e) {
     // Inside the Mac app (not a standalone server), a server identity whose key was wiped (the keychain was cleared)
     // is replaced, as the device key is: this Mac keeps working as a Melon Server; phones paired to it pair again.
-    if (e instanceof IdentityUnavailableError && !opts.remote) {
+    // Never when the key is only locked (written with another master key than this process has): the identity is
+    // still there for the right key, and replacing it breaks every device paired with this Mac.
+    if (e instanceof IdentityUnavailableError && !opts.remote && secretsLocked(config.home)) {
+      console.error("[melon-service] this Mac's Melon Server key is saved with another secret key than this process has: not replacing it; Melon Remote is off until the right key is back");
+    } else if (e instanceof IdentityUnavailableError && !opts.remote) {
       console.error("[melon-service] this Mac's Melon Server key was unreadable (the keychain was cleared?): created a new server identity; devices paired with this Mac must pair again");
       try {
         resetIdentity(config.home);

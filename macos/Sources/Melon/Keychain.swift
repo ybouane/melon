@@ -14,6 +14,9 @@ enum Keychain {
     /// Read the existing master key, or create + store a fresh 32-byte one. Returns it base64-encoded for
     /// passing to the Core via the `MELON_SECRET_KEY` env var. Returns nil only if the keychain is
     /// unavailable (e.g. an unsigned binary on a locked keychain) — the Core then falls back to a 0600 file.
+    /// Set when `masterKeyBase64()` had to create the key (none existed): the Core may then start its store over.
+    private(set) static var createdFreshKey = false
+
     static func masterKeyBase64() -> String? {
         // Named after the bundle id since 2026-11; carry the key over from its old name first, or every stored secret
         // would become unreadable.
@@ -30,7 +33,9 @@ enum Keychain {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
         let key = Data(bytes)
-        return store(key) ? key.base64EncodedString() : nil
+        guard store(key) else { return nil }
+        createdFreshKey = true
+        return key.base64EncodedString()
     }
 
     private static func baseQuery() -> [String: Any] {
