@@ -455,31 +455,65 @@ interface ThreadIndex {
   reqByTurn: Map<string, ThreadRequest[]>;
 }
 
-function indexThread(state: ThreadState): ThreadIndex {
+/** The item index of an `items` object, built once per object (streamed text doesn't change it: it lives in `appends`). */
+const itemIndexCache = new WeakMap<ThreadState["items"], { top: Map<string, ThreadItem[]>; hidden: Map<string, ThreadItem[]> }>();
+const requestIndexCache = new WeakMap<ThreadState["requests"], { reqByItem: Map<string, ThreadRequest>; reqByTurn: Map<string, ThreadRequest[]> }>();
+
+function indexItems(items: ThreadState["items"]): { top: Map<string, ThreadItem[]>; hidden: Map<string, ThreadItem[]> } {
+  const hit = itemIndexCache.get(items);
+  if (hit) return hit;
   const top = new Map<string, ThreadItem[]>();
   const hidden = new Map<string, ThreadItem[]>();
-  for (const it of Object.values(state.items)) {
+  for (const it of Object.values(items)) {
     if (it.parentItemId) continue;
     const into = it.payload.superseded ? hidden : top;
-    const extra = it.payload.superseded ? undefined : state.appends[it.itemId];
-    const shown = extra
-      ? { ...it, streaming: true, payload: { ...it.payload, text: (it.payload.text ?? "") + extra.text } }
-      : it;
     const list = into.get(it.turnId);
-    if (list) list.push(shown);
-    else into.set(it.turnId, [shown]);
+    if (list) list.push(it);
+    else into.set(it.turnId, [it]);
   }
   for (const list of top.values()) list.sort((a, b) => a.ordinal - b.ordinal);
   for (const list of hidden.values()) list.sort((a, b) => a.ordinal - b.ordinal);
-  const reqByItem = new Map<string, ThreadRequest>();
-  const reqByTurn = new Map<string, ThreadRequest[]>();
-  for (const r of Object.values(state.requests)) {
-    if (r.itemId && !reqByItem.has(r.itemId)) reqByItem.set(r.itemId, r);
-    const list = reqByTurn.get(r.turnId);
-    if (list) list.push(r);
-    else reqByTurn.set(r.turnId, [r]);
+  const ix = { top, hidden };
+  itemIndexCache.set(items, ix);
+  return ix;
+}
+
+/**
+ * The thread indexed by turn. The item index is built once per `items` object; streamed text (a few items at a time) is
+ * laid over copies of just those turns' lists, so a long thread isn't re-indexed for every streamed word.
+ */
+function indexThread(state: ThreadState): ThreadIndex {
+  const base = indexItems(state.items);
+  let top = base.top;
+  const streaming = Object.entries(state.appends);
+  if (streaming.length) {
+    top = new Map(base.top);
+    for (const [itemId, extra] of streaming) {
+      const it = state.items[itemId];
+      if (!it || it.parentItemId || it.payload.superseded) continue;
+      const list = top.get(it.turnId);
+      if (!list) continue;
+      const i = list.findIndex((x) => x.itemId === itemId);
+      if (i < 0) continue;
+      const copy = list === base.top.get(it.turnId) ? [...list] : list;
+      copy[i] = { ...it, streaming: true, payload: { ...it.payload, text: (it.payload.text ?? "") + extra.text } };
+      top.set(it.turnId, copy);
+    }
   }
-  return { top, hidden, reqById: state.requests, reqByItem, reqByTurn };
+  let req = requestIndexCache.get(state.requests);
+  if (!req) {
+    const reqByItem = new Map<string, ThreadRequest>();
+    const reqByTurn = new Map<string, ThreadRequest[]>();
+    for (const r of Object.values(state.requests)) {
+      if (r.itemId && !reqByItem.has(r.itemId)) reqByItem.set(r.itemId, r);
+      const list = reqByTurn.get(r.turnId);
+      if (list) list.push(r);
+      else reqByTurn.set(r.turnId, [r]);
+    }
+    req = { reqByItem, reqByTurn };
+    requestIndexCache.set(state.requests, req);
+  }
+  return { top, hidden: base.hidden, reqById: state.requests, ...req };
 }
 
 /** The request an approval / question item stands for, when the Core sent it separately. */
@@ -891,10 +925,16 @@ export function compactionLabel(it: ThreadItem): string {
 }
 
 /** Live subagents for the bar above the composer. */
+const liveSubagentCache = new WeakMap<ThreadState["items"], ThreadItem[]>();
+/** Running subagents and background tasks (one scan per `items` object, not per streamed word). */
 export function liveSubagents(state: ThreadState): ThreadItem[] {
-  return Object.values(state.items).filter(
+  const hit = liveSubagentCache.get(state.items);
+  if (hit) return hit;
+  const out = Object.values(state.items).filter(
     (i) => (i.type === "subagent" || i.type === "background_task") && isItemActive(i),
   );
+  liveSubagentCache.set(state.items, out);
+  return out;
 }
 
 /** The children of a subagent row, for its expanded view. */
@@ -907,17 +947,24 @@ export function pendingRequests(state: ThreadState): ThreadRequest[] {
     .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
 }
 
+const pendingItemCache = new WeakMap<ThreadState["items"], ThreadItem | null>();
+/** An approval or question item still waiting (one scan per `items` object). */
+function pendingRequestItem(items: ThreadState["items"]): ThreadItem | undefined {
+  let hit = pendingItemCache.get(items);
+  if (hit === undefined) {
+    hit = Object.values(items).find((i) => (i.type === "approval_request" || i.type === "user_input_request") && i.status === "pending") ?? null;
+    pendingItemCache.set(items, hit);
+  }
+  return hit ?? undefined;
+}
+
 /** The ThreadNow line under the header (T3 ThreadNow.tsx): needs you, background work, external holder. */
 export function threadNowLine(
   state: ThreadState,
   opts: { cwd?: string } = {},
 ): { tone: "needs" | "busy" | "external"; text: string } | null {
   const need = pendingRequests(state)[0];
-  const pendingItem = need
-    ? undefined
-    : Object.values(state.items).find(
-        (i) => (i.type === "approval_request" || i.type === "user_input_request") && i.status === "pending",
-      );
+  const pendingItem = need ? undefined : pendingRequestItem(state.items);
   if (need || pendingItem) {
     const tool = need?.payload.tool ?? pendingItem?.payload.tool;
     const input = need?.payload.args ?? pendingItem?.payload.input;

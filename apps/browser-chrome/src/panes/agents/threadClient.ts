@@ -64,7 +64,9 @@ export type ThreadAction =
   | { kind: "history"; turns: ThreadTurn[]; items: ThreadItem[]; requests?: ThreadRequest[]; cursor: string | null }
   | { kind: "draft"; draft: ViewDraft | null }
   /** A kept copy of the view (threadCache.ts), shown until the subscription brings it up to date. */
-  | { kind: "restore"; state: ThreadState };
+  | { kind: "restore"; state: ThreadState }
+  /** Live events that arrived together, applied as one change (one render). */
+  | { kind: "batch"; actions: ThreadAction[] };
 
 const byId = <T, K extends keyof T>(list: T[] | undefined, key: K): Record<string, T> => {
   const out: Record<string, T> = {};
@@ -167,6 +169,11 @@ export function applyLive(state: ThreadState, frame: ThreadLiveFrame): ThreadSta
 
 export function reduceThread(state: ThreadState, action: ThreadAction): ThreadState {
   switch (action.kind) {
+    case "batch": {
+      let next = state;
+      for (const a of action.actions) next = reduceThread(next, a);
+      return next;
+    }
     case "subscribe": {
       const r = action.result;
       if (r.kind === "snapshot") return applySnapshot(r);

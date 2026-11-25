@@ -105,7 +105,8 @@ export function useThreadSubscription(
             })
             .catch(() => {});
         // What arrived while the snapshot was on its way: the seq dedupe drops what it already covers.
-        for (const a of buffer.current.splice(0)) dispatch(a);
+        const held = buffer.current.splice(0);
+        if (held.length) dispatch({ kind: "batch", actions: held });
       } catch (e) {
         if (threadRef.current !== id) return;
         if (isUnknownMethod(e)) {
@@ -164,9 +165,29 @@ export function useThreadSubscription(
   }, [threadId, subscribe, client, sub]);
 
   useEffect(() => {
+    // Live events are applied at most every 33 ms, as one change (as on the phone): a burst of streamed text renders
+    // once per frame instead of once per word. The first event after a quiet spell goes at once.
+    let pending: Parameters<typeof reduceThread>[1][] = [];
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let lastFlush = 0;
+    const flush = (): void => {
+      timer = null;
+      lastFlush = performance.now();
+      const batch = pending;
+      pending = [];
+      if (batch.length === 1) dispatch(batch[0]!);
+      else if (batch.length) dispatch({ kind: "batch", actions: batch });
+    };
     const route = (action: Parameters<typeof reduceThread>[1]): void => {
-      if (!ready.current) buffer.current.push(action);
-      else dispatch(action);
+      if (!ready.current) {
+        buffer.current.push(action);
+        return;
+      }
+      pending.push(action);
+      if (timer) return;
+      const wait = 33 - (performance.now() - lastFlush);
+      if (wait <= 0) flush();
+      else timer = setTimeout(flush, wait);
     };
     const offs = [
       client.on("agent.thread", (p) => {
@@ -190,7 +211,11 @@ export function useThreadSubscription(
         void subscribe();
       }),
     ];
-    return () => offs.forEach((off) => off());
+    return () => {
+      offs.forEach((off) => off());
+      if (timer) clearTimeout(timer);
+      flush();
+    };
   }, [client, subscribe]);
 
   // Keep the view for next time: shortly after it settles, when the tab goes to the back, and when it switches thread.
