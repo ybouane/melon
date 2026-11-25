@@ -435,6 +435,18 @@ private struct CommandBarView: View {
                     A11y.announce("Search \(engine.name)")
                     return nil
                 }
+                // Tab / ⇧Tab move the highlight through the suggestions, as in Chrome, and typing stays in the field:
+                // Return then opens the highlighted one. (Left to macOS, Tab moved focus onto a row, where Return did
+                // nothing.)
+                let tabMods = e.modifierFlags.intersection([.option, .command, .control])
+                if e.keyCode == 48, tabMods.isEmpty {
+                    let live = self.rows(for: t.wrappedValue)
+                    guard !live.isEmpty else { return nil }
+                    let i = Self.index(of: s.wrappedValue, in: live)
+                    let next = e.modifierFlags.contains(.shift) ? max(i - 1, 0) : min(i + 1, live.count - 1)
+                    s.wrappedValue = live[next].key
+                    return nil
+                }
                 if e.keyCode == 51, plain, em.wrappedValue != nil, t.wrappedValue.isEmpty {
                     em.wrappedValue = nil
                     return nil
@@ -770,6 +782,9 @@ private struct Row: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
+        // Rows never take keyboard focus (no system focus ring): the highlight is the one indicator, and typing,
+        // the arrows, Tab and Return all stay with the field.
+        .focusable(false)
         .accessibilityLabel(c.title + (shownURL.map { ", " + $0 } ?? "") + ", " + row.hint)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
