@@ -42,6 +42,7 @@ import { logWarn } from "../log.js";
 import { selfUpdateEnabled } from "./selfUpdate.js";
 import { DenialThrottle, privacyDenial } from "./privacy.js";
 import { homedir } from "node:os";
+import { NOTES_V2_METHOD } from "../notes/ids.js";
 import {
   FrameType,
   PROTOCOL_VERSION,
@@ -105,7 +106,7 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "pairing.resolved": "devices",
 };
 /** Events that never leave the machine (they describe this Core's own client side or its secrets). */
-const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.)/;
+const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.|notes\.update$)/;
 /** Events that belong to no Space and are fine for a Space-restricted device. */
 const SPACELESS_EVENTS: ReadonlySet<string> = new Set(["agent.defaults"]);
 const RING = 20_000;
@@ -259,6 +260,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     c.device = now;
     authorize(principalOf(c), method);
     if (!o.router.has(method)) throw new RpcError("not_found", `no handler for method: ${method}`);
+    // Notes v2 are this Mac's own (its notes tool, synced end-to-end encrypted through Melon Cloud): not served to devices.
+    if (NOTES_V2_METHOD.test(method)) throw new RpcError("permission_denied", `${method} is only available on this Mac`);
     const restricted = c.device.spaces;
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });

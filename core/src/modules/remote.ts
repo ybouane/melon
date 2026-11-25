@@ -153,8 +153,9 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     "remote.attest": ({ accountId }: { accountId: string }) => need().attest(accountId),
     /** The app's Melon Cloud session: discovery for every server, and publishing for this machine while it serves a
      *  synced Space (`publishLocal`). Signing out stops both. */
-    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string; accountAccess?: { epoch: number; keys: Record<string, string> } } | { signedOut: true }) => {
+    "remote.cloudSession": async (p: { url: string; accessToken: string; version: string; buildKey?: string; publishLocal: boolean; discoveryKey?: string; accountAccess?: { epoch: number; keys: Record<string, string> }; notesKeys?: Record<string, string>; notesSpaces?: string[]; deviceId?: string } | { signedOut: true }) => {
       if ("signedOut" in p) {
+        ctx.runtime.notesCloud?.(null);
         client?.setCloud?.(null);
         client?.setAccountAccess?.(null);
         stopLocalLink();
@@ -167,6 +168,8 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       const discoveryKey = dk && dk.length === 32 ? dk : null;
       client?.setCloud?.({ base, token: p.accessToken, discoveryKey });
       client?.setAccountAccess?.(p.accountAccess ?? null);
+      // Notes sync runs in this Core with the notes keys alone (docs/NOTES.md §4); no keys = notes stay local and queue.
+      ctx.runtime.notesCloud?.({ url: p.url, accessToken: p.accessToken, notesKeys: p.notesKeys, notesSpaces: p.notesSpaces, deviceId: p.deviceId });
       // This Mac's own server is linked to the account whenever its addresses can be sealed (the account's discovery
       // key is known: Melon Cloud learns nothing but that it exists), or while a synced Space runs here. In the
       // background, with retries: the shell never waits for Melon Cloud.

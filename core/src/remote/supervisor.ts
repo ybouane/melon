@@ -44,6 +44,7 @@ import { allowSshPrompt, sshAuthArgs, sshEnv } from "./sshAuth.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { logDebug } from "../log.js";
+import { NOTES_V2_METHOD } from "../notes/ids.js";
 
 export interface SupervisorOptions {
   artifactDirs?: string[];
@@ -1555,7 +1556,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     params: any,
     local: () => Promise<unknown>,
   ): Promise<{ handled: false } | { handled: true; result: unknown }> {
-    if (LOCAL_ONLY.test(method) || !REMOTE_KEYED.test(method)) return { handled: false };
+    // Notes v2 live in the app's own Core whatever the Space's location (docs/NOTES.md §4): never forwarded.
+    if (LOCAL_ONLY.test(method) || NOTES_V2_METHOD.test(method) || !REMOTE_KEYED.test(method)) return { handled: false };
     if (PROVIDER_PROBE.test(method) && !params?.spaceId) return { handled: false };
     if (method === "fs.reveal") {
       const sp = params?.spaceId ? await this.ctx.store.getSpace(params.spaceId) : null;

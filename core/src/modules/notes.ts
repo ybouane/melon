@@ -1,9 +1,17 @@
 /**
- * Notes module (PLAN.md §9.5). Markdown files on disk, Obsidian-compatible. [[wikilinks]]
- * and backlinks resolved across all attached note folders. Files are the source of truth.
+ * Notes module.
+ *  - v1 (PLAN.md §9.5): Markdown files on disk, Obsidian-compatible, [[wikilinks]] and backlinks resolved across the
+ *    Space's attached note folders (`notes.list/backlinks/read/write`; the v2 tool imports them).
+ *  - v2 (docs/NOTES.md §4): a per-Space tree of folders and Yjs notes in `<MELON_HOME>/notes.db`, synced end-to-end
+ *    encrypted through Melon Cloud by this Core (notes/store.ts, notes/sync.ts). Keyed by Space id only: a note's Space
+ *    may be remote or folderless, and these calls never leave this Core (supervisor LOCAL_ONLY).
  */
+import { mkdirSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { RpcError } from "@melon/rpc-protocol";
+import { NotesStore } from "../notes/store.js";
+import { NotesSync, type NotesCloudSession } from "../notes/sync.js";
 import { asNoteId, type Backlink, type Note, type Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -66,9 +74,67 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return notes;
   }
 
+  // ── v2 ──
+  let store: NotesStore | null = null;
+  let sync: NotesSync | null = null;
+  let storeError: string | null = null;
+  const v2 = (): NotesStore => {
+    if (store) return store;
+    if (storeError) throw new RpcError("unavailable", `Notes are unavailable: ${storeError}`);
+    try {
+      mkdirSync(ctx.config.home, { recursive: true, mode: 0o700 });
+      store = new NotesStore(join(ctx.config.home, "notes.db"), {
+        changed: (spaceId) => ctx.bus.emit("notes.changed", { spaceId }),
+        update: (id, update, clientId) => ctx.bus.emit("notes.update", { id, update, clientId }),
+      });
+    } catch (e) {
+      storeError = (e as Error).message;
+      throw new RpcError("unavailable", `Notes are unavailable: ${storeError}`);
+    }
+    const s = new NotesSync(store);
+    sync = s;
+    store.onLocalChange = () => s.schedulePush();
+    return store;
+  };
+  // remote.cloudSession hands the notes keys and synced Spaces here (null = signed out: notes stay local).
+  ctx.runtime.notesCloud = (session: NotesCloudSession | null) => {
+    if (!session) return sync?.setSession(null);
+    try {
+      v2();
+    } catch (e) {
+      logUnlessMissing("notes", "notes sync not started", e);
+      return;
+    }
+    sync!.setSession(session);
+  };
+
   return {
     name: "notes",
+    dispose() {
+      sync?.stop();
+      store?.shutdown();
+      store = null;
+      sync = null;
+    },
     handlers: {
+      "notes.tree": ({ spaceId }) => ({ nodes: v2().tree(spaceId) }),
+      "notes.create": (p) => ({ node: v2().create(p) }),
+      "notes.updateNode": (p) => ({ node: v2().updateNode(p) }),
+      "notes.remove": ({ id }) => {
+        v2().remove(id);
+        return {};
+      },
+      "notes.open": ({ id, clientId }) => v2().open(id, clientId),
+      "notes.push": (p) => {
+        v2().push(p);
+        return {};
+      },
+      "notes.close": ({ id, clientId }) => {
+        v2().close(id, clientId);
+        return {};
+      },
+      "notes.markdown": ({ id }) => ({ markdown: v2().markdown(id) }),
+      "notes.search": ({ spaceId, q }) => ({ hits: v2().search(spaceId, q) }),
       "notes.list": async ({ spaceId }) => listNotes(await ctx.requireSpace(spaceId)),
       "notes.backlinks": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);

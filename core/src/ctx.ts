@@ -13,6 +13,7 @@ import type { SpaceStore } from "./store/spaceStore.js";
 import { openDb, type Db } from "./remote/db.js";
 import { AgentSubscriptions } from "./agents/subscriptions.js";
 import type { McpHub } from "./agents/mcp/server.js";
+import type { NotesCloudSession } from "./notes/sync.js";
 
 /**
  * Shared live state for cross-module reads (kept minimal — modules stay independent, the
@@ -36,6 +37,8 @@ export interface CoreRuntime {
   localThread?: (threadId: string) => boolean;
   /** Melon's MCP server (core/src/agents/mcp/server.ts), set by its module. */
   mcp?: McpHub;
+  /** Notes v2 cloud sync (set by the notes module, fed by `remote.cloudSession`); null = signed out. */
+  notesCloud?: (session: NotesCloudSession | null) => void;
 }
 
 export interface CoreContext {
