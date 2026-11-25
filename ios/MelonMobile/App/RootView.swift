@@ -17,6 +17,10 @@ struct RootView: View {
                 ToolScreen(tabId: tabId)
                     .id(tabId)
                     .transition(.opacity)
+            case .notes(let spaceId):
+                NotesScreen(spaceId: spaceId)
+                    .id(spaceId)
+                    .transition(.opacity)
             case nil:
                 Color(uiColor: .systemBackground).ignoresSafeArea()
             }

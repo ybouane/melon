@@ -1,0 +1,85 @@
+<!doctype html>
+<!--
+  STAND-IN for the real notes editor (docs/NOTES.md §7.2). It only exercises the bridge: it is replaced by the page
+  built from apps/browser-chrome (`notes-editor` entry) when you run ios/tooling/copy-notes-editor.sh.
+  It says `standIn: true` in `ready`, so the app never stores or syncs what it sends (except in the MELON_DEMO launch).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="melon-notes-editor" content="stand-in">
+<title>Notes editor (stand-in)</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1c1c1e; --muted: #8e8e93; --bg: transparent; --accent: #34c759; }
+  body.dark { --fg: #f2f2f7; --muted: #8e8e93; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: -apple-system-body; }
+  main { padding: 4px 20px 40px; }
+  .banner { font: -apple-system-footnote; color: var(--muted); margin: 6px 0 14px; }
+  .banner a { color: var(--accent); }
+  textarea { width: 100%; min-height: 60vh; border: 0; outline: none; resize: none; background: transparent; color: var(--fg);
+             font: -apple-system-body; line-height: 1.45; padding: 0; }
+  #log { font: -apple-system-caption1; color: var(--muted); white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <div class="banner">Stand-in editor · <span id="count">0</span> updates · <a href="https://melon.surf">melon.surf</a></div>
+  <textarea id="text" aria-label="Note text" placeholder="Start writing…"></textarea>
+  <div id="log"></div>
+</main>
+<script>
+(() => {
+  const post = (m) => window.webkit?.messageHandlers?.notes?.postMessage(m);
+  const enc = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  const $ = (id) => document.getElementById(id);
+  let noteId = null, updates = [], updateTimer = null, mdTimer = null;
+  const log = (s) => { $("log").textContent += s + "\n"; };
+
+  window.melonNotes = {
+    load(p) {
+      noteId = p.noteId;
+      updates = [...(p.updates || [])];
+      document.body.classList.toggle("dark", p.theme === "dark");
+      if (p.accent) document.documentElement.style.setProperty("--accent", p.accent);
+      $("count").textContent = String(updates.length);
+      $("text").value = p.seed || (updates.length ? "(" + updates.length + " Yjs updates; the real editor shows them)" : "");
+      $("text").readOnly = !p.editable;
+      log("load: " + updates.length + " updates" + (p.seed ? ", seed" : ""));
+    },
+    remote(list) {
+      updates.push(...list);
+      $("count").textContent = String(updates.length);
+      log("remote: " + list.length);
+    },
+    snapshot() {
+      const bytes = updates.map((u) => atob(u)).join("");
+      post({ type: "snapshot", noteId, state: btoa(bytes) });
+      log("snapshot asked");
+    },
+  };
+
+  $("text").addEventListener("input", () => {
+    clearTimeout(updateTimer);
+    updateTimer = setTimeout(() => {
+      const u = enc($("text").value);
+      updates.push(u);
+      $("count").textContent = String(updates.length);
+      post({ type: "update", noteId, update: u });
+    }, 250);
+    clearTimeout(mdTimer);
+    mdTimer = setTimeout(() => post({ type: "markdown", noteId, markdown: $("text").value }), 1000);
+  });
+
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[href]");
+    if (!a) return;
+    e.preventDefault();
+    post({ type: "openLink", url: a.href });
+  });
+
+  post({ type: "ready", standIn: true });
+})();
+</script>
+</body>
+</html>

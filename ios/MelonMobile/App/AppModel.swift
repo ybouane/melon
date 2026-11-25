@@ -9,6 +9,8 @@ import MelonKit
 enum Route: Hashable {
     case web(TabRef)
     case tool(tabId: String)
+    /// A synced Space's notes (docs/NOTES.md §7.3): on the phone, synced through Melon Cloud, no computer needed.
+    case notes(spaceId: String)
 }
 
 enum AppSheet: Identifiable, Hashable {
@@ -48,6 +50,8 @@ final class AppModel {
     /// Which drawer folders this phone shows folded (kept on the phone only; the demo Spaces keep theirs apart).
     let folds: FolderFoldStore
     let isDemo: Bool
+    /// Every synced Space's notes (the demo keeps its own, apart from the real ones).
+    let notes: NotesStore
 
     /// The Space the drawer opens on and new tabs go to.
     var selectedSpaceId: String = AppModel.phoneSpaceId
@@ -113,6 +117,7 @@ final class AppModel {
         self.phone = phone
         self.isDemo = isDemo
         folds = isDemo ? FolderFoldStore(key: "melon.folderFolds.demo") : FolderFoldStore()
+        notes = isDemo ? DemoNotes.store() : (services?.notes ?? NotesStore())
         phone.archiveStaleTabs(except: nil)
     }
 
@@ -156,6 +161,7 @@ final class AppModel {
         case .web(.phone): Self.phoneSpaceId
         case .web(.privateTab): Self.privateSpaceId
         case .web(.synced(let id)), .tool(let id): directory.tab(id: id)?.spaceId ?? selectedSpaceId
+        case .notes(let spaceId): spaceId
         case nil: selectedSpaceId
         }
     }
@@ -292,6 +298,15 @@ final class AppModel {
             route = .tool(tabId: tab.id)
             isAddressEntryActive = false
         }
+        isDrawerPresented = false
+    }
+
+    /// Opens a synced Space's notes full screen.
+    func openNotes(in spaceId: String) {
+        guard spaceHasNotes(spaceId) else { return }
+        selectedSpaceId = spaceId
+        route = .notes(spaceId: spaceId)
+        isAddressEntryActive = false
         isDrawerPresented = false
     }
 
@@ -536,6 +551,7 @@ final class AppModel {
         finishSwipeRun()
         backgroundedAt = .now
         phone.flush()
+        notes.flush()
     }
 
     /// Short interruptions resume where you were; after ~5 minutes away the app opens on the new tab page with the
@@ -552,6 +568,7 @@ final class AppModel {
         }
         // The live sync socket doesn't survive the app being suspended: pull what changed while away right now.
         Task { await directory.refresh() }
+        Task { await notes.refresh() }
         watchAgents()
         Task { await directory.reconnectAll() }
     }

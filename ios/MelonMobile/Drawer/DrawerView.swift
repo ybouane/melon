@@ -445,6 +445,9 @@ struct SpaceMenu: View {
                     Button("New Terminal", systemImage: ToolKind.terminal.symbol) { model.openNewTool(.terminal, in: spaceId) }
                     Button("New Agent Session", systemImage: ToolKind.agents.symbol) { model.openNewTool(.agents, in: spaceId) }
                 }
+                if model.spaceHasNotes(spaceId) {
+                    Button("Notes", systemImage: ToolKind.notes.symbol) { model.openNotes(in: spaceId) }
+                }
                 if let title = connectTitle {
                     Button(title, systemImage: "arrow.clockwise") {
                         Task {

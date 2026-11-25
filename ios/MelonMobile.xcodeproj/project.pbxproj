@@ -9,6 +9,9 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A10000000000000000000003 /* MelonMobile */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFolders = (
+				Notes/Editor,
+			);
 			path = MelonMobile;
 			sourceTree = "<group>";
 		};

@@ -47,7 +47,10 @@ struct ToolShell: View {
     var body: some View {
         let status = model.directory.status(for: tab.spaceId)
         Group {
-            if !kind.hasMobileView {
+            if kind == .notes {
+                // Notes live on the phone and sync through Melon Cloud: no connection to the Space's computer.
+                NotesHomeView(spaceId: tab.spaceId)
+            } else if !kind.hasMobileView {
                 StateView(symbol: kind.symbol, title: "Open on Your Computer",
                           message: "\(kind.title) isn't available on the phone yet. It's running on \(computer).")
             } else if let session {
@@ -59,9 +62,9 @@ struct ToolShell: View {
                 connectionState(status)
             }
         }
-        .navigationTitle(tab.shownTitle)
+        .navigationTitle(kind == .notes ? "Notes" : tab.shownTitle)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { SpacesToolbarButton() }
+        .toolbar { if kind != .notes { SpacesToolbarButton() } }
         .task(id: attempt) { await connect() }
         .onChange(of: status) { _, s in
             if case .connected = s, session == nil { retry() }
@@ -83,7 +86,7 @@ struct ToolShell: View {
     private func retry() { error = nil; attempt += 1 }
 
     private func connect() async {
-        guard kind.hasMobileView, session == nil else { return }
+        guard kind.hasMobileView, kind != .notes, session == nil else { return }
         do {
             session = try await model.directory.session(for: tab.spaceId)
             error = nil
@@ -101,7 +104,6 @@ struct ToolShell: View {
         case .files: FilesToolView(ctx: ctx)
         case .editor:
             if let path = tab.content.editorPath { FileEditorView(ctx: ctx, path: path) } else { FilesToolView(ctx: ctx) }
-        case .notes: NotesToolView(ctx: ctx)
         default: EmptyView()
         }
     }

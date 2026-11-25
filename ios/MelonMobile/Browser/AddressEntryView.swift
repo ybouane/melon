@@ -57,6 +57,8 @@ enum SuggestionEngine {
     static func suggestions(for raw: String, model: AppModel, agentMode: Bool = false) -> [Suggestion] {
         let text = raw.trimmingCharacters(in: .whitespaces)
         let hasTools = model.selectedSpaceHasTools
+        // Notes need no computer: any synced Space offers them.
+        let hasNotes = model.spaceHasNotes(model.selectedSpaceId)
         let spaceName = model.name(for: model.selectedSpaceId)
         if agentMode {
             guard hasTools, !text.isEmpty else { return [] }
@@ -85,8 +87,8 @@ enum SuggestionEngine {
         if let url = direct {
             add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: "Open address", symbol: "arrow.up.right", url: url))
         }
-        if hasTools, !text.hasPrefix(">"), q.count >= 2 {
-            for tool in tools where tool.words.contains(where: { $0.hasPrefix(q) }) {
+        if hasTools || hasNotes, !text.hasPrefix(">"), q.count >= 2 {
+            for tool in tools where (hasTools || tool.kind == .notes) && tool.words.contains(where: { $0.hasPrefix(q) }) {
                 add(Suggestion(id: "tool-\(tool.kind.rawValue)", kind: tool.kind == .agents ? .agentMode : .newTool(tool.kind),
                                title: toolTitle(tool.kind) + (tool.kind == .agents ? "…" : ""),
                                subtitle: tool.kind == .agents ? "Claude or Codex in \(spaceName)" : "Open in \(spaceName)", symbol: tool.kind.symbol))
@@ -384,11 +386,12 @@ struct AddressEntryView: View {
                 .lineLimit(2)
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
-        } else if model.selectedSpaceHasTools, text.isEmpty, !agentMode {
+        } else if model.selectedSpaceHasTools || model.spaceHasNotes(model.selectedSpaceId), text.isEmpty, !agentMode {
             ScrollView(.horizontal) {
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        ForEach(SuggestionEngine.tools, id: \.kind) { tool in
+                        // A Space without a computer to open still has its notes.
+                        ForEach(SuggestionEngine.tools.filter { model.selectedSpaceHasTools || $0.kind == .notes }, id: \.kind) { tool in
                             Button {
                                 if tool.kind == .agents { agentMode = true; focused = true } else { openTool(tool.kind) }
                             } label: {
@@ -416,6 +419,8 @@ struct AddressEntryView: View {
     /// the phone picks up that shell instead of listing a second "Terminal" next to it.
     private func openTool(_ kind: ToolKind) {
         let spaceId = model.selectedSpaceId
+        // Notes are the phone's own (synced through Melon Cloud), not a tool tab on the Space's computer.
+        if kind == .notes { model.openNotes(in: spaceId); return }
         if kind == .terminal {
             let open = model.directory.tabs(in: spaceId).filter { $0.toolKind == .terminal && !$0.isPhoneOnly && $0.content.terminalSid != nil }
             if !open.isEmpty { openTerminals = Array(open.prefix(4)); return }

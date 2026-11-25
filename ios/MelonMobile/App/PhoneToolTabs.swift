@@ -85,6 +85,13 @@ extension AppModel {
     /// The gate itself, for one Space.
     nonisolated static func offersTools(_ s: SyncedSpace) -> Bool { s.hasServer }
 
+    /// The Space has notes on the phone: any Space synced here (not a kept copy), whether or not it has a folder or a
+    /// computer online. Notes sync through Melon Cloud (docs/NOTES.md §7), never through the Space's server.
+    func spaceHasNotes(_ spaceId: String) -> Bool {
+        guard spaceId != Self.phoneSpaceId, spaceId != Self.privateSpaceId, let s = directory.space(id: spaceId) else { return false }
+        return !s.isDetached
+    }
+
     /// Opens a new tool tab in a Space: a fresh terminal, Files, Git, Notes, or an agent run that has started.
     func openNewTool(_ kind: ToolKind, in spaceId: String, sid: String? = nil, runId: String? = nil, title: String? = nil) {
         guard let dir = directory as? PhoneToolDirectory else { return }
