@@ -20,6 +20,9 @@ enum TestKeys {
                 case "shot": kill(getpid(), SIGUSR1)
                 case "state": note(arg)
                 case "quit": NSLog("[Melon] test keys: quit"); NSApp.terminate(nil)
+                case "close":   // the window's close button, as a person would
+                    NSLog("[Melon] test keys: close, windows=%@", NSApp.windows.map { "\(type(of: $0)) visible=\($0.isVisible)" }.joined(separator: ", "))
+                    (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.performClose(nil)
                 case "activate":
                     NSApp.activate(ignoringOtherApps: true)
                     (NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible })?.makeKeyAndOrderFront(nil)
