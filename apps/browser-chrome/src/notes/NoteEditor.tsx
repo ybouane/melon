@@ -1,0 +1,212 @@
+/**
+ * The shared note editor (docs/NOTES.md §5): Milkdown Crepe bound to a note's Yjs document through
+ * `@milkdown/plugin-collab`, talking to whatever `NoteHost` it is given (the Mac Core, or Melon Mobile's bridge).
+ * It knows nothing about the tree, titles or icons: the Notes pane and the mobile page put those around it.
+ */
+import { Crepe } from "@milkdown/crepe";
+import { setCodeMirrorTheme } from "@milkdown/crepe/feature/code-mirror";
+import { editorViewCtx } from "@milkdown/kit/core";
+import { history } from "@milkdown/kit/plugin/history";
+import { uploadConfig } from "@milkdown/kit/plugin/upload";
+import { Selection } from "@milkdown/kit/prose/state";
+import { collab, collabServiceCtx } from "@milkdown/plugin-collab";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { NoteSession, type NoteHost, type SaveStatus } from "./session.js";
+import "./editor.css";
+
+export interface NoteEditorHandle {
+  /** Put the caret in the editor (at the start, or where it was). */
+  focus(atStart?: boolean): void;
+  /** The note's Markdown right now (null before it loaded). */
+  getMarkdown(): string | null;
+  /** Push what's pending now. */
+  flush(): Promise<void>;
+  /** The full Yjs state (base64), for a snapshot. */
+  snapshot(): string | null;
+}
+
+export interface NoteEditorProps {
+  host: NoteHost;
+  noteId: string;
+  theme: "light" | "dark";
+  editable?: boolean;
+  /** Touch device: no hover-only block handle, and a tap on a link opens it. */
+  touch?: boolean;
+  placeholder?: string;
+  onStatus?: (s: SaveStatus) => void;
+  /** Loaded (or failed). */
+  onPhase?: (phase: "loading" | "ready" | "error", error?: string) => void;
+  /** Leaving the top of the document with ArrowUp (the title sits above). */
+  onExitTop?: () => void;
+}
+
+type CodeTheme = Parameters<typeof setCodeMirrorTheme>[0];
+
+export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function NoteEditor(props, ref): ReactNode {
+  const rootEl = useRef<HTMLDivElement>(null);
+  const crepeRef = useRef<Crepe | null>(null);
+  const sessionRef = useRef<NoteSession | null>(null);
+  const darkCodeTheme = useRef<CodeTheme | null>(null);
+  const propsRef = useRef(props);
+  propsRef.current = props;
+  const [ready, setReady] = useState(false);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      focus(atStart) {
+        const crepe = crepeRef.current;
+        if (!crepe) return;
+        crepe.editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          view.focus();
+          if (atStart) view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)).scrollIntoView());
+        });
+      },
+      getMarkdown() {
+        try {
+          return crepeRef.current?.getMarkdown() ?? null;
+        } catch {
+          return null;
+        }
+      },
+      flush() {
+        return sessionRef.current?.flush() ?? Promise.resolve();
+      },
+      snapshot() {
+        return sessionRef.current?.encodeState() ?? null;
+      },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const el = rootEl.current;
+    if (!el) return;
+    let cancelled = false;
+    const session = new NoteSession(props.host, props.noteId, { onStatus: (s) => propsRef.current.onStatus?.(s) });
+    sessionRef.current = session;
+    setReady(false);
+    propsRef.current.onPhase?.("loading");
+    let crepe: Crepe | null = null;
+
+    void (async () => {
+      try {
+        const { seed } = await session.open();
+        if (cancelled) return;
+        const mount = document.createElement("div");
+        el.replaceChildren(mount);
+        crepe = new Crepe({
+          root: mount,
+          features: { [Crepe.Feature.Latex]: false },
+          featureConfigs: {
+            [Crepe.Feature.Placeholder]: { text: propsRef.current.placeholder ?? "Type / for blocks", mode: "block" },
+            [Crepe.Feature.ImageBlock]: {
+              blockUploadPlaceholderText: "Paste an image link",
+              inlineUploadPlaceholderText: "Paste an image link",
+              blockCaptionPlaceholderText: "Caption",
+              // Links only: nothing is uploaded (a blob: URL would be lost with the page).
+              onUpload: () => Promise.reject(new Error("Images are added by link")),
+            },
+            [Crepe.Feature.LinkTooltip]: { inputPlaceholder: "Paste a link" },
+          },
+        });
+        crepe.editor
+          .config((ctx) => {
+            // Dropped or pasted image files aren't uploaded either.
+            ctx.update(uploadConfig.key, (prev) => ({ ...prev, uploader: async () => [] }));
+          })
+          .use(collab);
+        // Undo is Yjs' (only this editor's own changes); ProseMirror's history would also undo other people's.
+        await crepe.editor.remove(history);
+        await crepe.create();
+        if (cancelled) {
+          void crepe.destroy();
+          return;
+        }
+        crepeRef.current = crepe;
+        crepe.editor.action((ctx) => {
+          try {
+            darkCodeTheme.current = ctx.get<CodeTheme, "CodeMirrorThemeCtx">("CodeMirrorThemeCtx");
+          } catch {
+            darkCodeTheme.current = null;
+          }
+          const svc = ctx.get(collabServiceCtx);
+          svc.bindDoc(session.doc);
+          if (seed && session.isEmpty()) svc.applyTemplate(seed);
+          svc.connect();
+        });
+        applyCodeTheme(crepe, propsRef.current.theme, darkCodeTheme.current);
+        crepe.setReadonly(propsRef.current.editable === false);
+        session.setMarkdownSource(() => crepe?.getMarkdown() ?? null);
+        setReady(true);
+        propsRef.current.onPhase?.("ready");
+      } catch (e) {
+        if (cancelled) return;
+        propsRef.current.onPhase?.("error", e instanceof Error ? e.message : String(e));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      sessionRef.current = null;
+      crepeRef.current = null;
+      // Last push first (it reads the Markdown from the editor), then the editor goes.
+      void session.close();
+      if (crepe) void crepe.destroy();
+    };
+  }, [props.host, props.noteId]);
+
+  useEffect(() => {
+    const crepe = crepeRef.current;
+    if (crepe && ready) applyCodeTheme(crepe, props.theme, darkCodeTheme.current);
+  }, [props.theme, ready]);
+
+  useEffect(() => {
+    if (ready) crepeRef.current?.setReadonly(props.editable === false);
+  }, [props.editable, ready]);
+
+  // Links never navigate the page: they go to the host (a new tab on the Mac, the app on the phone).
+  const onClick = (e: React.MouseEvent) => {
+    const a = (e.target as HTMLElement).closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href") ?? "";
+    const inText = !!a.closest(".ProseMirror");
+    e.preventDefault();
+    // In the text, a plain click edits (like Notion on a Mac); ⌘-click, a tap on a phone or a read-only note opens.
+    if (inText && !e.metaKey && !props.touch && props.editable !== false) return;
+    if (!/^(https?:|mailto:|tel:)/i.test(href)) return;
+    if (props.host.openLink) props.host.openLink(href);
+    else window.open(href, "_blank", "noopener");
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowUp" || !props.onExitTop || e.shiftKey || e.metaKey || e.altKey) return;
+    const crepe = crepeRef.current;
+    if (!crepe) return;
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const { selection, doc } = view.state;
+      if (!selection.empty) return;
+      const first = Selection.atStart(doc);
+      if (selection.from === first.from && view.endOfTextblock("up")) {
+        e.preventDefault();
+        props.onExitTop?.();
+      }
+    });
+  };
+
+  return (
+    <div
+      ref={rootEl}
+      className={`nte-root${props.touch ? " is-touch" : ""}`}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+      data-ready={ready || undefined}
+    />
+  );
+});
+
+function applyCodeTheme(crepe: Crepe, theme: "light" | "dark", dark: CodeTheme | null): void {
+  crepe.editor.action(setCodeMirrorTheme(theme === "dark" && dark ? dark : []));
+}

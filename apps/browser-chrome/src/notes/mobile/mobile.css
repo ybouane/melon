@@ -1,0 +1,28 @@
+/* The phone editor page: full-width text, safe areas, the page scrolls itself. */
+html,
+body {
+  background: var(--bg-panel);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+}
+.nm-page {
+  overflow-x: hidden;
+  min-height: 100%;
+  padding: 8px calc(18px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom))
+    calc(18px + env(safe-area-inset-left));
+}
+.nm-page .nte-root .milkdown {
+  --crepe-base-font-size: 17px;
+}
+.nm-page .nte-root .milkdown .ProseMirror {
+  min-height: 60vh;
+}
+/* Floating menus fit a phone. */
+.nm-page .nte-root .milkdown .milkdown-slash-menu {
+  max-width: calc(100vw - 24px);
+}
+.nm-page .nte-root .milkdown .milkdown-toolbar {
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+}

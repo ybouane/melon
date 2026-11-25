@@ -1,0 +1,361 @@
+/*
+ * Crepe, dressed in Melon tokens (docs/TOOLS-DESIGN.md): only the common Crepe parts this editor uses are imported
+ * (no Crepe colour theme), and every Crepe colour variable maps onto a token, so light/dark and the Space accent
+ * follow the rest of Melon. Typography is Notion-like: the UI font, quiet headings, 15px body.
+ */
+@import "@milkdown/crepe/theme/common/prosemirror.css";
+@import "@milkdown/crepe/theme/common/reset.css";
+@import "@milkdown/crepe/theme/common/block-edit.css";
+@import "@milkdown/crepe/theme/common/code-mirror.css";
+@import "@milkdown/crepe/theme/common/cursor.css";
+@import "@milkdown/crepe/theme/common/image-block.css";
+@import "@milkdown/crepe/theme/common/link-tooltip.css";
+@import "@milkdown/crepe/theme/common/list-item.css";
+@import "@milkdown/crepe/theme/common/placeholder.css";
+@import "@milkdown/crepe/theme/common/toolbar.css";
+@import "@milkdown/crepe/theme/common/table.css";
+
+.nte-root .milkdown {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--text);
+  --crepe-color-surface: var(--bg-raised);
+  --crepe-color-surface-low: var(--bg-elevated);
+  --crepe-color-on-surface: var(--text);
+  --crepe-color-on-surface-variant: var(--text-muted);
+  --crepe-color-outline: var(--text-faint);
+  --crepe-color-primary: var(--accent-text);
+  --crepe-color-secondary: var(--accent-soft);
+  --crepe-color-on-secondary: var(--text);
+  --crepe-color-inverse: var(--text);
+  --crepe-color-on-inverse: var(--bg);
+  --crepe-color-inline-code: var(--danger);
+  --crepe-color-error: var(--danger);
+  --crepe-color-hover: var(--bg-hover);
+  --crepe-color-selected: color-mix(in srgb, var(--accent) 22%, transparent);
+  --crepe-color-inline-area: var(--bg-sunken);
+  --crepe-base-font-size: 15px;
+  --crepe-font-title: var(--font-ui);
+  --crepe-font-default: var(--font-ui);
+  --crepe-font-code: var(--font-mono);
+  --crepe-shadow-1: 0 0 0 0.5px var(--border-strong), var(--shadow-sm);
+  --crepe-shadow-2: 0 0 0 0.5px var(--border-strong), var(--shadow-md);
+  color: var(--text);
+}
+
+.nte-root {
+  position: relative;
+}
+.nte-root .milkdown .ProseMirror {
+  padding: 2px 0 96px;
+  caret-color: var(--accent-text);
+  -webkit-user-select: text;
+  user-select: text;
+  line-height: 1.6;
+}
+.nte-root .milkdown .ProseMirror *::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* Type scale: quieter than Crepe's serif display sizes. */
+.nte-root .milkdown .ProseMirror h1,
+.nte-root .milkdown .ProseMirror h2,
+.nte-root .milkdown .ProseMirror h3,
+.nte-root .milkdown .ProseMirror h4,
+.nte-root .milkdown .ProseMirror h5,
+.nte-root .milkdown .ProseMirror h6 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  padding: 3px 0;
+}
+.nte-root .milkdown .ProseMirror h1 {
+  font-size: 1.75em;
+  line-height: 1.25;
+  margin-top: 28px;
+}
+.nte-root .milkdown .ProseMirror h2 {
+  font-size: 1.42em;
+  line-height: 1.3;
+  margin-top: 22px;
+}
+.nte-root .milkdown .ProseMirror h3 {
+  font-size: 1.2em;
+  line-height: 1.35;
+  margin-top: 18px;
+}
+.nte-root .milkdown .ProseMirror h4 {
+  font-size: 1.07em;
+  line-height: 1.4;
+  margin-top: 14px;
+}
+.nte-root .milkdown .ProseMirror h5,
+.nte-root .milkdown .ProseMirror h6 {
+  font-size: 1em;
+  line-height: 1.45;
+  margin-top: 12px;
+  color: var(--text-muted);
+}
+.nte-root .milkdown .ProseMirror > :first-child {
+  margin-top: 0;
+}
+.nte-root .milkdown .ProseMirror p {
+  line-height: 1.6;
+  padding: 3px 0;
+}
+.nte-root .milkdown .ProseMirror a {
+  color: var(--accent-text);
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 2px;
+}
+.nte-root .milkdown .ProseMirror code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-sunken);
+  color: var(--danger);
+  font: 0.85em/1.45 var(--font-mono);
+}
+.nte-root .milkdown .ProseMirror blockquote {
+  padding-left: 16px;
+  color: var(--text-muted);
+}
+.nte-root .milkdown .ProseMirror blockquote::before {
+  width: 3px;
+  background: var(--border-strong);
+}
+.nte-root .milkdown .ProseMirror hr {
+  background-color: var(--border-subtle);
+}
+
+/* Lists and task lists. */
+.nte-root .milkdown .milkdown-list-item-block .label-wrapper {
+  color: var(--text-muted);
+}
+.nte-root .milkdown .milkdown-list-item-block .label-wrapper svg {
+  fill: currentColor;
+}
+.nte-root .milkdown .milkdown-list-item-block li:has(> .label-wrapper .label.checked) > .children {
+  color: var(--text-faint);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+}
+.nte-root .milkdown .milkdown-list-item-block .label-wrapper .label.checked {
+  color: var(--accent);
+}
+
+/* Code blocks: a sunken well, the CodeMirror theme's own background dropped. */
+.nte-root .milkdown .milkdown-code-block {
+  margin: 6px 0;
+  padding: 8px 14px 10px;
+  border-radius: 10px;
+  background: var(--bg-sunken);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.nte-root .milkdown .milkdown-code-block .cm-editor,
+.nte-root .milkdown .milkdown-code-block .cm-gutters,
+.nte-root .milkdown .milkdown-code-block .cm-activeLine,
+.nte-root .milkdown .milkdown-code-block .cm-activeLineGutter {
+  background: transparent !important;
+}
+.nte-root .milkdown .milkdown-code-block .cm-gutters {
+  border-right: 0;
+  color: var(--text-faint);
+}
+.nte-root .milkdown .milkdown-code-block .cm-content,
+.nte-root .milkdown .milkdown-code-block .cm-scroller {
+  font: 12.5px/1.6 var(--font-mono);
+}
+.nte-root .milkdown .milkdown-code-block .cm-editor.cm-focused {
+  outline: none;
+}
+.nte-root .milkdown .milkdown-code-block .tools .language-button,
+.nte-root .milkdown .milkdown-code-block .tools button {
+  color: var(--text-muted);
+  font: 500 12px/1 var(--font-ui);
+  border-radius: 7px;
+  background: transparent;
+}
+.nte-root .milkdown .milkdown-code-block .tools .language-button:hover,
+.nte-root .milkdown .milkdown-code-block .tools button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.nte-root .milkdown .milkdown-code-block .language-picker {
+  z-index: 20;
+}
+.nte-root .milkdown .milkdown-code-block .tools {
+  margin-bottom: 2px;
+}
+.nte-root .milkdown .milkdown-code-block .tools .tools-button-group button {
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  box-shadow: 0 0 0 0.5px var(--border);
+}
+
+/* Tables. */
+.nte-root .milkdown .milkdown-table-block th,
+.nte-root .milkdown .milkdown-table-block td {
+  border-color: var(--border) !important;
+}
+.nte-root .milkdown .milkdown-table-block th {
+  background: var(--bg-elevated);
+  font-weight: 600;
+}
+
+/* Floating parts: menus, the selection toolbar, the link tooltip, the block handle. */
+.nte-root .milkdown .milkdown-slash-menu,
+.nte-root .milkdown .milkdown-toolbar,
+.nte-root .milkdown .milkdown-link-preview,
+.nte-root .milkdown .milkdown-link-edit,
+.nte-root .milkdown .milkdown-code-block .language-picker .list-wrapper {
+  border-radius: 12px;
+  background: var(--bg-raised);
+  box-shadow:
+    0 0 0 0.5px var(--border-strong),
+    var(--shadow-md);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+.nte-root .milkdown .milkdown-slash-menu {
+  z-index: 30;
+}
+.nte-root .milkdown .milkdown-slash-menu .tab-group ul li {
+  border-radius: 7px;
+  font: 500 12px/1 var(--font-ui);
+  color: var(--text-muted);
+}
+.nte-root .milkdown .milkdown-slash-menu .tab-group ul li.selected {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
+  color: var(--text-faint);
+  font: 600 11px/1 var(--font-ui);
+  text-transform: none;
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li.hover,
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li.active {
+  background: var(--accent-soft);
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
+  color: var(--text-muted);
+  fill: currentColor;
+}
+.nte-root .milkdown .milkdown-toolbar .toolbar-item {
+  border-radius: 7px;
+  color: var(--text-muted);
+}
+.nte-root .milkdown .milkdown-toolbar .toolbar-item svg {
+  fill: currentColor;
+}
+.nte-root .milkdown .milkdown-toolbar .toolbar-item:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.nte-root .milkdown .milkdown-toolbar .toolbar-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.nte-root .milkdown .milkdown-toolbar .divider {
+  background: var(--border-subtle);
+}
+.nte-root .milkdown .milkdown-block-handle .operation-item {
+  border-radius: 6px;
+  color: var(--text-faint);
+}
+.nte-root .milkdown .milkdown-block-handle .operation-item svg {
+  fill: currentColor;
+}
+.nte-root .milkdown .milkdown-block-handle .operation-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+.nte-root .milkdown .milkdown-link-preview .link-display {
+  color: var(--accent-text);
+}
+.nte-root .milkdown .milkdown-link-preview .button svg,
+.nte-root .milkdown .milkdown-link-edit .button svg {
+  fill: var(--text-muted);
+}
+.nte-root .milkdown .milkdown-link-edit input {
+  color: var(--text);
+  font: 13px/1 var(--font-ui);
+}
+.nte-root .milkdown .ProseMirror .crepe-placeholder::before {
+  color: var(--text-faint);
+}
+
+/* Images are links only: no uploads. */
+.nte-root .milkdown .image-edit .uploader {
+  display: none;
+}
+.nte-root .milkdown .image-edit {
+  background: var(--bg-sunken);
+  border-radius: 10px;
+}
+.nte-root .milkdown .image-edit .link-input-area {
+  color: var(--text);
+}
+
+/* Touch: no hover-only handle (the slash menu and toolbar still work). */
+.nte-root.is-touch .milkdown .milkdown-block-handle {
+  display: none;
+}
+.nte-root.is-touch .milkdown .ProseMirror {
+  padding-bottom: 40vh;
+}
+.nte-root .milkdown .ProseMirror pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+}
+/* Denser, Melon-sized menus. */
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
+  gap: 10px;
+  min-width: 200px;
+  padding: 6px 10px;
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li > span {
+  font: 500 13px/18px var(--font-ui);
+}
+.nte-root .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
+  width: 18px;
+  height: 18px;
+}
+.nte-root .milkdown .milkdown-slash-menu .tab-group ul li {
+  padding: 6px 9px;
+  font-weight: 500;
+}
+.nte-root .milkdown .milkdown-code-block .tools {
+  min-height: 0;
+}
+/* Code block tools float over the block's top-right corner instead of taking a row of their own. */
+.nte-root .milkdown .milkdown-code-block {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+}
+.nte-root .milkdown .milkdown-code-block .tools {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 2;
+  gap: 6px;
+  margin: 0;
+}
+.nte-root .milkdown .milkdown-code-block .language-button {
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.nte-root .milkdown .milkdown-code-block:hover .language-button,
+.nte-root .milkdown .milkdown-code-block.selected .language-button,
+.nte-root .milkdown .milkdown-code-block:focus-within .language-button {
+  opacity: 1;
+}
+.nte-root .milkdown .milkdown-code-block .cm-editor {
+  max-width: 100%;
+}

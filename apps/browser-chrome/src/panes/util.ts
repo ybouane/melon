@@ -13,6 +13,8 @@ export interface PaneParams {
   resourceId?: string;
   /** Stable terminal session id — keys the persisted scrollback so history is revived on reopen. */
   sid?: string;
+  /** A notes v2 node id (`n_…`) to open. */
+  note?: string;
 }
 
 const MAX_PARAM_LEN = 8192;
@@ -42,6 +44,8 @@ export function sanitizePaneParams(raw: unknown): PaneParams {
   // `sid` keys a file name on disk (terminal scrollback): restrict to a safe charset.
   const sid = str(r.sid);
   if (sid && /^[A-Za-z0-9_-]{1,128}$/.test(sid)) out.sid = sid;
+  const note = str(r.note);
+  if (note && /^[A-Za-z0-9_-]{1,128}$/.test(note)) out.note = note;
   if (typeof r.line === "number" && Number.isInteger(r.line) && r.line >= 1 && r.line <= 10_000_000) out.line = r.line;
   return out;
 }
