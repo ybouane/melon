@@ -322,6 +322,12 @@ export function useThreadSubscription(
       });
   }, [client, mode]);
 
+  // A turn only partly here (the snapshot carries the newest part of a turn too big for it): the rest comes in at once,
+  // so the turn on screen is whole (its steers, its work summary) rather than waiting for a scroll to the top.
+  useEffect(() => {
+    if (state.historyCursor && /~\d+$/.test(state.historyCursor)) loadEarlier();
+  }, [state.historyCursor, loadEarlier]);
+
   const retry = useCallback(() => {
     attempts.current = 0;
     void subscribe(ready.current || restored.current ? seqRef.current : undefined);

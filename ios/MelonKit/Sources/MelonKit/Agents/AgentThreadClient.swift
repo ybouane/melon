@@ -239,8 +239,12 @@ public final class AgentThreadClient {
             state.apply(result)
             ready = true
             switch result {
-            case .snapshot: cacheSnapshot(r)
-            case .replay: cacheEvents(r["events"]?.array ?? [])
+            case .snapshot:
+                cacheSnapshot(r)
+                Task { await completePartialTurn() }
+            case .replay:
+                cacheEvents(r["events"]?.array ?? [])
+                Task { await completePartialTurn() }
             }
             showingCached = false
             // The shared draft: in the snapshot (a Core with drafts), else asked for (a replay doesn't carry it).
@@ -380,6 +384,16 @@ public final class AgentThreadClient {
     }
 
     /// Older turns (§11.2). One page at a time; a failed page is asked for again on the next call.
+    /// A turn only partly here (the snapshot carries the newest part of a turn too big for it): page in the rest now, so
+    /// the turn on screen is whole (its steers, its work summary), as on the Mac.
+    func completePartialTurn() async {
+        for _ in 0..<6 {
+            guard let c = state.historyCursor, c.range(of: #"~\d+$"#, options: .regularExpression) != nil else { return }
+            await loadEarlier(maxTurns: 1)
+            guard state.historyCursor != c else { return }
+        }
+    }
+
     public func loadEarlier(maxTurns: Int = 6) async {
         guard mode == .v2, !loadingEarlier, let cursor = state.historyCursor else { return }
         loadingEarlier = true
