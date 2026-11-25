@@ -1174,13 +1174,21 @@ final class CloudSync: ObservableObject {
         guard let model, let locs = state.locations, !locs.isEmpty else { return }
         let me = CloudAccount.shared.session?.deviceId
         for s in model.spaces where s.isSynced {
-            guard let loc = locs[s.id] else { continue }
+            guard var loc = locs[s.id] else { continue }
+            // Hosted on another Mac: its server is the one that Mac lists in the account's device directory now. A Mac
+            // whose server identity was replaced keeps that entry current before its Spaces' records catch up; without
+            // this the other devices kept dialing the old identity's dead tunnel.
+            if loc.kind == .device, let host = loc.deviceId, host != me, let current = directoryServerId(host),
+               current != loc.serverId {
+                NSLog("%@", "[Melon] Space \(s.id): \(loc.serverName ?? host) runs server \(current) now (the record says \(loc.serverId ?? "none"))")
+                loc.serverId = current
+            }
             let p = loc.plan(for: s, me: me)
             var patch: [String: Any] = [:]
             if let sync = p.sync { patch["sync"] = sync.dict }
             if let f = p.folder { patch["folder"] = f ?? NSNull() }
             guard !patch.isEmpty else { continue }
-            let key = "\(s.id)|\(loc.v)|\(loc.setBy)|\(patch.keys.sorted())|\(s.folder?.path ?? "")|\(s.sync?.origin ?? "")"
+            let key = "\(s.id)|\(loc.v)|\(loc.setBy)|\(loc.serverId ?? "")|\(patch.keys.sorted())|\(s.folder?.path ?? "")|\(s.sync?.origin ?? "")"
             guard appliedLocations.insert(key).inserted else { continue }    // in flight (the model refreshes after the Core)
             if p.relinquish {
                 let id = s.id
@@ -1192,6 +1200,14 @@ final class CloudSync: ObservableObject {
         }
     }
     private var appliedLocations: Set<String> = []
+
+    /// The server a device of the account runs now, from its entry in the synced device directory.
+    private func directoryServerId(_ deviceId: String) -> String? {
+        for (key, rec) in state.base where key.hasPrefix("prefs/") {
+            if let d = AccountDevice(record: Self.object(rec.data)), d.id == deviceId, d.serverId.hasPrefix("ms2_") { return d.serverId }
+        }
+        return nil
+    }
 
     /// The person chose where a Space runs (the Space editor, on any device of the account): a new explicit change that
     /// wins over every earlier one. A Space that doesn't sync just takes the folder here.
