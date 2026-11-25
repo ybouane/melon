@@ -22,6 +22,33 @@ import { join } from "node:path";
 import { logDebug, logWarn } from "../log.js";
 import { probeHello } from "./connection.js";
 
+const reaped = new Set<string>();
+/**
+ * Quick tunnels a Core of this same home left running when it died without stopping them (killed, crashed): their
+ * parent is gone (ppid 1), they serve a port nobody listens on any more, and they used to pile up for good. Stopped
+ * once per process, before this Core starts its own. Only `cloudflared` processes started with this home's config.
+ */
+export function reapOrphanTunnels(cfg: string): number[] {
+  if (reaped.has(cfg) || process.platform === "win32") return [];
+  reaped.add(cfg);
+  const r = spawnSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8", timeout: 5000 });
+  if (r.status !== 0 || !r.stdout) return [];
+  const killed: number[] = [];
+  for (const line of r.stdout.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m || m[2] !== "1" || !/cloudflared/.test(m[3]!) || !m[3]!.includes(`--config ${cfg} `)) continue;
+    const pid = Number(m[1]);
+    try {
+      process.kill(pid, "SIGTERM");
+      killed.push(pid);
+    } catch {
+      /* already gone, or not ours */
+    }
+  }
+  if (killed.length) logWarn("tunnel", `stopped ${killed.length} quick tunnel${killed.length === 1 ? "" : "s"} an earlier run left behind`);
+  return killed;
+}
+
 /** Pinned cloudflared release (published 2026-10-27). Digests are GitHub's per-asset SHA-256 (they match the files
  *  served; for macOS they cover the signed archive, so they differ from the pre-signing hashes in the release notes). */
 export const CLOUDFLARED_VERSION = "2026.10.5";
@@ -211,6 +238,7 @@ export class QuickTunnel extends EventEmitter {
     mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
     const cfg = join(cfgDir, "cloudflared-quick.yml");
     if (!existsSync(cfg)) writeFileSync(cfg, "{}\n", { mode: 0o600 });
+    reapOrphanTunnels(cfg);
     const port = this.o.port();
     this.set({ state: this.attempt ? "restarting" : "starting", restarts: this.status.restarts });
     const child = spawn(bin, ["tunnel", "--no-autoupdate", "--config", cfg, "--url", `http://127.0.0.1:${port}`], {
