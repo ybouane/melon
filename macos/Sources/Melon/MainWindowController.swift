@@ -980,6 +980,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-open-tool <kind> opens that tool for the active Space, as its menu item does.
+        if let kind = Self.argValue("--melon-open-tool") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.openTool(kind) }
+        }
         // Dev: --melon-open-settings pops the Settings window (to screenshot the appearance picker).
         if CommandLine.arguments.contains("--melon-open-settings") {
             let pane = Self.argValue("--melon-settings-pane").flatMap(SettingsDialog.Pane.init(rawValue:))
