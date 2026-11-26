@@ -62,6 +62,13 @@ export function useThreadSubscription(
   seqRef.current = state.seq;
   const ready = useRef(false);
   const buffer = useRef<Array<Parameters<typeof reduceThread>[1]>>([]);
+  /** The latest live events (and the newest live frame, with when it came): a subscribe reply travels on another channel
+   *  than the events, so a snapshot can land AFTER events newer than it were applied, and would wipe them; they're
+   *  dispatched again after it (the seq dedupe drops what the snapshot covers). */
+  const recent = useRef<Array<Parameters<typeof reduceThread>[1]>>([]);
+  const lastLive = useRef<{ action: Parameters<typeof reduceThread>[1]; at: number } | null>(null);
+  /** Numbers each subscribe, so an older one answering late can't roll the view back. */
+  const subGen = useRef(0);
   const threadRef = useRef(threadId);
   threadRef.current = threadId;
   const sub = client.subscriberId;
@@ -82,16 +89,23 @@ export function useThreadSubscription(
       const id = threadRef.current as AgentRunId | null;
       if (!id || v2Known === false) return;
       clearRetry();
+      const my = ++subGen.current;
+      const startedAt = performance.now();
       try {
         const result = (await client.call("agents.subscribe", {
           threadId: id,
           subscriberId: sub,
           ...(afterSeq ? { afterSeq } : {}),
         })) as ThreadSubscribeResult | null;
-        if (threadRef.current !== id || !result || typeof result !== "object" || !("kind" in result)) return;
+        if (my !== subGen.current || threadRef.current !== id || !result || typeof result !== "object" || !("kind" in result))
+          return;
         v2Known = true;
         setMode("v2");
         dispatch({ kind: "subscribe", result: result as never });
+        // Events (and a live frame) that came in while the reply was on its way, which a snapshot just replaced.
+        const again = recent.current.slice();
+        if (lastLive.current && lastLive.current.at >= startedAt) again.push(lastLive.current.action);
+        if (again.length) dispatch({ kind: "batch", actions: again });
         ready.current = true;
         attempts.current = 0;
         setCached(false);
@@ -132,6 +146,8 @@ export function useThreadSubscription(
   useEffect(() => {
     ready.current = false;
     buffer.current = [];
+    recent.current = [];
+    lastLive.current = null;
     dispatch({
       kind: "subscribe",
       result: { kind: "snapshot", seq: 0, thread: { threadId: threadId ?? "" } as never, turns: [], items: [] },
@@ -179,6 +195,12 @@ export function useThreadSubscription(
       else if (batch.length) dispatch({ kind: "batch", actions: batch });
     };
     const route = (action: Parameters<typeof reduceThread>[1]): void => {
+      if (action.kind === "event") {
+        recent.current.push(action);
+        if (recent.current.length > 512) recent.current.splice(0, recent.current.length - 512);
+      } else if (action.kind === "live") {
+        lastLive.current = { action, at: performance.now() };
+      }
       if (!ready.current) {
         buffer.current.push(action);
         return;

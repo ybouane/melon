@@ -210,8 +210,9 @@ export class ThreadStreamHub {
     return this.store.turnsWhere(threadId, ["queued"]).sort((a, b) => (a.queuePos ?? a.ordinal) - (b.queuePos ?? b.ordinal) || a.ordinal - b.ordinal);
   }
 
-  /** Streaming items carry the text accumulated so far (the live overlay). */
-  private withLive(threadId: string, items: Item[]): Item[] {
+  /** Streaming items carry the text accumulated so far (the live overlay). Also used by `agents.items`: a stale item
+   *  fetched without it came back with only its last saved text, behind the stream, and stayed stale. */
+  withLive(threadId: string, items: Item[]): Item[] {
     const acc = this.liveSource.accumulated(threadId);
     if (!acc.size) return items;
     return items.map((i) => {

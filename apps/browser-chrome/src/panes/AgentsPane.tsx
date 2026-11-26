@@ -1025,7 +1025,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   }, [sub.state.turns, activeRun]);
   const thread = useMemo(() => {
     const base = v2 ? sub.state : legacy!.state;
-    const mine = optimistic.filter((x) => x.threadId === activeRun && !(x.turnId && base.turns[x.turnId]));
+    // A stand-in goes as soon as its real turn is here: by id once the send answered, else by its text (the turn's
+    // events can arrive before the reply, and the stand-in then sat above it as the "live" turn, leaving the real one
+    // folded and the pane on a bare "Working…").
+    const real = Object.values(base.turns);
+    const mine = optimistic.filter(
+      (x) =>
+        x.threadId === activeRun &&
+        !(x.turnId && base.turns[x.turnId]) &&
+        !real.some((t) => t.text === x.text && (t.requestedAt ?? 0) >= x.at - 10_000),
+    );
     if (!mine.length) return base;
     let top = 0;
     for (const t of Object.values(base.turns)) top = Math.max(top, t.ordinal);

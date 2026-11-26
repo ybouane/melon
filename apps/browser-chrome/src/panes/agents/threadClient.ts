@@ -122,7 +122,9 @@ export function applyEvent(state: ThreadState, ev: ThreadEvent): ThreadState {
     case "turn.upserted": {
       // A turn older than the loaded window (an import writing history below it, a replay carrying it): it comes in
       // with its page instead, or the view would fill with the whole session.
-      if (!state.turns[ev.turn.turnId] && state.historyCursor && ev.turn.status !== "queued") {
+      // A running turn is always kept: it is the one the pane is waiting on.
+      const running = ["starting", "running", "waiting", "interrupting"].includes(ev.turn.status);
+      if (!state.turns[ev.turn.turnId] && state.historyCursor && ev.turn.status !== "queued" && !running) {
         const oldest = oldestLoadedOrdinal(state);
         if (oldest !== null && ev.turn.ordinal < oldest) return state;
       }

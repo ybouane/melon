@@ -980,7 +980,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
           const want = new Set(params.itemIds);
           items = items.filter((i) => want.has(i.itemId));
         }
-        return items;
+        return service.hub.withLive(threadId, items);
       },
       "agents.dispatch": async (params) => {
         const threadId = threadIdOf(params);
