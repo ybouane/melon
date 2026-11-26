@@ -122,7 +122,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             logUnlessMissing("fs", `stat failed for ${full}`, e); // entry vanished/unreadable: list it without size
           }
           out.push({
-            path: relative(root, full),
+            path: ctx.spacePath(space, full),
             name: e.name,
             kind: e.isDirectory() ? "dir" : "file",
             size,

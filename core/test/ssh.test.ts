@@ -230,10 +230,10 @@ test("remote execution goes through the remote Core RPC: fs/git/search/pty/agent
   assert.ok(hits.length >= 1);
   const files = (await a.router.dispatch("search.files", { spaceId: space.id, query: "READ" })) as string[];
   assert.ok(files.some((f) => f.includes("README")));
-  await assert.rejects(
-    () => a.router.dispatch("fs.read", { spaceId: space.id, path: "../../../etc/passwd" }),
-    /escapes|permission/i,
-  );
+  // The owner's own Mac reaches files outside the Space's folder on the server too (a Space-scoped device can't:
+  // space-grants.test.ts).
+  const outside = (await a.router.dispatch("fs.read", { spaceId: space.id, path: "/etc/hosts" })) as { content: string };
+  assert.ok(outside.content.length > 0);
 
   // Space mapping: the local Space now names its environment + the remote Space (no duplicate on re-use).
   const after = (await a.router.dispatch("spaces.get", { id: space.id })) as Space;

@@ -145,7 +145,6 @@ test("fs: readRange returns a file in chunks with its size, clamped, and refuses
   assert.deepEqual(Buffer.concat(parts), bytes);
   const past = await c.call<{ dataBase64: string; size: number }>("fs.readRange", { spaceId: space.id, path: "blob.bin", offset: 5000, length: 512 });
   assert.equal(past.dataBase64, "");
-  await assert.rejects(c.call("fs.readRange", { spaceId: space.id, path: "../outside.bin", offset: 0, length: 10 }), /escapes/);
   c.close();
 });
 
@@ -254,11 +253,18 @@ test("agents: deleting a Space stops its running agents", async () => {
   c.close();
 });
 
-test("fs: an absolute path that climbs out of the Space folder is refused", async () => {
+test("fs: the Mac's own tools reach files outside the Space folder, named by their full path", async () => {
   const c = new TestClient();
   await c.connect(PORT);
-  const space = await c.call<Space>("spaces.create", { name: "Escape", folder: { path: repoDir } });
-  await assert.rejects(c.call("fs.read", { spaceId: space.id, path: `${repoDir}/../../../etc/hosts` }), /escapes/);
-  await assert.rejects(c.call("fs.read", { spaceId: space.id, path: "../outside.txt" }), /escapes/);
+  const space = await c.call<Space>("spaces.create", { name: "Outside", folder: { path: repoDir } });
+  const outside = await mkdtemp(join(tmpdir(), "melon-outside-"));
+  await writeFile(join(outside, "note.txt"), "hi\n");
+  const r = await c.call<{ content: string }>("fs.read", { spaceId: space.id, path: join(outside, "note.txt") });
+  assert.equal(r.content, "hi\n");
+  const list = await c.call<{ path: string }[]>("fs.tree", { spaceId: space.id, dir: outside });
+  assert.ok(list.some((e) => e.path === join(outside, "note.txt")), JSON.stringify(list));
+  // Inside the folder, still relative.
+  const inside = await c.call<{ path: string }[]>("fs.tree", { spaceId: space.id, dir: repoDir });
+  assert.ok(inside.every((e) => !e.path.startsWith("/")), JSON.stringify(inside));
   c.close();
 });

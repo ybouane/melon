@@ -56,8 +56,10 @@ export interface CoreContext {
   requireSpace(id: SpaceId): Promise<Space>;
   /** The Space's folder root, or throw if it's a folder-less browse Space. */
   spaceRoot(space: Space): string;
-  /** Resolve a Space-relative path to an absolute path, refusing escapes outside the root. */
+  /** Resolve a path against the Space's folder (absolute and `~` paths stand as they are). */
   resolveInSpace(space: Space, rel: string): string;
+  /** How a path is named to the tools: relative inside the Space's folder, absolute outside it. */
+  spacePath(space: Space, abs: string): string;
 }
 
 export function createContext(config: Config, bus: EventBus, store: SpaceStore): CoreContext {
@@ -95,12 +97,14 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
       const root = ctx.spaceRoot(space);
       // `~/…` is the home directory (an agent's link), not a folder named `~` inside the Space.
       const expanded = rel === "~" ? homedir() : rel.startsWith("~/") ? join(homedir(), rel.slice(2)) : rel;
-      const abs = resolve(root, expanded); // normalizes `..` in absolute paths too (`<root>/../x` must not pass)
-      const normalizedRoot = resolve(root);
-      if (abs !== normalizedRoot && !abs.startsWith(normalizedRoot + "/")) {
-        throw new Error(`path escapes Space folder: ${rel}`);
-      }
-      return abs;
+      // Relative to the Space's folder; an absolute or `~` path stands as it is, inside the folder or not (the owner's
+      // own tools may open any file, as a terminal could). A device granted only some Spaces is confined to their
+      // folders before it gets here (remote/spaceScope.ts).
+      return resolve(root, expanded);
+    },
+    spacePath(space: Space, abs: string): string {
+      const root = resolve(ctx.spaceRoot(space));
+      return abs === root ? "." : abs.startsWith(root + "/") ? abs.slice(root.length + 1) : abs;
     },
   };
   return ctx;
