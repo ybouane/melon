@@ -1071,6 +1071,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-spaces <n> makes n Spaces (switcher screenshots), then captures (MELON_SHOT_PATH).
+        if role == .primary, let ns = Self.argValue("--melon-test-spaces"), let n = Int(ns) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                let icons = ["🚀", "💼", "🎨", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙", "🔥", "🧠"]
+                for i in 0..<n { self.model.createSpace(name: "Space \(i + 1)", folder: nil, icon: icons[i % icons.count]) { _ in } }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-spaces.png")
+                    NSLog("%@", "[Melon] spaces-test: \(self.model.spaces.count)")
+                }
+            }
+        }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
         if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
