@@ -107,6 +107,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setContextMenuObserver:(nullable void (^)(NSString* action, NSString* url))handler
     NS_SWIFT_NAME(setContextMenuObserver(_:));
 
+// A page's context, set by the shell (JSON: its Space id and theme). The engine relays it to the Core with every
+// melon:// request the page makes, where the page can't set or change it; a tool page learns its Space from it.
+// Set it before loading the page. nil or "" clears it.
+- (void)setPageContext:(nullable NSString*)json forView:(NSView*)view NS_SWIFT_NAME(setPageContext(_:forView:));
+
 // EXTENSION-initiated tab sync. chrome.tabs.create/.remove drive a host Browser's tab strip directly
 // (not via the context-menu/renderer path above), so the shell mirrors them through these. `adopt` fires
 // on the main thread with (NSView, url) when an extension opens a tab — the shell shows the view as a

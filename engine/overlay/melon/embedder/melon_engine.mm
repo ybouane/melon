@@ -21,6 +21,7 @@
 // + link errors. Everything is real code; nothing is faked to "look" working.
 
 #import "melon/embedder/melon_engine.h"
+#include "melon/embedder/melon_url_loader_factory.h"
 #include "melon/embedder/melon_blocklist.h"
 
 #import <AppKit/AppKit.h>
@@ -1624,8 +1625,14 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
       [menu addItem:[self itemWithTitle:@"Open Link in Private Window" tag:kMelonCtxOpenLinkInPrivate enabled:YES]];
     }
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self itemWithTitle:@"Save Link As…" tag:kMelonCtxDownloadLink enabled:YES]];
-    [menu addItem:[self itemWithTitle:@"Copy Link Address" tag:kMelonCtxCopyLinkAddress enabled:YES]];
+    // A link to a Melon tool (a file in the editor, a folder in Files) has no address worth saving or sharing: its
+    // page takes its Space from the tab it opens in, not from the URL.
+    if (GURL(_linkURL).SchemeIs("melon")) {
+      [menu removeItemAtIndex:menu.numberOfItems - 1];
+    } else {
+      [menu addItem:[self itemWithTitle:@"Save Link As…" tag:kMelonCtxDownloadLink enabled:YES]];
+      [menu addItem:[self itemWithTitle:@"Copy Link Address" tag:kMelonCtxCopyLinkAddress enabled:YES]];
+    }
     [menu addItem:[NSMenuItem separatorItem]];
   }
 
@@ -7421,6 +7428,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 // Task Manager: `handler` gets the task list about once a second while set; nil stops sampling.
+- (void)setPageContext:(NSString*)json forView:(NSView*)view {
+  melon::MelonTab* tab = [self tabForView:view];
+  content::WebContents* wc = tab ? tab->contents() : nullptr;
+  if (!wc) {
+    return;
+  }
+  melon::SetPageContext(wc, json ? base::SysNSStringToUTF8(json) : std::string());
+}
+
 - (void)setTaskManagerObserver:(void (^)(NSArray<NSDictionary*>* tasks))handler {
   _taskObserver.reset();
   if (!handler) {
