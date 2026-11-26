@@ -168,12 +168,20 @@ final class AppModel {
 
     var activeTheme: SpaceTheme { theme(for: activeSpaceId) }
 
-    /// Double-tapping the Spaces button: straight to a new tab on This Phone, a blank page with the address field open.
+    /// Double-tapping the Spaces button: a new tab on This Phone, the address panel up over what's on screen.
     func quickPhoneTab() {
-        selectedSpaceId = Self.phoneSpaceId
         isDrawerPresented = false
-        goHome()
-        addressFocusToken += 1
+        newTabPanel()
+    }
+
+    /// The address panel for a new tab, over whatever is on screen (Arc's): the page, agent or tool stays under it, and
+    /// dismissing the panel goes back to it. A new tab opens on This Phone unless a Space's own New Tab asked for that
+    /// Space. With nothing on screen it is the full new-tab screen.
+    func newTabPanel(in spaceId: String = AppModel.phoneSpaceId) {
+        selectedSpaceId = spaceId
+        addressOpensNewTab = true
+        isAddressEntryActive = true
+        if !isDrawerPresented { addressFocusToken += 1 }
     }
 
     /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
@@ -562,8 +570,8 @@ final class AppModel {
         notes.flush()
     }
 
-    /// Short interruptions resume where you were; after ~5 minutes away the app opens on the new tab page with the
-    /// keyboard up (Arc Search's launch state), from a page or a tool tab alike. Tabs are kept, and a sheet that's
+    /// Short interruptions resume where you were; after ~5 minutes away the address panel comes up with the keyboard
+    /// over what was open (Arc's), from a page or a tool tab alike, for a new tab on This Phone. Tabs are kept, and a sheet that's
     /// asking something (pairing, a permission) stays.
     func didBecomeActive() {
         defer { backgroundedAt = nil }
@@ -571,8 +579,9 @@ final class AppModel {
         phone.archiveStaleTabs(except: current)
         if let ref = currentRef, !exists(ref) { goHome() }
         if let at = backgroundedAt, Date.now.timeIntervalSince(at) > Self.freshStartAfter, sheet == nil {
+            // Back after a while: the address panel, ready to type, over what was left open (still there under it).
             isDrawerPresented = false
-            goHome()
+            newTabPanel()
         }
         // The live sync socket doesn't survive the app being suspended: pull what changed while away right now.
         Task { await directory.refresh() }

@@ -76,7 +76,7 @@ private struct KeyboardShortcuts: View {
 
     var body: some View {
         Group {
-            Button("New Tab") { model.isDrawerPresented = false; model.goHome() }
+            Button("New Tab") { model.isDrawerPresented = false; model.newTabPanel() }
                 .keyboardShortcut("t", modifiers: .command)
             Button("Close Tab") { if let ref = model.currentRef { model.close(ref) } }
                 .keyboardShortcut("w", modifiers: .command)

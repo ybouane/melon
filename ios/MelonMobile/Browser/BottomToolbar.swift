@@ -294,7 +294,7 @@ struct BottomToolbar: View {
             }
         }
         Section {
-            Button("New Tab", systemImage: "plus") { model.goHome() }
+            Button("New Tab", systemImage: "plus") { model.newTabPanel() }
             if !page.ref.isPrivate {
                 Button("New Private Tab", systemImage: "eye.slash") { model.enterPrivate() }
             }

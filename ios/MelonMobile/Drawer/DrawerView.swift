@@ -242,9 +242,8 @@ private struct SpacePage: View {
                     .foregroundStyle(.secondary)
                 }
                 Button {
-                    model.selectedSpaceId = spaceId
                     model.isDrawerPresented = false
-                    model.goHome()
+                    model.newTabPanel(in: spaceId)
                 } label: {
                     Label("New Tab", systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
@@ -437,9 +436,8 @@ struct SpaceMenu: View {
         Menu {
             Section {
                 Button("New Tab", systemImage: "plus") {
-                    model.selectedSpaceId = spaceId
                     model.isDrawerPresented = false
-                    model.goHome()
+                    model.newTabPanel(in: spaceId)
                 }
                 if model.spaceHasTools(spaceId) {
                     Button("New Terminal", systemImage: ToolKind.terminal.symbol) { model.openNewTool(.terminal, in: spaceId) }
@@ -727,9 +725,8 @@ private struct NewTabRow: View {
 
     var body: some View {
         Button {
-            model.selectedSpaceId = spaceId
             model.isDrawerPresented = false
-            model.goHome()
+            model.newTabPanel(in: spaceId)
         } label: {
             RowChrome(title: "New Tab", selected: false) {
                 Image(systemName: "plus").font(.body.weight(.medium))
