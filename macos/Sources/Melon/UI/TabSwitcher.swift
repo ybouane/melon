@@ -54,7 +54,8 @@ final class TabSwitcher {
 
     @discardableResult
     private func open(browser: BrowserModel) -> Bool {
-        let mru = browser.mruVisibleTabs()
+        // Recent tabs from every Space; one from another Space names it under its title (selecting it switches Space).
+        let mru = browser.mruSwitcherTabs()
         guard mru.count > 1 else { return false }            // nothing to switch between
         self.browser = browser
         // Use cached previews only (captured ~0.6s after each tab settled) — never snapshot synchronously
@@ -62,7 +63,12 @@ final class TabSwitcher {
         items = Array(mru.prefix(maxItems))
         sel.index = 0
 
-        let root = SwitcherRoot(items: items, thumbs: browser.tabThumbnails, accent: browser.accentHex,
+        let spaces = MainWindowController.all.first { $0.browser === browser }?.model.spaces ?? []
+        let elsewhere = Dictionary(uniqueKeysWithValues: items.compactMap { t -> (UUID, Space)? in
+            guard let sid = t.spaceId, sid != browser.currentSpaceId, let sp = spaces.first(where: { $0.id == sid }) else { return nil }
+            return (t.id, sp)
+        })
+        let root = SwitcherRoot(items: items, thumbs: browser.tabThumbnails, accent: browser.accentHex, elsewhere: elsewhere,
                                 sel: sel, pick: { [weak self] i in self?.sel.index = i; self?.commit() })
         let host = NSHostingView(rootView: root)
         host.layout()
@@ -118,16 +124,19 @@ private struct SwitcherRoot: View {
     let items: [TabInfo]
     let thumbs: [UUID: NSImage]
     let accent: String?
+    /// Tabs in another Space than the current one, with that Space.
+    let elsewhere: [UUID: Space]
     @ObservedObject var sel: SwitcherSelection
     let pick: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             ForEach(Array(items.enumerated()), id: \.element.id) { i, tab in
-                SwitcherCard(tab: tab, image: thumbs[tab.id], selected: i == sel.index, accent: accent)
+                SwitcherCard(tab: tab, image: thumbs[tab.id], selected: i == sel.index, accent: accent,
+                             space: elsewhere[tab.id], reserveSpaceLine: !elsewhere.isEmpty)
                     .contentShape(RoundedRectangle(cornerRadius: 12))
                     .onTapGesture { pick(i) }
-                    .a11yButton(tab.displayTitle, hint: "Switch to this tab", selected: i == sel.index,
+                    .a11yButton(elsewhere[tab.id].map { "\(tab.displayTitle), in \($0.name)" } ?? tab.displayTitle, hint: "Switch to this tab", selected: i == sel.index,
                                 activate: { pick(i) })
             }
         }
@@ -150,6 +159,10 @@ private struct SwitcherCard: View {
     let image: NSImage?
     let selected: Bool
     let accent: String?
+    /// The tab's Space when it isn't the current one.
+    var space: Space? = nil
+    /// Keep the Space line's height on every card when any card has one, so the row stays even.
+    var reserveSpaceLine = false
 
     private let cardW: CGFloat = 168
     private let cardH: CGFloat = 104
@@ -180,6 +193,20 @@ private struct SwitcherCard: View {
                     .lineLimit(1).truncationMode(.tail)
             }
             .frame(width: cardW, alignment: .leading)
+            if let space {
+                HStack(spacing: 5) {
+                    SpaceIconView(icon: space.icon, size: 9).foregroundStyle(Theme.accent(space.accent))
+                    Text(space.name)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Theme.accent(space.accent))
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Theme.accent(space.accent).opacity(0.18)))
+                .frame(width: cardW, height: 16, alignment: .leading)
+            } else if reserveSpaceLine {
+                Color.clear.frame(width: cardW, height: 16)
+            }
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.10) : Color.clear))
