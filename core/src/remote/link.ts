@@ -506,8 +506,16 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     else if (this.sshFallback || !this.rec.routes.some((r) => r.kind === "tunnel" && r.enabled)) void this.repairTunnel(client);
     // Serve until the link's client closes — following a failback, which swaps in a client on a better route.
     let cur = client;
+    let why = "";
     for (;;) {
-      await new Promise<void>((resolve) => (cur.closed ? resolve() : cur.once("close", () => resolve())));
+      await new Promise<void>((resolve) =>
+        cur.closed
+          ? resolve()
+          : cur.once("close", (reason?: unknown) => {
+              why = typeof reason === "string" ? reason : "";
+              resolve();
+            }),
+      );
       const next = this.client;
       if (next && next !== cur && !next.closed) {
         cur = next;
@@ -518,7 +526,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.client === cur || this.client?.closed) {
       this.client = null;
       this.active = null;
-      this.log("warn", "connection lost");
+      // With the reason (the WebSocket close code and text, or what ended it here), so a report says who closed it.
+      this.log("warn", why ? `connection lost (${why})` : "connection lost");
       if (this.running) this.setState("reconnecting");
     }
   }

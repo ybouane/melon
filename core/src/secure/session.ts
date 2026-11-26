@@ -194,6 +194,8 @@ export class SecureChannel extends EventEmitter {
   private partial = new Map<string, Buffer[]>();
   private partialBytes = new Map<string, number>();
   private closed = false;
+  /** Since when the send queue has been over `maxBuffered` (unset while under it). */
+  private overSince: number | undefined;
   private closing = false;
   readonly opts: Required<ChannelOptions>;
 
@@ -244,8 +246,17 @@ export class SecureChannel extends EventEmitter {
     const data = typeof body === "string" ? Buffer.from(body) : body;
     if (this.ws.bufferedAmount > this.opts.maxBuffered) {
       // A peer that stopped reading must not grow our memory: drop the session; it reconnects and resumes by sequence.
-      this.close(4409, "send queue full");
-      return;
+      // A burst over a slow link (a few big replies through a quick tunnel) isn't that: it drains in seconds. Closing
+      // on it made the client reconnect, ask for the same again and be dropped again, every few seconds.
+      // So: only a queue that stays over the limit for 20 s, or grows past four times it.
+      const now = Date.now();
+      this.overSince ??= now;
+      if (now - this.overSince > 20_000 || this.ws.bufferedAmount > this.opts.maxBuffered * 4) {
+        this.close(4409, "send queue full");
+        return;
+      }
+    } else {
+      this.overSince = undefined;
     }
     let off = 0;
     do {

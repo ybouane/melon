@@ -473,7 +473,10 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   function attach(c: Conn): void {
     let welcomed = false;
     const pending = new Map<number, AbortController>();
-    c.ch.on("close", () => {
+    c.ch.on("close", ({ code, reason }: { code?: number; reason?: string } = {}) => {
+      // Why it ended, so a device that keeps reconnecting can be explained (the client only sees the socket drop when
+      // the close couldn't be sent, e.g. a full send queue).
+      o.audit.write({ event: "session.closed", deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source, detail: `${code ?? ""} ${reason ?? ""}`.trim() });
       conns.delete(c);
       o.ctx.runtime.agentSubs.drop(subId(c));
       for (const a of pending.values()) a.abort();
