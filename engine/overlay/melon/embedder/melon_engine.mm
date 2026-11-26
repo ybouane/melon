@@ -168,6 +168,8 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/eye_dropper.h"
+#include "content/public/browser/eye_dropper_listener.h"
 #include "content/public/browser/ssl_status.h"          // page security / SSL cert info
 #include "net/cert/cert_status_flags.h"
 #include "net/cert/x509_certificate.h"
@@ -569,6 +571,34 @@ inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url, BOOL asPeek
 inline std::function<bool(content::WebContents* opener, std::unique_ptr<content::WebContents>& contents, bool background)>
     g_adoptOpenedContents;
 inline void (^g_openedPageObserver)(NSView* view, NSView* opener, NSString* url, BOOL background) = nil;
+// macOS's screen color sampler as a page's eyedropper (`OpenEyeDropper` below). The page's listener outlives this
+// object; once it's destroyed (the page closed the picker) a late answer from the sampler is dropped.
+class MelonEyeDropper : public content::EyeDropper {
+ public:
+  explicit MelonEyeDropper(content::EyeDropperListener* listener) : alive_(std::make_shared<bool>(true)) {
+    std::weak_ptr<bool> weak = alive_;
+    content::EyeDropperListener* l = listener;
+    sampler_ = [[NSColorSampler alloc] init];
+    [sampler_ showSamplerWithSelectionHandler:^(NSColor* picked) {
+      if (weak.expired()) {
+        return;
+      }
+      NSColor* rgb = picked ? [picked colorUsingColorSpace:NSColorSpace.sRGBColorSpace] : nil;
+      if (!rgb) {
+        l->ColorSelectionCanceled();
+        return;
+      }
+      auto c = [](CGFloat v) { return static_cast<U8CPU>(std::lround(std::clamp(v, 0.0, 1.0) * 255.0)); };
+      l->ColorSelected(SkColorSetARGB(255, c(rgb.redComponent), c(rgb.greenComponent), c(rgb.blueComponent)));
+    }];
+  }
+  ~MelonEyeDropper() override = default;
+
+ private:
+  NSColorSampler* __strong sampler_;
+  std::shared_ptr<bool> alive_;
+};
+
 // A clicked link leaving its page's site (see melon_blocklist.h): the shell answers YES when it opened it elsewhere
 // (a Favorite's or Pinned tab's link opens in a peek, as in Arc), and the tab stays on its page.
 inline BOOL (^g_crossSiteLinkObserver)(NSView* view, NSString* url) = nil;
@@ -4543,6 +4573,13 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       std::move(navigation_handle_callback).Run(*handle);
     }
     return source;
+  }
+
+  // The color picker's eyedropper (and the EyeDropper API): Chrome's needs a Browser window; macOS has its own screen
+  // color sampler, which is what Chrome's Mac eyedropper is too. Without this the eyedropper button did nothing.
+  std::unique_ptr<content::EyeDropper> OpenEyeDropper(content::RenderFrameHost* frame,
+                                                      content::EyeDropperListener* listener) override {
+    return listener ? std::make_unique<MelonEyeDropper>(listener) : nullptr;
   }
 
   // Video Picture-in-Picture (video.requestPictureInPicture()). The default WebContentsDelegate
