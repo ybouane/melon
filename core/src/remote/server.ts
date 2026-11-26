@@ -112,6 +112,8 @@ const SPACELESS_EVENTS: ReadonlySet<string> = new Set(["agent.defaults"]);
 const RING = 20_000;
 /** Terminal output to one session pauses above this many unsent bytes; the client re-attaches from scrollback after. */
 const PTY_HIGH_WATER = 1024 * 1024;
+/** The largest app message sent: under the 16 MB a peer reassembles (secure/session.ts MAX_ASSEMBLED). */
+const MAX_APP_MESSAGE = 15 * 1024 * 1024;
 const PTY_LOW_WATER = 256 * 1024;
 
 /** Normalize anything thrown by a module into a typed RpcError (no stack traces leak to remote peers). */
@@ -176,6 +178,15 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const sendApp = (c: Conn, msg: unknown): void => {
     if (c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, JSON.stringify(msg));
   };
+  /** A reply, or an error in its place when it's too big for one message: the peer closes the whole session on a
+   *  message past its limit (4413), and the client asked again after reconnecting, dropping every few seconds. */
+  const sendResult = (c: Conn, id: unknown, method: string, result: unknown): void => {
+    if (!c.ch.isOpen) return;
+    const json = JSON.stringify({ t: "res", id, ok: true, result: result ?? null });
+    if (Buffer.byteLength(json) <= MAX_APP_MESSAGE) return c.ch.send(FrameType.Rpc, 0, json);
+    logWarn("remote", `the answer to ${method} is too big to send (${Math.round(Buffer.byteLength(json) / 1e6)} MB): sent an error instead`);
+    sendApp(c, { t: "res", id, ok: false, error: { message: `The answer to ${method} was too big to send.`, code: "too_large", retryable: false } });
+  };
 
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
   const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
@@ -200,6 +211,13 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     };
   };
   const unsubBus = o.ctx.bus.subscribe((event, payload) => {
+    // An event too big for one message would close every session it goes to (4413): it's left out (before it takes a
+    // sequence number, so no replay resends it), and said.
+    const body = JSON.stringify(payload ?? null);
+    if (Buffer.byteLength(body) > MAX_APP_MESSAGE) {
+      logWarn("remote", `event ${event} is too big to send (${Math.round(Buffer.byteLength(body) / 1e6)} MB): left out`);
+      return;
+    }
     const s = ++seq;
     ring.push({ seq: s, event, payload });
     if (ring.length > RING) ring.splice(0, ring.length - RING);
@@ -541,7 +559,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           const ac = new AbortController();
           pending.set(m.id, ac);
           invoke(c, m.method, m.params, typeof m.dl === "number" ? m.dl : undefined, ac.signal)
-            .then((result) => sendApp(c, { t: "res", id: m.id, ok: true, result: result ?? null }))
+            .then((result) => sendResult(c, m.id, String(m.method), result))
             .catch((e) => {
               const err = toRpcError(e);
               sendApp(c, {
