@@ -287,6 +287,22 @@ async function main(): Promise<number> {
 
 async function serve(args: Args, home: string): Promise<number> {
   const { boot } = await import("./index.js");
+  // One forgotten error handler must not take the server down: every connected device drops, and the restart comes
+  // back on a new tunnel address (a folder watcher's ELOOP killed it). A system error (a file that can't be
+  // read, a symlink loop, too many open files) is logged and the server carries on; anything else still ends it, so
+  // the service manager restarts it clean.
+  process.on("unhandledRejection", (reason) => {
+    console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
+  });
+  process.on("uncaughtException", (err) => {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (typeof code === "string" && /^E[A-Z]+$/.test(code)) {
+      console.error(`[melon-service] ignored a ${code} error nothing handled:`, err.message);
+      return;
+    }
+    console.error("[melon-service] uncaught exception:", err?.stack ?? err);
+    process.exit(1);
+  });
   (await import("./secrets-store.js")).pinSecretKeyFromEnv();
   (await import("./remote/cloud.js")).pinCloudBuildFromEnv();
   const managed = (str(args, "managed") ?? (args.flags["ephemeral"] ? "ephemeral" : "foreground")) as

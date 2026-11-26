@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -106,6 +106,25 @@ test("fs: tree lists files under the Space folder", async () => {
   const space = await c.call<Space>("spaces.create", { name: "FsProj", folder: { path: repoDir } });
   const tree = await c.call<{ name: string }[]>("fs.tree", { spaceId: space.id, dir: "." });
   assert.ok(tree.some((e) => e.name === "README.md"));
+  c.close();
+});
+
+test("fs: a folder with symlink loops is listed and watched without taking the Core down", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "melon-loop-"));
+  await mkdir(join(dir, "fonts"));
+  await writeFile(join(dir, "fonts", "Real.ttf"), "x");
+  await symlink("Loop.ttf", join(dir, "fonts", "Loop.ttf")); // points at itself: ELOOP
+  await symlink("..", join(dir, "fonts", "up")); // a directory loop
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "LoopProj", folder: { path: dir } });
+  const tree = await c.call<{ name: string }[]>("fs.tree", { spaceId: space.id, dir: "fonts" });
+  assert.ok(tree.some((e) => e.name === "Real.ttf") && tree.some((e) => e.name === "Loop.ttf"));
+  // The watcher scans the folder in the background: still alive and answering after it did.
+  await new Promise((r) => setTimeout(r, 1500));
+  await writeFile(join(dir, "fonts", "New.ttf"), "y");
+  const again = await c.call<{ name: string }[]>("fs.tree", { spaceId: space.id, dir: "fonts" });
+  assert.ok(again.some((e) => e.name === "New.ttf"));
   c.close();
 });
 

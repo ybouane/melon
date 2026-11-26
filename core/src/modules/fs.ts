@@ -41,6 +41,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       ignoreInitial: true,
       depth: 8,
       persistent: true,
+      // A symlink pointing back up the tree (a loop) or out of the Space is not followed.
+      followSymlinks: false,
     });
     const rel = (p: string) => relative(root, p);
     watcher
@@ -52,7 +54,17 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       )
       .on("change", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "change", path: rel(p) } }))
       .on("unlink", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
-      .on("unlinkDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }));
+      .on("unlinkDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
+      // Without a listener, an "error" event throws and ends the process (a symlink loop's ELOOP took the
+      // Melon Server down whenever a folder was opened). Log it, a few times at most; too many and the watcher stops.
+      .on("error", (e) => {
+        if (++errors <= 5) logUnlessMissing("fs", `watching ${root}`, e);
+        if (errors === 200) {
+          logUnlessMissing("fs", `too many watch errors under ${root}; live updates are off for this Space`, e);
+          dropWatcher(space.id);
+        }
+      });
+    let errors = 0;
     watchers.set(space.id, watcher);
     roots.set(space.id, root);
   }
