@@ -1128,6 +1128,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-task-manager opens two pages and the Task Manager; logs what it lists. MELON_SHOT_PATH gets a
+        // capture of the main window (the Task Manager window is captured by the harness).
+        if role == .primary, CommandLine.arguments.contains("--melon-test-task-manager") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                _ = self.browser.newTab(url: URL(string: "https://example.com/"))
+                _ = self.browser.newTab(url: URL(string: "https://example.org/"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    TaskManagerWindow.shared.show()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                        NSLog("%@", "[Melon] task-manager-test: \(TaskManagerWindow.shared.debugRows)")
+                        WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-task-manager.png")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
@@ -2298,6 +2314,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
             }
             action("macwindow", "New Window") { [weak self] in self?.newWindowCommand(nil) }
+            action("gauge.with.dots.needle.33percent", "Task Manager") { TaskManagerWindow.shared.show() }
             action("eyeglasses", "New Private Window") { [weak self] in self?.newPrivateWindowCommand(nil) }
             action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
             action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }
@@ -2391,6 +2408,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let matches = browser.tabs.filter { !$0.url.isEmpty && CommandCandidate.pageKey($0.url) == key }
         return matches.first { $0.spaceId == browser.currentSpaceId } ?? matches.first
     }
+
+    /// Bring tab `id` forward (the Task Manager's Show Tab): its Space, then the tab.
+    func revealTab(_ id: UUID) {
+        if let t = browser.info(id) { select(tab: t) }
+    }
+
+    /// Window ▸ Task Manager.
+    @objc func taskManagerCommand(_ sender: Any?) { TaskManagerWindow.shared.show() }
 
     /// Bring a tab forward, switching Space first when it lives in another one.
     private func select(tab t: TabInfo) {

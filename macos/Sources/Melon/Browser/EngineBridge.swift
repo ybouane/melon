@@ -164,6 +164,9 @@ final class EngineBridge {
     /// Browser strip directly). `adopt` fires `(view, url)` when an extension opens a tab — the shell
     /// shows the view as a Little-Melon peek (the WebContents stays in the strip so the extension's tab id
     /// keeps working). `drop` fires `(view)` when the extension closes it — the shell closes that peek.
+    /// Task Manager sampling (ObjC `setTaskManagerObserver:`), and End Process (`endTask:`).
+    @objc optional func setTaskManagerObserver(_ handler: (([[String: Any]]) -> Void)?)
+    @objc optional func endTask(_ taskId: Int64) -> Bool
     /// A clicked link leaving its page's site: return true after opening it elsewhere. ObjC `setCrossSiteLinkObserver:`.
     @objc optional func setCrossSiteLinkObserver(_ handler: @escaping (NSView, String) -> Bool)
     /// window.open / target=_blank: (the opened page's view, the opener's view, URL, background). ObjC `setOpenedPageObserver:`.

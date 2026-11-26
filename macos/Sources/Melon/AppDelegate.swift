@@ -315,6 +315,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let spaceGoItem = NSMenuItem(title: "Go to Space", action: nil, keyEquivalent: ""); spaceGoItem.submenu = spaceGo
         window.addItem(spaceGoItem)
         window.addItem(.separator())
+        add(window, "Task Manager", #selector(MainWindowController.taskManagerCommand(_:)), target: wc)
+        window.addItem(.separator())
         add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         AccessibilityMenu.install(window: window, view: view, target: wc)   // ⌘1…9, ⌃⌘↑/↓, ⌘⇧S discoverable
         NSApp.windowsMenu = window

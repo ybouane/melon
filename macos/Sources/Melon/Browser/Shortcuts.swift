@@ -151,6 +151,7 @@ final class Shortcuts: ObservableObject {
             c("newWindow", "New Window", "Windows", "n", cmd, .melon, #selector(W.newWindowCommand(_:))),
             c("newPrivateWindow", "New Private Window", "Windows", "n", cs, .melon, #selector(W.newPrivateWindowCommand(_:))),
             c("blankWindow", "New Blank Window", "Windows", "n", cc),
+            c("taskManager", "Task Manager", "Windows", nil, cmd, .melon, #selector(W.taskManagerCommand(_:))),
             c("closeWindow", "Close Window", "Windows", "w", cs, .melon, #selector(NSWindow.performClose(_:))),
             c("minimize", "Minimize", "Windows", "m", cmd, .melon, #selector(NSWindow.performMiniaturize(_:))),
             c("fullScreen", "Enter Full Screen", "Windows", "f", cc, .melon, #selector(NSWindow.toggleFullScreen(_:))),
