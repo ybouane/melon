@@ -5,6 +5,8 @@
 #include "melon/embedder/melon_content_browser_client.h"
 
 #include "components/permissions/bluetooth_delegate_impl.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_content_client.h"
 #include "melon/embedder/melon_device_chooser.h"
@@ -20,7 +22,8 @@ MelonContentBrowserClient::CreateNonNetworkNavigationURLLoaderFactory(
     const std::string& scheme,
     content::FrameTreeNodeId frame_tree_node_id) {
   if (scheme == kMelonScheme) {
-    return MelonURLLoaderFactory::Create();
+    return MelonURLLoaderFactory::Create(
+        PageKeyFor(content::WebContents::FromFrameTreeNodeId(frame_tree_node_id)));
   }
   return ChromeContentBrowserClient::CreateNonNetworkNavigationURLLoaderFactory(
       scheme, frame_tree_node_id);
@@ -37,7 +40,9 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
   // <img> to melon:// gets no factory, so it fails as an unsupported scheme — the engine-level half of the
   // Core's origin gating (docs/SECURITY-REVIEW.md).
   if (!request_initiator_origin || request_initiator_origin->scheme() == kMelonScheme) {
-    factories->emplace(kMelonScheme, MelonURLLoaderFactory::Create());
+    content::RenderFrameHost* rfh = content::RenderFrameHost::FromID(render_process_id, render_frame_id);
+    factories->emplace(kMelonScheme,
+                       MelonURLLoaderFactory::Create(PageKeyFor(rfh ? content::WebContents::FromRenderFrameHost(rfh) : nullptr)));
   }
 }
 

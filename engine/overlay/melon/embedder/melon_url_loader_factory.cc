@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -24,6 +25,9 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/no_destructor.h"
+#include "base/supports_user_data.h"
+#include "base/synchronization/lock.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
@@ -31,6 +35,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/web_contents.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/system/data_pipe.h"
@@ -97,8 +102,9 @@ class MelonURLLoader : public network::mojom::URLLoader {
   static void Start(const std::string& socket_path,
                     const network::ResourceRequest& request,
                     mojo::PendingReceiver<network::mojom::URLLoader> loader,
-                    mojo::PendingRemote<network::mojom::URLLoaderClient> client) {
-    new MelonURLLoader(socket_path, request, std::move(loader), std::move(client));
+                    mojo::PendingRemote<network::mojom::URLLoaderClient> client,
+                    const std::string& context) {
+    new MelonURLLoader(socket_path, request, std::move(loader), std::move(client), context);
   }
 
   MelonURLLoader(const MelonURLLoader&) = delete;
@@ -113,7 +119,8 @@ class MelonURLLoader : public network::mojom::URLLoader {
   MelonURLLoader(const std::string& socket_path,
                  const network::ResourceRequest& request,
                  mojo::PendingReceiver<network::mojom::URLLoader> loader,
-                 mojo::PendingRemote<network::mojom::URLLoaderClient> client)
+                 mojo::PendingRemote<network::mojom::URLLoaderClient> client,
+                 const std::string& context)
       : receiver_(this, std::move(loader)), client_(std::move(client)) {
     receiver_.set_disconnect_handler(base::BindOnce(
         &MelonURLLoader::OnMojoDisconnect, base::Unretained(this)));
@@ -121,7 +128,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
         &MelonURLLoader::OnMojoDisconnect, base::Unretained(this)));
 
     const std::string body = ExtractBody(request);
-    const std::string head = BuildHead(request, body.size());
+    const std::string head = BuildHead(request, body.size(), context);
     std::string frame;
     frame.resize(4);
     WriteU32BE(frame, 0, static_cast<uint32_t>(head.size()));
@@ -163,7 +170,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
   }
 
   static std::string BuildHead(const network::ResourceRequest& request,
-                               size_t body_len) {
+                               size_t body_len, const std::string& context) {
     const GURL& url = request.url;
     std::string path_and_query(url.path());
     if (url.has_query()) {
@@ -180,6 +187,8 @@ class MelonURLLoader : public network::mojom::URLLoader {
         base::StrCat({"{\"method\":\"", JsonEscape(request.method),
                       "\",\"url\":\"", JsonEscape(path_and_query),
                       "\",\"origin\":\"", JsonEscape(origin),
+                      // The page's context (its Space, theme), from the shell: like the origin, out of the page's reach.
+                      "\",\"context\":\"", JsonEscape(context),
                       "\",\"bodyLen\":", base::NumberToString(body_len),
                       ",\"headers\":{"});
     bool first = true;
@@ -448,20 +457,20 @@ class MelonURLLoader : public network::mojom::URLLoader {
 
 // static
 mojo::PendingRemote<network::mojom::URLLoaderFactory>
-MelonURLLoaderFactory::Create() {
+MelonURLLoaderFactory::Create(int64_t page_key) {
   mojo::PendingRemote<network::mojom::URLLoaderFactory> remote;
   auto receiver = remote.InitWithNewPipeAndPassReceiver();
   content::GetIOThreadTaskRunner({})->PostTask(
       FROM_HERE,
-      base::BindOnce(&MelonURLLoaderFactory::CreateOnIO, std::move(receiver)));
+      base::BindOnce(&MelonURLLoaderFactory::CreateOnIO, std::move(receiver), page_key));
   return remote;
 }
 
 // static
 void MelonURLLoaderFactory::CreateOnIO(
-    mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver) {
+    mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver, int64_t page_key) {
   // Self-owned: SelfDeletingURLLoaderFactory deletes itself when all receivers disconnect.
-  base::MakeSelfDeleting<MelonURLLoaderFactory>(std::move(receiver));
+  base::MakeSelfDeleting<MelonURLLoaderFactory>(std::move(receiver))->set_page_key(page_key);
 }
 
 MelonURLLoaderFactory::MelonURLLoaderFactory(
@@ -486,8 +495,73 @@ void MelonURLLoaderFactory::CreateLoaderAndStart(
     c->OnComplete(network::URLLoaderCompletionStatus(net::ERR_FAILED));
     return;
   }
+  // Read at request time: a page's context can change while it's open (its theme; a tab moved to another Space).
   MelonURLLoader::Start(socket_path_, request, std::move(loader),
-                        std::move(client));
+                        std::move(client), PageContext(page_key_));
+}
+
+// ── Page context ──────────────────────────────────────────────────────────────────────────────────────
+
+namespace {
+
+base::Lock& ContextLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+std::map<int64_t, std::string>& Contexts() {
+  static base::NoDestructor<std::map<int64_t, std::string>> map;
+  return *map;
+}
+
+// A WebContents' key; its context goes when the WebContents does.
+class PageKeyData : public base::SupportsUserData::Data {
+ public:
+  explicit PageKeyData(int64_t key) : key(key) {}
+  ~PageKeyData() override {
+    base::AutoLock hold(ContextLock());
+    Contexts().erase(key);
+  }
+  const int64_t key;
+};
+
+const char kPageKeyData[] = "melon-page-key";
+
+}  // namespace
+
+int64_t PageKeyFor(content::WebContents* contents) {
+  if (!contents) {
+    return 0;
+  }
+  if (auto* d = static_cast<PageKeyData*>(contents->GetUserData(kPageKeyData))) {
+    return d->key;
+  }
+  static int64_t next = 0;
+  const int64_t key = ++next;
+  contents->SetUserData(kPageKeyData, std::make_unique<PageKeyData>(key));
+  return key;
+}
+
+void SetPageContext(content::WebContents* contents, const std::string& json) {
+  const int64_t key = PageKeyFor(contents);
+  if (!key) {
+    return;
+  }
+  base::AutoLock hold(ContextLock());
+  if (json.empty()) {
+    Contexts().erase(key);
+  } else {
+    Contexts()[key] = json;
+  }
+}
+
+std::string PageContext(int64_t page_key) {
+  if (!page_key) {
+    return std::string();
+  }
+  base::AutoLock hold(ContextLock());
+  auto it = Contexts().find(page_key);
+  return it == Contexts().end() ? std::string() : it->second;
 }
 
 }  // namespace melon
