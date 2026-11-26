@@ -24,12 +24,17 @@ struct SpacesToolbarButton: ToolbarContent {
     @Environment(AppModel.self) private var model
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button {
-                model.showDrawer()
-            } label: {
-                Image(systemName: "square.on.square")
-            }
-            .accessibilityLabel("Spaces and tabs")
+            // One tap: the Spaces drawer. Two: a new tab on This Phone, address field open.
+            Image(systemName: "square.on.square")
+                .frame(width: 34, height: 34)
+                .contentShape(.rect)
+                .onTapGesture(count: 2) { model.quickPhoneTab() }
+                .onTapGesture { model.showDrawer() }
+                .accessibilityElement()
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("Spaces and tabs")
+                .accessibilityAction { model.showDrawer() }
+                .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
         }
     }
 }

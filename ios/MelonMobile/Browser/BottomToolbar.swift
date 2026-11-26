@@ -113,6 +113,9 @@ struct BottomToolbar: View {
         .glassEffect(.regular.tint(tint).interactive(), in: .circle)
         .glassEffectID("tabs", in: glass)
         .accessibilityLabel(tabCountLabel)
+        .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
+        // Two taps: a new tab on This Phone, address field open (the first tap's drawer closes again).
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.quickPhoneTab() })
         .keyboardShortcut("\\", modifiers: [.command, .shift])
     }
 

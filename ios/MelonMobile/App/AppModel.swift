@@ -168,6 +168,14 @@ final class AppModel {
 
     var activeTheme: SpaceTheme { theme(for: activeSpaceId) }
 
+    /// Double-tapping the Spaces button: straight to a new tab on This Phone, a blank page with the address field open.
+    func quickPhoneTab() {
+        selectedSpaceId = Self.phoneSpaceId
+        isDrawerPresented = false
+        goHome()
+        addressFocusToken += 1
+    }
+
     /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
     func showDrawer() {
         selectedSpaceId = activeSpaceId

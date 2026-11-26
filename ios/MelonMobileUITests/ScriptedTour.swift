@@ -6,7 +6,7 @@ import XCTest
 ///     TEST_RUNNER_MELON_STEPS=/path/steps.txt TEST_RUNNER_MELON_OUT=/path/out \
 ///       xcodebuild test -project MelonMobile.xcodeproj -scheme MelonMobile -destination … -only-testing:MelonMobileUITests
 ///
-/// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
+/// One step per line: `launch [KEY=VALUE…]`, `tap <label or identifier>`, `doubletap <label or identifier>`, `tapat <x> <y>` (fractions of the window),
 /// `type <text>`, `drag x1 y1 x2 y2 [speed]`, `holddrag x1 y1 x2 y2 hold [speed]`, `swipe up|down|left|right`, `rotate portrait|left|right`, `wait <seconds>`, `film <name> <frames> <interval>` (background screenshots during the next steps), `shot <name>` (PNG), `tree <name>` (accessibility
 /// hierarchy). `#` starts a comment. A step that can't find its element is logged and the tour goes on.
 @MainActor
@@ -53,6 +53,8 @@ final class ScriptedTour: XCTestCase {
                 if let e = element(arg) {
                     if e.isHittable { e.tap() } else { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
                 } else { log.append("  !! not found: \(arg)") }
+            case "doubletap":
+                if let e = element(arg) { e.doubleTap() } else { log.append("  !! not found: \(arg)") }
             case "tapat":
                 let n = arg.split(separator: " ").compactMap { Double($0) }
                 if n.count == 2 { app.coordinate(withNormalizedOffset: CGVector(dx: n[0], dy: n[1])).tap() }
