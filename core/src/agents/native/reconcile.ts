@@ -15,6 +15,7 @@
  *  - Plain-SSH threads read a local mirror of the host's file, kept up to date by byte ranges (nativeRemote.ts).
  */
 import { existsSync, watch, type FSWatcher } from "node:fs";
+import { open } from "node:fs/promises";
 import { dirname, join, basename } from "node:path";
 import { native, sourceLabel } from "@melon/agent-adapters";
 import type { ThreadEvent } from "@melon/types";
@@ -69,6 +70,8 @@ interface Follow {
 }
 
 export class NativeReconciler {
+  /** Melon turns already looked at by recoverEmptyTurns (once per process). */
+  private recoveryChecked = new Set<string>();
   private chains = new Map<string, Promise<unknown>>();
   private imports = new Map<string, ImportJob>();
   private follows = new Map<string, Follow>();
@@ -172,6 +175,36 @@ export class NativeReconciler {
     }
   }
 
+  /**
+   * Melon turns that ended with nothing but their prompt (Melon took an earlier result for their end: an idle Claude
+   * session's queued task notification ran first) though Claude went on to answer them in the file. The fence had
+   * already moved the cursor past that answer; it is read from the prompt's line on, into the turn (native/apply.ts
+   * adopts such a turn). Once per turn per process.
+   */
+  private async recoverEmptyTurns(t: ThreadRow, path: string): Promise<void> {
+    const store = this.d.store;
+    const recent = store.turnsWhere(t.threadId, ["completed"]).slice(-20);
+    for (const turn of recent) {
+      if (this.recoveryChecked.has(turn.turnId)) continue;
+      this.recoveryChecked.add(turn.turnId);
+      if (NATIVE_ORIGINS.has(turn.origin) || !turn.promptUuid || turn.usage?.outputTokens) continue;
+      if (store.itemsOfTurns(t.threadId, [turn.turnId]).some((i) => i.type !== "user_message")) continue;
+      try {
+        const from = await lineOffsetOf(path, `"uuid":"${turn.promptUuid}"`);
+        if (from === null) continue;
+        const to = store.getCursor(t.threadId)?.offset;
+        let n = 0;
+        for await (const b of native.streamNative("claude", path, { from, ...(to && to > from ? { to } : {}) })) {
+          n += b.events.length;
+          this.d.apply({ type: "native.apply", commandId: "", threadId: t.threadId, events: capOutputs({ mediaDir: this.d.mediaDir }, t.threadId, b.events), origin: "external", label: this.label(t) });
+        }
+        logWarn("agents", `thread ${t.threadId}: read the answer to turn ${turn.turnId} from the file (${n} events): it had ended at an earlier result`);
+      } catch (e) {
+        logDebug("agents", `recovering turn ${turn.turnId} of ${t.threadId} failed`, e);
+      }
+    }
+  }
+
   /** Plain SSH: bring the mirror up to date and fence at its end (serialized with the thread's reconciles). */
   fenceRemote(threadId: string): Promise<void> {
     const prev = this.chains.get(threadId) ?? Promise.resolve();
@@ -224,6 +257,7 @@ export class NativeReconciler {
     const path = await this.pathOf(t);
     if (!path) return none("skipped");
     const provider = t.provider as native.NativeKind;
+    if (provider === "claude" && !this.d.sshHost?.(threadId)) await this.recoverEmptyTurns(t, path);
     const cursor = store.getCursor(threadId);
     const { status, id } = await native.cursorStatus(path, cursor);
     if (!id) return none("skipped");
@@ -377,6 +411,33 @@ export class NativeReconciler {
   dispose(): void {
     this.disposed = true;
     for (const [id, f] of this.follows) this.stopFollow(id, f);
+  }
+}
+
+/** The byte offset of the first line of a file that contains `needle`, or null. */
+async function lineOffsetOf(path: string, needle: string): Promise<number | null> {
+  const want = Buffer.from(needle);
+  const fh = await open(path, "r");
+  try {
+    const buf = Buffer.alloc(1 << 20);
+    let pos = 0;
+    let carry = Buffer.alloc(0);
+    let carryAt = 0;
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos);
+      if (!bytesRead) return null;
+      pos += bytesRead;
+      const data = carry.length ? Buffer.concat([carry, buf.subarray(0, bytesRead)]) : buf.subarray(0, bytesRead);
+      let start = 0;
+      for (let nl = data.indexOf(10); nl >= 0; nl = data.indexOf(10, start)) {
+        if (data.subarray(start, nl).includes(want)) return carryAt + start;
+        start = nl + 1;
+      }
+      carry = Buffer.from(data.subarray(start));
+      carryAt += start;
+    }
+  } finally {
+    await fh.close();
   }
 }
 

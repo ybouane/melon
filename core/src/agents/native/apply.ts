@@ -68,6 +68,8 @@ export function applyNative(tx: Tx, cmd: NativeApplyCommand): Decision {
 
 class Applier {
   private turns = new Map<string, Turn | null>();
+  /** Melon turns that ended with nothing but their prompt, taking the provider's answer from the file (see emptyMelonTurn). */
+  private adopted = new Set<string>();
   private melonIdx: { byNative: Map<string, string>; byText: Map<string, Turn[]> } | null = null;
   private provider: string;
   created = 0;
@@ -111,10 +113,26 @@ class Applier {
       return turn;
     }
     if (this.melon().byNative.has(nativeTurn)) {
-      this.turns.set(nativeTurn, null);
-      return null;
+      const empty = this.emptyMelonTurn(this.melon().byNative.get(nativeTurn)!);
+      this.turns.set(nativeTurn, empty);
+      return empty;
     }
     return undefined;
+  }
+
+  /**
+   * One of Melon's turns that ended with nothing but its prompt, though the provider did answer it in the file: Melon
+   * took an earlier result for its end (an idle Claude session's queued task notification ran first). Its answer is
+   * read from the file into it. Any other Melon turn: null (Melon has it already).
+   */
+  private emptyMelonTurn(turnId: string): Turn | null {
+    const turn = this.tx.turn(turnId);
+    if (!turn || NATIVE_ORIGINS.has(turn.origin) || !SETTLED.includes(turn.status)) return null;
+    if (this.adopted.has(turnId)) return turn;
+    if (turn.usage?.outputTokens) return null;
+    if (this.tx.itemsOfTurn(this.t.threadId, turnId).some((i) => i.type !== "user_message")) return null;
+    this.adopted.add(turnId);
+    return turn;
   }
 
   apply(ev: NativeEvent): void {
@@ -145,7 +163,7 @@ class Applier {
       return;
     }
     if (ev.nativeId && this.melon().byNative.has(ev.nativeId)) {
-      this.turns.set(ev.turn, null);
+      this.turns.set(ev.turn, this.emptyMelonTurn(this.melon().byNative.get(ev.nativeId)!));
       return;
     }
     if (this.cmd.reparse && ev.text) {
@@ -251,6 +269,8 @@ class Applier {
     }
     if (!turn && ev.turn) turn = this.create(ev.turn, "", ev.at);
     if (!turn) return;
+    // An adopted Melon turn has its prompt already.
+    if (this.adopted.has(turn.turnId) && ev.type === "user_message" && !ev.parent) return;
     const existing = tx.itemByNative(this.t.threadId, ev.id);
     if (existing) {
       this.merge(existing, ev.status, ev.payload, ev.at);
@@ -290,7 +310,16 @@ class Applier {
 
   private end(ev: Extract<NativeEvent, { t: "end" }>): void {
     const turn = this.resolve(ev.turn);
-    if (!turn || !NATIVE_ORIGINS.has(turn.origin)) return;
+    if (!turn) return;
+    if (this.adopted.has(turn.turnId)) {
+      // Its status stands (Melon settled it); what the answer cost is the file's.
+      if (ev.usage && !turn.usage?.outputTokens) {
+        turn.usage = ev.usage;
+        this.tx.putTurn(turn);
+      }
+      return;
+    }
+    if (!NATIVE_ORIGINS.has(turn.origin)) return;
     const tx = this.tx;
     const status: TurnStatus = ev.outcome;
     if (turn.status !== status || !turn.completedAt) {

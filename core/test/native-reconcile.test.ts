@@ -61,7 +61,9 @@ class WritingRuntime implements ProviderRuntime {
       this.log.turnDuration();
       this.log.appendSince(this.path, from);
     }
-    this.events.push({ t: "item.open", key: "a1", type: "assistant_message", payload: { text: `Melon answer to ${t.text}` }, status: "completed", streaming: false, ...(answer ? { nativeId: answer } : {}) });
+    // "EARLY:": the turn ends at once (an earlier result taken for its end) though the answer is in the file.
+    if (!t.text.startsWith("EARLY:"))
+      this.events.push({ t: "item.open", key: "a1", type: "assistant_message", payload: { text: `Melon answer to ${t.text}` }, status: "completed", streaming: false, ...(answer ? { nativeId: answer } : {}) });
     this.events.push({ t: "turn.settled", outcome: "completed" });
   }
   async steer(): Promise<void> {}
@@ -287,6 +289,38 @@ test("fence: an external turn added after a Melon turn shows up exactly once; Me
     const texts = turns(h, id).map((t) => t.text);
     assert.deepEqual(texts.slice(-2), ["one more in the terminal", "back in Melon"]);
     assert.equal(texts.filter((x) => x === "one more in the terminal").length, 1);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a Melon turn that ended at an earlier result gets its answer from the file", async () => {
+  const log = new ClaudeLog(uid(), "");
+  const h0 = await harness();
+  await h0.stop();
+  const repo = h0.repo;
+  (log as { cwd: string }).cwd = repo;
+  const path = log.pathIn(join(h0.fake, ".claude"));
+  log.turn("an earlier prompt in the terminal", "earlier answer");
+  log.write(path);
+  const h = await harness({ log, path });
+  try {
+    const id = importThread(h, "claude", log.sessionId, path, repo);
+    await h.svc.native.importThread(id)!.done;
+    h.svc.run({ type: "turn.dispatch", commandId: "d1", threadId: id, text: "EARLY: You may resume now", mode: "start" });
+    await until(() => turns(h, id).some((t) => t.text === "EARLY: You may resume now" && t.status === "completed"), 8000, "melon turn");
+    const melon = turns(h, id).find((t) => t.text === "EARLY: You may resume now")!;
+    assert.ok(items(h, id).filter((i) => i.turnId === melon.turnId).every((i) => i.type === "user_message"), "ended with only its prompt");
+    await h.svc.registry.release(id);
+    await until(() => !h.svc.registry.has(id), 4000, "released");
+    await h.svc.native.reconcile(id, "open");
+    const mine = items(h, id).filter((i) => i.turnId === melon.turnId);
+    assert.ok(mine.some((i) => i.type === "assistant_message" && i.payload.text === "Melon answer to EARLY: You may resume now"), JSON.stringify(mine.map((i) => i.type)));
+    assert.equal(mine.filter((i) => i.type === "user_message").length, 1, "its prompt once");
+    assert.equal(turns(h, id).length, 2, "no extra turn");
+    // Once: again adds nothing.
+    await h.svc.native.reconcile(id, "open");
+    assert.equal(items(h, id).filter((i) => i.turnId === melon.turnId).length, mine.length);
   } finally {
     await h.stop();
   }
