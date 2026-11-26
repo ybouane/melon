@@ -66,6 +66,16 @@ export function decide(tx: Tx, cmd: AgentCommand, caller: Caller): Decision {
         tx.addEffect(t.threadId, "runtime.configure", { model: cmd.runtimeModel ?? cmd.model, effort: cmd.effort, permissionMode: cmd.permissionMode });
       return { threadId: t.threadId, outcome: "configured" };
     }
+    case "thread.rename": {
+      // The person named it (its tab, or the pane): a title the provider generates later doesn't replace it.
+      const t = requireThread(tx, cmd.threadId);
+      const title = cmd.title.replace(/\s+/g, " ").trim().slice(0, 200);
+      if (!title) throw new RpcError("invalid_params", "A title is needed.");
+      if (t.title === title) return { threadId: t.threadId, outcome: "noop" };
+      t.title = title;
+      tx.putThread(t);
+      return { threadId: t.threadId, outcome: "renamed" };
+    }
     case "thread.release":
       return release(tx, cmd);
     case "thread.takeOver":

@@ -338,6 +338,8 @@ export interface RpcMethods {
   "agents.wait": { params: { threadId: ThreadId; turnId?: string; until?: WaitUntil; timeoutMs?: number }; result: WaitResult };
   /** Answer an approval, a question or a plan review. The first answer wins; a later one gets `conflict`. */
   "agents.respond": { params: { commandId: string; threadId: ThreadId; requestId: string; decision: PermissionDecision }; result: CommandResult };
+  /** Name the conversation (its tab was renamed): a title the provider generates later doesn't replace it. */
+  "agents.rename": { params: { commandId: string; threadId: ThreadId; title: string }; result: CommandResult };
   /** Model / effort / permission mode: live when the runtime supports it, else from the next start. */
   "agents.configure": {
     params: { commandId: string; threadId: ThreadId; model?: string; effort?: string; permissionMode?: string };

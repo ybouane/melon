@@ -1028,6 +1028,13 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
           { type: "request.respond", commandId: commandIdOf(params, true), threadId: threadIdOf(params), requestId: params.requestId, decision: params.decision },
           callerOf(params),
         ),
+      "agents.rename": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (typeof params.title !== "string") throw new RpcError("invalid_params", "title is required.");
+        // Committing refreshes the sessions list (agent.updated), which the pane's tab title follows.
+        return service.orch.execute({ type: "thread.rename", commandId: commandIdOf(params, true), threadId, title: params.title }, callerOf(params));
+      },
       "agents.configure": (params) => {
         const threadId = threadIdOf(params);
         const t = requireThread(threadId);

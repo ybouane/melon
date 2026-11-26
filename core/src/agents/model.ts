@@ -115,6 +115,7 @@ export type AgentCommand =
   | { type: "turn.interrupt"; commandId: string; threadId: string; turnId?: string }
   | { type: "request.respond"; commandId: string; threadId: string; requestId: string; decision: PermissionDecision }
   | { type: "thread.configure"; commandId: string; threadId: string; model?: string; effort?: string; permissionMode?: string; runtimeModel?: string }
+  | { type: "thread.rename"; commandId: string; threadId: string; title: string }
   | { type: "thread.release"; commandId: string; threadId: string; interrupt?: boolean }
   | { type: "thread.takeOver"; commandId: string; threadId: string; arm: boolean }
   | { type: "thread.compact"; commandId: string; threadId: string }

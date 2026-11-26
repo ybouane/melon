@@ -1027,3 +1027,17 @@ test("rpc: old clients keep agents.start / sendMessage (queue) / queued / list /
     ctx.getDb()?.close();
   }
 });
+
+test("rename: the person's title is kept, trimmed and collapsed", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    const r = h.svc.run({ type: "thread.rename", commandId: randomUUID(), threadId: id, title: "  Fix   the login  " });
+    assert.equal(r.outcome, "renamed");
+    assert.equal(thread(h, id).title, "Fix the login");
+    assert.equal(h.svc.run({ type: "thread.rename", commandId: randomUUID(), threadId: id, title: "Fix the login" }).outcome, "noop");
+    assert.throws(() => h.svc.run({ type: "thread.rename", commandId: randomUUID(), threadId: id, title: "   " }));
+  } finally {
+    await h.stop();
+  }
+});
