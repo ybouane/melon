@@ -569,11 +569,12 @@ extension AgentPresentation {
                     let r = request(for: it, in: state)
                     let pending = r.map { $0.status == "pending" } ?? (it.status == "pending")
                     let isPlan = r?.kind == "plan_review" || (it.payload.tool ?? r?.tool) == "ExitPlanMode"
-                    if pending { rows.append(.init(id: key, kind: isPlan ? .plan(item: it, request: r) : .approval(item: it, request: r))) }
+                    // A decided plan stays (its text); a decided tool approval has nothing left to show.
+                    if pending || isPlan { rows.append(.init(id: key, kind: isPlan ? .plan(item: it, request: r) : .approval(item: it, request: r))) }
                 case "user_input_request":
                     let r = request(for: it, in: state)
-                    let pending = r.map { $0.status == "pending" } ?? (it.status == "pending")
-                    if pending { rows.append(.init(id: key, kind: .question(item: it, request: r))) }
+                    // Questions stay once answered, showing the answers (T3 does too).
+                    rows.append(.init(id: key, kind: .question(item: it, request: r)))
                 case "compaction":
                     rows.append(.init(id: key, kind: .divider(item: it, text: compactionLabel(it))))
                 case "divider":

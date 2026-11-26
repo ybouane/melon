@@ -729,6 +729,9 @@ struct ApprovalCard: View {
 struct QuestionCard: View {
     var questions: [AgentConversationModel.Question]
     var pending: Bool
+    /// Once answered: each question's answer (by id or text), and whether it was skipped.
+    var answers: [String: [String]]? = nil
+    var skipped = false
     var submit: ([String: [String]]) -> Void
     @State private var picks: [String: Set<String>] = [:]
     @State private var other: [String: String] = [:]
@@ -739,7 +742,16 @@ struct QuestionCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     if let h = q.header { Text(h.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
                     Text(q.text).font(.callout.weight(.medium))
-                    ForEach(q.options, id: \.label) { o in
+                    // Once answered: what was answered, in place of the choices.
+                    if !pending {
+                        let got = answers?[q.id] ?? answers?[q.text] ?? []
+                        Text(got.isEmpty ? (skipped ? "Skipped" : "No answer yet") : got.joined(separator: ", "))
+                            .font(.callout)
+                            .foregroundStyle(got.isEmpty ? .secondary : .primary)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10, style: .continuous))
+                    }
+                    ForEach(pending ? q.options : [], id: \.label) { o in
                         let on = picks[q.id, default: []].contains(o.label)
                         Button {
                             var set = picks[q.id, default: []]
@@ -768,8 +780,6 @@ struct QuestionCard: View {
             }
             if pending, questions.count > 1 || questions.contains(where: \.multiSelect) || !other.values.allSatisfy(\.isEmpty) {
                 Button("Send Answers", action: send).buttonStyle(.glassProminent).frame(maxWidth: .infinity)
-            } else if !pending {
-                Text("Answered").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(14)

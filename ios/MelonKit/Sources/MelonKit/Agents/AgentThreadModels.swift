@@ -256,6 +256,8 @@ public struct AgentItemPayload: Hashable, Sendable {
     }
     public var supersededFlag: Bool { raw["superseded"]?.bool ?? false }
     public var questions: [AgentQuestionPrompt] { AgentQuestionPrompt.list(raw["questions"]) }
+    /// A question's answers, by question id (or text): the person's reply, or read back from a session file.
+    public var answers: [String: [String]]? { AgentQuestionPrompt.answers(raw["answers"]) }
 }
 
 public struct AgentFileChange: Hashable, Sendable {
@@ -349,6 +351,9 @@ public struct AgentThreadRequest: Hashable, Sendable, Identifiable {
     public var reason: String? { payload["reason"]?.string }
     public var plan: String? { payload["plan"]?.string }
     public var questions: [AgentQuestionPrompt] { AgentQuestionPrompt.list(payload["questions"]) }
+    /// The answers it got (`decision.answers`), and whether it was skipped (`decision.decision` other than allow).
+    public var answers: [String: [String]]? { AgentQuestionPrompt.answers(payload["decision"]?["answers"]) }
+    public var skipped: Bool { payload["decision"]?["decision"]?.string.map { $0 != "allow" } ?? false }
 }
 
 public struct AgentRetry: Hashable, Sendable {
@@ -380,6 +385,11 @@ public struct AgentLive: Hashable, Sendable {
 }
 
 extension AgentQuestionPrompt {
+    /// `{ id: ["a", "b"] }` as sent back with a question's answers.
+    public static func answers(_ j: JSON?) -> [String: [String]]? {
+        guard let o = j?.object, !o.isEmpty else { return nil }
+        return o.mapValues { v in v.array?.compactMap(\.string) ?? [] }
+    }
     static func list(_ j: JSON?) -> [AgentQuestionPrompt] {
         (j?.array ?? []).map { q in
             AgentQuestionPrompt(id: q["id"]?.string ?? "", header: q["header"]?.string, question: q["question"]?.string ?? "",

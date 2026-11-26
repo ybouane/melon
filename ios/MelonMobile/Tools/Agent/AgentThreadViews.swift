@@ -113,7 +113,9 @@ struct AgentRowView: View, Equatable {
                             ? [.init(id: rid, header: nil, text: item.payload.text ?? "The agent has a question.", options: [], multiSelect: false, allowOther: true)]
                             : prompts.map { q in .init(id: q.id, header: q.header, text: q.question, options: q.options.map { .init(label: $0.label, description: $0.description) },
                                                        multiSelect: q.multiSelect, allowOther: q.allowOther || q.options.isEmpty) },
-                         pending: AgentConversationModel.pending(request)) { answers in
+                         pending: AgentConversationModel.pending(request) && (request != nil || item.status == "pending"),
+                         answers: request?.answers ?? item.payload.answers,
+                         skipped: request?.skipped ?? ["declined", "failed"].contains(item.status)) { answers in
                 Task { await model.answer(rid, answers: answers) }
             }
         case let .divider(item, text):
