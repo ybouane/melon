@@ -1410,12 +1410,15 @@ private struct SpaceSwitcher: View {
     var rename: (Space) -> Void
     var delete: (Space) -> Void
 
-    private let slot: CGFloat = 34
+    private let slot: CGFloat = 38
     /// With many Spaces the tiles shrink down to this before the row starts scrolling.
-    private let minSlot: CGFloat = 28
+    private let minSlot: CGFloat = 30
     /// The least room between two tiles, so the row never looks packed (and a tile's badges have room).
     private let minGap: CGFloat = 6
-    private let sideW: CGFloat = 30   // New Space on the right, and the same room on the left so the row stays centred
+    /// New Space on the right, and the same room on the left so the row stays centred: narrow, so more Spaces fit.
+    private let sideW: CGFloat = 18
+    /// New Space shows while the pointer is over the switcher (it stays reachable from the keyboard and VoiceOver).
+    @State private var switcherHovered = false
 
     /// Arc-style name bubble: the Space under the pointer, and the one whose name is showing.
     @State private var hovered: String?
@@ -1442,7 +1445,7 @@ private struct SpaceSwitcher: View {
     var body: some View {
         GeometryReader { geo in
             let spaces = model.spaces
-            let avail = max(slot, geo.size.width - sideW * 2 - 8)
+            let avail = max(slot, geo.size.width - sideW * 2)
             let n = CGFloat(spaces.count)
             // Tiles keep their full size while they fit with snug gaps, then shrink (down to minSlot) so more Spaces
             // fit before the row has to scroll.
@@ -1450,7 +1453,7 @@ private struct SpaceSwitcher: View {
             // Room per gap if the row filled the width, kept between comfortable and airy.
             let gap = n > 1 ? min(14, max(minGap, (avail - n * size) / (n - 1))) : 0
             let overflows = n * size + max(0, n - 1) * gap > avail + 0.5
-            HStack(spacing: 4) {
+            HStack(spacing: 0) {
                 Color.clear.frame(width: sideW, height: slot)
                     .background(PanelAnchorReader(anchor: archiveAnchor))
                 Group {
@@ -1494,10 +1497,14 @@ private struct SpaceSwitcher: View {
                 }
                 .frame(maxWidth: .infinity)
                 newSpaceButton
+                    .opacity(switcherHovered ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: switcherHovered)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onHover { switcherHovered = $0 }
         }
-        .frame(height: 36)
+        .frame(height: 40)
         .overlayPreferenceValue(SpaceTileAnchors.self) { anchors in
             GeometryReader { proxy in
                 if let id = tipShown, let a = anchors[id], let space = model.spaces.first(where: { $0.id == id }) {
