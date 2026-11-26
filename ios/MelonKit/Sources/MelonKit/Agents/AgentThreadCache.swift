@@ -6,7 +6,9 @@ import Foundation
 /// start). Older pages loaded by scrolling up aren't kept; they page in again.
 public struct AgentThreadCache: Sendable {
     /// More events than this since the snapshot: the file stops being worth keeping until the next snapshot.
-    static let maxEvents = 1500
+    /// (Replaying them happens on the main thread before the cached conversation shows: 1500 made a busy conversation
+    /// open on a blank screen for seconds. Past this, the next open asks for a small fresh snapshot instead.)
+    static let maxEvents = 250
 
     public var snapshot: JSON
     public var events: [JSON]

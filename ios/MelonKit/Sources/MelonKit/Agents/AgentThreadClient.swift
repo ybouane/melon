@@ -159,7 +159,10 @@ public final class AgentThreadClient {
     /// Show what was cached right away; the subscribe that follows asks only for what changed since.
     private func restoreCache() async {
         guard let c = await AgentThreadCache.load(environmentId: session.environmentId, threadId: threadId),
+              c.events.count <= AgentThreadCache.maxEvents,
               let snap = c.restorable, state.seq == 0 else { return }
+        // Let the "Loading conversation…" spinner draw before the replay takes the main thread.
+        await Task.yield()
         state.apply(snap)
         for e in c.events {
             if let seq = e["seq"]?.int { _ = state.apply(AgentThreadEvent(json: e), seq: seq) }
