@@ -43,6 +43,17 @@ test("dev builds re-version only changed products, each to its own next PATCH", 
   assert.deepEqual(next.products.ios, s.products.ios);
 });
 
+test("dev builds take the highest version released so far: products catch up instead of counting on their own", () => {
+  const s = state(["0.9.28", "D1"], ["0.9.23", "S1"], ["0.9.8", "I1"]);
+  const ios = V.plan(s, { mode: "dev", products: ["ios"], hashes: { ios: "I2" } });
+  assert.equal(ios.products.ios!.version, "0.9.28", "iOS joins the desktop's version");
+  const after = V.record(s, ios);
+  const both = V.plan(after, { mode: "dev", products: ["desktop", "server"], hashes: { desktop: "D2", server: "S2" } });
+  assert.deepEqual([both.products.desktop!.version, both.products.server!.version], ["0.9.29", "0.9.29"]);
+  const serverOnly = V.plan(after, { mode: "dev", products: ["desktop", "server"], hashes: { desktop: "D1", server: "S2" } });
+  assert.deepEqual([serverOnly.products.desktop!.build, serverOnly.products.server!.version], [false, "0.9.28"], "the server catches up to 0.9.28");
+});
+
 test("prod releases put every product on the next version above all of them", () => {
   const s = state(["0.9.3", "D1"], ["0.9.1", "S1"], ["0.9.0", "I1"]);
   const pl = V.plan(s, { mode: "prod", products: ["desktop", "server"], hashes: { ...H } });

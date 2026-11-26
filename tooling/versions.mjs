@@ -10,7 +10,8 @@
  *
  * Each product records the hash of its inputs (the files that go into it) at the version it was last built as. A build
  * only re-versions products whose inputs changed:
- *   dev   each changed product gets its own next PATCH (they can diverge: desktop 0.9.3, server 0.9.1).
+ *   dev   the changed products get one version: the highest released so far, or the next PATCH above their own
+ *         when that is theirs (desktop 0.9.28 + an iOS build → iOS 0.9.28; then desktop + server → both 0.9.29).
  *   prod  every product gets the same version, the next one above all of them (or --minor / --major), and all rebuild.
  * A product whose `inputs` is null hasn't been built at its version yet, so its next build uses that version as is.
  *
@@ -114,7 +115,8 @@ export function inputsHash(product, cwd = root) {
 
 /**
  * What a build makes: for each product, whether it rebuilds and as which version.
- *   mode "dev":  products (default: all) whose inputs changed (or were never built) get their own next PATCH.
+ *   mode "dev":  products (default: all) whose inputs changed (or were never built) get one version: the highest
+ *                released so far, or the next PATCH above their own.
  *   mode "prod": every product, one shared version above all of them; `level` patch | minor | major.
  * `hashes` maps product → current inputs hash (computed when missing).
  */
@@ -123,13 +125,20 @@ export function plan(state, { mode, level = "patch", products = PRODUCTS, hashes
   const hash = (p) => (hashes[p] ??= inputsHash(p));
   const out = { mode, channel: mode === "prod" ? "stable" : "dev", products: {} };
   if (mode === "dev") {
-    for (const p of products) {
+    // What gets built goes to one version: the highest any product has been released as, or (when that is the
+    // product's own) the next one. So the products stay together: with the desktop at 0.9.28 and iOS at 0.9.8, iOS's
+    // next dev build is 0.9.28, and a desktop + server build after it is 0.9.29 for both.
+    const built = PRODUCTS.map((p) => state.products[p]).filter((x) => x.inputs != null).map((x) => x.version);
+    const top = built.sort(cmpMelon).pop();
+    const rows = products.map((p) => {
       const cur = state.products[p];
       const h = hash(p);
       const unbuilt = cur.inputs == null;
-      const build = unbuilt || cur.inputs !== h;
-      out.products[p] = { build, from: cur.version, version: build && !unbuilt ? nextVersion(cur.version) : cur.version, inputs: h };
-    }
+      return { p, cur, h, unbuilt, build: unbuilt || cur.inputs !== h };
+    });
+    const wants = rows.filter((r) => r.build).map((r) => (r.unbuilt ? r.cur.version : nextVersion(r.cur.version)));
+    const version = [...wants, ...(top && wants.length ? [top] : [])].sort(cmpMelon).pop();
+    for (const r of rows) out.products[r.p] = { build: r.build, from: r.cur.version, version: r.build ? version : r.cur.version, inputs: r.h };
     return out;
   }
   // prod: the next version above every product's current one. A version nobody was built as yet (inputs null) is
