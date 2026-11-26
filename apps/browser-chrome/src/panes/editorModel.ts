@@ -1,5 +1,5 @@
 /** Pure logic behind the Editor tool: colour conversion for the Monaco theme, breadcrumbs, labels, error sorting. */
-import type { Crumb } from "./filesModel.js";
+import { crumbsFor, toSpacePath, type Crumb } from "./filesModel.js";
 
 // ── Colours ──────────────────────────────────────────────────────────────────────────────────────────
 export interface Rgba {
@@ -52,15 +52,11 @@ export function toMonacoHex({ r, g, b, a }: Rgba): string {
 }
 
 // ── Breadcrumb ───────────────────────────────────────────────────────────────────────────────────────
-/** Crumbs for a file: root, each parent folder, then the file. Handles an absolute path by keeping it absolute. */
-export function editorCrumbs(path: string, rootLabel: string): Crumb[] {
-  const absolute = path.startsWith("/");
-  const parts = path.split("/").filter(Boolean);
-  const out: Crumb[] = [{ path: ".", label: rootLabel }];
-  parts.forEach((label, i) => {
-    out.push({ path: (absolute ? "/" : "") + parts.slice(0, i + 1).join("/"), label });
-  });
-  return out;
+/** Crumbs for a file: the Space's folder, each parent folder, then the file. A path inside the Space's folder (`root`,
+ *  when known) is shown from that folder even when it was opened by its full path; one outside it from the top of the
+ *  disk (or home). */
+export function editorCrumbs(path: string, rootLabel: string, root?: string | null): Crumb[] {
+  return crumbsFor(toSpacePath(path, root), rootLabel);
 }
 
 // ── Status footer ────────────────────────────────────────────────────────────────────────────────────

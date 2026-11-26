@@ -41,6 +41,20 @@ describe("editorCrumbs", () => {
   it("keeps an absolute path absolute", () => {
     expect(editorCrumbs("/etc/hosts", "Melon").at(-1)).toEqual({ path: "/etc/hosts", label: "hosts" });
   });
+  it("shows a full path inside the Space from the Space's folder, not under it", () => {
+    expect(editorCrumbs("/var/projects/imageflow/a.mp4", "projects", "/var/projects")).toEqual([
+      { path: ".", label: "projects" },
+      { path: "imageflow", label: "imageflow" },
+      { path: "imageflow/a.mp4", label: "a.mp4" },
+    ]);
+  });
+  it("shows a path outside the Space from the top of the disk", () => {
+    expect(editorCrumbs("/etc/hosts", "Melon", "/Users/me/melon")).toEqual([
+      { path: "/", label: "/" },
+      { path: "/etc", label: "etc" },
+      { path: "/etc/hosts", label: "hosts" },
+    ]);
+  });
 });
 
 describe("status footer", () => {

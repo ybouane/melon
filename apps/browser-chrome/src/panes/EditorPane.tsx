@@ -45,7 +45,7 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { baseName, errorText, formatBytes, fsStat, parentOf, sortEntries, type Crumb } from "./filesModel.js";
+import { baseName, errorText, formatBytes, fsStat, parentOf, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
 import { Banner, PathBar, PopItem, Popover } from "./filesUi.js";
 
 type View = "code" | "preview" | "split";
@@ -115,6 +115,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   // ── Space ──
   const [rootLabel, setRootLabel] = useState("Project");
+  const [rootPath, setRootPath] = useState<string | null>(null);
   const [remote, setRemote] = useState(false);
 
   // ── Monaco ──
@@ -141,6 +142,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         setRemote(isRemote);
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
         setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
+        setRootPath(s?.folder?.path ?? null);
         // The Core starts a Space's file watcher on its first listing; an editor opened on its own needs that too.
         if (!isRemote && path) void client.call("fs.tree", { spaceId, dir: parentOf(path) }).catch(() => {});
       })
@@ -499,7 +501,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   }, [peek, spaceId, client]);
 
   const onCrumb = (c: Crumb, ev: ReactMouseEvent) => {
-    if (c.path === path) setPeek({ dir: parentOf(c.path), anchor: ev.currentTarget as HTMLElement });
+    if (path && c.path === toSpacePath(path, rootPath)) setPeek({ dir: parentOf(c.path), anchor: ev.currentTarget as HTMLElement });
     else openFilesAt(c.path, ev);
   };
 
@@ -547,7 +549,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
       <div className="ed-crumbbar">
         <PathBar
-          crumbs={editorCrumbs(path, rootLabel)}
+          crumbs={editorCrumbs(path, rootLabel, rootPath)}
           onSelect={onCrumb}
           onPeek={(c, el) => setPeek((p) => (p?.anchor === el ? null : { dir: c.path, anchor: el }))}
           trailing={dirty ? <span className="ed-dirty" title="Unsaved changes" /> : undefined}

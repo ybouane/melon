@@ -35,7 +35,9 @@ import {
   canMoveInto,
   cleanRelPath,
   clampQuickLook,
+  aboveRoot,
   crumbsFor,
+  toSpacePath,
   dirtyFolders,
   duplicateName,
   errorText,
@@ -172,6 +174,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [nav, setNav] = useState<NavHistory>(() => navInit(initialDir || "."));
   const dir = navCurrent(nav);
   const [rootLabel, setRootLabel] = useState("Project");
+  // The Space's folder (absolute): a folder inside it is named relative to it, one outside by its full path.
+  const [rootPath, setRootPath] = useState<string | null>(null);
+  const rootPathRef = useRef<string | null>(null);
   const [remote, setRemote] = useState(false); // SSH-backed Space: Download replaces Reveal in Finder
   const [spaceGrace, setSpaceGrace] = useState(true); // the Space id can arrive just after first paint
 
@@ -242,10 +247,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
         // Opened on an absolute folder inside the Space (the editor's breadcrumb for a file opened by its full path):
         // browse it relative to the Space, so the path bar starts at the Space's folder.
-        const root = s?.folder?.path?.replace(/\/+$/, "");
+        const root = s?.folder?.path?.replace(/\/+$/, "") || null;
+        rootPathRef.current = root;
+        setRootPath(root);
         const start = initialDirRef.current;
         if (root && start?.startsWith("/") && (start === root || start.startsWith(root + "/"))) {
-          setNav(navInit(start === root ? "." : start.slice(root.length + 1)));
+          setNav(navInit(toSpacePath(start, root)));
         }
       })
       .catch(() => {});
@@ -321,7 +328,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   /** Go to a folder. Moving up keeps the folder you came from selected, like Finder. */
   const goTo = useCallback(
-    (d: string, select?: string) => {
+    (to: string, select?: string) => {
+      const d = toSpacePath(to, rootPathRef.current);
       setNav((h) => navPush(h, d));
       setCreating(null);
       setRenaming(null);
@@ -332,7 +340,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     [clearSelection, selectOnly],
   );
   const goUp = () => {
-    if (dir !== ".") goTo(parentOf(dir), dir);
+    // Above the Space's folder too: its parent, then on up to the top of the disk.
+    const up = dir === "." ? aboveRoot(rootPath) : parentOf(dir);
+    if (up && up !== dir) goTo(up, dir);
   };
   const goBack = () => {
     setNav(navBack);
@@ -1412,7 +1422,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button className="mln-icon-btn" title="Forward" disabled={!canGoForward(nav)} onClick={goForward}>
             <Ico name="forward" />
           </button>
-          <button className="mln-icon-btn" title="Up one level" disabled={dir === "."} onClick={goUp}>
+          <button className="mln-icon-btn" title="Up one level" disabled={dir === "." ? !aboveRoot(rootPath) : parentOf(dir) === dir} onClick={goUp}>
             <Ico name="up" />
           </button>
         </span>

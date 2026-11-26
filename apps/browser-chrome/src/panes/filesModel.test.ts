@@ -24,6 +24,9 @@ import {
   navPush,
   nextSort,
   parentOf,
+  joinPath,
+  toSpacePath,
+  aboveRoot,
   rangeBetween,
   remapPaths,
   sanitizePrefs,
@@ -42,6 +45,16 @@ describe("paths", () => {
   it("finds parents with . as the root", () => {
     expect(parentOf("a")).toBe(".");
     expect(parentOf("a/b/c.ts")).toBe("a/b");
+    expect(parentOf("/var")).toBe("/");
+    expect(parentOf("/")).toBe("/");
+    expect(parentOf("/var/projects")).toBe("/var");
+    expect(joinPath("/", "etc")).toBe("/etc");
+    expect(toSpacePath("/var/projects/x", "/var/projects")).toBe("x");
+    expect(toSpacePath("/var/projects", "/var/projects/")).toBe(".");
+    expect(toSpacePath("/var/other", "/var/projects")).toBe("/var/other");
+    expect(aboveRoot("/var/projects")).toBe("/var");
+    expect(aboveRoot("/")).toBe(null);
+    expect(aboveRoot("~")).toBe(null);
   });
   it("tidies typed destinations", () => {
     expect(cleanRelPath("  ./a/b/ ")).toBe("a/b");

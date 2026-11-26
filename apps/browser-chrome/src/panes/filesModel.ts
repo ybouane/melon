@@ -5,11 +5,39 @@
 import type { FsEntry, GitFileState } from "@melon/types";
 import type { MelonClient } from "@melon/client";
 
-// ── Paths (always Space-relative, "." is the root) ───────────────────────────────────────────────────
+// ── Paths ────────────────────────────────────────────────────────────────────────────────────────────
+// Space-relative inside the Space's folder ("." is the folder itself); absolute ("/…") or home ("~/…") outside it.
 export const baseName = (p: string): string => p.split("/").filter(Boolean).pop() ?? p;
-export const parentOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) || "." : ".");
-export const joinPath = (dir: string, name: string): string => (dir === "." || dir === "" ? name : `${dir}/${name}`);
-export const isInside = (p: string, dir: string): boolean => dir === "." || p.startsWith(`${dir}/`);
+export const isAbsolutePath = (p: string): boolean => p.startsWith("/") || p === "~" || p.startsWith("~/");
+export const parentOf = (p: string): string => {
+  if (p === "/" || p === "~") return p;
+  const i = p.lastIndexOf("/");
+  if (i < 0) return ".";
+  if (i === 0) return "/";
+  return p.slice(0, i);
+};
+export const joinPath = (dir: string, name: string): string =>
+  dir === "." || dir === "" ? name : dir === "/" ? `/${name}` : `${dir}/${name}`;
+export const isInside = (p: string, dir: string): boolean =>
+  dir === "." ? !isAbsolutePath(p) : dir === "/" ? p.startsWith("/") && p !== "/" : p.startsWith(`${dir}/`);
+
+/** Name a path the way the Files tool does: relative when it's inside the Space's folder (`root`, absolute), as given
+ *  otherwise. Without a known root the path stays as it is. */
+export function toSpacePath(p: string, root: string | null | undefined): string {
+  const r = root?.replace(/\/+$/, "");
+  if (!r || !p.startsWith("/")) return p || ".";
+  const clean = p.length > 1 ? p.replace(/\/+$/, "") : p;
+  if (clean === r) return ".";
+  if (r === "") return clean;
+  return clean.startsWith(`${r}/`) ? clean.slice(r.length + 1) : clean;
+}
+
+/** The folder above the Space's own (absolute), or null at the top of the disk or without a known absolute root. */
+export function aboveRoot(root: string | null | undefined): string | null {
+  const r = root?.replace(/\/+$/, "");
+  if (!r || !r.startsWith("/")) return null;
+  return parentOf(r) === r ? null : parentOf(r);
+}
 
 /** Tidy a typed destination: no leading "./" or trailing "/", empty means the root. */
 export function cleanRelPath(raw: string): string {
@@ -192,6 +220,15 @@ export interface Crumb {
   label: string;
 }
 export function crumbsFor(dir: string, rootLabel: string): Crumb[] {
+  // Outside the Space's folder: from the top of the disk (or home), each folder down.
+  if (dir.startsWith("/")) {
+    const parts = dir.split("/").filter(Boolean);
+    return [{ path: "/", label: "/" }, ...parts.map((label, i) => ({ path: "/" + parts.slice(0, i + 1).join("/"), label }))];
+  }
+  if (dir === "~" || dir.startsWith("~/")) {
+    const parts = dir.slice(1).split("/").filter(Boolean);
+    return [{ path: "~", label: "~" }, ...parts.map((label, i) => ({ path: "~/" + parts.slice(0, i + 1).join("/"), label }))];
+  }
   const out: Crumb[] = [{ path: ".", label: rootLabel }];
   if (dir === "." || dir === "") return out;
   const parts = dir.split("/").filter(Boolean);
