@@ -11,8 +11,9 @@ enum A11y {
 
     /// Post a VoiceOver announcement (no-op when VoiceOver is off). `urgent` interrupts speech.
     @MainActor static func announce(_ message: String, urgent: Bool = false) {
-        guard !message.isEmpty else { return }
-        let target: Any = NSApp.mainWindow ?? NSApp as Any
+        // No app object (unit tests): nothing to announce to.
+        guard !message.isEmpty, let app = NSApp else { return }
+        let target: Any = app.mainWindow ?? app as Any
         let prio = urgent ? NSAccessibilityPriorityLevel.high : NSAccessibilityPriorityLevel.medium
         NSAccessibility.post(element: target, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: prio.rawValue])
