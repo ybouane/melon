@@ -134,6 +134,8 @@ export function applyProviderEvents(tx: Tx, thread: ThreadRow, events: ProviderE
             ...(ev.payload.tool ? { tool: ev.payload.tool } : {}),
             ...(ev.payload.args !== undefined ? { input: ev.payload.args } : {}),
             ...(ev.payload.plan ? { text: ev.payload.plan } : {}),
+            // A question keeps its questions on the item too, so it reads the same once its request is gone.
+            ...(ev.payload.questions?.length ? { questions: ev.payload.questions } : {}),
           },
           { itemId: itemIdFor(turn.turnId, ev.itemKey ?? `req-${ev.requestId}`), status: "pending" },
         );
@@ -233,6 +235,9 @@ export function resolveRequestItem(tx: Tx, r: ThreadRequest, status: Item["statu
   if (!it) return;
   it.status = status;
   it.completedAt = tx.now;
+  // A question's answers stay on its item (the conversation shows them once the request is settled).
+  const answers = (r.payload.decision as { answers?: Record<string, string[]> } | undefined)?.answers;
+  if (answers) it.payload = { ...it.payload, answers };
   tx.putItem(it);
 }
 

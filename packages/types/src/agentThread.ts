@@ -234,6 +234,11 @@ export interface TodoStep {
 export interface ItemPayload {
   /** user/assistant message text, reasoning summary, plan markdown, notice/error/divider text. */
   text?: string;
+  /** A user_input_request's answers, by question id (or text): from the person's reply, or read back from a session
+   *  file (the tool result). */
+  answers?: Record<string, string[]>;
+  /** A user_input_request's questions (kept on the item so a session read back from its file shows them). */
+  questions?: AgentQuestion[];
   /** Tool items: the tool's name as the provider reported it ("Bash", "Edit", "mcp__github__search", …). */
   tool?: string;
   /** Tool items: the tool input (the provider's own shape). */
