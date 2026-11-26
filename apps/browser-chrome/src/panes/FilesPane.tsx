@@ -501,7 +501,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const toggle = (path: string) => (isOpen(path) ? collapse(path) : expand(path));
 
   // ── Actions ──
-  // The editor lives in this same tab: a file opens here (⌘-click or ⌘Return a new tab, ⌥-click a split).
+  // The editor lives in this same tab: a file opens here; modified clicks open it as a link would (see openTarget).
   const openEditor = useCallback(
     (path: string, ev?: OpenModifiers) => openToolPage(toolURL("editor", spaceId ? { spaceId, path } : { path }), ev),
     [spaceId],
@@ -762,7 +762,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         activate(e);
         break;
       case "openTab":
-        openEditor(e.path, { metaKey: true });
+        openEditor(e.path, { metaKey: true, shiftKey: true });
         break;
       case "openSplit":
         openEditor(e.path, { altKey: true });

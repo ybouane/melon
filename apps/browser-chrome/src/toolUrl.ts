@@ -37,21 +37,32 @@ function onMelonScheme(): boolean {
 }
 
 /** The modifier keys of the click (or key press) that asked to open something. */
-export type OpenModifiers = { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; button?: number };
+export type OpenModifiers = { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean; button?: number };
+
+/** Where a modified click opens, as on a web link in Arc: ⌘ (or a middle click) a background tab, ⌘⇧ a new tab in
+ *  front, ⌥ a split, ⇧ a peek, ⌘⌥ Little Melon; none: here. */
+export function openTarget(ev?: OpenModifiers | null): "here" | "bg" | "tab" | "split" | "peek" {
+  if (!ev) return "here";
+  const cmd = !!(ev.metaKey || ev.ctrlKey);
+  if (ev.button === 1) return "bg";
+  if (cmd && ev.altKey) return "peek";
+  if (cmd) return ev.shiftKey ? "tab" : "bg";
+  if (ev.altKey) return "split";
+  if (ev.shiftKey) return "peek";
+  return "here";
+}
 
 /** Open another tool page the way a link opens: in this tab by default (the editor and Files share one tab, moving
- *  between each other); ⌘-click (or a middle click) in a new tab; ⌥-click in a split beside this one (routed to the
- *  native shell through the melon:// console bridge). */
+ *  between each other), elsewhere with a modifier (see openTarget). The shell reads `open=` off the URL. */
 export function openToolPage(url: string, ev?: OpenModifiers | null): void {
-  if (ev?.metaKey || ev?.ctrlKey || ev?.button === 1) {
-    window.open(url, "_blank");
+  const target = openTarget(ev);
+  if (target === "here") {
+    window.location.href = url;
     return;
   }
-  if (ev?.altKey) {
-    console.log("__MELON_OPEN_SPLIT__" + url);
-    return;
-  }
-  window.location.href = url;
+  const u = new URL(url);
+  u.searchParams.set("open", target);
+  window.open(u.toString(), "_blank");
 }
 
 export function toolURL(tool: string, params: Record<string, unknown> = {}): string {

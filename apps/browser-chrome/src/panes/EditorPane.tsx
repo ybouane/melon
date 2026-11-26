@@ -475,7 +475,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   };
 
   // ── Breadcrumb ──
-  // Files lives in this same tab: a folder opens here (⌘-click a new tab, ⌥-click a split), as does a file from the peek.
+  // Files lives in this same tab: a folder opens here, as does a file from the peek; modified clicks as on a link (openTarget).
   const openFilesAt = (dir: string, ev?: OpenModifiers) =>
     openToolPage(toolURL("files", spaceId ? { spaceId, dir } : { dir }), ev);
   const openFileInEditor = (p: string, ev?: ReactMouseEvent) => {
