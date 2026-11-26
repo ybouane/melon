@@ -1422,6 +1422,8 @@ private struct SpaceSwitcher: View {
     /// How far in from a cut edge the row fades out.
     private let fadeW: CGFloat = 22
     @State private var switcherHovered = false
+    /// The switcher row's scroll view, for a smooth scroll to the active Space (see `SwitcherScroller`).
+    @State private var scroller = SwitcherScroller()
 
     /// Arc-style name bubble: the Space under the pointer, and the one whose name is showing.
     @State private var hovered: String?
@@ -1468,6 +1470,7 @@ private struct SpaceSwitcher: View {
                                     .padding(.horizontal, 6)
                                     // Room above and below the tiles so their status dots aren't cut off by the scroll view.
                                     .padding(.vertical, 6)
+                                    .background(EnclosingScrollViewFinder { scroller.view = $0 })
                                     .background(GeometryReader { g in
                                         Color.clear.preference(key: SwitcherScrollEdges.self,
                                                                value: g.frame(in: .named("spaceSwitcherScroll")))
@@ -1488,7 +1491,11 @@ private struct SpaceSwitcher: View {
                                 .onChange(of: g.size.width) { scrollWidth = $0 } })
                             .onAppear { proxy.scrollTo(model.activeSpaceId, anchor: .center) }
                             .onChange(of: model.activeSpaceId) { id in
-                                Motion.with(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                                // SwiftUI's scrollTo jumps on macOS whatever the animation: the scroll view itself glides
+                                // to the new Space's tile (centred), as the sidebar slides over to it.
+                                guard let i = spaces.firstIndex(where: { $0.id == id }) else { return }
+                                let center = 6 + CGFloat(i) * (size + minGap) + size / 2
+                                if !scroller.glide(toCenter: center, animated: !A11y.reduceMotion) { proxy.scrollTo(id, anchor: .center) }
                             }
                         }
                         .frame(width: shown)
@@ -3884,5 +3891,43 @@ enum SidebarDevRender {
            let png = rep.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: path))
         }
+    }
+}
+
+/** Scrolls the Space switcher's row with an animation: SwiftUI's ScrollViewReader jumps on macOS. */
+final class SwitcherScroller {
+    weak var view: NSScrollView?
+
+    /// Bring `x` (in the row's content) to the middle of the visible part, gliding there. False when there's no scroll view.
+    @discardableResult
+    func glide(toCenter x: CGFloat, animated: Bool) -> Bool {
+        guard let sv = view, let doc = sv.documentView else { return false }
+        let clip = sv.contentView
+        let maxX = max(0, doc.frame.width - clip.bounds.width)
+        let target = NSPoint(x: min(max(0, x - clip.bounds.width / 2), maxX), y: clip.bounds.origin.y)
+        guard abs(target.x - clip.bounds.origin.x) > 0.5 else { return true }
+        if !animated {
+            clip.setBoundsOrigin(target)
+            sv.reflectScrolledClipView(clip)
+            return true
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.38
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
+            ctx.allowsImplicitAnimation = true
+            clip.animator().setBoundsOrigin(target)
+        } completionHandler: {
+            sv.reflectScrolledClipView(clip)
+        }
+        return true
+    }
+}
+
+/** Reports the NSScrollView a SwiftUI view sits in (once it is in a window). */
+struct EnclosingScrollViewFinder: NSViewRepresentable {
+    var found: (NSScrollView) -> Void
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ v: NSView, context: Context) {
+        DispatchQueue.main.async { if let sv = v.enclosingScrollView { found(sv) } }
     }
 }
