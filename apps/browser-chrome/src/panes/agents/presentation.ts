@@ -763,13 +763,14 @@ function turnRows(
         const pending = request ? request.status === "pending" : it.status === "pending";
         const isPlan =
           (request?.kind ?? "") === "plan_review" || (it.payload.tool ?? request?.payload.tool) === "ExitPlanMode";
-        if (pending) rows.push({ kind: isPlan ? "plan" : "approval", key: `item:${it.itemId}`, item: it, request });
+        // A plan stays once decided (it says how); a decided tool approval has nothing left to show.
+        if (pending || isPlan) rows.push({ kind: isPlan ? "plan" : "approval", key: `item:${it.itemId}`, item: it, request });
         break;
       }
       case "user_input_request": {
+        // Questions stay in the conversation once answered, with the answers (T3 shows question + answer too).
         const request = requestOf(ix, it);
-        const pending = request ? request.status === "pending" : it.status === "pending";
-        if (pending) rows.push({ kind: "question", key: `item:${it.itemId}`, item: it, request });
+        rows.push({ kind: "question", key: `item:${it.itemId}`, item: it, request });
         break;
       }
       case "compaction":

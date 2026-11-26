@@ -786,9 +786,20 @@ function PlanRow({ row }: { row: Extract<TimelineRow, { kind: "plan" }> }): Reac
     : row.item.type === "approval_request" && row.item.status === "pending";
   const id = row.request?.requestId ?? p.requestId ?? row.item.itemId;
   if (pending) return <PlanReview id={id} plan={plan} onRespond={ctx.onRespond} onOpen={ctx.onOpen} />;
+  // How a reviewed plan was decided: approved (and how edits go from there) or sent back with changes.
+  const decision = row.request?.payload.decision as { decision?: string; mode?: string; reason?: string } | undefined;
+  const outcome = !decision
+    ? null
+    : decision.decision === "allow"
+      ? "Approved"
+      : decision.reason
+        ? `Changes asked: ${decision.reason}`
+        : "Not approved";
   return (
     <div className="ag-approve ag-planreview ag-plancard">
-      <div className="ag-ask__h">Plan</div>
+      <div className="ag-ask__h">
+        Plan{outcome && <span className="ag-plancard__outcome"> · {outcome}</span>}
+      </div>
       <div className="ag-planreview__body">
         <AssistantText text={plan} onOpen={ctx.onOpen} />
       </div>
@@ -836,11 +847,16 @@ export const TimelineRowView = memo(function TimelineRowView({ row }: { row: Tim
       const qs = (row.request?.payload.questions ?? (p.questions as never) ?? []) as Parameters<
         typeof QuestionCard
       >[0]["questions"];
+      const pending = row.request ? row.request.status === "pending" : row.item.status === "pending";
+      const decision = row.request?.payload.decision as { decision?: string; answers?: Record<string, string[]> } | undefined;
+      const answers = decision?.answers ?? (p.answers as Record<string, string[]> | undefined);
+      const skipped = decision ? decision.decision !== "allow" : ["declined", "failed"].includes(row.item.status);
       return (
         <QuestionCard
           id={row.request?.requestId ?? p.requestId ?? row.item.itemId}
           questions={qs}
           onRespond={ctx.onRespond}
+          {...(pending ? {} : { answered: { answers: answers ?? {}, skipped: skipped && !answers } })}
         />
       );
     }

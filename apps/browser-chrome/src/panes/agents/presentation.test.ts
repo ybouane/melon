@@ -215,7 +215,7 @@ describe("the timeline", () => {
     expect(kinds(rows)).toEqual(["user", "work", "assistant", "work", "live", "working"]);
   });
 
-  it("only pending approvals and questions show; answered ones disappear", () => {
+  it("only pending tool approvals show; questions stay once answered (with their answers)", () => {
     const pending = it_("approval_request", { requestId: "r1", tool: "Bash" }, { status: "pending" });
     const answered = it_("approval_request", { requestId: "r2", tool: "Bash" }, { status: "completed" });
     const q = it_("user_input_request", { requestId: "r3" }, { status: "pending" });
@@ -224,7 +224,7 @@ describe("the timeline", () => {
         requests: [{ requestId: "r3", turnId: "t1", kind: "question", status: "answered", payload: {} }],
       }),
     );
-    expect(kinds(rows).filter((k) => k === "approval" || k === "question")).toEqual(["approval"]);
+    expect(kinds(rows).filter((k) => k === "approval" || k === "question")).toEqual(["approval", "question"]);
   });
 
   it("plan reviews and todo lists get their own rows", () => {

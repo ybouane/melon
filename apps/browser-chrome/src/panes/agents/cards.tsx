@@ -160,8 +160,33 @@ export function QuestionCard(props: {
     answers?: Record<string, string[]>,
     reason?: string,
   ) => void;
+  /** Once answered: the read-only record (each question's answer, or Skipped). */
+  answered?: { answers: Record<string, string[]>; skipped?: boolean };
 }): ReactNode {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
+  if (props.answered) {
+    const a = props.answered;
+    return (
+      <div className="ag-ask ag-ask--done" role="group" aria-label="The agent's question, answered">
+        {props.questions.map((q) => {
+          const got = a.answers[q.id] ?? a.answers[q.question] ?? [];
+          return (
+            <div key={q.id} className="ag-ask__q">
+              {q.header && <div className="ag-ask__h">{q.header}</div>}
+              <div className="ag-ask__t">{q.question}</div>
+              <div className="ag-ask__answer">
+                {got.length ? (
+                  q.secret ? "••••••" : got.join(", ")
+                ) : (
+                  <span className="ag-quiet">{a.skipped ? "Skipped" : "No answer yet"}</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
   const [other, setOther] = useState<Record<string, string>>({});
   const answerFor = (q: AgentQuestion): string[] => {
     const typed = (other[q.id] ?? "").trim();

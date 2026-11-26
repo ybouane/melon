@@ -3420,6 +3420,9 @@ const CSS = `
 .ag-planreview__body{max-height:46vh;overflow:auto}
 .ag-ask{display:flex;flex-direction:column;gap:12px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--accent) 7%,var(--bg-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent);animation:ag-in .18s var(--ease)}
 .ag-ask__q{display:flex;flex-direction:column;gap:6px}
+.ag-ask--done{background:var(--bg-raised);box-shadow:inset 0 0 0 1px var(--border-subtle);animation:none;gap:10px}
+.ag-ask__answer{padding:5px 10px;border-radius:8px;background:var(--bg-sunken);font-size:13px;align-self:flex-start;max-width:100%}
+.ag-plancard__outcome{font-weight:500;color:var(--text-faint)}
 .ag-ask__h{font-size:12px;font-weight:600;color:var(--text-muted)}
 .ag-ask__t{font-weight:600}
 .ag-ask__opts{display:flex;flex-direction:column;gap:6px}
