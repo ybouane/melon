@@ -120,6 +120,13 @@ NS_ASSUME_NONNULL_BEGIN
 // the tab). Selector: setCrossSiteLinkObserver:.
 - (void)setCrossSiteLinkObserver:(nullable BOOL (^)(NSView* view, NSString* url))handler
     NS_SWIFT_NAME(setCrossSiteLinkObserver(_:));
+// Task Manager: about once a second while set, the browser's processes and tasks as dictionaries (id, title, pid, cpu %,
+// memory and network bytes, type, killable, root task id, and `view` for a Melon tab). nil stops. Selector:
+// setTaskManagerObserver:.
+- (void)setTaskManagerObserver:(nullable void (^)(NSArray<NSDictionary*>* tasks))handler
+    NS_SWIFT_NAME(setTaskManagerObserver(_:));
+// End Process on a task; NO when it can't be ended (the browser process). Selector: endTask:.
+- (BOOL)endTask:(int64_t)taskId NS_SWIFT_NAME(endTask(_:));
 - (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url, BOOL asPeek))handler
     NS_SWIFT_NAME(setEngineTabAdoptObserver(_:));
 - (void)setEngineTabDropObserver:(nullable void (^)(NSView* view))handler

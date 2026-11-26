@@ -169,6 +169,10 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/eye_dropper.h"
+#include "chrome/browser/task_manager/task_manager_interface.h"
+#include "chrome/browser/task_manager/task_manager_observer.h"
+#include "chrome/browser/task_manager/providers/task.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "content/public/browser/eye_dropper_listener.h"
 #include "content/public/browser/ssl_status.h"          // page security / SSL cert info
 #include "net/cert/cert_status_flags.h"
@@ -597,6 +601,78 @@ class MelonEyeDropper : public content::EyeDropper {
  private:
   NSColorSampler* __strong sampler_;
   std::shared_ptr<bool> alive_;
+};
+
+// Melon's Task Manager (Window ▸ Task Manager): Chrome's own task manager backend (the processes, what runs in each,
+// CPU / memory / network, End Process), sampled once a second while the window is open, handed to the shell as plain
+// dictionaries. A tab's row names the Melon tab (its view) so the shell can show which tab it is.
+class MelonTaskObserver : public task_manager::TaskManagerObserver {
+ public:
+  MelonTaskObserver(void (^sink)(NSArray* tasks), NSView* (^view_for_tab)(SessionID tab))
+      : TaskManagerObserver(base::Seconds(1),
+                            task_manager::REFRESH_TYPE_CPU | task_manager::REFRESH_TYPE_MEMORY_FOOTPRINT |
+                                task_manager::REFRESH_TYPE_NETWORK_USAGE),
+        sink_([sink copy]),
+        view_for_tab_([view_for_tab copy]) {
+    task_manager::TaskManagerInterface::GetTaskManager()->AddObserver(this);
+  }
+  ~MelonTaskObserver() override {
+    if (observed_task_manager()) {
+      observed_task_manager()->RemoveObserver(this);
+    }
+  }
+  void OnTasksRefreshed(const task_manager::TaskIdList& ids) override {
+    task_manager::TaskManagerInterface* tm = observed_task_manager();
+    if (!tm || !sink_) {
+      return;
+    }
+    NSMutableArray* out = [NSMutableArray arrayWithCapacity:ids.size()];
+    for (task_manager::TaskId id : ids) {
+      NSMutableDictionary* d = [NSMutableDictionary dictionary];
+      d[@"id"] = @(id);
+      d[@"title"] = base::SysUTF16ToNSString(tm->GetTitle(id));
+      d[@"pid"] = @(static_cast<int64_t>(tm->GetProcessId(id)));
+      const double cpu = tm->GetPlatformIndependentCPUUsage(id);
+      if (!std::isnan(cpu)) {
+        d[@"cpu"] = @(cpu);
+      }
+      if (std::optional<base::ByteSize> mem = tm->GetMemoryFootprintUsage(id)) {
+        d[@"memory"] = @(static_cast<double>(mem->InBytes()));
+      }
+      d[@"network"] = @(static_cast<double>(tm->GetNetworkUsage(id).InBytes()));
+      d[@"type"] = TypeName(tm->GetType(id));
+      d[@"killable"] = @(tm->IsTaskKillable(id));
+      d[@"root"] = @(tm->GetRootTaskId(id));
+      const SessionID tab = tm->GetTabId(id);
+      if (tab.is_valid() && view_for_tab_) {
+        if (NSView* v = view_for_tab_(tab)) {
+          d[@"view"] = v;
+        }
+      }
+      [out addObject:d];
+    }
+    sink_(out);
+  }
+
+ private:
+  static NSString* TypeName(task_manager::Task::Type t) {
+    using T = task_manager::Task;
+    switch (t) {
+      case T::BROWSER: return @"browser";
+      case T::GPU: return @"gpu";
+      case T::UTILITY: return @"utility";
+      case T::RENDERER: return @"tab";
+      case T::EXTENSION: return @"extension";
+      case T::GUEST: return @"guest";
+      case T::SANDBOX_HELPER: return @"helper";
+      case T::DEDICATED_WORKER:
+      case T::SHARED_WORKER:
+      case T::SERVICE_WORKER: return @"worker";
+      default: return @"other";
+    }
+  }
+  void (^sink_)(NSArray*);
+  NSView* (^view_for_tab_)(SessionID);
 };
 
 // A clicked link leaving its page's site (see melon_blocklist.h): the shell answers YES when it opened it elsewhere
@@ -5507,6 +5583,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // The few tabs most recently taken off screen, newest first, that still hold their capture lock so switching back
   // to them is instant (their last frame is there). Older hidden tabs let it go and get Chrome's hidden-tab treatment.
   std::deque<NSView*> _warmHidden;
+  // Task Manager sampling while its window is open (-setTaskManagerObserver:).
+  std::unique_ptr<melon::MelonTaskObserver> _taskObserver;
   // chrome:// WebUI tabs (settings/history/…) are hosted in the windowless host Browser's tab strip
   // (which OWNS the WebContents), so they're NOT in `_tabs`. We keep just their state observer here,
   // keyed by the WebContents' native view, so the WebUI page drives the same TabInfo (title/url/favicon)
@@ -7340,6 +7418,37 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
   });
   return YES;
+}
+
+// Task Manager: `handler` gets the task list about once a second while set; nil stops sampling.
+- (void)setTaskManagerObserver:(void (^)(NSArray<NSDictionary*>* tasks))handler {
+  _taskObserver.reset();
+  if (!handler) {
+    return;
+  }
+  __weak MelonEngine* weakSelf = self;
+  _taskObserver = std::make_unique<melon::MelonTaskObserver>(handler, ^NSView*(SessionID tab) {
+    MelonEngine* engine = weakSelf;
+    if (!engine) {
+      return nil;
+    }
+    for (auto& [view, t] : engine->_tabs) {
+      content::WebContents* wc = t->contents();
+      if (wc && sessions::SessionTabHelper::IdForTab(wc) == tab) {
+        return view;
+      }
+    }
+    return nil;
+  });
+}
+
+// End Process on a task (Chrome's rules: the browser process can't be ended). YES when it was.
+- (BOOL)endTask:(int64_t)taskId {
+  task_manager::TaskManagerInterface* tm = task_manager::TaskManagerInterface::GetTaskManager();
+  if (!tm || !tm->IsTaskKillable(taskId)) {
+    return NO;
+  }
+  return tm->KillTask(taskId) ? YES : NO;
 }
 
 - (void)setCrossSiteLinkObserver:(BOOL (^)(NSView* view, NSString* url))handler {
