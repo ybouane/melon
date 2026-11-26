@@ -455,7 +455,7 @@ private struct CommandBarView: View {
                 // for ⌘, the menu key-equivalent path) swallow a modified Return before SwiftUI sees it —
                 // which is why ⌘⏎ never fired and ⌥⏎ was flaky. Run the HIGHLIGHTED row (a URL, a file, OR a
                 // "New Terminal"/native-app action) — its own `run` reads the live modifier flags to open in
-                // a split (⌥), a background tab (⌘) or Little Melon (⇧), for tool tabs too, not just web pages.
+                // a split (⌥), a new tab (⌘) or Little Melon (⌘⌥ or ⇧), for tool tabs too, not just web pages.
                 guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command, .shift]).isEmpty else { return e }
                 let live = self.rows(for: t.wrappedValue)
                 guard !live.isEmpty else { return e }

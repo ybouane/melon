@@ -831,19 +831,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Read a `--flag value` pair from the launch arguments (dev helper).
-    /// When the middle mouse button was last pressed: a page's "open in a background tab" right after it came from a
-    /// middle-click (the engine can't tell it from ⌘-click), which opens the tab in front.
-    private static var lastMiddleClick = Date.distantPast
-    private static var middleMonitor: Any?
-    static var middleClickedRecently: Bool { Date().timeIntervalSince(lastMiddleClick) < 1.5 }
-    static func watchMiddleClicks() {
-        guard middleMonitor == nil else { return }
-        middleMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown]) { ev in
-            if ev.buttonNumber == 2 { lastMiddleClick = Date() }
-            return ev
-        }
-    }
-
     /// The saved window frame made to fit today's screens: on the screen it overlaps most (else the first), no larger
     /// than that screen's visible area and moved inside it. nil when there's no saved size worth keeping: one at the
     /// window's minimum size is what the old launch bug saved, not a size anyone chose.
@@ -1084,6 +1071,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-pinned-link pins an example.com tab and clicks (with a user gesture) a link to another site
+        // and one within the site: the first must open Little Melon with the tab unchanged. Logs both, then captures.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-pinned-link") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let id = self.browser.newTab(url: URL(string: "https://example.com/"))
+                self.browser.togglePinnedSection(id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    let tab = self.browser.host(for: id) as? EngineWebTab
+                    tab?.evaluateJSWithGesture("(() => { location.href = 'https://example.org/'; return {ok: true}; })()") { _ in }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                        NSLog("%@", "[Melon] pinned-link-test: cross-site peek=\(self.littleArc.presentedURL?.absoluteString ?? "none") tab=\(self.browser.info(id)?.url ?? "nil") keepsHome=\(self.browser.info(id)?.keepsHomePage ?? false)")
+                        WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-pinned-link.png")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
@@ -1255,8 +1259,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.async { ExtensionPopupWindow.unpinAfterInspect() }
         }
         installExtensionCommandMonitor()
-        Self.watchMiddleClicks()
         // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
+        // Arc: in a Favorite or Pinned tab, a link to another site opens in a peek and the tab keeps its page (a link
+        // within the site navigates as usual). The engine asks only for clicked links that leave the site.
+        EngineBridge.shared.engine?.setCrossSiteLinkObserver? { view, url in
+            for wc in Self.all {
+                guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
+                guard wc.browser.info(id)?.keepsHomePage == true, let u = URL(string: url) else { return false }
+                DispatchQueue.main.async { wc.openLittleArc(u) }
+                return true
+            }
+            return false
+        }
+        // Little Melon's ⌘⇧O: which Space keeps the page.
+        littleArc.spaceChoices = { [weak self] in
+            guard let self, !self.isPrivate else { return [] }
+            return self.model.spaces.map { (id: $0.id, name: $0.name) }
+        }
+        littleArc.onPromoteToSpace = { [weak self] u, h, sid in
+            guard let self else { return }
+            self.keepPeek(h, u, split: false)
+            if let id = self.browser.activeTabId, sid != self.browser.currentSpaceId {
+                self.browser.moveTab(id, toSpace: sid)
+                self.switchToSpace(sid)
+                self.browser.select(id)
+            }
+        }
         EngineBridge.shared.engine?.setUnhandledKeyObserver? { event in
             // ⎋ the peeked page didn't use closes its Little Melon window (the peek is a child of its browser window).
             if let owner = event.window?.parent?.windowController as? MainWindowController,
@@ -1350,6 +1378,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             openLittleArc(BrowserModel.toolURL(kind, params: params))
             return true
         }
+        // `open=` (a tool page's modified click, as on a web link): bg = background tab, tab = new tab in front,
+        // split = beside the current tab, peek = Little Melon.
+        switch params.removeValue(forKey: "open") {
+        case "peek": openLittleArc(BrowserModel.toolURL(kind, params: params)); return true
+        case "split": browser.splitWithTab(browser.newToolTab(kind, params: params, activate: false)); return true
+        case "bg": browser.newToolTab(kind, params: params, activate: false); return true
+        case "tab": browser.newToolTab(kind, params: params, activate: true); return true
+        default: break
+        }
         browser.newToolTab(kind, params: params, activate: activate)
         return true
     }
@@ -1386,10 +1423,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         switch action {
         case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u) } }
         case "open-bg-tab":
-            // A middle-click opens the link in a new tab AND switches to it; ⌘-click (same request from the page) stays
-            // in the background, as in Chrome.
-            let front = Self.middleClickedRecently
-            if let u = URL(string: url) { if !openToolURL(u, activate: front) { browser.newTab(url: u, activate: front) } }
+            // ⌘-click and middle-click open the link in a background tab, as in Arc (⌘⇧-click is "open-tab").
+            if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
         // EXCEPT a per-tool origin `melon://<tool>/…` URL (an editor/files/… opened via window.open): that
@@ -2026,6 +2061,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Everything else is a Shortcuts command (Settings ▸ Shortcuts), with Arc's rule for keys a page also wants.
         guard !Shortcuts.shared.isRecording, let combo = KeyCombo(event: event), combo.isAssignable,
               let command = Shortcuts.shared.command(for: combo) else { return false }
+        // ⌘←/⌘→ (Back/Forward, as in Arc) still move the caret in a text field of Melon's own (command bar, rename…).
+        if command.id == "backAlt" || command.id == "forwardAlt",
+           event.window?.firstResponder is NSText || NSApp.keyWindow?.firstResponder is NSText { return false }
         if pageHasKeyFocus {
             switch Shortcuts.shared.priority(for: command.id) {
             case .melon: break
@@ -2088,6 +2126,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "minimize": window?.performMiniaturize(nil)
         case "fullScreen": window?.toggleFullScreen(nil)
         case "newSpace": if isPrivate { return false }; promptNewSpace()
+        case "backAlt": goBackCommand(nil)
+        case "forwardAlt": goForwardCommand(nil)
+        case "addSplit": browser.addPane()
+        case "openClipboard": openClipboardCommand(nil)
+        case "blankWindow": newBlankWindowCommand(nil)
         default:
             if id.hasPrefix("tab"), let n = Int(id.dropFirst(3)) { browser.selectTab(number: n); return true }
             if id.hasPrefix("space"), let n = Int(id.dropFirst(5)) { return selectSpace(number: n) }
@@ -2105,18 +2148,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// activation — ⌥ opens it in a SPLIT beside the current tab, ⌘ in a BACKGROUND tab, else foreground.
     /// Mirrors the URL routing in `showCommandBar`'s `onRun` so ⌥⏎/⌘⏎ behave the same for tool tabs.
     private func openTool(_ kind: String, params: [String: String] = [:]) {
-        let mods = NSEvent.modifierFlags
-        if mods.contains(.shift), !isPrivate {
+        let route = Self.commandBarRoute()
+        if route == .little, !isPrivate {
             // ⇧: a quick look in Little Melon (Open as Tab there keeps it).
             var p = params
             p["theme"] = Prefs.shared.resolvedToolTheme
             if p["spaceId"] == nil, let sid = browser.currentSpaceId { p["spaceId"] = sid }
             if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
             openLittleArc(BrowserModel.toolURL(kind, params: p))
-        } else if mods.contains(.option) {
+        } else if route == .split {
             browser.splitWithTab(browser.newToolTab(kind, params: params, activate: false))
-        } else if mods.contains(.command) {
-            _ = browser.newToolTab(kind, params: params, activate: false)
         } else {
             _ = browser.newToolTab(kind, params: params)
         }
@@ -2146,6 +2187,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 lastActive: t.lastActiveAt.timeIntervalSince1970, otherSpace: crossSpace,
                 run: { [weak self] in
                     guard let self else { return }
+                    // Modified Return on an open tab, as in Arc: ⌥ puts that tab in a split beside this one, ⌘ opens its
+                    // page in a new tab anyway, ⌘⌥ in Little Melon.
+                    switch Self.commandBarRoute() {
+                    case .split where id != self.browser.activeTabId: self.browser.splitWithTab(id); return
+                    case .split: if let u = URL(string: t.url) { self.browser.openInSplitWithCurrent(u) }; return
+                    case .newTab: if let u = URL(string: t.url) { self.browser.newTab(url: u) }; return
+                    case .little: if let u = URL(string: t.url) { self.openLittleArc(u) }; return
+                    case .plain: break
+                    }
                     if let sid = t.spaceId, sid != self.browser.currentSpaceId {
                         self.browser.rememberFrontTab(id, inSpace: sid)   // the Space opens on it: no other tab shown first
                         self.model.activeSpaceId = sid        // switch Space (sidebar/accent/extensions)
@@ -2165,11 +2215,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 title: h.title.isEmpty ? h.url : h.title, subtitle: h.url,
                 kind: .history, url: h.url, visits: h.visitCount ?? 1, lastVisit: h.date,
                 run: { [weak self] in
-                    guard let self else { return }
-                    // Editing a tab's address (⌘L / clicking the address bar) → a chosen suggestion REPLACES
-                    // that tab; ⌘T launcher → opens it as a new tab.
-                    if mode == .editURL, let id = targetId, let url = URL(string: u) { self.browser.openFromAddressBar(id, url) }
-                    else { self.browser.go(u, newTab: true) }
+                    guard let self, let url = URL(string: u) else { return }
+                    self.openCommandBarResult(url, mode: mode, target: targetId)
                 }))
         }
 
@@ -2252,38 +2299,70 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
 
         commandBar.present(mode: mode, initialText: initial, candidates: cands, over: window, onRun: { [weak self] url in
-            guard let self else { return }
-            // Modifier overrides (apply in either mode): ⌥⏎ opens the result in a split beside the current
-            // tab; ⌘⏎ opens it in a separate background tab and stays on the current one. Read live so the
-            // same routing also works for a modifier-held mouse click on a result row.
-            let mods = NSEvent.modifierFlags
-            if mods.contains(.shift) {
-                self.openLittleArc(url)
-            } else if mods.contains(.option) {
-                self.browser.openInSplitWithCurrent(url)
-            } else if mods.contains(.command) {
-                self.browser.newTab(url: url, activate: false)
-            } else {
-                switch mode {
-                case .newTab: self.browser.newTab(url: url)
-                case .editURL:
-                    // A Favorite or Pinned tab stays on its page: another address opens in a new tab (Arc).
-                    if let id = targetId { self.browser.openFromAddressBar(id, url) }
-                    else { self.browser.newTab(url: url) }
-                }
-            }
+            self?.openCommandBarResult(url, mode: mode, target: targetId)
         }, onPeek: { [weak self] url in self?.openLittleArc(url) },
            onAsk: { [weak self] q in self?.ask(q) }, search: omni)
+    }
+
+    /// How a command bar result opens, from the modifiers held with Return (or the click), as in Arc: ⌘⌥ Little Melon,
+    /// ⌥ a split beside the current tab, ⌘ a new tab in front (even when a tab already shows the page). ⇧ also opens
+    /// Little Melon (Arc's ⇧Return is an Arc Max feature Melon doesn't have).
+    enum CommandBarRoute { case plain, newTab, split, little }
+    static func commandBarRoute(_ mods: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> CommandBarRoute {
+        let m = mods.intersection(.deviceIndependentFlagsMask)
+        if m.contains(.command) && m.contains(.option) { return .little }
+        if m.contains(.option) { return .split }
+        if m.contains(.command) { return .newTab }
+        if m.contains(.shift) { return .little }
+        return .plain
+    }
+
+    /// Open a page chosen in the command bar. Plain Return: after ⌘L the tab navigates (a Favorite or Pinned tab keeps
+    /// its page and opens another address in a new tab); after ⌘T a tab already showing the page is brought forward,
+    /// else a new tab opens.
+    private func openCommandBarResult(_ url: URL, mode: CommandBarMode, target: UUID?) {
+        switch Self.commandBarRoute() {
+        case .little: openLittleArc(url); return
+        case .split: browser.openInSplitWithCurrent(url); return
+        case .newTab: browser.newTab(url: url); return
+        case .plain: break
+        }
+        switch mode {
+        case .newTab:
+            if let existing = existingTab(showing: url) { select(tab: existing) } else { browser.newTab(url: url) }
+        case .editURL:
+            if let id = target { browser.openFromAddressBar(id, url) } else { browser.newTab(url: url) }
+        }
+    }
+
+    /// A tab already showing `url` (http/https, www and a trailing slash count as the same page): this Space's first,
+    /// else another Space's.
+    private func existingTab(showing url: URL) -> TabInfo? {
+        let key = CommandCandidate.pageKey(url.absoluteString)
+        let matches = browser.tabs.filter { !$0.url.isEmpty && CommandCandidate.pageKey($0.url) == key }
+        return matches.first { $0.spaceId == browser.currentSpaceId } ?? matches.first
+    }
+
+    /// Bring a tab forward, switching Space first when it lives in another one.
+    private func select(tab t: TabInfo) {
+        if let sid = t.spaceId, sid != browser.currentSpaceId {
+            browser.rememberFrontTab(t.id, inSpace: sid)
+            model.activeSpaceId = sid
+            browser.currentSpaceId = sid
+        }
+        browser.select(t.id)
     }
 
     /// Ask the AI chat a question from the omnibar. Plain Return opens the small Quick Ask window; the modifiers route
     /// it like any other result: ⌥ split, ⌘ new tab, ⇧ Little Melon.
     private func ask(_ q: String) {
         guard let window, let url = Prefs.shared.askURL(q) else { return }
-        let mods = NSEvent.modifierFlags
-        if mods.contains(.shift) { openLittleArc(url); return }
-        if mods.contains(.option) { browser.openInSplitWithCurrent(url); return }
-        if mods.contains(.command) { browser.newTab(url: url); return }
+        switch Self.commandBarRoute() {
+        case .little: openLittleArc(url); return
+        case .split: browser.openInSplitWithCurrent(url); return
+        case .newTab: browser.newTab(url: url); return
+        case .plain: break
+        }
         quickAsk.present(question: q, url: url, provider: Prefs.shared.askProvider, over: window,
                          spaceId: browser.currentSpaceId, incognito: isPrivate) { [weak self] kind, host, id, pageURL in
             guard let self, let window = self.window else { return }
@@ -2584,6 +2663,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     @objc func findNextCommand(_ sender: Any?) { findBar.repeatLast(forward: true) { [weak self] t, f in self?.browser.find(t, forward: f) } }
     @objc func findPrevCommand(_ sender: Any?) { findBar.repeatLast(forward: false) { [weak self] t, f in self?.browser.find(t, forward: f) } }
+
+    /// ⌃⌘N: a new window with nothing around the page (sidebar hidden), on a new tab, ready to type an address.
+    @objc func newBlankWindowCommand(_ sender: Any?) {
+        let wc = MainWindowController(role: .secondary)
+        AppDelegate.extraWindows.append(wc)
+        wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
+        wc.applyWindowLayout()
+        if wc.sidebarItem?.isCollapsed == false { wc.sidebarItem?.isCollapsed = true }
+        DispatchQueue.main.async { wc.showCommandBar(.editURL) }
+    }
+
+    /// ⌘⌥V: the address (or text) on the clipboard opens in a new tab; text that isn't an address is searched.
+    @objc func openClipboardCommand(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { NSSound.beep(); return }
+        browser.go(text, newTab: true)
+    }
 
     @objc func newWindowCommand(_ sender: Any?) {
         let wc = MainWindowController(role: .secondary)

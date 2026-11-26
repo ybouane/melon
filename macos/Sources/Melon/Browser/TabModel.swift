@@ -1331,6 +1331,18 @@ final class BrowserModel: ObservableObject {
     /// true; the row isn't opened then. A plain click clears the selection and returns false (the caller opens the row).
     @discardableResult
     func sidebarClick(_ id: UUID, _ click: SidebarSelection.Click? = nil) -> Bool {
+        // ⌥-click, as in Arc: the tab opens in a split beside the one in front; on the tab in front, a copy of it does.
+        if click == nil, let ev = NSApp.currentEvent,
+           ev.modifierFlags.intersection([.option, .command, .shift, .control]) == .option {
+            if !sidebarSelection.isEmpty { sidebarSelection.clear() }
+            if id == activeTabId {
+                guard let t = tabs.first(where: { $0.id == id }), let u = URL(string: t.url), !t.url.isEmpty else { return true }
+                splitWithTab(newTab(url: u, activate: false))
+            } else {
+                splitWithTab(id)
+            }
+            return true
+        }
         let kind = click ?? SidebarSelection.currentClick
         guard kind != .plain else {
             if !sidebarSelection.isEmpty { sidebarSelection.clear() }
