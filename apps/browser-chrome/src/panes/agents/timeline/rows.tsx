@@ -339,8 +339,8 @@ export const WorkItem = memo(function WorkItem({ it }: { it: ThreadItem }): Reac
   const ctx = useTl();
   const active = isItemActive(it);
   const isCommand = it.type === "command_execution" || it.type === "background_task";
-  // A running command shows its output while it runs.
-  const [open, setOpen] = useOpen(`item:${it.itemId}`, active && isCommand);
+  // Folded until opened: following the run (open while running, shut when done) made rows flicker open on every command.
+  const [open, setOpen] = useOpen(`item:${it.itemId}`, false);
   const progress = useThreadSelect((s) => (active ? s.progress[it.itemId] : undefined));
   if (it.type === "reasoning") return <ThoughtItem it={it} />;
   const d = describeItem(it, ctx.cwd);
@@ -464,9 +464,11 @@ function ThoughtItem({ it }: { it: ThreadItem }): ReactNode {
 
 // ── Rows ────────────────────────────────────────────────────────────────────────────────────────
 
-/** A work group: one line of summary; open while live, folded when settled (the user's toggle wins). */
+/** A work group: one line of summary, folded until the user opens it (the live row below shows what runs now). Opening
+ *  it while live used to follow every item starting and finishing, so the list flashed open and shut as the agent went
+ *  from a command to thinking. */
 function WorkGroupRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }): ReactNode {
-  const [open, setOpen] = useOpen(row.key, row.live);
+  const [open, setOpen] = useOpen(row.key, false);
   // Reasoning alone reads as its own rows (no group header to open).
   if (row.items.every((i) => i.type === "reasoning") && !row.folded)
     return (
