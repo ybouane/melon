@@ -34,7 +34,9 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "crypto/hash.h"
+#include "content/public/browser/web_contents.h"
 #include "net/base/net_errors.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -718,8 +720,40 @@ class BlocklistThrottle : public content::NavigationThrottle {
 
 }  // namespace
 
+namespace {
+
+CrossSiteLinkHook g_cross_site_link_hook = nullptr;
+
+// A clicked link leaving the current site, offered to the shell (see SetCrossSiteLinkHook).
+class CrossSiteLinkThrottle : public content::NavigationThrottle {
+ public:
+  explicit CrossSiteLinkThrottle(content::NavigationThrottleRegistry& registry) : NavigationThrottle(registry) {}
+  const char* GetNameForLogging() override { return "MelonCrossSiteLinkThrottle"; }
+  ThrottleCheckResult WillStartRequest() override {
+    content::NavigationHandle* h = navigation_handle();
+    if (!g_cross_site_link_hook || !h->IsInPrimaryMainFrame() || !h->IsRendererInitiated() || !h->HasUserGesture() ||
+        h->IsPost() || h->IsSameDocument()) {
+      return PROCEED;
+    }
+    content::WebContents* contents = h->GetWebContents();
+    const GURL& to = h->GetURL();
+    const GURL& from = contents ? contents->GetLastCommittedURL() : GURL();
+    if (!to.SchemeIsHTTPOrHTTPS() || !from.SchemeIsHTTPOrHTTPS()) return PROCEED;
+    if (net::registry_controlled_domains::SameDomainOrHost(
+            to, from, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES)) {
+      return PROCEED;
+    }
+    return g_cross_site_link_hook(contents, to) ? CANCEL_AND_IGNORE : PROCEED;
+  }
+};
+
+}  // namespace
+
+void SetCrossSiteLinkHook(CrossSiteLinkHook hook) { g_cross_site_link_hook = hook; }
+
 void MaybeAddBlocklistThrottle(content::NavigationThrottleRegistry& registry) {
   registry.AddThrottle(std::make_unique<BlocklistThrottle>(registry));
+  registry.AddThrottle(std::make_unique<CrossSiteLinkThrottle>(registry));
 }
 
 void SetSafeBrowsingConfig(bool local_list, bool google, const std::string& api_key) {

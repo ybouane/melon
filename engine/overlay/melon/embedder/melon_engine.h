@@ -116,6 +116,10 @@ NS_ASSUME_NONNULL_BEGIN
 // kept), `opener` is the view of the page that opened it. Selector: setOpenedPageObserver:.
 - (void)setOpenedPageObserver:(nullable void (^)(NSView* view, NSView* opener, NSString* url, BOOL background))handler
     NS_SWIFT_NAME(setOpenedPageObserver(_:));
+// A link the person clicked that leaves its page's site: return YES after opening it elsewhere (it then doesn't load in
+// the tab). Selector: setCrossSiteLinkObserver:.
+- (void)setCrossSiteLinkObserver:(nullable BOOL (^)(NSView* view, NSString* url))handler
+    NS_SWIFT_NAME(setCrossSiteLinkObserver(_:));
 - (void)setEngineTabAdoptObserver:(nullable void (^)(NSView* view, NSString* url, BOOL asPeek))handler
     NS_SWIFT_NAME(setEngineTabAdoptObserver(_:));
 - (void)setEngineTabDropObserver:(nullable void (^)(NSView* view))handler

@@ -569,6 +569,20 @@ inline void (^g_engineTabAdoptObserver)(NSView* view, NSString* url, BOOL asPeek
 inline std::function<bool(content::WebContents* opener, std::unique_ptr<content::WebContents>& contents, bool background)>
     g_adoptOpenedContents;
 inline void (^g_openedPageObserver)(NSView* view, NSView* opener, NSString* url, BOOL background) = nil;
+// A clicked link leaving its page's site (see melon_blocklist.h): the shell answers YES when it opened it elsewhere
+// (a Favorite's or Pinned tab's link opens in a peek, as in Arc), and the tab stays on its page.
+inline BOOL (^g_crossSiteLinkObserver)(NSView* view, NSString* url) = nil;
+inline bool MelonCrossSiteLink(content::WebContents* contents, const GURL& url) {
+  if (!g_crossSiteLinkObserver || !contents) {
+    return false;
+  }
+  NSView* view = contents->GetNativeView().GetNativeNSView();
+  return view && g_crossSiteLinkObserver(view, base::SysUTF8ToNSString(url.spec())) == YES;
+}
+// ⌥ held right now (a link click's modifiers: Blink folds ⌘⌥ into ⌘, so the disposition alone can't tell them apart).
+inline bool MelonOptionHeld() {
+  return ([NSEvent modifierFlags] & NSEventModifierFlagOption) != 0;
+}
 // "Close the UI hosting this view." Fired when a tab's WebContents asks to close — chrome.tabs.remove and
 // window.close() both route through WebContents::Close() → the delegate's CloseContents (below), which
 // hands the WebContents to `g_closeContentsHandler`; the engine maps it to its NSView and posts this so
@@ -4498,6 +4512,16 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     // web", a target=_blank link, window.open) must create a REAL Melon tab — Melon owns the tab
     // strip in Swift. Route it to the shell; only a CURRENT_TAB navigation stays in `source`.
     using Disp = WindowOpenDisposition;
+    // Arc's link modifiers: ⌥-click (Chromium's "save link") opens it in a split, ⌘⌥-click in Little Melon.
+    if (g_contextMenuObserver && params.disposition == Disp::kSaveToDisk && params.url.SchemeIsHTTPOrHTTPS()) {
+      MelonFireContextAction(@"opensplit", base::SysUTF8ToNSString(params.url.spec()));
+      return nullptr;
+    }
+    if (g_contextMenuObserver && MelonOptionHeld() &&
+        (params.disposition == Disp::kNewBackgroundTab || params.disposition == Disp::kNewForegroundTab)) {
+      MelonFireContextAction(@"open-peek", base::SysUTF8ToNSString(params.url.spec()));
+      return nullptr;
+    }
     if (g_contextMenuObserver &&
         (params.disposition == Disp::kNewForegroundTab ||
          params.disposition == Disp::kNewBackgroundTab ||
@@ -4548,7 +4572,8 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     // Keep Chromium's new WebContents: pages that open a blank window and then point it somewhere (link shims such
     // as Meta's), and popups that talk back through window.opener (sign-in windows), only work in that same
     // browsing context. Tool views keep the URL path (a melon:// tool opens as a tool tab).
-    const bool background = (disposition == WindowOpenDisposition::kNewBackgroundTab);
+    // ⌘⌥-click on a target=_blank link: Little Melon, not a background tab.
+    const bool background = (disposition == WindowOpenDisposition::kNewBackgroundTab) && !MelonOptionHeld();
     if (!internal_ && new_contents && !target_url.SchemeIs("melon") && g_adoptOpenedContents &&
         g_adoptOpenedContents(source, new_contents, background)) {
       return nullptr;
@@ -7273,6 +7298,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
   });
   return YES;
+}
+
+- (void)setCrossSiteLinkObserver:(BOOL (^)(NSView* view, NSString* url))handler {
+  melon::g_crossSiteLinkObserver = [handler copy];
+  melon::SetCrossSiteLinkHook(handler ? &melon::MelonCrossSiteLink : nullptr);
 }
 
 - (void)setEngineTabDropObserver:(void (^)(NSView* view))handler {
