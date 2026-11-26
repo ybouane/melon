@@ -2656,6 +2656,35 @@ function ChangesPanel(props: {
   const [data, setData] = useState<DiffData>({ kind: "idle" });
   const [view, setView] = useState<DiffView>(() => (lsGet("melon.agent.diffView") as DiffView) ?? "unified");
   const sessionPaths = new Set(props.session.map((f) => shortPath(f.path, props.cwd)));
+  // Resizable: drag its left edge; the width is remembered.
+  const [width, setWidth] = useState<number | null>(() => {
+    const w = Number(lsGet("melon.agent.changesWidth"));
+    return Number.isFinite(w) && w >= 300 ? w : null;
+  });
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const aside = (e.currentTarget.parentElement as HTMLElement | null)!;
+    const startX = e.clientX;
+    const startW = aside.getBoundingClientRect().width;
+    const max = (aside.parentElement?.getBoundingClientRect().width ?? 1200) - 320;
+    let last = startW;
+    const move = (ev: PointerEvent) => {
+      last = Math.round(Math.min(Math.max(300, startW + (startX - ev.clientX)), Math.max(300, max)));
+      setWidth(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      lsSet("melon.agent.changesWidth", String(last));
+    };
+    document.body.style.cursor = "col-resize";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  /** The Source Control tool on this repository, showing `path` when given. */
+  const openInGit = (path?: string) =>
+    window.open(toolURL("git", path ? { spaceId: props.spaceId, path } : { spaceId: props.spaceId }), "_blank");
   const ordered = [...props.files].sort((a, b) => Number(sessionPaths.has(b.path)) - Number(sessionPaths.has(a.path)));
   const focused = props.focus ? props.files.find((f) => f.path === props.focus) : undefined;
 
@@ -2672,7 +2701,18 @@ function ChangesPanel(props: {
   }, [client, props.focus, props.spaceId]);
 
   return (
-    <aside className="ag-changes" aria-label="Changes">
+    <aside className="ag-changes" aria-label="Changes" style={width ? { flexBasis: width, maxWidth: "none" } : undefined}>
+      <div
+        className="ag-changes__grip"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize changes"
+        onPointerDown={startResize}
+        onDoubleClick={() => {
+          setWidth(null);
+          lsSet("melon.agent.changesWidth", "");
+        }}
+      />
       {props.focus ? (
         <FileDiffPanel
           path={props.focus}
@@ -2687,6 +2727,7 @@ function ChangesPanel(props: {
           onOpen={props.onOpen}
           onBack={() => props.onFocus(null)}
           onRetry={() => props.onFocus(props.focus)}
+          onOpenInGit={() => openInGit(props.focus ?? undefined)}
         />
       ) : (
         <>
@@ -2699,6 +2740,9 @@ function ChangesPanel(props: {
                 By turn
               </button>
             )}
+            <button className="mln-icon-btn ag-iconbtn" title="Open in Source Control" aria-label="Open in Source Control" onClick={() => openInGit()}>
+              <LineIcon name="branch" />
+            </button>
             <button className="mln-icon-btn ag-iconbtn" title="Refresh" aria-label="Refresh" onClick={props.onRefresh}>
               <LineIcon name="sync" />
             </button>
@@ -3616,7 +3660,7 @@ const CSS = `
 .agent-secret-err{font-size:12px;color:var(--danger)}
 
 /* changes panel */
-.ag-changes{flex:0 0 min(46%,620px);min-width:340px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
+.ag-changes{position:relative;flex:0 0 min(46%,620px);min-width:300px;display:flex;flex-direction:column;border-left:1px solid var(--border-subtle);background:var(--bg);animation:ag-slide .2s var(--ease)}
 @keyframes ag-slide{from{opacity:0;transform:translateX(12px)}}
 .ag-changes__title{font-weight:600}
 .ag-turnchanges__about{display:flex;align-items:baseline;gap:8px;padding:8px 14px 2px;font-size:12px;color:var(--text-muted);min-width:0}
@@ -3627,6 +3671,8 @@ const CSS = `
 .ag-changes__group{font:600 11.5px/1 var(--font-ui);color:var(--text-faint);padding:12px 8px 6px}
 .ag-changes__row{gap:8px;font-size:12.5px}
 .ag-changes .git-right__body{flex:1;min-height:0;overflow:auto}
+.ag-changes__grip{position:absolute;left:-3px;top:0;bottom:0;width:6px;cursor:col-resize;z-index:5}
+.ag-changes__grip:hover,.ag-changes__grip:active{background:linear-gradient(to right,transparent 2px,var(--accent) 2px,var(--accent) 4px,transparent 4px);opacity:.6}
 .ag-letter{font:600 11px var(--font-mono);width:14px;text-align:center}
 .ag-letter.is-modified{color:var(--warning)}
 .ag-letter.is-added,.ag-letter.is-untracked{color:var(--success)}

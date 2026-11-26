@@ -266,6 +266,8 @@ export function FileDiffPanel(props: {
   onOpen: OpenFile;
   onBack: () => void;
   onRetry: () => void;
+  /** Open this file in the Source Control tool (from a panel outside it, as the agent's). */
+  onOpenInGit?: () => void;
 }): ReactNode {
   const { path, data } = props;
   const isDir = path.endsWith("/");
@@ -280,6 +282,16 @@ export function FileDiffPanel(props: {
         {stats && <Counts add={stats.add} del={stats.del} />}
         <span className="mln-bar__spacer" />
         <ViewToggle view={props.view} onChange={props.onView} />
+        {props.onOpenInGit && (
+          <button
+            className="mln-icon-btn git-iconbtn"
+            title="Open in Source Control"
+            aria-label="Open in Source Control"
+            onClick={props.onOpenInGit}
+          >
+            <LineIcon name="branch" />
+          </button>
+        )}
         <button
           className="mln-icon-btn git-iconbtn"
           disabled={props.deleted || isDir}
