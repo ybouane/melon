@@ -1106,6 +1106,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-devtools-pinned: a Pinned tab with docked DevTools is closed (unloaded) and opened again; DevTools
+        // must show again on the new page. MELON_SHOT_PATH gets a capture.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-devtools-pinned") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let id = self.browser.newTab(url: URL(string: "https://example.com/"))
+                self.browser.togglePinnedSection(id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.browser.hostView?.toggleDevTools(for: id)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        self.browser.requestCloseTab(id)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                            self.browser.select(id)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                                NSLog("%@", "[Melon] devtools-pinned-test: hasDevTools=\(self.browser.hostView?.paneWithDevTools != nil) url=\(self.browser.info(id)?.url ?? "nil")")
+                                WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-devtools-pinned.png")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }

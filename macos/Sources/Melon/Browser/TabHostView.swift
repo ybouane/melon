@@ -224,7 +224,13 @@ final class TabHostView: NSView {
             let isToolURL = BrowserModel.toolKind(for: info?.url ?? "") != nil
             pv.setToolMode(info?.kind == .tool || isToolURL)
             pv.setHeaderHidden(info?.hideHeader ?? false)
+            // The tab's page was replaced (a Pinned tab closed and opened again, a discarded tab woken): docked DevTools
+            // still inspected the old page, which is gone, and showed as an empty area that reloading never fixed
+            //. Drop it and open DevTools on the new page, as it was.
+            let staleDevTools = pv.hasDevTools && pv.inspectedContentView.map { $0 !== content } ?? false
+            if staleDevTools { closeDevTools(for: pv) }
             pv.setContent(content)
+            if staleDevTools { DispatchQueue.main.async { [weak self] in self?.openDevTools(for: id) } }
             pv.setFocused(id == focused, split: ids.count >= 2)
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —
             // so a terminal/agent fires its visibilitychange/focus handler and is typeable on switch.
