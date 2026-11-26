@@ -2117,6 +2117,11 @@ final class BrowserModel: ObservableObject {
             }
         }
         merged.kind = info.kind
+        // A tool tab that moved to another tool in place (the editor's breadcrumb into Files, Files opening a file) takes
+        // on that tool: its icon, title, header and session restore follow the page it now shows.
+        if info.kind == .tool, urlChanged, let tk = Self.toolKind(for: info.url), !tk.isEmpty, tk != merged.toolKind {
+            merged.toolKind = tk
+        }
         merged.url = info.url
         merged.title = info.title
         // The page reporting no icon only clears the tab's icon once it is on another page: unloading or discarding the
