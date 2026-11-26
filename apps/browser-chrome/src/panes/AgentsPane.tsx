@@ -2504,6 +2504,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       <button
                         key={r.id}
                         className="mln-listrow ag-recent__row"
+                        title={r.cwd}
                         onClick={() => {
                           setActiveRun(r.id);
                           setCreating(false);
