@@ -267,6 +267,7 @@ struct PaneHeader: View {
                     .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                     .foregroundStyle(downloads.hasActive ? Theme.frameText(accent) : Theme.frameTextMuted(accent))
                     .contentShape(Rectangle())
+                    .modifier(DownloadArrivalPulse(accent: Theme.accent(accent)))
             }
             .buttonStyle(ChromeButtonStyle(accentHex: accent))
             .background(PanelAnchorReader(anchor: downloadsAnchor))

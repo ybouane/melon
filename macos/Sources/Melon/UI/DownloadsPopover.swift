@@ -38,11 +38,11 @@ struct DownloadsPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if model.items.isEmpty {
+            if model.recent.isEmpty {
                 emptyState
             } else {
                 VStack(spacing: 2) {
-                    ForEach(model.items) { d in
+                    ForEach(model.recent) { d in
                         DownloadRow(item: d, model: model, thumbs: thumbs, accentHex: accentHex,
                                     selected: selection == d.id, hovered: hover == d.id,
                                     onHover: { inside in hover = inside ? d.id : (hover == d.id ? nil : hover) },
@@ -50,7 +50,16 @@ struct DownloadsPopover: View {
                                     menu: { Self.menu(for: d, model: model, browser: browser) })
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 6)
+                .padding(.horizontal, 6).padding(.bottom, model.items.count > model.recent.count ? 2 : 6)
+                // Older downloads aren't listed: they're in the Downloads folder.
+                if model.items.count > model.recent.count {
+                    Button("Show All in Finder") {
+                        if let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+                            NSWorkspace.shared.open(dir)
+                        }
+                    }
+                    .buttonStyle(.link).font(.system(size: 12)).padding(.horizontal, 14).padding(.bottom, 10)
+                }
             }
         }
         .background(DownloadsKeyCatcher(handle: handleKey))
@@ -95,7 +104,7 @@ struct DownloadsPopover: View {
             let n = active.count == 1 ? "1 download" : "\(active.count) downloads"
             return speed > 0 ? "\(n) · \(DownloadFormat.bytes(speed))/s" : "\(n) in progress"
         }
-        let n = model.items.count
+        let n = model.recent.count
         return n == 0 ? nil : (n == 1 ? "1 item" : "\(n) items")
     }
 
@@ -111,7 +120,7 @@ struct DownloadsPopover: View {
     // MARK: Keyboard
 
     private func handleKey(_ e: NSEvent) -> Bool {
-        let items = model.items
+        let items = model.recent
         guard !items.isEmpty else { return false }
         let i = selection.flatMap { id in items.firstIndex { $0.id == id } }
         let cmd = e.modifierFlags.contains(.command)
@@ -165,7 +174,7 @@ struct DownloadsPopover: View {
             add("Open", "arrow.up.forward.app") { model.open(d); InWindowPanel.dismiss() }
             m.addItem(openWithItem(file, d, model))
             add("Show in Finder", "folder") { model.reveal(d) }
-            add("Quick Look", "eye", key: " ") { DownloadsQuickLook.shared.show(d, in: model.items) }
+            add("Quick Look", "eye", key: " ") { DownloadsQuickLook.shared.show(d, in: model.recent) }
             m.addItem(.separator())
             m.addItem(shareItem(file, d))
             m.addItem(.separator())
@@ -788,3 +797,41 @@ final class DownloadsQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPan
     }
     nonisolated func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool { false }
 }
+
+/// The Downloads button's arrival animation: when a download starts, the icon pops (scales up and back) and a ring
+/// of the Space's color spreads out and fades. Nothing under Reduce Motion.
+struct DownloadArrivalPulse: ViewModifier {
+    @ObservedObject var model: DownloadsManager = .shared
+    var accent: Color
+    @State private var pop = false
+    @State private var ring = false
+    @State private var ringShown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pop ? 1.3 : 1)
+            .background(
+                Circle()
+                    .fill(accent)
+                    .scaleEffect(ring ? 1.9 : 0.55)
+                    .opacity(ringShown ? (ring ? 0 : 0.45) : 0)
+                    .allowsHitTesting(false)
+            )
+            .onChange(of: model.arrivals) { _ in play() }
+            // The button appears with the first download: play it then too.
+            .onAppear { if Date().timeIntervalSince(model.lastArrival) < 1 { play() } }
+    }
+
+    private func play() {
+        guard !A11y.reduceMotion else { return }
+        ring = false
+        ringShown = true
+        withAnimation(.spring(response: 0.2, dampingFraction: 0.55)) { pop = true }
+        withAnimation(.easeOut(duration: 0.65)) { ring = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.6)) { pop = false }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { ringShown = false }
+    }
+}
+

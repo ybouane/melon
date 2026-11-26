@@ -24,6 +24,8 @@ struct DownloadItem: Identifiable {
     /// Chromium can resume this interrupted download where it stopped (else Retry starts it again).
     var canResume = false
     var startTime: Date?
+    /// When it joined the list (the tray shows recent downloads only).
+    let addedAt = Date()
     enum State { case active, paused, done, failed }
 
     var isInProgress: Bool { state == .active || state == .paused }
@@ -44,12 +46,30 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
     @Published private(set) var items: [DownloadItem] = [] {
         didSet { announceChanges(from: oldValue) }
     }
+    /// Ticks when a download starts, for the Downloads button's arrival animation; `lastArrival` lets a button that
+    /// only appears with the first download play it too.
+    @Published private(set) var arrivals = 0
+    private(set) var lastArrival = Date.distantPast
+
+    /// What the tray lists: downloads still going, and the last day's, at most `recentLimit` (Chrome's bubble shows
+    /// recent ones too); everything is still in the Downloads folder.
+    static let recentLimit = 8
+    var recent: [DownloadItem] {
+        let dayAgo = Date().addingTimeInterval(-86_400)
+        let keep = items.filter { $0.isInProgress || $0.addedAt > dayAgo }
+        return Array(keep.prefix(Self.recentLimit))
+    }
 
     /// VoiceOver: announce a download starting, finishing or failing.
     private func announceChanges(from old: [DownloadItem]) {
         let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.state) })
         for d in items {
-            guard let prev = before[d.id] else { A11y.announce("Download started: \(d.filename)"); continue }
+            guard let prev = before[d.id] else {
+                A11y.announce("Download started: \(d.filename)")
+                arrivals &+= 1
+                lastArrival = Date()
+                continue
+            }
             if prev == .active, d.state == .done { A11y.announce("Download complete: \(d.filename)") }
             else if prev == .active, d.state == .failed { A11y.announce("Download failed: \(d.filename)", urgent: true) }
         }

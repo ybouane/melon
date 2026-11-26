@@ -3271,6 +3271,7 @@ private struct SidebarNavCluster: View {
             if !downloads.items.isEmpty {
                 Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
                     icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true)
+                        .modifier(DownloadArrivalPulse(accent: Theme.accent(accentHex)))
                 }
                 .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
                 .background(PanelAnchorReader(anchor: downloadsAnchor))
