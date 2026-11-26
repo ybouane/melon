@@ -4,6 +4,7 @@
  * LiveWorkEntryTimelineRow, CommandOutputPanel, ProposedPlanCard, ProviderSubagentBar, TimelineSystemDivider).
  * Timers tick through the DOM (tick.ts), never through React state.
  */
+import { highlightShell } from "../shellHighlight.js";
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { baseName, shortPath } from "../../agentModel.js";
 import { fileIconName, LineIcon } from "../../gitIcons.js";
@@ -236,7 +237,7 @@ function CommandDetail({ it }: { it: ThreadItem }): ReactNode {
         <div className="ag-codewrap">
           <pre className="ag-code ag-code--cmd">
             <span className="ag-code__prompt">$ </span>
-            {p.command}
+            <span dangerouslySetInnerHTML={{ __html: highlightShell(p.command) }} />
           </pre>
           <CopyButton className="ag-copy ag-copy--code" text={p.command} />
         </div>

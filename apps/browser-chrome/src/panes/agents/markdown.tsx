@@ -14,6 +14,7 @@ import { baseName, splitMarkdownBlocks } from "../agentModel.js";
 import { CopyButton } from "./ui.js";
 import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
+import { SHELL_LANGS, highlightShell, looksLikeShell } from "./shellHighlight.js";
 
 export { ProseCtx, getHljs, loadHljs };
 
@@ -29,6 +30,9 @@ export function useHljs(): boolean {
 }
 export const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Languages an unlabeled fence is guessed among (the shell is detected first, on its own). */
+const AUTO_LANGS = ["typescript", "javascript", "json", "python", "swift", "css", "xml", "yaml", "sql", "go", "rust", "diff", "java", "cpp", "ruby", "php", "kotlin", "ini"];
+
 marked.use({
   renderer: {
     code({ text, lang }) {
@@ -37,11 +41,16 @@ marked.use({
       if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
       const hljs = getHljs();
       const known = l && hljs?.getLanguage(l);
-      const body = hljs
-        ? known
-          ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value
-          : escapeHtml(text)
-        : escapeHtml(text);
+      // Shell (the commonest by far) has its own highlighter; an unlabeled fence that reads as a command is shell too,
+      // any other unlabeled one is guessed among common languages when the guess is confident.
+      const shell = SHELL_LANGS.has(l) || (!l && looksLikeShell(text));
+      let body = escapeHtml(text);
+      if (shell) body = highlightShell(text);
+      else if (hljs && known) body = hljs.highlight(text, { language: l, ignoreIllegals: true }).value;
+      else if (hljs && !l && text.length < 20_000) {
+        const g = hljs.highlightAuto(text, AUTO_LANGS);
+        if (g.relevance >= 8) body = g.value;
+      }
       return `<div class="ag-pre"><button type="button" class="ag-codecopy" aria-label="Copy code">Copy</button><pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre></div>`;
     },
   },

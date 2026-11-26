@@ -3357,6 +3357,8 @@ const CSS = `
 .hljs-title,.hljs-title.function_,.hljs-section,.hljs-name{color:var(--status-running)}
 .hljs-attr,.hljs-property,.hljs-params,.hljs-selector-class,.hljs-selector-id{color:var(--text-muted)}
 .hljs-deletion{color:var(--diff-del-fg)}
+.hljs-variable,.hljs-template-variable,.hljs-subst{color:var(--warning)}
+.ag-prose .hljs-meta,.ag-code .hljs-meta{font-style:normal}
 .ag-prose th,.ag-prose td{border:1px solid var(--border);padding:4px 9px}
 .ag-caret{display:inline-block;width:7px;height:15px;margin-left:2px;vertical-align:text-bottom;border-radius:2px;background:var(--accent);animation:ag-blink 1s steps(2) infinite}
 @keyframes ag-blink{50%{opacity:0}}
