@@ -9,7 +9,7 @@
  * are shims over the new commands, and `agents.events` / `agent.event` / `agent.updated` come from the legacy
  * projection (core/src/agents/legacy.ts).
  */
-import { mkdirSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
@@ -182,12 +182,35 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   const limits = new Map<string, { window?: string; resetsAt?: number }>();
   // The subscription's usage windows as last reported, per provider and machine ("claude", "claude@host"), so a new or
   // idle session can show them before it runs a turn. Accounts are per machine, so an SSH host keeps its own.
+  // Kept on disk too: a restart (an update, a crash) used to forget them, and a server's devices then showed no weekly
+  // usage until one of its sessions ran a turn again.
+  const planFile = join(ctx.config.home, "plan-limits.json");
   const planLimits = new Map<string, Map<string, PlanLimit>>();
+  try {
+    const saved = JSON.parse(readFileSync(planFile, "utf8")) as Record<string, PlanLimit[]>;
+    for (const [k, list] of Object.entries(saved)) planLimits.set(k, new Map(list.map((l) => [l.window, l])));
+  } catch {
+    /* none yet */
+  }
+  let planSave: ReturnType<typeof setTimeout> | null = null;
+  const savePlanLimits = (): void => {
+    if (planSave) return;
+    planSave = setTimeout(() => {
+      planSave = null;
+      try {
+        writeFileSync(planFile, JSON.stringify(Object.fromEntries([...planLimits].map(([k, m]) => [k, [...m.values()]]))));
+      } catch {
+        /* best effort */
+      }
+    }, 2000);
+    planSave.unref?.();
+  };
   const notePlanLimit = (key: string, e: Extract<AgentEvent, { t: "rate_limit" }>): void => {
     if (!e.window || typeof e.utilization !== "number") return;
     const m = planLimits.get(key) ?? new Map<string, PlanLimit>();
     m.set(e.window, { window: e.window, used: e.utilization, status: e.status, at: Date.now(), ...(e.resetsAt ? { resetsAt: e.resetsAt } : {}) });
     planLimits.set(key, m);
+    savePlanLimits();
   };
   /** Windows still current: one past its reset no longer says how much is used. */
   const currentPlanLimits = (key: string): PlanLimit[] | undefined => {
