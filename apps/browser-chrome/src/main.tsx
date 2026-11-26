@@ -9,13 +9,13 @@ import "./monaco-setup.js";
 import { App } from "./App.js";
 import { SinglePane } from "./SinglePane.js";
 import { AppProvider } from "./store.js";
-import { isSinglePane } from "./toolUrl.js";
+import { isSinglePane, pageContext } from "./toolUrl.js";
 import { applyTheme, getTheme } from "./theme.js";
 
-// The native shell passes the theme on the tool URL (per-tool origins share no storage) and pushes changes through
-// window.__melonSetTheme; the dev host falls back to its own persisted value.
-const urlTheme = new URLSearchParams(window.location.search).get("theme");
-applyTheme(urlTheme === "light" || urlTheme === "dark" ? urlTheme : getTheme());
+// The native shell gives the theme in the page's context (per-tool origins share no storage) and pushes changes through
+// window.__melonSetTheme; the dev host takes it from the URL, else its own persisted value.
+const shellTheme = pageContext()?.theme ?? new URLSearchParams(window.location.search).get("theme");
+applyTheme(shellTheme === "light" || shellTheme === "dark" ? shellTheme : getTheme());
 (window as unknown as { __melonSetTheme?: (t: "light" | "dark") => void }).__melonSetTheme = applyTheme;
 
 // A `?tool=…` document is a native tool tab → render JUST that pane (the Swift shell draws the chrome);

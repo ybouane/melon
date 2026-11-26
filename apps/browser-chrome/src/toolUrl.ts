@@ -65,11 +65,34 @@ export function openToolPage(url: string, ev?: OpenModifiers | null): void {
   window.open(u.toString(), "_blank");
 }
 
+/** What the shell says about this page: the Space its tab is in and the theme. The engine relays it to the Core, which
+ *  sets it in the page before any script runs; the page can't change it, and it's never in the URL. */
+export interface PageContext {
+  spaceId?: string;
+  theme?: "light" | "dark";
+}
+
+export function pageContext(): PageContext | null {
+  if (typeof window === "undefined") return null;
+  return (window as unknown as { __melonContext?: PageContext }).__melonContext ?? null;
+}
+
+/** The Space this tool page works in. In the app, the tab's own Space (from the shell, never the URL: a URL can't open
+ *  one Space's files in another); the dev host has no shell, so there the URL's `spaceId`. */
+export function pageSpaceId(): string | null {
+  if (onMelonScheme()) return pageContext()?.spaceId ?? null;
+  return new URLSearchParams(typeof window === "undefined" ? "" : window.location.search).get("spaceId");
+}
+
+/** Query keys the shell supplies itself in the app (the tab's Space, the theme): never put in a tool URL there. */
+const SHELL_KEYS = new Set(["spaceId", "theme"]);
+
 export function toolURL(tool: string, params: Record<string, unknown> = {}): string {
   if (onMelonScheme()) {
-    // Per-tool origin: the tool kind is the host. `melon://terminal/?spaceId=…&sid=…`.
+    // Per-tool origin: the tool kind is the host. `melon://editor/?path=…`. The Space is the tab's, not the URL's.
     const u = new URL(`melon://${tool}/`);
     for (const [k, v] of Object.entries(params)) {
+      if (SHELL_KEYS.has(k)) continue;
       if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
     }
     return u.toString();

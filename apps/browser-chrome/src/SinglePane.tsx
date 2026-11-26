@@ -10,7 +10,7 @@ import type { IDockviewPanelProps } from "dockview";
 import type { PaneKind } from "@melon/layout";
 import { PANE_COMPONENTS } from "./panes/index.js";
 import { useApp } from "./store.js";
-import { currentTool } from "./toolUrl.js";
+import { currentTool, pageSpaceId } from "./toolUrl.js";
 import { toolAccent } from "./accent.js";
 
 const PARAM_KEYS = ["path", "dir", "url", "command", "resourceId", "image", "line", "sid", "note"] as const;
@@ -47,7 +47,8 @@ export function SinglePane(): ReactNode {
     document.title = tool === "editor" && path ? path.split("/").pop() || base : base;
   }, [tool, search]);
 
-  const spaceId = q.get("spaceId") ?? activeSpaceId;
+  // The tab's own Space, as the shell says (never the URL's in the app); the active Space until it's known.
+  const spaceId = pageSpaceId() ?? activeSpaceId;
   const accent = toolAccent(spaces.find((sp) => sp.id === spaceId)?.accent);
   useEffect(() => {
     if (accent) document.documentElement.style.setProperty("--accent", accent);
@@ -58,8 +59,8 @@ export function SinglePane(): ReactNode {
     return <div style={fill}>Unknown tool: {String(tool)}</div>;
   }
 
-  // Pane params from the query string; spaceId falls back to the active Space if the shell omitted it.
-  const params: Record<string, unknown> = { spaceId: q.get("spaceId") ?? activeSpaceId ?? undefined };
+  // Pane params from the query string; the Space from the shell (above).
+  const params: Record<string, unknown> = { spaceId: spaceId ?? undefined };
   for (const key of PARAM_KEYS) {
     const v = q.get(key);
     if (v != null) params[key] = key === "line" ? Number(v) : v;
