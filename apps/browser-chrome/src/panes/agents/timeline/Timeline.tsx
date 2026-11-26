@@ -5,6 +5,7 @@
  * older ones in (`onLoadEarlier`) with the visible content held in place. A setting (`melon.agent.virtualize` = "0")
  * falls back to a plain list that does the same by hand.
  */
+import { Spinner } from "../ui.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { LineIcon } from "../../gitIcons.js";
@@ -263,7 +264,14 @@ export function Timeline(props: {
         )}
         {props.rows.length === 0 ? (
           <div className="ag-log">
-            <div className="ag-column">{noRowsButMore ? <div className="ag-loading-earlier">Loading the conversation…</div> : props.empty}</div>
+            <div className="ag-column">{noRowsButMore ? (
+              <div className="ag-loading" role="status" aria-live="polite">
+                <Spinner size={14} />
+                <span>Loading conversation…</span>
+              </div>
+            ) : (
+              props.empty
+            )}</div>
           </div>
         ) : virtualize ? (
           <LegendList<TimelineRow>
