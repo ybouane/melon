@@ -1071,6 +1071,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-page-context <folder> opens <folder>/README.md in the editor and logs what the page was told
+        // (its Space, theme) and its URL; then sends the tab to a Files URL naming another Space and a folder outside this
+        // one (/etc): the page must stay in its tab's Space and list /etc. MELON_SHOT_PATH gets a capture of that.
+        if role == .primary, let folder = Self.argValue("--melon-test-page-context") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Docs", folder: folder) { space in
+                    DispatchQueue.main.async {
+                        self.switchToSpace(space.id)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            let id = self.browser.newToolTab("editor", params: ["path": folder + "/README.md", "spaceId": "not-this-one"])
+                            let probe = "(() => ({ ctx: window.__melonContext ?? null, url: location.href, text: (document.body.innerText || '').slice(0, 160) }))()"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                                let tab = self.browser.host(for: id) as? EngineWebTab
+                                tab?.evaluateJS(probe) { r in
+                                    NSLog("%@", "[Melon] page-context-test: space=\(space.id) editor=\(r ?? "nil") tabURL=\(self.browser.info(id)?.url ?? "nil")")
+                                    tab?.evaluateJS("(() => { location.href = 'melon://files/?spaceId=bogus&dir=%2Fetc'; return {ok: true}; })()") { _ in }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                                        tab?.evaluateJS(probe) { r2 in
+                                            NSLog("%@", "[Melon] page-context-test: files=\(r2 ?? "nil")")
+                                            WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-page-context.png")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-pinned-link pins an example.com tab and clicks (with a user gesture) a link to another site
         // and one within the site: the first must open Little Melon with the tab unchanged. Logs both, then captures.
         if role == .primary, CommandLine.arguments.contains("--melon-test-pinned-link") {
