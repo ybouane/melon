@@ -49,6 +49,21 @@ export function applyProviderEvents(tx: Tx, thread: ThreadRow, events: ProviderE
         thread.nativeRef = tx.ref(thread.threadId);
         break;
       }
+      case "turn.own": {
+        // The provider went on by itself (a background task it started finished): its own turn, so what it says and
+        // does shows, and a message sent meanwhile queues or steers behind it as behind any turn.
+        if (opts.turn || activeTurn(tx, thread) || tx.turn(ev.turnId)) break;
+        const turn = newTurn(tx, thread, { text: "", mode: "start", origin: "external", status: "running" });
+        turn.turnId = ev.turnId;
+        turn.startedAt = tx.now;
+        turn.providerTurnIds = [ev.providerTurnId];
+        tx.putTurn(turn);
+        addItem(tx, turn, "system_notice", { text: "Continued after a background task finished" }, { itemId: `${turn.turnId}:sys-own` });
+        thread.activeTurnId = turn.turnId;
+        thread.turnStartedAt = tx.now;
+        refreshMelon(tx, thread);
+        break;
+      }
       case "turn.started": {
         const turn = turnNow();
         if (!turn) break;

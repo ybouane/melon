@@ -680,6 +680,9 @@ export type ProviderUsage = ThreadUsage;
 export type ProviderEvent =
   | { t: "native"; nativeId: string; path?: string }
   | { t: "turn.started"; providerTurnId: string; promptUuid?: string }
+  /** The provider started a turn of its own while none of Melon's was open (Claude Code going on after a background
+   *  task it started finished): Melon shows it as a turn with this id, ended by the next `turn.settled`. */
+  | { t: "turn.own"; turnId: string; providerTurnId: string }
   | {
       t: "turn.settled";
       providerTurnId?: string;

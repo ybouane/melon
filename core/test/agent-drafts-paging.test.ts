@@ -382,3 +382,26 @@ test("paging: cancelled follow-ups on top of a turn too big for a page don't lea
     await h.stop();
   }
 });
+
+test("Claude's own turn (after a background task): shown as a turn with its answer, ended by its result; a message sent meanwhile waits for it", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    await turn(h, id, "build it", 1);
+    const run = (events: unknown[]) => h.svc.run({ type: "provider.batch", commandId: randomUUID(), threadId: id, sessionId: "", events } as never);
+    run([
+      { t: "turn.own", turnId: "tu_own1", providerTurnId: "n1" },
+      { t: "item.open", key: "a1", type: "assistant_message", payload: { text: "The build finished." }, status: "completed", streaming: false },
+    ]);
+    let t = h.svc.store.getThread(id)!;
+    assert.equal(t.activeTurnId, "tu_own1");
+    const items = h.svc.store.itemsOfTurns(id, ["tu_own1"]);
+    assert.ok(items.some((i) => i.type === "assistant_message" && i.payload.text === "The build finished."));
+    run([{ t: "turn.settled", outcome: "completed" }]);
+    t = h.svc.store.getThread(id)!;
+    assert.equal(t.activeTurnId, undefined);
+    assert.equal(h.svc.store.getTurn("tu_own1")?.status, "completed");
+  } finally {
+    await h.stop();
+  }
+});

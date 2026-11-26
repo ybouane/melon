@@ -657,3 +657,24 @@ test("an idle session's queued task notification runs first: its result doesn't 
   await rt.release();
   await done;
 });
+
+test("Claude goes on by itself after a background task finished: a turn of its own, its answer in it, ended by its result", async () => {
+  const { rt, q, evs, done } = manual();
+  const p = randomUUID();
+  rt.dispatch({ turnId: "T1", promptUuid: p, text: "Build it; check back when it's done" });
+  await until(() => !!q() && q().inputs.length === 1, 2000, "offer");
+  q().push(lifecycle(p, "started"), init("S", [p]), text("m1", "Builds are running; I'll check back."), result([p]));
+  await until(() => of(evs, "turn.settled").length === 1, 2000, "first turn");
+  // Later: the build's notification wakes Claude Code, with no Melon turn open.
+  const note = randomUUID();
+  q().push(lifecycle(note, "started"), text("m2", "The Linux build finished; all green."), result([]));
+  await until(() => of(evs, "turn.settled").length === 2, 2000, "own turn settles");
+  const own = of(evs, "turn.own");
+  assert.equal(own.length, 1);
+  const after = evs.slice(evs.indexOf(own[0]!));
+  assert.ok(after.some((e) => e.t === "item.open" && JSON.stringify(e).includes("all green")), "its answer");
+  // A prompt from Melon is accepted after it.
+  rt.dispatch({ turnId: "T2", promptUuid: randomUUID(), text: "thanks" });
+  await rt.release();
+  await done;
+});

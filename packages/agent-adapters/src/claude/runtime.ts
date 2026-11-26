@@ -104,6 +104,8 @@ interface ActiveTurn {
    *  something Claude ran first: a background task's notification it had queued while idle. */
   promptTaken?: boolean;
   interrupted: boolean;
+  /** Claude Code's own turn (it went on after a background task finished), not one Melon sent. */
+  own?: boolean;
   /** A completed result held while Claude still answers a steer or a background agent works. */
   held?: Msg;
   holdTimer?: ReturnType<typeof setTimeout>;
@@ -202,7 +204,10 @@ export class ClaudeRuntime {
 
   dispatch(turn: ClaudeDispatch): void {
     if (this.closed || this.releasing) throw codedError("unavailable", "This Claude session is closing. Send again in a moment.");
-    if (this.turn) throw codedError("busy", "A turn is already running in this Claude session.");
+    if (this.turn && !this.turn.own) throw codedError("busy", "A turn is already running in this Claude session.");
+    // Claude's own turn (a background task's follow-up) is still going: it ends here for Melon, whose turn takes over;
+    // Claude answers this prompt after it.
+    if (this.turn?.own) this.settle({ t: "turn.settled", outcome: "completed" });
     this.turn = { turnId: turn.turnId, promptUuid: turn.promptUuid, compact: !!turn.compact, started: false, interrupted: false };
     this.mapper.beginTurn(turn.turnId);
     this.steers.clear();
@@ -472,12 +477,15 @@ export class ClaudeRuntime {
 
   private async onMessage(m: Msg): Promise<void> {
     if (typeof m.session_id === "string" && m.session_id) this.sessionId = m.session_id;
-    const t = this.turn;
+    let t = this.turn;
     // Steers: delivered (echoed / started) or dropped by Claude.
     const s = this.steers.observe(m);
     for (const u of s.delivered) this.emit({ t: "steer.delivered", promptUuid: u });
     for (const u of s.unread) this.emit({ t: "steer.unread", promptUuid: u });
     const lc = claudePromptLifecycle(m);
+    // Claude Code started something by itself with no turn of Melon's open (a background task's notification): a turn
+    // of its own, so its answer shows and its result ends it.
+    if (!t && ((lc && lc.state === "started") || m.type === "assistant" || m.type === "stream_event")) t = this.openOwnTurn(lc?.uuid);
     if (lc) {
       this.lifecycleSeen = true;
       if (t && lc.uuid === t.promptUuid && (lc.state === "started" || lc.state === "completed")) t.promptTaken = true;
@@ -494,6 +502,17 @@ export class ClaudeRuntime {
     if (m.type === "result") await this.onResult(m);
     // The background agent a held turn waited for is done: Claude answers it next; if it doesn't, the turn ends.
     if (t && this.turn === t && t.held && !t.holdTimer && !this.waitingOnAgents()) this.hold(t, t.held, "Finishing…");
+  }
+
+  /** A turn Claude Code started by itself (see onMessage). Its prompt is Claude's own, so any result is its end. */
+  private openOwnTurn(uuid: string | undefined): ActiveTurn {
+    const t: ActiveTurn = { turnId: `tu_${randomUUID()}`, promptUuid: uuid ?? randomUUID(), compact: false, started: true, promptTaken: true, interrupted: false, own: true };
+    this.turn = t;
+    this.mapper.beginTurn(t.turnId);
+    this.steers.clear();
+    this.emit({ t: "turn.own", turnId: t.turnId, providerTurnId: t.promptUuid });
+    this.emit({ t: "live", phase: "thinking" });
+    return t;
   }
 
   private markStarted(t: ActiveTurn): void {
@@ -513,7 +532,7 @@ export class ClaudeRuntime {
     if (echoed.includes(t.promptUuid)) t.promptTaken = true;
     // A result naming no prompt is this turn's only once Claude has taken its prompt (where Claude says so): one that
     // comes first ends what Claude ran before it (an idle session's queued task notification), and the answer follows.
-    const unnamedOurs = !this.lifecycleSeen || !!t.promptTaken;
+    const unnamedOurs = !this.lifecycleSeen || !!t.promptTaken || !!t.own;
     const ours =
       (!echoed.length && unnamedOurs) || echoed.includes(t.promptUuid) || echoed.some((u) => this.steers.all.has(u)) || !!t.held || this.waitingOnAgents();
     if (!ours) return;
