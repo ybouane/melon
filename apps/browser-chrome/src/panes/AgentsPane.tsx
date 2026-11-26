@@ -1963,7 +1963,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 aria-label={`Remove ${a.name}`}
                 onClick={() => setAttachments((arr) => arr.filter((_, j) => j !== i))}
               >
-                <LineIcon name="close" size={10} />
+                <LineIcon name="close" size={8} />
               </button>
             </div>
             );
@@ -3575,7 +3575,8 @@ const CSS = `
 .ag-attachments{display:flex;gap:8px;flex-wrap:wrap}
 .ag-attach{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px var(--border)}
 .ag-attach img{width:100%;height:100%;object-fit:cover}
-.ag-attach button{position:absolute;top:3px;right:3px;width:18px;height:18px;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;cursor:default}
+.ag-attach button{position:absolute;top:5px;right:5px;width:16px;height:16px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.62);box-shadow:0 0 0 1px rgba(255,255,255,.35);color:#fff;cursor:default;line-height:0}
+.ag-attach button svg{display:block}
 .ag-context{display:flex;align-items:center;gap:4px;padding:7px 4px 0;color:var(--text-faint);font-size:12px}
 .ag-context__item{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px;border-radius:6px;border:0;background:transparent;color:inherit;font:inherit;white-space:nowrap}
 .ag-context__btn{cursor:default}
