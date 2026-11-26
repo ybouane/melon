@@ -97,26 +97,26 @@ struct BottomToolbar: View {
     }
 
     private var tabsButton: some View {
-        Button {
-            model.showDrawer()
-        } label: {
-            let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
-            Text(n > 99 ? "∞" : "\(n)")
-                .font(.system(.footnote, design: .rounded).weight(.bold))
-                .monospacedDigit()
-                .frame(width: 22, height: 22)
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary, lineWidth: 1.6))
-                .frame(width: 50, height: 50)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.tint(tint).interactive(), in: .circle)
-        .glassEffectID("tabs", in: glass)
-        .accessibilityLabel(tabCountLabel)
-        .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
-        // Two taps: a new tab on This Phone, address field open (the first tap's drawer closes again).
-        .simultaneousGesture(TapGesture(count: 2).onEnded { model.quickPhoneTab() })
-        .keyboardShortcut("\\", modifiers: [.command, .shift])
+        // One tap: the Spaces drawer. Two: a new tab on This Phone, address field open (tap gestures, not a Button:
+        // a Button takes the second tap as another press).
+        let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
+        return Text(n > 99 ? "∞" : "\(n)")
+            .font(.system(.footnote, design: .rounded).weight(.bold))
+            .monospacedDigit()
+            .frame(width: 22, height: 22)
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary, lineWidth: 1.6))
+            .frame(width: 50, height: 50)
+            .contentShape(.circle)
+            .onTapGesture(count: 2) { model.quickPhoneTab() }
+            .onTapGesture { model.showDrawer() }
+            .glassEffect(.regular.tint(tint).interactive(), in: .circle)
+            .glassEffectID("tabs", in: glass)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(tabCountLabel)
+            .accessibilityAction { model.showDrawer() }
+            .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
+            .background(Button("") { model.showDrawer() }.keyboardShortcut("\\", modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true))
     }
 
     private var addressPill: some View {
