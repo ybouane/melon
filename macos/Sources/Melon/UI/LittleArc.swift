@@ -26,6 +26,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// the moment the user clicks the main window.
     private var autoCloseOnBlur = true
     private var parentObservers: [NSObjectProtocol] = []
+    private var keyMonitor: Any?
+    /// The Spaces ⌘⇧O offers (set by the window), and what choosing one does with the live page.
+    var spaceChoices: (() -> [(id: String, name: String)])?
+    var onPromoteToSpace: ((URL, WebTabHosting?, String) -> Void)?
     private let railW: CGFloat = 54
     /// The page the peek shows, while it's open.
     var presentedURL: URL? { panel?.isVisible == true ? url : nil }
@@ -95,6 +99,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
         panel.contentView = container; panel.delegate = self
         panel.onCancel = { [weak self] in self?.dismiss() }
+        installKeys()
         panel.setFrame(frame(over: parent), display: false)
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
@@ -173,7 +178,49 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     }
     @objc private func closeTapped() { dismiss() }
 
+    /// Arc's Little Arc keys, taken before the page (or the window behind) sees them: ⌘O keeps the page as a tab,
+    /// ⌘⇧O asks which Space to keep it in, ⌘W closes the peek (it used to close the tab behind it).
+    private func installKeys() {
+        if let m = keyMonitor { NSEvent.removeMonitor(m) }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, let panel = self.panel, e.window === panel else { return e }
+            let mods = e.modifierFlags.intersection([.command, .shift, .option, .control])
+            switch (e.charactersIgnoringModifiers?.lowercased(), mods) {
+            case ("o", [.command]): self.promoteTapped(); return nil
+            case ("o", [.command, .shift]): self.chooseSpace(); return nil
+            case ("w", [.command]): self.dismiss(); return nil
+            default: return e
+            }
+        }
+    }
+
+    /// ⌘⇧O: a menu of the Spaces, under the peek's title; the chosen one gets the page as a tab.
+    private func chooseSpace() {
+        guard let panel, let spaces = spaceChoices?(), !spaces.isEmpty, let content = panel.contentView else { return }
+        let menu = NSMenu(title: "Open in Space")
+        let header = NSMenuItem(title: "Open in Space", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        final class Pick: NSObject { let run: () -> Void; init(_ r: @escaping () -> Void) { run = r }; @objc func go() { run() } }
+        var targets: [Pick] = []
+        for (i, sp) in spaces.enumerated() {
+            let pick = Pick { [weak self] in
+                guard let self else { return }
+                let u = self.url; let h = self.takeHost(); self.dismiss(); self.onPromoteToSpace?(u, h, sp.id)
+            }
+            targets.append(pick)
+            let item = NSMenuItem(title: sp.name, action: #selector(Pick.go), keyEquivalent: i < 9 ? "\(i + 1)" : "")
+            item.keyEquivalentModifierMask = []
+            item.target = pick
+            menu.addItem(item)
+        }
+        let at = NSPoint(x: content.bounds.midX - 90, y: content.bounds.maxY - 40)
+        menu.popUp(positioning: nil, at: at, in: content)
+        withExtendedLifetime(targets) {}
+    }
+
     func dismiss() {
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         dirtyTimer?.invalidate(); dirtyTimer = nil
         awaitingFocusBack = false
         if let o = focusObserver { NotificationCenter.default.removeObserver(o); focusObserver = nil }
