@@ -1088,6 +1088,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-color opens a page with <input type=color> and opens its picker as a click would; logs what the
+        // page saw, and MELON_SHOT_PATH gets a capture.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-color") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                let page = "<input type='color' id='c' value='#3366ff' style='width:120px;height:60px'><input type='date' id='d'>"
+                let id = self.browser.newTab(url: URL(string: "data:text/html," + (page.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    (self.browser.host(for: id) as? EngineWebTab)?.evaluateJSWithGesture(
+                        "(() => { const c = document.getElementById('c'); try { c.showPicker(); return {ok: true}; } catch (e) { return {error: String(e)}; } })()"
+                    ) { NSLog("%@", "[Melon] color-test: \($0 ?? "nil")") }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        NSLog("%@", "[Melon] color-test: windows=\(NSApp.windows.filter { $0.isVisible }.map { "\(type(of: $0)) \(Int($0.frame.width))x\(Int($0.frame.height))" })")
+                        WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-color.png")
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
