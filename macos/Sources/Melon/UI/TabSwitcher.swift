@@ -194,15 +194,19 @@ private struct SwitcherCard: View {
             }
             .frame(width: cardW, alignment: .leading)
             if let space {
-                HStack(spacing: 5) {
-                    SpaceIconView(icon: space.icon, size: 9).foregroundStyle(Theme.accent(space.accent))
+                // The Space's own color as a solid pill, its name in whichever of white or black reads on it: a tint
+                // of the color with the color as text was unreadable for strong colors (red on red over dark glass).
+                let fill = Theme.nsAccent(space.accent)
+                let ink: Color = Self.isLight(fill) ? .black.opacity(0.82) : .white
+                HStack(spacing: 4) {
+                    SpaceIconView(icon: space.icon, size: 9).foregroundStyle(ink)
                     Text(space.name)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Theme.accent(space.accent))
+                        .foregroundStyle(ink)
                         .lineLimit(1).truncationMode(.tail)
                 }
                 .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Capsule().fill(Theme.accent(space.accent).opacity(0.18)))
+                .background(Capsule().fill(Color(nsColor: fill)))
                 .frame(width: cardW, height: 16, alignment: .leading)
             } else if reserveSpaceLine {
                 Color.clear.frame(width: cardW, height: 16)
@@ -210,6 +214,12 @@ private struct SwitcherCard: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Color.white.opacity(0.10) : Color.clear))
+    }
+
+    /// Whether dark text reads better than white on `c` (sRGB luma).
+    private static func isLight(_ c: NSColor) -> Bool {
+        let s = c.usingColorSpace(.sRGB) ?? .black
+        return 0.299 * s.redComponent + 0.587 * s.greenComponent + 0.114 * s.blueComponent > 0.62
     }
 
     /// Favicon when we have one; otherwise the tool icon (tool tabs) or a globe.
