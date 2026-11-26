@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cacheable, restore } from "./threadCache.js";
+import { cacheable, restore, trimToFit } from "./threadCache.js";
 import { emptyThreadState, reduceThread, type ThreadState } from "./threadClient.js";
 
 const view = (): ThreadState => ({
@@ -55,5 +55,24 @@ describe("kept thread views", () => {
   it("a malformed copy is ignored", () => {
     expect(restore("{")).toBeNull();
     expect(restore(JSON.stringify({ seq: 1 }))).toBeNull();
+  });
+});
+
+describe("a view too big to keep whole", () => {
+  it("keeps its newest turns that fit, with a cursor to page the rest", () => {
+    const turns: ThreadState["turns"] = {};
+    const items: ThreadState["items"] = {};
+    for (let n = 1; n <= 10; n++) {
+      turns[`t${n}`] = { turnId: `t${n}`, ordinal: n, status: "completed" } as never;
+      items[`i${n}`] = { itemId: `i${n}`, turnId: `t${n}`, ordinal: n, type: "assistant_message", status: "completed", payload: { text: "x".repeat(1000) } } as never;
+    }
+    const kept = cacheable({ ...emptyThreadState(), seq: 3, thread: { threadId: "th" } as never, turns, items })!;
+    const t = trimToFit(kept, 4500)!;
+    const ids = Object.keys(t.turns).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids.length).toBeLessThan(10);
+    expect(ids.at(-1)).toBe("t10");
+    expect(t.historyCursor).toBe(`t${ids[0]}`);
+    expect(Object.values(t.items).every((i) => i.turnId in t.turns)).toBe(true);
   });
 });

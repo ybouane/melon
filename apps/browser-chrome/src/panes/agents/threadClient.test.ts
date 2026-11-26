@@ -215,3 +215,37 @@ describe("a resumed queue", () => {
     expect(s.thread?.title).toBe("Renamed");
   });
 });
+
+describe("a snapshot over a kept copy", () => {
+  const T = (n: number) => ({ turnId: `t${n}`, ordinal: n, status: "completed" as const });
+  const I = (n: number, turn: number) => item(`i${n}`, `text ${n}`, { turnId: `t${turn}`, status: "completed" });
+  const kept = (): ThreadState =>
+    reduceThread(emptyThreadState(), {
+      kind: "restore",
+      state: {
+        ...emptyThreadState(),
+        seq: 5,
+        thread: { threadId: "th" } as never,
+        turns: { t1: T(1), t2: T(2), t3: T(3) },
+        items: { i1: I(1, 1), i2: I(2, 2), i3: I(3, 3) },
+        historyCursor: "tt1",
+      },
+    });
+
+  it("keeps the earlier messages when the snapshot joins up with them", () => {
+    const s = reduceThread(kept(), {
+      kind: "subscribe",
+      result: snap({ seq: 20, turns: [T(3), T(4)], items: [I(30, 3), I(4, 4)], historyCursor: "tt3" }),
+    });
+    expect(orderedTurns(s).timeline.map((t) => t.turnId)).toEqual(["t1", "t2", "t3", "t4"]);
+    expect(s.items.i1 && s.items.i2 && s.items.i3 && s.items.i30 && s.items.i4).toBeTruthy();
+    expect(s.historyCursor).toBe("tt1");
+    expect(s.seq).toBe(20);
+  });
+
+  it("takes the snapshot alone when turns are missing between them", () => {
+    const s = reduceThread(kept(), { kind: "subscribe", result: snap({ seq: 20, turns: [T(9)], items: [I(9, 9)], historyCursor: "tt9" }) });
+    expect(orderedTurns(s).timeline.map((t) => t.turnId)).toEqual(["t9"]);
+    expect(s.historyCursor).toBe("tt9");
+  });
+});

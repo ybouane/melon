@@ -12,7 +12,7 @@ const DB_NAME = "melon-agent-threads";
 const STORE = "threads";
 /** Conversations kept; the least recently saved go first. */
 const MAX_THREADS = 40;
-/** A view bigger than this (a long history paged all the way in) isn't kept. */
+/** A view bigger than this (a long history paged all the way in) is kept as its newest turns that fit. */
 const MAX_CHARS = 6 * 1024 * 1024;
 /** A cache read slower than this is skipped: the Core's snapshot would be as quick. */
 const READ_TIMEOUT_MS = 400;
@@ -100,20 +100,53 @@ export async function loadCachedThread(threadId: string): Promise<ThreadState | 
   return Promise.race([read, timeout]);
 }
 
+/** A view too big to keep whole: its newest turns that fit (with a cursor to page the rest), so a long conversation
+ *  still reopens at once. */
+export function trimToFit(kept: NonNullable<ReturnType<typeof cacheable>>, maxChars: number): NonNullable<ReturnType<typeof cacheable>> | null {
+  const byTurn = new Map<string, ThreadState["items"][string][]>();
+  for (const it of Object.values(kept.items)) {
+    const l = byTurn.get(it.turnId);
+    if (l) l.push(it);
+    else byTurn.set(it.turnId, [it]);
+  }
+  const ordered = Object.values(kept.turns).filter((t) => t.status !== "queued").sort((a, b) => b.ordinal - a.ordinal);
+  const turns: typeof kept.turns = {};
+  for (const t of Object.values(kept.turns)) if (t.status === "queued") turns[t.turnId] = t;
+  const items: typeof kept.items = {};
+  let size = JSON.stringify({ ...kept, turns, items }).length;
+  let oldest: string | null = null;
+  for (const t of ordered) {
+    const its = byTurn.get(t.turnId) ?? [];
+    const cost = JSON.stringify(t).length + its.reduce((n, it) => n + JSON.stringify(it).length + 40, 0);
+    if (size + cost > maxChars) break;
+    size += cost;
+    turns[t.turnId] = t;
+    for (const it of its) items[it.itemId] = it;
+    oldest = t.turnId;
+  }
+  if (!oldest) return null;
+  const whole = Object.keys(turns).length === Object.keys(kept.turns).length;
+  return { ...kept, turns, items, historyCursor: whole ? kept.historyCursor : `t${oldest}` };
+}
+
 export async function saveCachedThread(threadId: string, state: ThreadState): Promise<void> {
-  const kept = cacheable(state);
+  let kept = cacheable(state);
   if (!kept) return;
   let json: string;
   try {
     json = JSON.stringify(kept);
+    if (json.length > MAX_CHARS) {
+      kept = trimToFit(kept, Math.floor(MAX_CHARS * 0.9));
+      json = kept ? JSON.stringify(kept) : "";
+    }
   } catch {
     return;
   }
   const d = await db();
   if (!d) return;
   try {
-    if (json.length > MAX_CHARS) {
-      // Too big to keep whole: drop the old copy rather than reopen on a stale one.
+    if (!json || json.length > MAX_CHARS) {
+      // Not even its newest turn fits: drop the old copy rather than reopen on a stale one.
       const tx = d.transaction(STORE, "readwrite");
       tx.objectStore(STORE).delete(threadId);
       return done(tx);

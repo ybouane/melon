@@ -96,6 +96,32 @@ function applySnapshot(s: ViewSnapshot): ThreadState {
   };
 }
 
+/**
+ * A snapshot over a view that already holds this thread (the copy kept from last time, or a view resyncing): the
+ * snapshot is the newest page; what the view held before it stays when it joins up with it (no turns missing between),
+ * so a long conversation reopens with its earlier messages already there instead of only the newest page.
+ */
+export function mergeOlder(prev: ThreadState, next: ThreadState): ThreadState {
+  if (!prev.seq || !prev.thread || prev.thread.threadId !== next.thread?.threadId) return next;
+  const held = Object.values(prev.turns).filter((t) => t.status !== "queued" && !t.turnId.startsWith("opt:"));
+  if (!held.length) return next;
+  const fresh = Object.values(next.turns).filter((t) => t.status !== "queued");
+  const freshOldest = fresh.length ? Math.min(...fresh.map((t) => t.ordinal)) : Number.POSITIVE_INFINITY;
+  const heldNewest = Math.max(...held.map((t) => t.ordinal));
+  // A gap between them (the copy is from long ago): the snapshot alone, its older history paged in as usual.
+  if (fresh.length && heldNewest < freshOldest - 1) return next;
+  const keepTurns = held.filter((t) => t.ordinal < freshOldest || (t.ordinal === freshOldest && !(t.turnId in next.turns)));
+  const oldestFresh = fresh.find((t) => t.ordinal === freshOldest);
+  const turns = { ...next.turns };
+  for (const t of keepTurns) turns[t.turnId] ??= t;
+  const kept = new Set([...keepTurns.map((t) => t.turnId), ...(oldestFresh ? [oldestFresh.turnId] : [])]);
+  const items = { ...next.items };
+  // The older turns' items, and the rest of the snapshot's oldest turn when it came in part.
+  for (const it of Object.values(prev.items)) if (kept.has(it.turnId) && !(it.itemId in items)) items[it.itemId] = it;
+  const requests = { ...prev.requests, ...next.requests };
+  return { ...next, turns, items, requests, historyCursor: keepTurns.length ? prev.historyCursor : next.historyCursor };
+}
+
 /** The oldest turn the view holds (queued ones aside): history below it is paged, never pushed. */
 export function oldestLoadedOrdinal(state: Pick<ThreadState, "turns">): number | null {
   let min: number | null = null;
@@ -180,7 +206,7 @@ export function reduceThread(state: ThreadState, action: ThreadAction): ThreadSt
     }
     case "subscribe": {
       const r = action.result;
-      if (r.kind === "snapshot") return applySnapshot(r);
+      if (r.kind === "snapshot") return mergeOlder(state, applySnapshot(r));
       let next = state;
       for (const e of [...r.events].sort((a, b) => a.seq - b.seq)) {
         if (e.seq <= next.seq) continue;
