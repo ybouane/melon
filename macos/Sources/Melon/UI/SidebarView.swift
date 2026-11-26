@@ -1470,7 +1470,13 @@ private struct SpaceSwitcher: View {
                                     .padding(.horizontal, 6)
                                     // Room above and below the tiles so their status dots aren't cut off by the scroll view.
                                     .padding(.vertical, 6)
-                                    .background(EnclosingScrollViewFinder { scroller.view = $0 })
+                                    .background(EnclosingScrollViewFinder { sv in
+                                        scroller.attach(sv) { start, end in
+                                            if start != atStart || end != atEnd {
+                                                Motion.with(.easeOut(duration: 0.15)) { atStart = start; atEnd = end }
+                                            }
+                                        }
+                                    })
                                     .background(GeometryReader { g in
                                         Color.clear.preference(key: SwitcherScrollEdges.self,
                                                                value: g.frame(in: .named("spaceSwitcherScroll")))
@@ -1481,12 +1487,7 @@ private struct SpaceSwitcher: View {
                             .mask(edgeFade(width: shown, left: !atStart, right: !atEnd))
                             // The mask covers the room above and below the tiles too, so badges aren't cut off.
                             .padding(.vertical, -6)
-                            .onPreferenceChange(SwitcherScrollEdges.self) { f in
-                                let start = f.minX >= -1, end = f.maxX <= scrollWidth + 1
-                                if start != atStart || end != atEnd {
-                                    Motion.with(.easeOut(duration: 0.15)) { atStart = start; atEnd = end }
-                                }
-                            }
+
                             .background(GeometryReader { g in Color.clear.onAppear { scrollWidth = g.size.width }
                                 .onChange(of: g.size.width) { scrollWidth = $0 } })
                             .onAppear { proxy.scrollTo(model.activeSpaceId, anchor: .center) }
@@ -3897,6 +3898,31 @@ enum SidebarDevRender {
 /** Scrolls the Space switcher's row with an animation: SwiftUI's ScrollViewReader jumps on macOS. */
 final class SwitcherScroller {
     weak var view: NSScrollView?
+    private var observer: NSObjectProtocol?
+    private var onEdges: ((Bool, Bool) -> Void)?
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    /// Follow `sv`'s scrolling: whether the row is at its start and at its end (where no fade is drawn), from the scroll
+    /// view itself, so a scroll SwiftUI didn't make (a glide, a trackpad swipe) updates the fades too.
+    func attach(_ sv: NSScrollView, edges: @escaping (Bool, Bool) -> Void) {
+        onEdges = edges
+        if view !== sv {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            view = sv
+            sv.contentView.postsBoundsChangedNotifications = true
+            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: sv.contentView, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportEdges() }
+            }
+        }
+        reportEdges()
+    }
+
+    private func reportEdges() {
+        guard let sv = view, let doc = sv.documentView else { return }
+        let x = sv.contentView.bounds.origin.x, w = sv.contentView.bounds.width
+        onEdges?(x <= 1, x + w >= doc.frame.width - 1)
+    }
 
     /// Bring `x` (in the row's content) to the middle of the visible part, gliding there. False when there's no scroll view.
     @discardableResult
