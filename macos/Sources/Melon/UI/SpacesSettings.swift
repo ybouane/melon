@@ -1,32 +1,38 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Settings ▸ Spaces: every Space in the switcher's order, to reorder (drag a row, or its arrows), edit (name, icon,
 /// colours, location — the same editor the sidebar opens), switch to, or delete, and to make a new one.
 struct SpacesSettingsPane: View {
     @ObservedObject var model: AppModel
     let browser: BrowserModel?
-    @State private var dragging: String?
     @State private var hovered: String?
+    /// The row being dragged, where it started, and how far it has moved from its current slot (for the live offset).
+    @State private var dragId: String?
+    @State private var dragStart = 0
+    @State private var dragOffset: CGFloat = 0
+
+    /// A row's height plus the card's hairline between rows: one step of a drag.
+    private let rowHeight: CGFloat = 52
+    private var step: CGFloat { rowHeight + 1 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             DialogSection(title: "Your Spaces",
-                          footer: "Drag a Space to reorder it; the order is the Space switcher's, left to right. Double-click a Space to edit it.") {
+                          footer: "Click a Space to edit its name, icon, colours and location. Drag one up or down to reorder; the order is the Space switcher's, left to right.") {
                 if model.spaces.isEmpty {
                     DialogCard { Text("No Spaces yet.").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).padding(14) }
                 } else {
                     DialogCard {
                         ForEach(model.spaces) { space in
                             row(space)
-                                .onDrag {
-                                    dragging = space.id
-                                    return NSItemProvider(object: space.id as NSString)
-                                }
-                                .onDrop(of: [UTType.text], delegate: SpaceRowDrop(target: space.id, model: model, dragging: $dragging))
+                                .offset(y: dragId == space.id ? dragOffset : 0)
+                                .zIndex(dragId == space.id ? 1 : 0)
+                                .gesture(reorderGesture(space.id))
                         }
                     }
+                    // The hover and the lifted row stay inside the card's round corners.
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
             HStack {
@@ -35,8 +41,34 @@ struct SpacesSettingsPane: View {
                 Spacer()
             }
         }
-        // A drag let go outside the rows still keeps (and saves) the order it showed.
-        .onDrop(of: [UTType.text], delegate: SpaceRowDrop(target: nil, model: model, dragging: $dragging))
+    }
+
+    /// Drag a row up or down: the list reorders live as it passes other rows, and the order is saved on release. (A drag
+    /// gesture, not drag-and-drop: the Settings panel doesn't take drops.)
+    private func reorderGesture(_ id: String) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .onChanged { v in
+                var ids = model.spaces.map(\.id)
+                guard let current = ids.firstIndex(of: id) else { return }
+                if dragId != id {
+                    dragId = id
+                    dragStart = current
+                }
+                let target = min(max(dragStart + Int((v.translation.height / step).rounded()), 0), ids.count - 1)
+                if target != current {
+                    ids.remove(at: current)
+                    ids.insert(id, at: target)
+                    withAnimation(.easeOut(duration: 0.12)) { model.reorderSpacesLocal(ids) }
+                }
+                dragOffset = v.translation.height - CGFloat(target - dragStart) * step
+            }
+            .onEnded { _ in
+                if let moved = dragId, model.spaces.firstIndex(where: { $0.id == moved }) != dragStart {
+                    model.reorderSpaces(model.spaces.map(\.id))
+                }
+                withAnimation(.easeOut(duration: 0.15)) { dragOffset = 0 }
+                dragId = nil
+            }
     }
 
     private func row(_ space: Space) -> some View {
@@ -46,7 +78,7 @@ struct SpacesSettingsPane: View {
         return HStack(spacing: 12) {
             Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(DialogTheme.label).frame(width: 14)
-                .help("Drag to reorder")
+                .help("Drag up or down to reorder")
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent(space.accent).opacity(0.22))
                 RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.accent(space.accent).opacity(0.55))
@@ -75,12 +107,13 @@ struct SpacesSettingsPane: View {
             }
             .opacity(isHovered ? 1 : 0.45)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(isHovered ? DialogTheme.cardHi.opacity(0.6) : Color.clear)
-        .opacity(dragging == space.id ? 0.45 : 1)
+        .padding(.horizontal, 12)
+        .frame(height: rowHeight)
+        .background(dragId == space.id ? DialogTheme.cardHi : isHovered ? DialogTheme.cardHi.opacity(0.6) : Color.clear)
+        .shadow(color: .black.opacity(dragId == space.id ? 0.35 : 0), radius: 8, y: 2)
         .contentShape(Rectangle())
         .onHover { h in hovered = h ? space.id : (hovered == space.id ? nil : hovered) }
-        .onTapGesture(count: 2) { edit(space) }
+        .onTapGesture { edit(space) }
     }
 
     private func iconButton(_ symbol: String, help: String, destructive: Bool = false, disabled: Bool = false,
@@ -144,29 +177,5 @@ struct SpacesSettingsPane: View {
     private func newSpace() {
         guard let w = SettingsDialog.window else { return }
         SpaceEditor.present(space: nil, model: model, over: w)
-    }
-}
-
-/// Live reorder while a row is dragged over another; the order is saved on drop.
-private struct SpaceRowDrop: DropDelegate {
-    let target: String?
-    let model: AppModel
-    @Binding var dragging: String?
-
-    func dropEntered(info: DropInfo) {
-        guard let target, let from = dragging, from != target else { return }
-        var ids = model.spaces.map(\.id)
-        guard let i = ids.firstIndex(of: from), let j = ids.firstIndex(of: target) else { return }
-        ids.remove(at: i)
-        ids.insert(from, at: j)
-        withAnimation(.easeOut(duration: 0.15)) { model.reorderSpacesLocal(ids) }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        if dragging != nil { model.reorderSpaces(model.spaces.map(\.id)) }
-        dragging = nil
-        return true
     }
 }
