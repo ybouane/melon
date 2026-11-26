@@ -9,11 +9,13 @@ import { useClient } from "@melon/client";
 import type { FsEntry, SpaceId } from "@melon/types";
 import {
   classifyByExt,
+  FileLoadProgress,
   imageMimeFromBase64,
   looksBinary,
   MediaPreview,
   mimeForExt,
   TextPreview,
+  type LoadProgress,
 } from "./filePreview.js";
 import type { FileKind } from "./filePreview.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
@@ -72,6 +74,7 @@ function CodeView({ text, path }: { text: string; path: string }): ReactNode {
 function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) {
   const client = useClient();
   const [preview, setPreview] = useState<Preview>({ t: "loading" });
+  const [loadProgress, setLoadProgress] = useState<LoadProgress | null>(null);
   const [stat, setStat] = useState<{ size?: number; mtime?: number; items?: number }>({});
   const path = entry?.path;
   const entryKind = entry?.kind;
@@ -82,6 +85,7 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
     if (!path) return;
     let alive = true;
     setPreview({ t: "loading" });
+    setLoadProgress(null);
     setStat({ size: knownSize, mtime: knownMtime });
     const timer = setTimeout(() => {
       void (async () => {
@@ -110,7 +114,11 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
           if (isMedia) {
             if ((size ?? 0) > MEDIA_MAX_BYTES)
               return setPreview({ t: "none", reason: "This file is too large to preview." });
-            const r = await readFileBlob(client, spaceId, path, { signal: { get aborted() { return !alive; } } });
+            const startedAt = Date.now();
+            const r = await readFileBlob(client, spaceId, path, {
+              signal: { get aborted() { return !alive; } },
+              onProgress: (done, total) => alive && setLoadProgress({ done, total, startedAt }),
+            });
             if (!alive) return;
             setPreview({
               t: "media",
@@ -138,7 +146,7 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
     };
   }, [client, spaceId, path, entryKind, knownSize, knownMtime, reloadKey]);
 
-  return { preview, stat };
+  return { preview, stat, loadProgress };
 }
 
 export interface QuickLookProps {
@@ -160,7 +168,7 @@ export interface QuickLookProps {
 
 export function QuickLook(p: QuickLookProps): ReactNode {
   const { entry } = p;
-  const { preview, stat } = usePreview(p.spaceId, entry, p.reloadKey);
+  const { preview, stat, loadProgress } = usePreview(p.spaceId, entry, p.reloadKey);
   const widthRef = useRef(p.width);
   widthRef.current = p.width;
 
@@ -223,11 +231,17 @@ export function QuickLook(p: QuickLookProps): ReactNode {
         <>
           <div className="fx-ql-stage">
             {preview.t === "loading" ? (
-              <div className="fx-ql-skel">
-                {[92, 76, 84, 58, 70].map((w) => (
-                  <span key={w} className="mln-skeleton" style={{ width: `${w}%` }} />
-                ))}
-              </div>
+              <FileLoadProgress
+                progress={loadProgress}
+                name={entry.name}
+                placeholder={
+                  <div className="fx-ql-skel">
+                    {[92, 76, 84, 58, 70].map((w) => (
+                      <span key={w} className="mln-skeleton" style={{ width: `${w}%` }} />
+                    ))}
+                  </div>
+                }
+              />
             ) : preview.t === "media" ? (
               <MediaPreview
                 kind={preview.kind}

@@ -28,6 +28,7 @@ import { languageForPath, languageForContent, paneParams } from "./util.js";
 import { attachLsp, type LspState } from "./lspClient.js";
 import {
   classifyByExt,
+  FileLoadProgress,
   imageMimeFromBase64,
   looksBinary,
   MediaPreview,
@@ -37,6 +38,7 @@ import {
   PREVIEWABLE_TEXT,
   TextPreview,
   type FileKind,
+  type LoadProgress,
 } from "./filePreview.js";
 import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
@@ -91,6 +93,8 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [kind, setKind] = useState<FileKind>(() => (path ? classifyByExt(path) : "text"));
   const [media, setMedia] = useState<{ mime: string; blob: Blob; size?: number } | null>(null);
+  /** A large file being read in pieces (FileLoadProgress). */
+  const [loadProgress, setLoadProgress] = useState<LoadProgress | null>(null);
   const [value, setValue] = useState("");
   const [dirty, setDirty] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
@@ -177,6 +181,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || !path) return;
     let alive = true;
     setStatus("loading");
+    setLoadProgress(null);
     setLoadError(null);
     setDisk(null);
     setSaveError(null);
@@ -193,12 +198,14 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     // whole only if its start says it's an image or a PDF; otherwise its start is all the card needs.
     const asMedia = async (k: FileKind) => {
       const stop = { get aborted() { return !alive; } };
-      const first = await readFileBlob(client, spaceId, path, { limit: k === "binary" ? READ_CHUNK : undefined, signal: stop });
+      const startedAt = Date.now();
+      const onProgress = (done: number, total: number) => alive && setLoadProgress({ done, total, startedAt });
+      const first = await readFileBlob(client, spaceId, path, { limit: k === "binary" ? READ_CHUNK : undefined, signal: stop, onProgress });
       if (!alive) return;
       const sniffed = imageMimeFromBase64(first.head);
       const shown: FileKind = k === "binary" && sniffed ? (sniffed === "application/pdf" ? "pdf" : "image") : k;
       const whole = shown !== "binary" && first.blob.size < first.size
-        ? await readFileBlob(client, spaceId, path, { signal: stop })
+        ? await readFileBlob(client, spaceId, path, { signal: stop, onProgress })
         : first;
       if (!alive) return;
       setKind(shown);
@@ -699,7 +706,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
       <div className="ed-body">
         {status === "loading" ? (
-          <Skeleton />
+          <FileLoadProgress progress={loadProgress} name={filename} placeholder={<Skeleton />} />
         ) : status === "missing" ? (
           <div className="mln-empty">
             <div className="mln-empty__icon">

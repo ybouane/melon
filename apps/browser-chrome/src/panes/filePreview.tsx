@@ -298,8 +298,62 @@ export function MediaPreview({
   );
 }
 
+/** A file being read in pieces: how far along, how fast. */
+export interface LoadProgress {
+  done: number;
+  total: number;
+  startedAt: number;
+}
+
+/** "about 15 s left" / "about 2 min left". */
+function timeLeft(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`;
+  return `about ${Math.round(seconds / 60)} min left`;
+}
+
+/**
+ * Loading a file: the given placeholder at first (most files are there at once); after a moment, for one big enough
+ * to take a while, a real progress bar with the amount read, the speed and the time left.
+ */
+export function FileLoadProgress({ progress, name, placeholder }: { progress: LoadProgress | null; name: string; placeholder: ReactNode }): ReactNode {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 1200);
+    return () => clearTimeout(t);
+  }, []);
+  if (!late || !progress || progress.total < 4 * 1024 * 1024) return placeholder;
+  const elapsed = Math.max(0.001, (Date.now() - progress.startedAt) / 1000);
+  const speed = progress.done / elapsed;
+  const pct = Math.min(100, (progress.done / progress.total) * 100);
+  const left = speed > 0 ? (progress.total - progress.done) / speed : NaN;
+  return (
+    <div className="ed-load" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`Loading ${name}`}>
+      <div className="ed-load__name">
+        <FileTypeIcon entry={{ name, kind: "file" }} size={18} />
+        <span>{name}</span>
+      </div>
+      <div className="ed-load__bar">
+        <span style={{ width: `${Math.max(2, pct)}%` }} />
+      </div>
+      <div className="ed-load__meta">
+        <span>
+          {formatBytes(progress.done)} of {formatBytes(progress.total)}
+        </span>
+        <span>{[speed > 0 ? `${formatBytes(speed)}/s` : "", timeLeft(left)].filter(Boolean).join(" · ")}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Styles for the previews above, shared by the Editor and the Files Quick Look panel. */
 export const PREVIEW_CSS = `
+.ed-load{display:flex;flex-direction:column;gap:10px;width:min(420px,80%);margin:18vh auto 0;font-size:12.5px;color:var(--text-muted)}
+.ed-load__name{display:flex;align-items:center;gap:8px;color:var(--text);font-size:13.5px;font-weight:600;min-width:0}
+.ed-load__name span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-load__bar{height:6px;border-radius:3px;background:var(--bg-sunken);overflow:hidden}
+.ed-load__bar span{display:block;height:100%;border-radius:3px;background:var(--accent);transition:width .25s var(--ease)}
+.ed-load__meta{display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums}
 .ed-preview{padding:24px 28px;max-width:860px;margin:0 auto}
 .ed-preview-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:white}
 .ed-md{line-height:1.6;font-size:14px;color:var(--text);user-select:text}
