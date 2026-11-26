@@ -1336,6 +1336,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 done(r?.outcome != nil)
             }
         }
+        // Agent tabs renamed before the rename reached their conversation: carry the names over once the Core is up.
+        if role == .primary {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.browser.pushAgentTabNames() }
+        }
         // Little Melon's ⌘⇧O: which Space keeps the page.
         littleArc.spaceChoices = { [weak self] in
             guard let self, !self.isPrivate else { return [] }

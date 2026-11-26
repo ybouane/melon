@@ -588,6 +588,15 @@ final class BrowserModel: ObservableObject {
     /// Renames an agent conversation (thread id, title); answers whether it took.
     var onRenameAgent: ((_ threadId: String, _ title: String, _ done: @escaping (Bool) -> Void) -> Void)?
 
+    /// Agent tabs named before renaming reached the conversation (or while it couldn't: an older server, a link that was
+    /// down) carry their name over now, so the session has it everywhere (its list, the phone, Claude Code), not only the
+    /// tab. Each tab clears its own name once the conversation took it.
+    func pushAgentTabNames() {
+        for t in tabs where t.kind == .tool && (t.toolKind ?? Self.toolKind(for: t.url)) == "agents" {
+            if let name = t.customTitle, !name.isEmpty, Self.agentRunId(for: t.url) != nil { renameTab(t.id, to: name) }
+        }
+    }
+
     func renameTab(_ id: UUID, to name: String) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
