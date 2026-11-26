@@ -5,7 +5,7 @@
  * Timers tick through the DOM (tick.ts), never through React state.
  */
 import { highlightShell } from "../shellHighlight.js";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { baseName, shortPath } from "../../agentModel.js";
 import { fileIconName, LineIcon } from "../../gitIcons.js";
 import { ansiClass, parseAnsi } from "../ansi.js";
@@ -597,11 +597,7 @@ function LiveRow({ row }: { row: Extract<TimelineRow, { kind: "live" }> }): Reac
               )}
             </div>
           )}
-          <div className="ag-live__lines">
-            {row.thought.lines.map((l, i) => (
-              <div key={i}>{l}</div>
-            ))}
-          </div>
+          <ThoughtLines lines={row.thought.lines} />
         </div>
       )}
     </div>
@@ -901,3 +897,20 @@ export const TimelineRowView = memo(function TimelineRowView({ row }: { row: Tim
       return null;
   }
 });
+
+/** A thought's lines from their start; when they run longer than the block, the end fades out (never the start). */
+function ThoughtLines(props: { lines: string[] }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) setClipped(el.scrollHeight > el.clientHeight + 1);
+  }, [props.lines]);
+  return (
+    <div ref={ref} className={`ag-live__lines${clipped ? " is-clipped" : ""}`}>
+      {props.lines.map((l, i) => (
+        <div key={i}>{l}</div>
+      ))}
+    </div>
+  );
+}

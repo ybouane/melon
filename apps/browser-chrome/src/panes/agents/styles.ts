@@ -110,7 +110,8 @@ ${COMPOSER_CSS}
 .ag-live__time{color:var(--text-faint);font-size:11.5px;font-variant-numeric:tabular-nums;flex:none}
 .ag-live__thinking{display:flex;align-items:center;gap:8px;font-size:12.5px}
 .ag-live__thought{display:flex;flex-direction:column;gap:4px}
-.ag-live__lines{border-left:2px solid var(--border);padding-left:10px;margin-left:5px;color:var(--text-muted);font-size:12.5px;line-height:1.5;max-height:calc(4 * 1.5em);overflow:hidden;-webkit-mask-image:linear-gradient(to bottom,transparent,#000 1.2em);mask-image:linear-gradient(to bottom,transparent,#000 1.2em)}
+.ag-live__lines{border-left:2px solid var(--border);padding-left:10px;margin-left:5px;color:var(--text-muted);font-size:12.5px;line-height:1.5;max-height:calc(4 * 1.5em);overflow:hidden}
+.ag-live__lines.is-clipped{-webkit-mask-image:linear-gradient(to top,transparent,#000 1.2em);mask-image:linear-gradient(to top,transparent,#000 1.2em)}
 .ag-live__lines>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-working__phase{color:var(--text-muted);display:inline-flex;align-items:center;gap:6px}
 .ag-working__phase::before{content:"";width:3px;height:3px;border-radius:50%;background:var(--text-faint)}
