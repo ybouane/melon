@@ -70,10 +70,12 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         self.onPromote = onPromote
         self.onSplit = onSplit
         self.host = host
-        titleLabel.stringValue = url.host ?? url.absoluteString
+        // A Melon tool's address isn't shown: its page names itself (its title), and the address means nothing outside it.
+        let isTool = url.scheme == "melon"
+        titleLabel.stringValue = isTool ? "" : (url.host ?? url.absoluteString)
         host.onChange = { [weak self] info in
             self?.url = URL(string: info.url) ?? (self?.url ?? url)
-            self?.titleLabel.stringValue = info.title.isEmpty ? info.url : info.title
+            self?.titleLabel.stringValue = info.title.isEmpty ? (info.url.hasPrefix("melon:") ? "" : info.url) : info.title
         }
 
         // Dimming backdrop behind the peek, inside the window so its corners stay round. Click it to dismiss.
@@ -82,6 +84,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
         let rail = NSHostingView(rootView: PeekRail(
             canSplit: autoCloseOnBlur,
+            canCopy: !isTool,
             close: { [weak self] in self?.closeTapped() },
             promote: { [weak self] in self?.promoteTapped() },
             split: { [weak self] in self?.splitTapped() },
@@ -304,6 +307,8 @@ enum PeekEscape {
 /// The actions beside a peek: close, keep as a tab, put in a split, copy the link.
 private struct PeekRail: View {
     var canSplit: Bool
+    /// A Melon tool has no link to copy.
+    var canCopy = true
     var close: () -> Void
     var promote: () -> Void
     var split: () -> Void
@@ -315,10 +320,12 @@ private struct PeekRail: View {
             PeekRailButton(icon: "xmark", label: "Close (Esc)", action: close)
             PeekRailButton(icon: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", action: promote)
             if canSplit { PeekRailButton(icon: "rectangle.split.2x1", label: "Open in Split View", action: split) }
-            PeekRailButton(icon: copied ? "checkmark" : "link", label: "Copy Link") {
-                copy()
-                copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+            if canCopy {
+                PeekRailButton(icon: copied ? "checkmark" : "link", label: "Copy Link") {
+                    copy()
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
+                }
             }
             Spacer()
         }

@@ -190,10 +190,10 @@ struct PaneHeader: View {
         .onTapGesture {
             if labelOnly && !focused { browser.focusPane(tabId) } else { browser.focusPane(tabId); openCommandBar() }
         }
-        .a11yButton("Address bar", value: hasURL ? (info?.url ?? "") : "Empty",
+        .a11yButton("Address bar", value: !hasURL ? "Empty" : info?.kind == .tool ? (info?.displayTitle ?? "") : (info?.url ?? ""),
                     hint: "Opens the address bar to search or enter a web address",
                     activate: { browser.focusPane(tabId); openCommandBar() },
-                    actions: hasURL ? [A11yAction("Copy Link") { copyURL() }] : [])
+                    actions: hasURL && info?.kind != .tool ? [A11yAction("Copy Link") { copyURL() }] : [])
         .a11yKeyboard(cornerRadius: 16, activate: { browser.focusPane(tabId); openCommandBar() })
     }
 

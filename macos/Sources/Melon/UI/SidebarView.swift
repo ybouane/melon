@@ -1022,9 +1022,10 @@ struct SidebarView: View {
             Label(t.muted ? "Unmute" : "Mute", systemImage: t.muted ? "speaker.wave.2" : "speaker.slash")
         }
         .disabled(!t.audible && !t.muted)
-        Button { browser.copyLink(t.id) } label: { Label("Copy Link", systemImage: "link") }.disabled(t.url.isEmpty)
-        Button { browser.copyLinkAsMarkdown(t.id) } label: { Label("Copy Link as Markdown", systemImage: "text.badge.plus") }
-            .disabled(t.url.isEmpty)
+        if browser.hasShareableLink(t.id) {   // a Melon tool has no link to copy
+            Button { browser.copyLink(t.id) } label: { Label("Copy Link", systemImage: "link") }
+            Button { browser.copyLinkAsMarkdown(t.id) } label: { Label("Copy Link as Markdown", systemImage: "text.badge.plus") }
+        }
         Divider()
         Button { browser.archiveTab(t.id) } label: { Label("Archive Item", systemImage: "archivebox") }
             .disabled(!(t.kind == .web && t.url.hasPrefix("http") && !t.incognito))
@@ -1104,7 +1105,7 @@ struct SidebarView: View {
                remove: { browser.requestCloseTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
                reload: browser.awakeTabs.contains(tab.id) ? ({ browser.reload(tab.id) } as () -> Void) : nil,
-               copyLink: { browser.copyLink(tab.id) },
+               copyLink: browser.hasShareableLink(tab.id) ? ({ browser.copyLink(tab.id) } as () -> Void) : nil,
                closeOthers: { browser.closeOthers(tab.id) },
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
@@ -1227,7 +1228,7 @@ struct SidebarView: View {
         Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab.id) }
         Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
         Button("Duplicate") { browser.duplicate(tab.id) }
-        Button("Copy Link") { browser.copyLink(tab.id) }
+        if browser.hasShareableLink(tab.id) { Button("Copy Link") { browser.copyLink(tab.id) } }
         let others = model.spaces.filter { $0.id != tab.spaceId }
         if !others.isEmpty {
             Menu("Move to Space") {
@@ -2082,7 +2083,7 @@ private struct TabRow: View {
     var duplicate: () -> Void
     /// Reload the tab's page (web or tool); nil while it's asleep.
     var reload: (() -> Void)? = nil
-    var copyLink: () -> Void
+    var copyLink: (() -> Void)?
     var closeOthers: () -> Void
     var moveUp: () -> Void
     var moveDown: () -> Void
@@ -2415,7 +2416,7 @@ private struct TabRow: View {
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
             Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", action: toggleHeader)
             Button("Duplicate", action: duplicate)
-            Button("Copy Link", action: copyLink)
+            if let copyLink { Button("Copy Link", action: copyLink) }
             Divider()
             Button("Move Up", action: moveUp).disabled(!canMoveUp)
             Button("Move Down", action: moveDown).disabled(!canMoveDown)
