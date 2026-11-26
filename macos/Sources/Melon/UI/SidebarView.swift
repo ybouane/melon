@@ -1416,9 +1416,11 @@ private struct SpaceSwitcher: View {
     private let minSlot: CGFloat = 30
     /// The least room between two tiles, so the row never looks packed (and a tile's badges have room).
     private let minGap: CGFloat = 6
-    /// New Space on the right, and the same room on the left so the row stays centred: narrow, so more Spaces fit.
-    private let sideW: CGFloat = 18
-    /// New Space shows while the pointer is over the switcher (it stays reachable from the keyboard and VoiceOver).
+    /// New Space: it slides in on the right while the pointer is over the switcher, and the row gives up that room
+    /// (faded at its edge). The rest of the time the Spaces have the whole width.
+    private let plusW: CGFloat = 30
+    /// How far in from a cut edge the row fades out.
+    private let fadeW: CGFloat = 22
     @State private var switcherHovered = false
 
     /// Arc-style name bubble: the Space under the pointer, and the one whose name is showing.
@@ -1446,7 +1448,8 @@ private struct SpaceSwitcher: View {
     var body: some View {
         GeometryReader { geo in
             let spaces = model.spaces
-            let avail = max(slot, geo.size.width - sideW * 2)
+            let full = geo.size.width
+            let avail = max(slot, full - 12)
             let n = CGFloat(spaces.count)
             // Tiles keep their full size while they fit with snug gaps, then shrink (down to minSlot) so more Spaces
             // fit before the row has to scroll.
@@ -1454,9 +1457,9 @@ private struct SpaceSwitcher: View {
             // Room per gap if the row filled the width, kept between comfortable and airy.
             let gap = n > 1 ? min(14, max(minGap, (avail - n * size) / (n - 1))) : 0
             let overflows = n * size + max(0, n - 1) * gap > avail + 0.5
-            HStack(spacing: 0) {
-                Color.clear.frame(width: sideW, height: slot)
-                    .background(PanelAnchorReader(anchor: archiveAnchor))
+            // The part of the width the row shows: all of it, less the + while hovered.
+            let shown = full - (switcherHovered ? plusW : 0)
+            ZStack(alignment: .trailing) {
                 Group {
                     if overflows {
                         ScrollViewReader { proxy in
@@ -1472,11 +1475,7 @@ private struct SpaceSwitcher: View {
                             }
                             .coordinateSpace(name: "spaceSwitcherScroll")
                             // Fade only the side that has more Spaces to scroll to.
-                            .mask(LinearGradient(stops: [.init(color: atStart ? .black : .clear, location: 0),
-                                                         .init(color: .black, location: 0.08),
-                                                         .init(color: .black, location: 0.92),
-                                                         .init(color: atEnd ? .black : .clear, location: 1)],
-                                                 startPoint: .leading, endPoint: .trailing))
+                            .mask(edgeFade(width: shown, left: !atStart, right: !atEnd))
                             // The mask covers the room above and below the tiles too, so badges aren't cut off.
                             .padding(.vertical, -6)
                             .onPreferenceChange(SwitcherScrollEdges.self) { f in
@@ -1492,15 +1491,24 @@ private struct SpaceSwitcher: View {
                                 Motion.with(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
                             }
                         }
+                        .frame(width: shown)
                     } else {
+                        // Laid out across the whole width (it doesn't reflow on hover); the + trims its right end, faded.
                         row(spaces, gap: gap, size: size)
+                            .frame(width: full)
+                            .padding(.vertical, 6)
+                            .frame(width: shown, alignment: .leading)
+                            .mask(edgeFade(width: shown, left: false, right: switcherHovered))
+                            .padding(.vertical, -6)
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(width: full, alignment: .leading)
                 newSpaceButton
                     .opacity(switcherHovered ? 1 : 0)
-                    .animation(.easeOut(duration: 0.15), value: switcherHovered)
+                    .offset(x: switcherHovered ? 0 : 8)
             }
+            .animation(.easeOut(duration: 0.18), value: switcherHovered)
+            .background(PanelAnchorReader(anchor: archiveAnchor))
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
             .onHover { switcherHovered = $0 }
@@ -1526,6 +1534,8 @@ private struct SpaceSwitcher: View {
         }
         .onAppear {
             // Dev: `-melonTestSpaceTip <n>` shows the n-th Space's name bubble (screenshots without moving the pointer).
+            // Dev: `-melonTestSwitcherHover YES` shows the switcher as hovered (the + in, the row trimmed).
+            if UserDefaults.standard.bool(forKey: "melonTestSwitcherHover") { switcherHovered = true }
             let n = UserDefaults.standard.integer(forKey: "melonTestSpaceTip")
             if n > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if model.spaces.indices.contains(n - 1) { tipShown = model.spaces[n - 1].id } } }
         }
@@ -1616,7 +1626,7 @@ private struct SpaceSwitcher: View {
     private var newSpaceButton: some View {
         Image(systemName: "plus")
             .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(accentHex))
-            .frame(width: sideW, height: slot)
+            .frame(width: plusW - 4, height: slot)
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: accentHex, radius: 9))
             .onTapGesture { onNew() }
@@ -1624,6 +1634,16 @@ private struct SpaceSwitcher: View {
             .a11yButton("New Space", activate: onNew)
             .a11yKeyboard(cornerRadius: 9, activate: onNew)
             .contextMenu { Button("Archived Tabs…") { showArchive() } }
+    }
+
+    /// A mask that fades the row out over `fadeW` at a cut edge instead of clipping it hard.
+    private func edgeFade(width: CGFloat, left: Bool, right: Bool) -> some View {
+        let f = min(0.45, fadeW / max(width, 1))
+        return LinearGradient(stops: [.init(color: left ? .clear : .black, location: 0),
+                                      .init(color: .black, location: f),
+                                      .init(color: .black, location: 1 - f),
+                                      .init(color: right ? .clear : .black, location: 1)],
+                              startPoint: .leading, endPoint: .trailing)
     }
 
     private func showArchive() {
