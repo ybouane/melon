@@ -402,3 +402,43 @@ test("claude: a message sent while a turn runs (a queued_command attachment) is 
   assert.equal(users[0]!.turn, turns[turns.length - 1]!.turn, "it stays in the running turn");
   assert.equal(turns.length, 2, "it starts no turn of its own");
 });
+
+test("claude: AskUserQuestion is a question with its answers (from the tool result), not a raw tool call", async () => {
+  const dir = tmp("melon-natq-");
+  const log = new ClaudeLog(uid(), "/tmp/q");
+  log.turn("first", "one");
+  log.user("ask me");
+  const qs = [{ question: "Which color?", header: "Color", options: [{ label: "Red" }, { label: "Blue", description: "calm" }], multiSelect: true }];
+  const id = log.tool("AskUserQuestion", { questions: qs });
+  log.result(id, 'User has answered your questions: "Which color?"="Red, Blue".', { extra: { questions: qs, answers: { "Which color?": "Red, Blue" } } });
+  log.text("ok", "end_turn");
+  const p = log.pathIn(dir);
+  log.write(p);
+  const { events: evs } = await events("claude", p);
+  const q = items(evs).find((i) => i.type === "user_input_request")!;
+  assert.ok(q, "a question item");
+  assert.equal(q.payload.questions?.[0]?.question, "Which color?");
+  assert.equal(q.payload.questions?.[0]?.options[1]?.description, "calm");
+  assert.equal(q.payload.questions?.[0]?.multiSelect, true);
+  const upd = evs.find((e) => e.t === "update" && (e as { id: string }).id === id) as Extract<NativeEvent, { t: "update" }>;
+  assert.deepEqual(upd.payload?.answers, { "Which color?": ["Red", "Blue"] });
+});
+
+test("codex: request_user_input is a question with its answers, in rich and older rollouts", async () => {
+  for (const rich of [true, false]) {
+    const dir = tmp("melon-natxq-");
+    const log = new CodexLog(uid(), "/tmp/cx", rich);
+    log.turn("t1", "Plan it", "Here is the plan.");
+    const questions = [{ id: "scope", header: "Scope", question: "How far?", options: [{ label: "Small", description: "" }, { label: "Big", description: "" }], isOther: true }];
+    log.rec("response_item", { type: "function_call", name: "request_user_input", arguments: JSON.stringify({ questions }), call_id: "call_q" });
+    log.rec("response_item", { type: "function_call_output", call_id: "call_q", output: JSON.stringify({ answers: { scope: { answers: ["Small"] } } }) });
+    const p = log.pathIn(dir);
+    log.write(p);
+    const { events: evs } = await events("codex", p);
+    const q = items(evs).find((i) => i.type === "user_input_request");
+    assert.ok(q, `a question item (rich=${rich})`);
+    assert.equal(q!.payload.questions?.[0]?.id, "scope");
+    const upd = evs.find((e) => e.t === "update" && (e as { id: string }).id === "call_q") as Extract<NativeEvent, { t: "update" }>;
+    assert.deepEqual(upd.payload?.answers, { scope: ["Small"] }, `answers (rich=${rich})`);
+  }
+});

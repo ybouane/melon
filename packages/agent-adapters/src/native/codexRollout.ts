@@ -11,7 +11,7 @@
  * Messages and reasoning carry the same id in both and dedupe. Tool calls don't (a code-mode `exec` cell vs. the
  * commands it ran), so a "rich" rollout (one with ThreadItem tools) takes its tools from the ThreadItems only.
  */
-import type { ItemPayload, ItemStatus, ItemType, TodoStep, TurnUsage } from "@melon/types";
+import type { AgentQuestion, ItemPayload, ItemStatus, ItemType, TodoStep, TurnUsage } from "@melon/types";
 import { cleanUserText } from "../sessions.js";
 import { timeOf } from "./claudeLog.js";
 import { readLines } from "./tail.js";
@@ -43,6 +43,8 @@ export interface CodexState {
   usage?: TurnUsage;
   cwd?: string;
   model?: string;
+  /** Call ids of this rollout's `request_user_input` calls (their outputs carry the answers). */
+  asks?: string[];
 }
 
 const fresh = (rich?: boolean): CodexState => ({ v: 1, texts: [], ...(rich !== undefined ? { rich } : {}) });
@@ -114,6 +116,24 @@ function functionItem(name: string, args: Record<string, unknown>, raw: unknown)
       return { text: str(o.step) ?? "", status: s === "completed" || s === "in_progress" ? s : "pending" };
     });
     return { type: "todo_list", payload: { tool: name, steps, ...(str(args.explanation) ? { explanation: str(args.explanation) } : {}) }, status: "completed" };
+  }
+  // The agent's questions (Plan mode's request_user_input): a question with its answers, not a raw tool call.
+  if (n === "request_user_input") {
+    const questions: AgentQuestion[] = (Array.isArray(args.questions) ? args.questions : []).map((x, k) => {
+      const q = obj(x);
+      return {
+        id: str(q.id) ?? `q${k}`,
+        question: str(q.question) ?? "",
+        ...(str(q.header) ? { header: str(q.header) } : {}),
+        options: (Array.isArray(q.options) ? q.options : []).map((o) => {
+          const op = obj(o);
+          return { label: str(op.label) ?? "", ...(str(op.description) ? { description: str(op.description) } : {}) };
+        }),
+        allowOther: q.isOther !== false,
+        ...(q.isSecret ? { secret: true } : {}),
+      };
+    });
+    return { type: "user_input_request", payload: { tool: name, questions } };
   }
   if (n === "view_image") return { type: "image", payload: { tool: name, input: args, ...(str(args.path) ? { path: str(args.path) } : {}) } };
   if (name.includes("__")) {
@@ -435,7 +455,10 @@ export class CodexRolloutParser implements NativeParser {
     if (this.s.rich) {
       // A rich rollout: tools are its ThreadItems (the plan tool has none of its own).
       const plan = pt === "function_call" && str(p.name) === "update_plan";
-      if (!plan && (outputs || pt?.endsWith("_call"))) return;
+      // Questions have no ThreadItem of their own either: their call and its output (the answers) are read here.
+      const ask = (pt === "function_call" && str(p.name) === "request_user_input") ||
+        (outputs && (this.s.asks ?? []).includes(str(p.call_id) ?? ""));
+      if (!plan && !ask && (outputs || pt?.endsWith("_call"))) return;
     }
     const callId = str(p.call_id) ?? id;
     switch (pt) {
@@ -443,6 +466,7 @@ export class CodexRolloutParser implements NativeParser {
         const name = str(p.name) ?? "tool";
         const args = parseJson(p.arguments);
         const { type, payload, status } = functionItem(name, args, p.arguments);
+        if (type === "user_input_request") this.s.asks = [...(this.s.asks ?? []).slice(-20), callId];
         this.item({ id: callId, type, status: status ?? "running", payload }, l, at, out);
         return;
       }
@@ -468,6 +492,15 @@ export class CodexRolloutParser implements NativeParser {
         return;
       case "function_call_output":
       case "custom_tool_call_output": {
+        // A question's output is its answers: {"answers": {"<question id>": {"answers": ["…"]}}}.
+        if ((this.s.asks ?? []).includes(callId)) {
+          const got = obj(obj(parseJson(typeof p.output === "string" ? p.output : JSON.stringify(p.output ?? {}))).answers);
+          const answers = Object.fromEntries(
+            Object.entries(got).map(([k, v]) => [k, (Array.isArray(obj(v).answers) ? (obj(v).answers as unknown[]) : []).map(String)]),
+          );
+          out.push({ t: "update", id: callId, status: "completed", payload: { answers }, ...(at ? { at } : {}) });
+          return;
+        }
         const o = outputOf(p.output);
         out.push({
           t: "update",

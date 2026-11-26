@@ -17,7 +17,7 @@
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import type { ItemPayload, ItemType, TodoStep, TurnUsage } from "@melon/types";
+import type { AgentQuestion, ItemPayload, ItemType, TodoStep, TurnUsage } from "@melon/types";
 import { cleanUserText } from "../sessions.js";
 import type { NativeEvent, NativeLine, NativeParser } from "./types.js";
 
@@ -71,6 +71,26 @@ export function claudeToolItem(name: string, input: unknown): { type: ItemType; 
       return { text: str(o.content) ?? str(o.activeForm) ?? "", status: s === "completed" || s === "in_progress" ? s : "pending" };
     });
     return { type: "todo_list", payload: { ...base, steps } };
+  }
+  // The agent's questions (AskUserQuestion): shown as a question with its answers (read from the tool result), not as
+  // a raw tool call. Ids are the question text, as Claude keys the answers.
+  if (t === "askuserquestion") {
+    const questions: AgentQuestion[] = (Array.isArray(i.questions) ? i.questions : []).map((x) => {
+      const q = obj(x);
+      const text = str(q.question) ?? "";
+      return {
+        id: text,
+        question: text,
+        ...(str(q.header) ? { header: str(q.header) } : {}),
+        options: (Array.isArray(q.options) ? q.options : []).map((o) => {
+          const op = obj(o);
+          return { label: str(op.label) ?? "", ...(str(op.description) ? { description: str(op.description) } : {}) };
+        }),
+        ...(q.multiSelect ? { multiSelect: true } : {}),
+        allowOther: true,
+      };
+    });
+    return { type: "user_input_request", payload: { ...base, questions } };
   }
   if (t === "exitplanmode") return { type: "proposed_plan", payload: { ...base, ...(str(i.plan) ? { text: str(i.plan) } : {}) } };
   if (t.startsWith("mcp__")) {
@@ -241,6 +261,11 @@ export class ClaudeLogParser implements NativeParser {
       const { text, images } = resultText(b.content);
       const extra = obj(r.toolUseResult);
       const agentId = str(extra.agentId);
+      // AskUserQuestion's result: the answers by question text ("a, b" for several picks).
+      const ans = obj(extra.answers);
+      const answers = Object.keys(ans).length
+        ? Object.fromEntries(Object.entries(ans).map(([q, v]) => [q, String(v ?? "").split(", ").filter(Boolean)]))
+        : undefined;
       out.push({
         t: "update",
         id,
@@ -251,6 +276,7 @@ export class ClaudeLogParser implements NativeParser {
           ...(b.is_error ? { isError: true } : {}),
           ...(images ? { outputBytes: Buffer.byteLength(text) } : {}),
           ...(agentId ? { taskId: agentId } : {}),
+          ...(answers ? { answers } : {}),
           ...(typeof extra.totalDurationMs === "number" ? { durationMs: extra.totalDurationMs } : {}),
         },
       });
