@@ -8,13 +8,14 @@ import UniformTypeIdentifiers
 @MainActor
 enum SettingsDialog {
     enum Pane: String, CaseIterable, Identifiable {
-        case general, appearance, shortcuts, account, privacy, importing, connections, remoteAccess, agents, about, advanced
+        case general, appearance, spaces, shortcuts, account, privacy, importing, connections, remoteAccess, agents, about, advanced
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .general: return "General"
             case .appearance: return "Appearance"
+            case .spaces: return "Spaces"
             case .shortcuts: return "Shortcuts"
             case .account: return "Account & Sync"
             case .privacy: return "Privacy"
@@ -31,6 +32,7 @@ enum SettingsDialog {
             switch self {
             case .general: return "gearshape.fill"
             case .appearance: return "paintpalette.fill"
+            case .spaces: return "square.grid.2x2.fill"
             case .shortcuts: return "keyboard.fill"
             case .account: return "person.crop.circle.fill"
             case .privacy: return "hand.raised.fill"
@@ -47,6 +49,7 @@ enum SettingsDialog {
             switch self {
             case .general: return Color(hex: 0x9AA4B2)
             case .appearance: return Color(hex: 0xF0A0C8)
+            case .spaces: return Color(hex: 0x8FD1C7)
             case .shortcuts: return Color(hex: 0xF5A97D)
             case .account: return Color(hex: 0x7DB7F5)
             case .privacy: return Color(hex: 0x6FD3A8)
@@ -161,6 +164,8 @@ private struct SettingsDialogView: View {
         switch state.pane {
         case .general: GeneralPane()
         case .appearance: AppearancePane()
+        case .spaces:
+            if let wc = MainWindowController.frontmost { SpacesSettingsPane(model: wc.model, browser: wc.browser) }
         case .shortcuts: ShortcutsPane()
         case .account: AccountPane()
         case .privacy: PrivacyPane()
