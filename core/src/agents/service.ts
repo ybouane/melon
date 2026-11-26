@@ -3,6 +3,7 @@
  * ingestor, stream hub, command-output hub, native monitor, legacy projection, startup recovery. The `agents` module
  * (core/src/modules/agents.ts) is a thin RPC layer over this.
  */
+import { setPriority } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, PlanLimit, ThreadLiveFrame } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -103,6 +104,7 @@ export class AgentService {
           this.ingest.flush(threadId);
           this.ingest.clearLive(threadId);
         }
+        if (info.pid && state !== "exited" && this.isLocal(threadId)) lowerPriority(info.pid);
         this.run({ type: "runtime.state", commandId: "", threadId, sessionId, state, ...(info.pid ? { pid: info.pid } : {}), ...(info.reason ? { reason: info.reason } : {}) });
       },
     });
@@ -293,3 +295,25 @@ function quietImport(cmd: AgentCommand): "none" | "quiet" | "resync" {
   if (cmd.type !== "native.apply" || cmd.placement !== "history") return "none";
   return cmd.renumber ? "resync" : "quiet";
 }
+
+/** Agent processes already lowered (by pid). */
+const lowered = new Set<number>();
+
+/**
+ * An agent runs below Melon's own priority (nice 10, `MELON_AGENT_NICE` to change, 0 to turn off): its build or test
+ * run then uses whatever CPU is free without making Melon's windows, tabs and typing sluggish. The agent's process is
+ * lowered as soon as it's known; the commands it starts afterwards inherit it. (T3 Code runs agents at normal priority.)
+ */
+function lowerPriority(pid: number): void {
+  if (lowered.has(pid)) return;
+  lowered.add(pid);
+  if (lowered.size > 500) lowered.delete(lowered.values().next().value!);
+  const nice = Number(process.env.MELON_AGENT_NICE ?? 10);
+  if (!Number.isFinite(nice) || nice <= 0) return;
+  try {
+    setPriority(pid, Math.min(19, Math.round(nice)));
+  } catch (e) {
+    logDebug("agents", `couldn't lower the priority of agent process ${pid}`, e);
+  }
+}
+
