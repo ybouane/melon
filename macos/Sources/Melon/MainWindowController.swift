@@ -1060,6 +1060,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-editor-files <folder> opens <folder>/README.md in the editor, then (as a breadcrumb click does)
+        // moves that tab to Files in place and logs the tab's tool kind; MELON_SHOT_PATH gets a capture of Files.
+        if role == .primary, let folder = Self.argValue("--melon-test-editor-files") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Docs", folder: folder) { space in
+                    DispatchQueue.main.async {
+                        self.switchToSpace(space.id)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            let id = self.browser.newToolTab("editor", params: ["path": folder + "/README.md"])
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                                let js = "(() => { const u = new URL(location.href); const f = new URL('melon://files/'); f.searchParams.set('spaceId', u.searchParams.get('spaceId') || ''); f.searchParams.set('dir', '\(folder)/docs'); location.href = f.toString(); return {ok: true}; })()"
+                                (self.browser.host(for: id) as? EngineWebTab)?.evaluateJS(js) { _ in }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                                    let t = self.browser.info(id)
+                                    NSLog("%@", "[Melon] editor-files-test: tabs=\(self.browser.tabs.count) toolKind=\(t?.toolKind ?? "nil") url=\(t?.url ?? "nil")")
+                                    WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-editor-files.png")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if CommandLine.arguments.contains("--melon-test-delete-space") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 guard let self else { return }
