@@ -136,9 +136,11 @@ export interface RpcMethods {
   };
 
   // ── git (assumes the Space's folder IS the repo — PLAN.md §9.4) ──────────────
-  "git.status": { params: { spaceId: SpaceId }; result: GitStatus };
+  /** The repository a path is in: its top folder (absolute), or null when it isn't in one. */
+  "git.repoOf": { params: { spaceId: SpaceId; path: string }; result: { root: string | null } };
+  "git.status": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitStatus };
   "git.diff": {
-    params: { spaceId: SpaceId; path?: string; staged?: boolean };
+    params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; path?: string; staged?: boolean };
     result: GitFileDiff[];
   };
   /**
@@ -146,34 +148,34 @@ export interface RpcMethods {
    * untracked file (`untracked`) or a whole commit (`commit`, against its first parent).
    */
   "git.diffDetail": {
-    params: { spaceId: SpaceId; path?: string; staged?: boolean; untracked?: boolean; commit?: string };
+    params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; path?: string; staged?: boolean; untracked?: boolean; commit?: string };
     result: GitFileDiff[];
   };
-  "git.stage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
-  "git.unstage": { params: { spaceId: SpaceId; paths: string[] }; result: void };
+  "git.stage": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; paths: string[] }; result: void };
+  "git.unstage": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; paths: string[] }; result: void };
   /** Discard working-tree changes for the given paths (revert tracked to HEAD, remove untracked). */
-  "git.discard": { params: { spaceId: SpaceId; paths: string[] }; result: void };
+  "git.discard": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; paths: string[] }; result: void };
   /** `paths` commits exactly those files (staging them first) and leaves anything else staged alone. */
-  "git.commit": { params: { spaceId: SpaceId; message: string; paths?: string[]; /** Refuse if HEAD moved to another branch since the UI looked (T3 fixed commits landing on a switched branch). */ expectBranch?: string }; result: GitCommitInfo };
-  "git.branches": { params: { spaceId: SpaceId }; result: GitBranch[] };
-  "git.checkout": { params: { spaceId: SpaceId; branch: string; create?: boolean }; result: void };
-  "git.log": { params: { spaceId: SpaceId; limit?: number }; result: GitCommitInfo[] };
-  "git.push": { params: { spaceId: SpaceId }; result: void };
-  "git.pull": { params: { spaceId: SpaceId }; result: void };
+  "git.commit": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; message: string; paths?: string[]; /** Refuse if HEAD moved to another branch since the UI looked (T3 fixed commits landing on a switched branch). */ expectBranch?: string }; result: GitCommitInfo };
+  "git.branches": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitBranch[] };
+  "git.checkout": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; branch: string; create?: boolean }; result: void };
+  "git.log": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; limit?: number }; result: GitCommitInfo[] };
+  "git.push": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: void };
+  "git.pull": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: void };
   // Worktrees (PLAN.md §12) — list/add/remove/prune; each mutation returns the fresh list.
-  "git.worktrees": { params: { spaceId: SpaceId }; result: GitWorktree[] };
+  "git.worktrees": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitWorktree[] };
   "git.worktreeAdd": {
-    params: { spaceId: SpaceId; path?: string; branch?: string; commitish?: string; force?: boolean };
+    params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; path?: string; branch?: string; commitish?: string; force?: boolean };
     result: GitWorktree[];
   };
-  "git.worktreeRemove": { params: { spaceId: SpaceId; path: string; force?: boolean }; result: GitWorktree[] };
-  "git.worktreePrune": { params: { spaceId: SpaceId }; result: GitWorktree[] };
+  "git.worktreeRemove": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; path: string; force?: boolean }; result: GitWorktree[] };
+  "git.worktreePrune": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitWorktree[] };
   /** Which of the given Space-relative paths are git-ignored (for explorer dimming). */
-  "git.ignored": { params: { spaceId: SpaceId; paths: string[] }; result: string[] };
+  "git.ignored": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; paths: string[] }; result: string[] };
   // GitHub PRs via `gh` (PLAN.md §12)
-  "git.prList": { params: { spaceId: SpaceId }; result: GitPullRequest[] };
+  "git.prList": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitPullRequest[] };
   "git.prCreate": {
-    params: { spaceId: SpaceId; title: string; body?: string; base?: string; draft?: boolean };
+    params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; title: string; body?: string; base?: string; draft?: boolean };
     result: GitPullRequest;
   };
 

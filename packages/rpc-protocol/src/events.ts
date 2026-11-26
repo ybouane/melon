@@ -53,7 +53,7 @@ export interface CoreEvents {
   "space.updated": { space: Space };
   "space.removed": { id: string };
   "fs.changed": { spaceId: string; event: FsWatchEvent };
-  "git.changed": { spaceId: string; status: GitStatus };
+  "git.changed": { spaceId: string; status: GitStatus; /** Set when it is another repository than the Space folder's. */ repo?: string };
   /** Server-pushed diagnostics for an open document (path is Space-relative). */
   "lsp.diagnostics": { spaceId: string; path: string; diagnostics: LspDiagnostic[] };
   /** Remote (ssh) terminal connection lifecycle; `id` is the terminal/stream id. */

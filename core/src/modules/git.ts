@@ -303,24 +303,55 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return parsePorcelainStatus(raw);
   }
 
-  async function emitStatus(space: Space): Promise<GitStatus> {
+  async function emitStatus(space: Space, repo?: string): Promise<GitStatus> {
     const status = await readStatus(space);
-    ctx.bus.emit("git.changed", { spaceId: space.id, status });
+    ctx.bus.emit("git.changed", repo ? { spaceId: space.id, status, repo } : { spaceId: space.id, status });
     return status;
+  }
+
+  /** The Space, pointed at `repo` when given: another repository than its folder's (a path in or outside it). */
+  async function at(spaceId: Space["id"], repo?: string): Promise<Space> {
+    const space = await ctx.requireSpace(spaceId);
+    if (repo === undefined || repo === null || repo === "") return space;
+    if (typeof repo !== "string" || /[\0\r\n]/.test(repo)) throw new Error("invalid repo");
+    if (space.folder?.ssh) {
+      const root = space.folder.path ?? "~";
+      const path = repo.startsWith("/") || repo === "~" || repo.startsWith("~/") ? repo : posix.join(root, repo);
+      return { ...space, folder: { ...space.folder, path } };
+    }
+    return { ...space, folder: { ...(space.folder ?? {}), path: ctx.resolveInSpace(space, repo) } };
   }
 
   return {
     name: "git",
     handlers: {
-      "git.status": async ({ spaceId }) => readStatus(await ctx.requireSpace(spaceId)),
-      "git.diff": async ({ spaceId, path, staged }) => {
+      "git.repoOf": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
+        if (typeof path !== "string" || /[\0\r\n]/.test(path)) throw new Error("invalid path");
+        // A file's folder: git runs there (`-C` a file fails).
+        const dir = path === "." || path === "" ? "." : path.replace(/\/[^/]*$/, "") || "/";
+        try {
+          const top = (await gitRaw(space, ["-C", dir, "rev-parse", "--show-toplevel"])).trim();
+          return { root: top || null };
+        } catch {
+          // Maybe the path is itself a folder (a repo's top, or one inside it).
+          try {
+            const top = (await gitRaw(space, ["-C", path, "rev-parse", "--show-toplevel"])).trim();
+            return { root: top || null };
+          } catch {
+            return { root: null };
+          }
+        }
+      },
+      "git.status": async ({ spaceId, repo  }) => readStatus(await at(spaceId, repo)),
+      "git.diff": async ({ spaceId, repo, path, staged  }) => {
+        const space = await at(spaceId, repo);
         const args = ["diff", ...(staged ? ["--cached"] : [])];
         if (path) args.push("--", path);
         return parseUnifiedDiff(await gitRaw(space, args));
       },
-      "git.diffDetail": async ({ spaceId, path, staged, untracked, commit }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.diffDetail": async ({ spaceId, repo, path, staged, untracked, commit  }) => {
+        const space = await at(spaceId, repo);
         if (commit !== undefined) {
           if (!/^[0-9a-f]{7,64}$/i.test(commit)) throw new Error("invalid commit");
           const args = ["show", "--format=", ...DIFF_FLAGS, "-M", "-m", "--first-parent", commit];
@@ -340,27 +371,27 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (path) args.push("--", path);
         return parseDiffDetail(await gitRaw(space, args));
       },
-      "git.stage": async ({ spaceId, paths }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.stage": async ({ spaceId, repo, paths  }) => {
+        const space = await at(spaceId, repo);
         await gitRaw(space, ["add", "--", ...paths]);
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
-      "git.unstage": async ({ spaceId, paths }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.unstage": async ({ spaceId, repo, paths  }) => {
+        const space = await at(spaceId, repo);
         await gitRaw(space, ["reset", "-q", "--", ...paths]);
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
-      "git.discard": async ({ spaceId, paths }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.discard": async ({ spaceId, repo, paths  }) => {
+        const space = await at(spaceId, repo);
         // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
         await gitRaw(space, ["checkout", "--", ...paths]).catch((e) => logDebug("git", "discard: checkout skipped", e));
         await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) =>
           logDebug("git", "discard: clean skipped", e),
         );
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
-      "git.commit": async ({ spaceId, message, paths, expectBranch }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.commit": async ({ spaceId, repo, message, paths, expectBranch  }) => {
+        const space = await at(spaceId, repo);
         if (expectBranch) {
           const now = (await gitRaw(space, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
           if (now !== expectBranch) throw new Error(`The branch changed from ${expectBranch} to ${now}; nothing was committed.`);
@@ -370,7 +401,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           await gitRaw(space, ["commit", "-m", message, "--", ...paths]);
         } else await gitRaw(space, ["commit", "-m", message]);
         const hash = (await gitRaw(space, ["rev-parse", "HEAD"])).trim();
-        await emitStatus(space);
+        await emitStatus(space, repo);
         return {
           hash,
           shortHash: hash.slice(0, 7),
@@ -379,8 +410,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           subject: message.split("\n")[0] ?? message,
         } satisfies GitCommitInfo;
       },
-      "git.branches": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.branches": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         const out = await gitRaw(space, [
           "branch",
           "--list",
@@ -396,14 +427,14 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             upstream: upstream || undefined,
           }));
       },
-      "git.checkout": async ({ spaceId, branch, create }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.checkout": async ({ spaceId, repo, branch, create  }) => {
+        const space = await at(spaceId, repo);
         assertGitRef(branch, "branch");
         await gitRaw(space, create ? ["checkout", "-b", branch] : ["checkout", branch]);
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
-      "git.log": async ({ spaceId, limit }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.log": async ({ spaceId, repo, limit  }) => {
+        const space = await at(spaceId, repo);
         const fmt = `%H${SEP}%an${SEP}%aI${SEP}%s`;
         const out = await gitRaw(space, [
           "log",
@@ -418,24 +449,24 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
             return { hash, shortHash: hash.slice(0, 7), author, date: new Date(date).getTime(), subject };
           });
       },
-      "git.push": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.push": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         await gitRaw(space, ["push"]);
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
-      "git.pull": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.pull": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         await gitRaw(space, ["pull"]);
-        await emitStatus(space);
+        await emitStatus(space, repo);
       },
 
       // ── Worktrees (PLAN.md §12 — isolation for parallel agents; local + remote) ────────────
-      "git.worktrees": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.worktrees": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
       },
-      "git.worktreeAdd": async ({ spaceId, path, branch, commitish, force }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.worktreeAdd": async ({ spaceId, repo, path, branch, commitish, force  }) => {
+        const space = await at(spaceId, repo);
         // Default the location to a sibling of the repo (outside the working tree so it never shows up
         // in `git status`). `git rev-parse --show-toplevel` returns an absolute path on the remote host
         // too, so this resolves correctly for local AND remote-SSH spaces without guessing `~`.
@@ -465,8 +496,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         }
         return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
       },
-      "git.worktreeRemove": async ({ spaceId, path, force }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.worktreeRemove": async ({ spaceId, repo, path, force  }) => {
+        const space = await at(spaceId, repo);
         assertGitRef(path, "path");
         try {
           await gitRaw(space, ["worktree", "remove", ...(force ? ["--force"] : []), path]);
@@ -479,15 +510,15 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         }
         return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
       },
-      "git.worktreePrune": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.worktreePrune": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         await gitRaw(space, ["worktree", "prune"]);
         return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));
       },
 
       // ── Ignored-file check for explorer decorations (batched, like VS Code's GitIgnore provider) ─
-      "git.ignored": async ({ spaceId, paths }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.ignored": async ({ spaceId, repo, paths  }) => {
+        const space = await at(spaceId, repo);
         if (paths.length === 0) return [];
         try {
           // check-ignore -z --stdin: NUL-delimited in & out; matched (ignored) paths are echoed back.
@@ -500,8 +531,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
 
       // ── GitHub PRs via `gh` (§12) — local spaces only (gh runs against the local checkout) ────
-      "git.prList": async ({ spaceId }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.prList": async ({ spaceId, repo  }) => {
+        const space = await at(spaceId, repo);
         if (space.folder?.ssh) return []; // `gh` runs against the local checkout; skip for remote spaces
         return new Promise<GitPullRequest[]>((resolve) => {
           execFile(
@@ -536,8 +567,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           );
         });
       },
-      "git.prCreate": async ({ spaceId, title, body, base, draft }) => {
-        const space = await ctx.requireSpace(spaceId);
+      "git.prCreate": async ({ spaceId, repo, title, body, base, draft  }) => {
+        const space = await at(spaceId, repo);
         const args = ["pr", "create", "--title", title, "--body", body ?? ""];
         if (base) args.push("--base", base);
         if (draft) args.push("--draft");

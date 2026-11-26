@@ -268,3 +268,20 @@ test("fs: the Mac's own tools reach files outside the Space folder, named by the
   assert.ok(inside.every((e) => !e.path.startsWith("/")), JSON.stringify(inside));
   c.close();
 });
+
+test("git: another repository than the Space folder's, and the repository a path is in", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const space = await c.call<Space>("spaces.create", { name: "Other repo", folder: { path: repoDir } });
+  const other = await mkdtemp(join(tmpdir(), "melon-other-repo-"));
+  execFileSync("git", ["init", "-q", other]);
+  await mkdir(join(other, "sub"));
+  await writeFile(join(other, "sub", "new.txt"), "x\n");
+  const st = await c.call<GitStatus>("git.status", { spaceId: space.id, repo: other });
+  assert.ok(st.files.some((f) => f.path === "sub/"), JSON.stringify(st.files));
+  const of = await c.call<{ root: string | null }>("git.repoOf", { spaceId: space.id, path: join(other, "sub", "new.txt") });
+  assert.equal(of.root && (await import("node:fs")).realpathSync(of.root), (await import("node:fs")).realpathSync(other));
+  const none = await c.call<{ root: string | null }>("git.repoOf", { spaceId: space.id, path: tmpdir() });
+  assert.equal(none.root, null);
+  c.close();
+});

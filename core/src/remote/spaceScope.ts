@@ -140,6 +140,14 @@ export function confinePath(space: Space, root: string, rel: unknown, method: st
 
 function pathsOf(method: string, params: any): unknown[] {
   if (!params || typeof params !== "object") return [];
+  // Another repository than the Space folder's: it, and every path in the call taken from it, stay inside the Space.
+  if (method.startsWith("git.") && params.repo !== undefined && params.repo !== null && params.repo !== "") {
+    const repo = params.repo;
+    if (typeof repo !== "string") return [42];
+    const inner = pathsOf(method, { ...params, repo: undefined });
+    return [repo, ...inner.map((p) => (typeof p === "string" && !p.startsWith("/") ? posix.join(repo, p) : p))];
+  }
+  if (method === "git.repoOf") return [params.path];
   if (method.startsWith("fs.")) return [params.path, params.dir, params.from, params.to];
   if (method.startsWith("lsp.")) return [params.path];
   if (method === "git.diff" || method === "git.diffDetail") return [params.path];
