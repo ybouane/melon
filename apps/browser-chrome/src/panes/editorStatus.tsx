@@ -2,7 +2,7 @@
  * The Editor's slim footer (cursor, selection, language, indent, encoding, EOL, problems, LSP state) and its pickers.
  * All of it reports on and drives the Monaco instance; EditorPane owns the state.
  */
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Ico } from "./filesIcons.js";
 import { Popover, PopItem } from "./filesUi.js";
 import { filterLanguages, indentLabel, languageLabel } from "./editorModel.js";
@@ -98,6 +98,8 @@ function LanguagePicker({
 }
 
 export interface EditorStatusProps {
+  /** This file's state in its git repository, when it has changes: a label, lines added/removed, and Source Control. */
+  git?: { label: string; state: string; add?: number; del?: number; onOpen: (ev: ReactMouseEvent) => void };
   line: number;
   col: number;
   selection: string;
@@ -129,6 +131,14 @@ export function EditorStatus(p: EditorStatusProps): ReactNode {
     : "";
   return (
     <div className="ed-status">
+      {p.git && (
+        <button className={`ed-stat ed-git is-${p.git.state}`} title="Show the changes in Source Control" onClick={p.git.onOpen}>
+          <span className="ed-git__dot" />
+          {p.git.label}
+          {p.git.add !== undefined && p.git.add > 0 && <span className="ed-git__add">+{p.git.add}</span>}
+          {p.git.del !== undefined && p.git.del > 0 && <span className="ed-git__del">−{p.git.del}</span>}
+        </button>
+      )}
       {p.readOnly && (
         <span className="ed-stat is-static" title="This file can't be saved from here">
           <Ico name="lock" size={13} />

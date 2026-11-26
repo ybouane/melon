@@ -30,6 +30,12 @@ export const EDITOR_CSS = `
 @container edroot (max-height:220px){.ed-status{display:none}}
 .ed-spacer{flex:1;min-width:0}
 .ed-stat{display:inline-flex;align-items:center;gap:5px;height:26px;min-width:26px;padding:0 7px;border:0;border-radius:6px;background:transparent;color:inherit;font:12px/1 var(--font-ui);white-space:nowrap;cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
+.ed-git__dot{width:7px;height:7px;border-radius:50%;background:var(--warning)}
+.ed-git.is-untracked .ed-git__dot,.ed-git.is-added .ed-git__dot{background:var(--success)}
+.ed-git.is-deleted .ed-git__dot,.ed-git.is-conflicted .ed-git__dot{background:var(--danger)}
+.ed-git.is-renamed .ed-git__dot{background:var(--accent-text)}
+.ed-git__add{color:var(--success);font-variant-numeric:tabular-nums}
+.ed-git__del{color:var(--danger);font-variant-numeric:tabular-nums}
 button.ed-stat:hover,button.ed-stat.is-open{background:var(--bg-hover);color:var(--text)}
 button.ed-stat:active{background:var(--bg-active)}
 button.ed-stat:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--accent-line)}

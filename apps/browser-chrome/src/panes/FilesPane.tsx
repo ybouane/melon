@@ -25,6 +25,7 @@ import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import { paneParams } from "./util.js";
 import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
+import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { PREVIEW_CSS } from "./filePreview.js";
 import { FILES_CSS, FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
@@ -373,27 +374,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }, 150);
   });
 
-  // ── Git decorations (PLAN.md §9.3): repo-wide status, live; paths are Space-root relative; local + remote ──
-  const [git, setGit] = useState<GitStatus | null>(null);
+  // ── Git decorations (PLAN.md §9.3): the status of the repository this folder is in (the Space folder's, one nested
+  // in it, or one outside it), live; local + remote. Shared with the editor (gitShared.ts).
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
-  useEffect(() => {
-    if (!spaceId) return setGit(null);
-    client
-      .call("git.status", { spaceId })
-      .then(setGit)
-      .catch(() => setGit(null));
-  }, [spaceId, client]);
-  useCoreEvent("git.changed", (p) => {
-    if (p.spaceId === spaceId) setGit(p.status);
-  });
-  const gitMap = useMemo(() => {
-    const m = new Map<string, GitFileState>();
-    for (const f of git?.files ?? []) {
-      const st = f.worktree !== "clean" ? f.worktree : f.index;
-      if (st !== "clean") m.set(f.path, st);
-    }
-    return m;
-  }, [git]);
+  const repoState = useRepoStatus(spaceId, dir, rootPath);
+  const git = repoState.status;
+  const gitMap = repoState.states;
   const gitDirs = useMemo(() => dirtyFolders(gitMap.keys()), [gitMap]);
 
   // ── Rows ──
@@ -431,7 +417,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // Which visible paths are ignored: one batched `git check-ignore`, only for what's on screen.
   const pathsKey = useMemo(() => entryRows.map((r) => r.entry.path).join("\n"), [entryRows]);
   useEffect(() => {
-    if (!spaceId || !git || !pathsKey) return setIgnored(new Set());
+    // (In the Space folder's own repository: its paths are the ones shown.)
+    if (!spaceId || !git || !pathsKey || repoState.repo) return setIgnored(new Set());
     let alive = true;
     const t = setTimeout(() => {
       client
@@ -758,6 +745,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             { id: "newFolder", label: "New Folder Inside" },
           ] as MenuItem[])
         : []),
+      ...(spaceId && repoState.root && !multi && (gitMap.has(e.path) || !isFile)
+        ? [{ id: "git", label: isFile ? "Show Changes" : "Open in Source Control" } as MenuItem]
+        : []),
       { type: "separator" },
       { id: "rename", label: "Rename", enabled: !multi },
       { id: "duplicate", label: "Duplicate", enabled: !multi },
@@ -779,6 +769,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         break;
       case "run":
         run(e);
+        break;
+      case "git":
+        if (!spaceId || !repoState.root) break;
+        // A file: its diff in its repository. A folder: Source Control on the repository it's in (or is).
+        if (isFile) openSourceControl(spaceId, repoState.repo, pathInRepo(e.path, repoState.root, rootPath));
+        else openSourceControl(spaceId, e.path === "." ? repoState.repo : e.path.startsWith("/") ? e.path : rootPath ? `${rootPath}/${e.path}` : e.path);
         break;
       case "newFile":
         beginCreate("file", e.path);
@@ -814,6 +810,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "upload", label: "Upload Files…" },
       { type: "separator" },
       { id: "refresh", label: "Refresh" },
+      ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
       { id: "download", label: "Download as Archive…" },
     ];
@@ -829,6 +826,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         break;
       case "refresh":
         reloadVisible();
+        break;
+      case "git":
+        if (spaceId) openSourceControl(spaceId, repoState.repo);
         break;
       case "reveal":
         reveal(here);

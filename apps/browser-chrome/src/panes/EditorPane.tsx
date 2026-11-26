@@ -22,7 +22,7 @@ import {
 } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { editor as MonacoEditor } from "monaco-editor";
-import type { FsEntry } from "@melon/types";
+import type { FsEntry, GitFileDiff } from "@melon/types";
 import { useClient, useCoreEvent } from "@melon/client";
 import { languageForPath, languageForContent, paneParams } from "./util.js";
 import { attachLsp, type LspState } from "./lspClient.js";
@@ -45,7 +45,9 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { baseName, errorText, formatBytes, fsStat, parentOf, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { baseName, errorText, formatBytes, fsStat, gitLabel, parentOf, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
+import { diffStats } from "./gitModel.js";
 import { Banner, PathBar, PopItem, Popover } from "./filesUi.js";
 
 type View = "code" | "preview" | "split";
@@ -117,6 +119,26 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [rootLabel, setRootLabel] = useState("Project");
   const [rootPath, setRootPath] = useState<string | null>(null);
   const [remote, setRemote] = useState(false);
+  // ── Git: this file's state in its repository (the Space folder's, a nested one, or one outside it) ──
+  const repoState = useRepoStatus(spaceId, path ?? undefined, rootPath);
+  const gitState = path ? repoState.states.get(toSpacePath(path, rootPath)) : undefined;
+  const [gitCounts, setGitCounts] = useState<{ add: number; del: number } | null>(null);
+  const gitSig = repoState.status ? JSON.stringify(repoState.status.files.find((f) => repoState.root && path && f.path === pathInRepo(path, repoState.root, rootPath)) ?? null) : "";
+  useEffect(() => {
+    if (!spaceId || !path || !repoState.root || !gitState || gitState === "untracked") return setGitCounts(null);
+    let alive = true;
+    (client as unknown as { call(m: string, p: unknown): Promise<GitFileDiff[]> })
+      .call("git.diffDetail", { spaceId, ...(repoState.repo ? { repo: repoState.repo } : {}), path: pathInRepo(path, repoState.root, rootPath) })
+      .then((files) => {
+        if (!alive) return;
+        const s = files.reduce((a, f) => { const d = diffStats(f); return { add: a.add + d.add, del: a.del + d.del }; }, { add: 0, del: 0 });
+        setGitCounts(s);
+      })
+      .catch(() => alive && setGitCounts(null));
+    return () => {
+      alive = false;
+    };
+  }, [client, spaceId, path, repoState.root, repoState.repo, gitState, gitSig, rootPath]);
 
   // ── Monaco ──
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
@@ -766,6 +788,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           )
         : status === "ready" && (
             <EditorStatus
+              git={
+                gitState && spaceId && path && repoState.root
+                  ? {
+                      label: gitLabel(gitState),
+                      state: gitState,
+                      add: gitCounts?.add,
+                      del: gitCounts?.del,
+                      onOpen: (ev) => openSourceControl(spaceId, repoState.repo, pathInRepo(path, repoState.root!, rootPath), ev.metaKey || ev.altKey || ev.shiftKey ? ev : null),
+                    }
+                  : undefined
+              }
               line={cursor.line}
               col={cursor.col}
               selection={selection}
