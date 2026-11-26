@@ -204,7 +204,7 @@ export function MorePanel(props: {
     setRemoving(null);
     let live = true;
     client
-      .call("git.prList", { spaceId })
+      .call("git.prList", { spaceId, ...rp })
       .then((p) => live && setPrs(p))
       .catch(() => live && setPrs([]));
     return () => {

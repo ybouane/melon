@@ -103,18 +103,18 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const refresh = useCallback(() => {
     if (!spaceId) return;
     client
-      .call("git.status", { spaceId })
+      .call("git.status", { spaceId, ...rp })
       .then((s) => {
         setStatus(s);
         setStatusError(null);
       })
       .catch((e) => setStatusError(errorText(e)));
     client
-      .call("git.worktrees", { spaceId })
+      .call("git.worktrees", { spaceId, ...rp })
       .then(setWorktrees)
       .catch(() => setWorktrees([]));
     client
-      .call("git.branches", { spaceId })
+      .call("git.branches", { spaceId, ...rp })
       .then(setBranches)
       .catch(() => setBranches([]));
   }, [client, spaceId, rp]);
@@ -196,7 +196,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || tab !== "history") return;
     let live = true;
     client
-      .call("git.log", { spaceId, limit: logLimit })
+      .call("git.log", { spaceId, ...rp, limit: logLimit })
       .then((c) => {
         if (!live) return;
         setCommits(c);
