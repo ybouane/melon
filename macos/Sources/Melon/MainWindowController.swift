@@ -1071,6 +1071,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Work", folder: nil) { _ in }
+                self.model.createSpace(name: "Personal", folder: nil) { _ in }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.showSettings(pane: .spaces)
+                    NSLog("%@", "[Melon] settings-spaces-test: pane")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    if let sp = self.model.spaces.first, let w = SettingsDialog.window { SpaceEditor.present(space: sp, model: self.model, over: w) }
+                    NSLog("%@", "[Melon] settings-spaces-test: settings=\(SettingsDialog.window != nil) spaces=\(self.model.spaces.count)")
+                }
+            }
+        }
         // Dev: --melon-test-git-repo <space folder> <repo> <file>: Source Control on a repository outside the Space folder,
         // opened on <file>; then the same tab shows <repo>/<file> in the editor. Captures each (MELON_SHOT_PATH, -2).
         if role == .primary, let folder = Self.argValue("--melon-test-git-repo"),
