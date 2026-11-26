@@ -1713,17 +1713,30 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           const ext = (/\.([a-z0-9]+)$/i.exec(rel)?.[1] ?? "png").toLowerCase();
           const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : `image/${ext}`;
           // Inside the Space first; an image elsewhere (a screenshot in /tmp) through the run, image types only.
-          hit = client
-            .call("fs.readBase64", { spaceId, path: rel })
-            .then((r) => `data:${mime};base64,${r.dataBase64}`)
-            .catch(() =>
-              activeRun
-                ? client
-                    .call("agents.readImage", { runId: activeRun, path })
-                    .then((r) => r.dataUrl)
-                    .catch(() => null)
-                : null,
-            );
+          const once = (): Promise<string | null> =>
+            client
+              .call("fs.readBase64", { spaceId, path: rel })
+              .then((r) => `data:${mime};base64,${r.dataBase64}`)
+              .catch(() =>
+                activeRun
+                  ? client
+                      .call("agents.readImage", { runId: activeRun, path })
+                      .then((r) => r.dataUrl)
+                      .catch(() => null)
+                  : null,
+              );
+          // A remote Space's link can be down for a moment (a reconnect): try again before giving up, and never keep a
+          // failure (it left the image a file chip until the pane was reloaded).
+          const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+          hit = (async () => {
+            for (const wait of [0, 1500, 4000, 9000]) {
+              if (wait) await pause(wait);
+              const url = await once();
+              if (url) return url;
+            }
+            imageCache.current.delete(rel);
+            return null;
+          })();
           imageCache.current.set(rel, hit);
         }
         return hit;
