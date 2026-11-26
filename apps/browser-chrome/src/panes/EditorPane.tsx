@@ -160,7 +160,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     client
       .call("spaces.get", { id: spaceId })
       .then((s) => {
-        const isRemote = !!s?.folder?.ssh;
+        const isRemote = !!(s?.folder?.ssh || s?.folder?.environmentId);
         setRemote(isRemote);
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
         setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");

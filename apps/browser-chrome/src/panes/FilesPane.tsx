@@ -178,7 +178,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // The Space's folder (absolute): a folder inside it is named relative to it, one outside by its full path.
   const [rootPath, setRootPath] = useState<string | null>(null);
   const rootPathRef = useRef<string | null>(null);
-  const [remote, setRemote] = useState(false); // SSH-backed Space: Download replaces Reveal in Finder
+  const [remote, setRemote] = useState(false); // a Space on another machine: Download replaces Reveal in Finder
   const [spaceGrace, setSpaceGrace] = useState(true); // the Space id can arrive just after first paint
 
   // ── What's loaded ──
@@ -242,7 +242,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     client
       .call("spaces.get", { id: spaceId })
       .then((s) => {
-        setRemote(!!s?.folder?.ssh);
+        // On another machine (an SSH host or a Melon Server): nothing to reveal in this Mac’s Finder.
+        setRemote(!!(s?.folder?.ssh || s?.folder?.environmentId));
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
         // A folder-less Space browses the home directory, which is what its root is.
         setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
