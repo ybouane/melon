@@ -841,7 +841,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         // Disconnected again while Melon was still being set up on the host: leave the new environment idle.
         .then(async (id) => {
           if (this.manual.has(spaceId)) await this.disconnectSpace(spaceId);
-          else if (id) this.link(id).start({ manual: true });
+          else if (id) {
+            this.link(id).start({ manual: true });
+            // Its agent views pick up where they were (they were told it was disconnected).
+            for (const threadId of this.ctx.runtime.agentSubs.openThreads())
+              if (this.ctx.runtime.runSpaces.get(threadId) === spaceId) this.ctx.bus.emit("agent.resync", { threadId, reason: "resync_required" });
+          }
         })
         .catch(() => {})
         .finally(() => void this.publishStatus());
@@ -851,8 +856,26 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   /** Take a Space offline: its environment link stops (the remote Core keeps running agents on the host). */
+  /** The Space (this device's id) a call without a spaceId belongs to: its conversation's or its terminal's. */
+  private spaceOfRoute(params: any): string | undefined {
+    const k = runKey(params);
+    if (k) return this.ctx.runtime.runSpaces.get(k);
+    if (typeof params?.id === "string") return this.terms.get(params.id)?.spaceId;
+    return undefined;
+  }
+
+  /** Whether events for this conversation are held back (its Space was disconnected here). */
+  private threadSilenced(threadId: string | undefined): boolean {
+    const sp = threadId ? this.ctx.runtime.runSpaces.get(threadId) : undefined;
+    return !!sp && this.manual.has(sp);
+  }
+
   async disconnectSpace(spaceId: string): Promise<SpaceConnection[]> {
     this.manual.add(spaceId);
+    // Its open views learn at once: agent views resubscribe (and are told it's disconnected), terminals show it.
+    for (const threadId of this.ctx.runtime.agentSubs.openThreads())
+      if (this.ctx.runtime.runSpaces.get(threadId) === spaceId) this.ctx.bus.emit("agent.resync", { threadId, reason: "resync_required" });
+    for (const [id, t] of this.terms) if (t.spaceId === spaceId) this.termStatus(id, t, "failed", "This Space is disconnected.");
     const sp = await this.ctx.store.getSpace(spaceId as never);
     const envId = sp?.folder?.environmentId;
     // Only stop the link when no other connected Space still uses that environment.
@@ -1112,6 +1135,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       case "agent.thread": {
         this.runOwner.set(payload.threadId, envId);
+        if (this.threadSilenced(payload.threadId)) return;
         const ev = payload.event?.type === "thread.upserted" ? { ...payload.event, thread: this.mapThreadSpaces(envId, payload.event.thread) } : payload.event;
         this.ctx.bus.emit("agent.thread", { ...payload, event: ev });
         return;
@@ -1121,6 +1145,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       case "agent.draft":
       case "agent.resync": {
         this.runOwner.set(payload.threadId, envId);
+        if (this.threadSilenced(payload.threadId)) return;
         this.ctx.bus.emit(event as never, payload as never);
         return;
       }
@@ -1603,6 +1628,16 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       envId = await this.findRunOwner(runKey(params)!);
     else if (params?.id && this.ptyOwner.has(params.id)) envId = this.ptyOwner.get(params.id)!;
     if (!envId) return { handled: false };
+    // A Space is the unit that's connected or not: a call that reached its server through a conversation or a terminal
+    // (no spaceId of its own) is refused when that conversation's or terminal's Space was disconnected, instead of
+    // going on (and waking the server link) as if nothing happened.
+    if (!space) {
+      const owner = this.spaceOfRoute(params);
+      if (owner && this.manual.has(owner)) {
+        const name = (await this.ctx.store.getSpace(owner as never))?.name ?? "This Space";
+        throw new RpcError("unavailable", `${name} is disconnected. Connect it from the sidebar to use it.`);
+      }
+    }
 
     const client = await this.link(envId).ready(25_000);
     const args = { ...params };
