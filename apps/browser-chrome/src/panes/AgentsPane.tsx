@@ -830,10 +830,21 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch(() => setGit(null));
   }, [client, spaceId]);
 
-  useEffect(() => {
+  // The agents and their models. In a remote Space this asks the server, which may not be reachable yet (a tab
+  // restored before the link is up, a tunnel reconnecting): retry with a growing pause, and again when the link comes
+  // back, instead of leaving the model list empty for good.
+  const [platformsError, setPlatformsError] = useState<string | null>(null);
+  const platformsTry = useRef(0);
+  const platformsRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadPlatforms = useCallback(() => {
+    if (platformsRetry.current) clearTimeout(platformsRetry.current);
+    platformsRetry.current = null;
     client
       .call("agents.platforms", spaceId ? { spaceId } : {})
       .then((p) => {
+        if (!p.length) throw new Error("No agents were found.");
+        platformsTry.current = 0;
+        setPlatformsError(null);
         setPlatforms(p);
         const firstAvail = p.find((x) => x.available) ?? p[0];
         if (firstAvail) {
@@ -841,12 +852,26 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           const m = firstAvail.models.find((x) => x.available) ?? firstAvail.models[0];
           if (m) setDraftModel((cur) => cur || m.id);
         }
+        setPlatformsLoaded(true);
       })
-      .catch(() => {})
-      .finally(() => setPlatformsLoaded(true));
+      .catch((e: unknown) => {
+        const n = platformsTry.current++;
+        if (n < 6) platformsRetry.current = setTimeout(loadPlatforms, Math.min(1000 * 2 ** n, 15_000));
+        else {
+          setPlatformsError(e instanceof Error ? e.message : String(e));
+          setPlatformsLoaded(true);
+        }
+      });
+  }, [client, spaceId]);
+  useEffect(() => () => {
+    if (platformsRetry.current) clearTimeout(platformsRetry.current);
+  }, []);
+  useEffect(() => {
+    platformsTry.current = 0;
+    loadPlatforms();
     refreshRuns();
     refreshGit();
-  }, [client, refreshRuns, refreshGit, spaceId]);
+  }, [loadPlatforms, refreshRuns, refreshGit]);
 
   // Dynamic model detection (PLAN.md §7): once a platform is authenticated, ask the Core for the models the user
   // actually has. The ref guards against re-running on platform-state churn; `force` re-detects after a key change.
@@ -890,6 +915,14 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .catch(() => {});
   }, [client, draftPlatform, detectFor, spaceId]);
 
+  // The remote Space came (back) online: fetch what it failed to answer while it was away.
+  useCoreEvent("remote.status", (p) => {
+    if (!spaceId || !p?.spaces?.some((x) => x.spaceId === spaceId && x.state === "connected")) return;
+    if (!platforms.some((x) => x.models.length)) {
+      platformsTry.current = 0;
+      loadPlatforms();
+    }
+  });
   useCoreEvent("agent.updated", (p) => {
     refreshRuns();
     // A run changed state (a turn started or ended): also fetch the log past what this view holds, so live events lost
@@ -980,7 +1013,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // Back online (a reload that beat the Core, a server link that came back): the run list again.
   const wasOnline = useRef(connected);
   useEffect(() => {
-    if (connected && !wasOnline.current) refreshRuns();
+    if (connected && !wasOnline.current) {
+      refreshRuns();
+      if (!platforms.some((x) => x.models.length)) {
+        platformsTry.current = 0;
+        loadPlatforms();
+      }
+    }
     wasOnline.current = connected;
   }, [connected, refreshRuns]);
   /** The link was up once: only then is a drop worth a banner (not while the first downlink opens). */
@@ -2121,6 +2160,22 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   <Spinner size={13} />
                   <span>{platformsLoaded ? `Finding your ${activePlatform ? platformName(activePlatform.id) : ""} models…` : "Looking for agents…"}</span>
                 </div>
+              )}
+              {!modelsLoading && models.length === 0 && (
+                <button
+                  className="mln-pop__item ag-pop__row"
+                  onClick={() => {
+                    platformsTry.current = 0;
+                    setPlatformsError(null);
+                    setPlatformsLoaded(false);
+                    loadPlatforms();
+                    detectFor(draftPlatform, true);
+                  }}
+                >
+                  <span className="ag-pop__desc">
+                    {platformsError ? `Couldn't load the models: ${platformsError}` : "No models found."} Try again
+                  </span>
+                </button>
               )}
               {(moreModels ? models : models.filter((m) => !m.hidden || m.id === curModelId)).map((m) => (
                 <button
