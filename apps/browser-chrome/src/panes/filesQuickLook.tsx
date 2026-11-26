@@ -237,7 +237,7 @@ export function QuickLook(p: QuickLookProps): ReactNode {
               />
             ) : preview.t === "text" ? (
               preview.kind === "markdown" || preview.kind === "svg" ? (
-                <TextPreview kind={preview.kind} text={preview.text} />
+                <TextPreview kind={preview.kind} text={preview.text} path={entry.path} spaceId={p.spaceId} />
               ) : (
                 <CodeView text={preview.text} path={entry.path} />
               )

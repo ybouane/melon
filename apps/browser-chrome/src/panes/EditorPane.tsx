@@ -754,7 +754,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             </div>
             {previewable && view !== "code" && (
               <div className="ed-pane-prev mln-scroll">
-                <TextPreview kind={kind} text={previewText} />
+                <TextPreview kind={kind} text={previewText} path={path ?? undefined} spaceId={spaceId ?? undefined} />
               </div>
             )}
           </div>

@@ -9,6 +9,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { FileTypeIcon } from "./filesIcons.js";
 import { formatBytes, kindLabel } from "./filesModel.js";
+import { toolURL } from "../toolUrl.js";
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
 /** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
@@ -136,16 +137,81 @@ export function sanitizeSvg(text: string): string {
   return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } });
 }
 
-/** A link in rendered markdown opens a new tab: following it in place would navigate the tool away and lose the buffer. */
-function openPreviewLink(e: ReactMouseEvent): void {
-  const a = (e.target as HTMLElement).closest("a");
-  if (!a) return;
-  e.preventDefault();
-  if (/^(https?|mailto):/i.test(a.href)) window.open(a.href, "_blank");
+/** Resolve a link written in a file at `from` the way a Markdown viewer would: relative to that file's folder (`..` and
+ *  `.` folded, a leading `/` or `~` kept as is). Works for absolute and Space-relative `from` paths alike. */
+export function resolveFromFile(link: string, from: string | undefined): string {
+  if (!from || link.startsWith("/") || link.startsWith("~")) return link;
+  const dir = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
+  const out: string[] = [];
+  for (const part of `${dir}/${link}`.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (out.length && out[out.length - 1] !== "..") out.pop();
+      else if (!from.startsWith("/")) out.push("..");
+    } else out.push(part);
+  }
+  return (from.startsWith("/") ? "/" : "") + out.join("/");
 }
 
+/** A link in rendered markdown never navigates the tool (it would lose the buffer): a web link opens a tab, `#heading`
+ *  scrolls the preview, and a file link (relative to the open file's folder; `#L12` picks a line) opens in Melon. */
+function previewLinkHandler(filePath: string | undefined, spaceId: string | undefined) {
+  return (e: ReactMouseEvent<HTMLElement>): void => {
+    const a = (e.target as HTMLElement).closest("a");
+    if (!a) return;
+    e.preventDefault();
+    const raw = (a.getAttribute("href") ?? "").trim();
+    if (!raw) return;
+    if (/^(https?|mailto):/i.test(raw)) {
+      window.open(raw, "_blank");
+      return;
+    }
+    if (raw.startsWith("#")) {
+      const id = decodeURIComponent(raw.slice(1));
+      const root = e.currentTarget;
+      const el = root.querySelector(`[id="${CSS.escape(id)}"]`) ??
+        [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].find((h) => slug(h.textContent ?? "") === slug(id));
+      el?.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^file:/i.test(raw)) return; // other schemes: nothing to open here
+    let target = raw.replace(/^file:\/\//i, "");
+    let line: number | undefined;
+    const hash = target.indexOf("#");
+    if (hash >= 0) {
+      const m = /^L(\d+)/i.exec(target.slice(hash + 1));
+      if (m) line = Number(m[1]);
+      target = target.slice(0, hash);
+    }
+    target = target.split("?")[0]!;
+    try {
+      target = decodeURI(target);
+    } catch {
+      /* keep it as written */
+    }
+    if (!target) return;
+    const params: Record<string, string> = { path: resolveFromFile(target, filePath), peek: "1" };
+    if (spaceId) params.spaceId = spaceId;
+    if (line) params.line = String(line);
+    window.open(toolURL("editor", params), "_blank");
+  };
+}
+const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
+
 /** Live preview for a previewable TEXT file (markdown / svg / html) given its source text. */
-export function TextPreview({ kind, text }: { kind: FileKind; text: string }): ReactNode {
+export function TextPreview({
+  kind,
+  text,
+  path,
+  spaceId,
+}: {
+  kind: FileKind;
+  text: string;
+  /** The file being previewed: its links are relative to its folder. */
+  path?: string;
+  spaceId?: string;
+}): ReactNode {
+  const onLink = useMemo(() => previewLinkHandler(path, spaceId), [path, spaceId]);
   const html = useMemo(() => {
     if (kind === "markdown") return renderMarkdown(text);
     if (kind === "svg") return sanitizeSvg(text);
@@ -161,7 +227,7 @@ export function TextPreview({ kind, text }: { kind: FileKind; text: string }): R
       </div>
     );
   }
-  return <div className="ed-preview ed-md" onClick={openPreviewLink} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div className="ed-preview ed-md" onClick={onLink} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. `actions` sit on the
