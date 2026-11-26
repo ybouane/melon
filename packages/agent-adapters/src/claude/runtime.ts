@@ -100,6 +100,9 @@ interface ActiveTurn {
   promptUuid: string;
   compact: boolean;
   started: boolean;
+  /** Claude took this turn's own prompt (its lifecycle "started", or its uuid echoed). Before that, a result is for
+   *  something Claude ran first: a background task's notification it had queued while idle. */
+  promptTaken?: boolean;
   interrupted: boolean;
   /** A completed result held while Claude still answers a steer or a background agent works. */
   held?: Msg;
@@ -464,6 +467,9 @@ export class ClaudeRuntime {
     this.resolveDone();
   }
 
+  /** This Claude Code says when it takes a prompt (command_lifecycle frames). */
+  private lifecycleSeen = false;
+
   private async onMessage(m: Msg): Promise<void> {
     if (typeof m.session_id === "string" && m.session_id) this.sessionId = m.session_id;
     const t = this.turn;
@@ -473,6 +479,8 @@ export class ClaudeRuntime {
     for (const u of s.unread) this.emit({ t: "steer.unread", promptUuid: u });
     const lc = claudePromptLifecycle(m);
     if (lc) {
+      this.lifecycleSeen = true;
+      if (t && lc.uuid === t.promptUuid && (lc.state === "started" || lc.state === "completed")) t.promptTaken = true;
       if (t && !t.started && lc.uuid === t.promptUuid && lc.state === "started") this.markStarted(t);
       // Claude dropped the last steer a held turn waited for: the turn ends with its held result.
       if (t?.held && !this.steers.size && s.unread.length && !this.waitingOnAgents()) this.settleResult(t, t.held);
@@ -502,7 +510,12 @@ export class ClaudeRuntime {
     const t = this.turn;
     if (!t) return; // a turn Claude Code started on its own (a background task's notification) with no Melon turn open
     const echoed = claudeEchoedUuids(m);
-    const ours = !echoed.length || echoed.includes(t.promptUuid) || echoed.some((u) => this.steers.all.has(u)) || !!t.held || this.waitingOnAgents();
+    if (echoed.includes(t.promptUuid)) t.promptTaken = true;
+    // A result naming no prompt is this turn's only once Claude has taken its prompt (where Claude says so): one that
+    // comes first ends what Claude ran before it (an idle session's queued task notification), and the answer follows.
+    const unnamedOurs = !this.lifecycleSeen || !!t.promptTaken;
+    const ours =
+      (!echoed.length && unnamedOurs) || echoed.includes(t.promptUuid) || echoed.some((u) => this.steers.all.has(u)) || !!t.held || this.waitingOnAgents();
     if (!ours) return;
     this.mapper.contextWindow = claudeContextWindow(m) ?? this.mapper.contextWindow;
     if (t.interrupted) {

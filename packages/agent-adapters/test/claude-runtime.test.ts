@@ -640,3 +640,20 @@ test("task output tail: finds the task file under Claude's temp root and streams
   await tail.stop();
   assert.equal(chunks.join(""), "line1\nlïne2\nend", "stop does one last read");
 });
+
+test("an idle session's queued task notification runs first: its result doesn't end the turn, the answer does", async () => {
+  const { rt, q, evs, done } = manual();
+  const p = randomUUID();
+  const note = randomUUID();
+  rt.dispatch({ turnId: "T1", promptUuid: p, text: "You may resume now" });
+  await until(() => !!q() && q().inputs.length === 1, 2000, "offer");
+  // Claude Code handles the notification it had queued, then our prompt.
+  q().push(lifecycle(p, "queued"), lifecycle(note, "started"), init("S", []), result([]));
+  await sleep(30);
+  assert.equal(of(evs, "turn.settled").length, 0, "the notification's result isn't the turn's");
+  q().push(lifecycle(note, "completed"), lifecycle(p, "started"), text("m1", "resuming"), result([]));
+  await until(() => of(evs, "turn.settled").length === 1, 2000, "settle");
+  assert.ok(evs.some((e) => e.t === "item.open" || e.t === "item.update"), "the answer reached the turn");
+  await rt.release();
+  await done;
+});
