@@ -4,7 +4,7 @@
  * event bus, the Space store, an outbound stream channel, and Space/path helpers.
  */
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { StreamFrame } from "@melon/rpc-protocol";
 import type { AgentRun, Space, SpaceId, TerminalSession } from "@melon/types";
 import type { Config } from "./config.js";
@@ -93,7 +93,9 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
     },
     resolveInSpace(space: Space, rel: string): string {
       const root = ctx.spaceRoot(space);
-      const abs = resolve(root, rel); // normalizes `..` in absolute paths too (`<root>/../x` must not pass)
+      // `~/…` is the home directory (an agent's link), not a folder named `~` inside the Space.
+      const expanded = rel === "~" ? homedir() : rel.startsWith("~/") ? join(homedir(), rel.slice(2)) : rel;
+      const abs = resolve(root, expanded); // normalizes `..` in absolute paths too (`<root>/../x` must not pass)
       const normalizedRoot = resolve(root);
       if (abs !== normalizedRoot && !abs.startsWith(normalizedRoot + "/")) {
         throw new Error(`path escapes Space folder: ${rel}`);

@@ -24,12 +24,14 @@ public enum AgentFileLink {
     /// `path` made absolute against `cwd` (`..` and `.` folded); absolute paths and `~` stay as they are.
     public static func resolve(_ path: String, cwd: String?) -> String {
         guard let cwd, !cwd.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~") else { return path }
+        // A home-relative folder (`~/proj`, as a remote server reports it) stays home-relative, not `/~/proj/…`.
+        let home = cwd == "~" || cwd.hasPrefix("~/")
         var out: [Substring] = []
-        for part in (cwd + "/" + path).split(separator: "/") {
+        for part in ((home ? String(cwd.dropFirst()) : cwd) + "/" + path).split(separator: "/") {
             if part == "." { continue }
             if part == ".." { if !out.isEmpty { out.removeLast() }; continue }
             out.append(part)
         }
-        return "/" + out.joined(separator: "/")
+        return (home ? "~/" : "/") + out.joined(separator: "/")
     }
 }

@@ -109,13 +109,16 @@ export function fileTarget(href: string): { path: string; line?: number } | null
  *  `~` stay. Relative links in agent prose are relative to where the agent works, not to the Space's folder. */
 export function resolveAgainst(path: string, cwd: string | null | undefined): string {
   if (!cwd || path.startsWith("/") || path.startsWith("~")) return path;
+  // A folder under the home directory (`~/proj`, as a remote server reports it) stays home-relative: it used to come
+  // out as `/~/proj/…`, a path that doesn't exist, so the link opened nothing.
+  const home = cwd === "~" || cwd.startsWith("~/");
   const out: string[] = [];
-  for (const part of `${cwd}/${path}`.split("/")) {
+  for (const part of `${home ? cwd.slice(1) : cwd}/${path}`.split("/")) {
     if (!part || part === ".") continue;
     if (part === "..") out.pop();
     else out.push(part);
   }
-  return `/${out.join("/")}`;
+  return `${home ? "~/" : "/"}${out.join("/")}`;
 }
 
 // Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram
