@@ -1028,6 +1028,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.emit("persist");
       }
       this.installFailures.delete(want);
+      // A first install follows this Melon's own update channel: a dev build sets its server up on dev releases too.
+      if (!usable && !upgrade && updateChannel() === "dev") {
+        const r = await remoteCli(host, plat, ["config", "set", "update-channel", "dev"], o).catch(() => null);
+        if (r?.code !== 0) this.log("warn", `couldn't put melon-service on ${host} on the dev channel`);
+        else this.log("info", `melon-service on ${host} follows dev releases, as this Melon does`);
+      }
       return true;
     } catch (e) {
       const err = e as RpcError;

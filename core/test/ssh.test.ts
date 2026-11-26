@@ -159,10 +159,13 @@ test("ssh errors are classified into typed, actionable errors", () => {
 test("fresh install over ssh: versioned + verified + atomic, ephemeral Core started, tunnel up, device paired", async () => {
   const a = await localCore("a");
   homeA = a.home;
-  const summary = await a.sup.addSsh("fakehost");
+  // A dev build of Melon: the server it sets up follows dev releases too.
+  process.env.MELON_UPDATE_CHANNEL = "dev";
+  const summary = await a.sup.addSsh("fakehost").finally(() => delete process.env.MELON_UPDATE_CHANNEL);
   assert.equal(summary.state, "connected");
   assert.equal(summary.activeRoute, "ssh");
   assert.equal(summary.managedBy, "ephemeral");
+  assert.equal(JSON.parse(readFileSync(join(remoteData(), "config.json"), "utf8"))["update-channel"], "dev", "first install on the dev channel");
 
   const root = join(remoteHome, ".melon-service");
   const cur = readlinkSync(join(root, "current"));
