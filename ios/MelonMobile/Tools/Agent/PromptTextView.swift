@@ -7,7 +7,10 @@ import UIKit
 struct PromptTextView: UIViewRepresentable {
     @Binding var text: String
     var placeholder: String
-    var focused: FocusState<Bool>.Binding
+    /// Whether the field has the keyboard. A plain binding the text view keeps up to date itself: a SwiftUI FocusState
+    /// isn't attached to a UIKit view, so SwiftUI reset it to false on the next update, and the field then gave up the
+    /// keyboard after one keystroke.
+    @Binding var focused: Bool
     var maxLines = 6
     /// Images pasted into the field (the edit menu's Paste, ⌘V).
     var pasteImages: ([UIImage]) -> Void
@@ -44,11 +47,16 @@ struct PromptTextView: UIViewRepresentable {
             send()
             return true
         }
-        // Focus follows the SwiftUI focus state both ways (set by a tap here, or by the view asking for the keyboard).
-        if focused.wrappedValue, !v.isFirstResponder, v.window != nil {
-            DispatchQueue.main.async { v.becomeFirstResponder() }
-        } else if !focused.wrappedValue, v.isFirstResponder {
-            DispatchQueue.main.async { v.resignFirstResponder() }
+        // Focus follows the binding when the binding CHANGES (the view asking for the keyboard, or dismissing it); a
+        // redraw with the same value never moves it.
+        let c = context.coordinator
+        if focused != c.lastFocused {
+            c.lastFocused = focused
+            if focused, !v.isFirstResponder, v.window != nil {
+                DispatchQueue.main.async { v.becomeFirstResponder() }
+            } else if !focused, v.isFirstResponder {
+                DispatchQueue.main.async { v.resignFirstResponder() }
+            }
         }
     }
 
@@ -63,6 +71,8 @@ struct PromptTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: PromptTextView
+        /// The focus the binding last asked for (or the text view last reported).
+        var lastFocused = false
         init(_ parent: PromptTextView) { self.parent = parent }
 
         func textViewDidChange(_ v: UITextView) {
@@ -70,8 +80,8 @@ struct PromptTextView: UIViewRepresentable {
             (v as? PasteTextView)?.placeholder.isHidden = !v.text.isEmpty
             v.invalidateIntrinsicContentSize()
         }
-        func textViewDidBeginEditing(_ v: UITextView) { if !parent.focused.wrappedValue { parent.focused.wrappedValue = true } }
-        func textViewDidEndEditing(_ v: UITextView) { if parent.focused.wrappedValue { parent.focused.wrappedValue = false } }
+        func textViewDidBeginEditing(_ v: UITextView) { lastFocused = true; if !parent.focused { parent.focused = true } }
+        func textViewDidEndEditing(_ v: UITextView) { lastFocused = false; if parent.focused { parent.focused = false } }
     }
 }
 

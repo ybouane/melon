@@ -76,7 +76,7 @@ private struct NewAgentSessionView: View {
     /// Chosen here (until then the defaults decide).
     @State private var pickedModel: String?
     @State private var pickedEffort: String?
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     init(ctx: ToolContext, catalog: AgentCatalog, started: @escaping (String) -> Void) {
         self.ctx = ctx
@@ -226,7 +226,7 @@ private struct AgentComposerBar: View {
     var placeholder: String
     var busy: Bool
     var sending: Bool
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     var send: () -> Void
     var stop: (() -> Void)?
     /// The other follow-up ("Steer Now" / "Queue After This Turn") while a turn runs.
@@ -243,7 +243,7 @@ private struct AgentComposerBar: View {
         VStack(alignment: .leading, spacing: 0) {
             AttachmentStrip(attachments: $attachments)
                 .padding(.horizontal, 10)
-            PromptTextView(text: $text, placeholder: placeholder, focused: focused,
+            PromptTextView(text: $text, placeholder: placeholder, focused: $focused,
                            pasteImages: { images in AttachButton.add(images: images, to: $attachments, error: $error) },
                            send: send, alternate: alternate?.1)
                 .padding(.horizontal, 18)
@@ -325,7 +325,7 @@ private struct AgentConversationView: View {
     @State private var outputItem: OutputItem?
     /// Bumped on every send: the timeline follows to the end to show it.
     @State private var sent = 0
-    @FocusState private var composerFocused: Bool
+    @State private var composerFocused = false
 
     struct OutputItem: Identifiable { var id: String }
     /// A file a link in the conversation names, opened here in Melon's file view.
@@ -589,7 +589,7 @@ private struct AgentComposerSection: View {
     let catalog: AgentCatalog
     @Binding var attachments: [AgentAttachment]
     @Binding var attachError: String?
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     var didSend: () -> Void
 
     var body: some View {
@@ -597,7 +597,7 @@ private struct AgentComposerSection: View {
         VStack(spacing: 6) {
             ForEach(model.banners) { b in
                 AgentBannerView(banner: b) { action in
-                    if action == .queueWhenFree { focused.wrappedValue = true }
+                    if action == .queueWhenFree { focused = true }
                     Task { await model.perform(action) }
                 }
                 .padding(.horizontal, 12)
@@ -614,7 +614,7 @@ private struct AgentComposerSection: View {
             AgentComposerBar(text: Binding(get: { model.client.draft.text }, set: { model.client.draft.text = $0 }),
                              attachments: $attachments, error: $attachError,
                              placeholder: model.placeholder,
-                             busy: model.isBusy, sending: model.sending, focused: focused, send: { send(alternate: false) },
+                             busy: model.isBusy, sending: model.sending, focused: $focused, send: { send(alternate: false) },
                              stop: { Task { await model.interrupt() } },
                              alternate: model.isBusy
                                  ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
