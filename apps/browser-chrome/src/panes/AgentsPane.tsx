@@ -3370,6 +3370,8 @@ const CSS = `
 .ag-notice{align-self:center;color:var(--text-muted);font-size:12px;background:var(--bg-raised);border-radius:8px;padding:5px 11px}
 .ag-copy{position:absolute;top:-4px;right:-30px;width:24px;height:24px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--text-faint);opacity:0;cursor:default;transition:opacity var(--dur) var(--ease),background var(--dur) var(--ease)}
 .ag-copy:hover{background:var(--bg-hover);color:var(--text)}
+.ag-copy>span{display:grid;place-items:center;line-height:0}
+.ag-copy svg{display:block}
 .ag-say:hover .ag-copy,.ag-user:hover .ag-copy,.ag-codewrap:hover .ag-copy,.ag-copy:focus-visible{opacity:1}
 /* Under the bubble at its right edge, like T3 and ChatGPT: space kept so nothing shifts when it appears. */
 .ag-copy--user{position:static;align-self:flex-end;width:22px;height:22px;margin:-2px 2px 0 0}

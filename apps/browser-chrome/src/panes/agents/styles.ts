@@ -42,8 +42,9 @@ ${COMPOSER_CSS}
 .ag-stamp{font-size:11px;line-height:14px;color:var(--text-faint,var(--text-muted));font-variant-numeric:tabular-nums;opacity:0;transition:opacity .14s var(--ease)}
 .ag-userrow:hover .ag-stamp,.ag-answer:hover .ag-stamp,.ag-userrow:focus-within .ag-stamp,.ag-answer:focus-within .ag-stamp{opacity:.85}
 .ag-stamp.is-end{align-self:flex-end}
-.ag-user__foot{display:flex;align-items:center;justify-content:flex-end;gap:2px;align-self:flex-end}
-.ag-user__foot .ag-copy--user{margin:0}
+.ag-user__foot{display:flex;align-items:center;justify-content:flex-end;gap:4px;align-self:flex-end;height:22px}
+.ag-user__foot .ag-copy--user{margin:0;align-self:center}
+.ag-user__foot .ag-stamp{line-height:22px}
 .ag-stamp.is-start{align-self:flex-start}
 .ag-origin{font-size:11.5px;color:var(--text-faint)}
 .ag-steers{display:flex;flex-direction:column;align-items:flex-end;gap:4px;max-width:100%}
