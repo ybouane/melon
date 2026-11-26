@@ -45,7 +45,7 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { baseName, errorText, formatBytes, fsStat, gitLabel, parentOf, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { baseName, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { diffStats } from "./gitModel.js";
 import { Banner, PathBar, PopItem, Popover } from "./filesUi.js";
@@ -90,7 +90,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [status, setStatus] = useState<Status>(path && spaceId ? "loading" : "ready");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [kind, setKind] = useState<FileKind>(() => (path ? classifyByExt(path) : "text"));
-  const [media, setMedia] = useState<{ mime: string; dataBase64: string; size?: number } | null>(null);
+  const [media, setMedia] = useState<{ mime: string; blob: Blob; size?: number } | null>(null);
   const [value, setValue] = useState("");
   const [dirty, setDirty] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
@@ -189,16 +189,20 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       setLoadError(msg);
       setStatus(isNotFound(msg) ? "missing" : "error");
     };
+    // Read in pieces (any size; a Space on a server can't send a big file in one message). A binary file is read
+    // whole only if its start says it's an image or a PDF; otherwise its start is all the card needs.
     const asMedia = async (k: FileKind) => {
-      const r = await client.call("fs.readBase64", { spaceId, path });
+      const stop = { get aborted() { return !alive; } };
+      const first = await readFileBlob(client, spaceId, path, { limit: k === "binary" ? READ_CHUNK : undefined, signal: stop });
       if (!alive) return;
-      const sniffed = imageMimeFromBase64(r.dataBase64);
-      setKind(k === "binary" && sniffed ? (sniffed === "application/pdf" ? "pdf" : "image") : k);
-      setMedia({
-        mime: sniffed ?? mimeForExt(path),
-        dataBase64: r.dataBase64,
-        size: Math.floor((r.dataBase64.length * 3) / 4),
-      });
+      const sniffed = imageMimeFromBase64(first.head);
+      const shown: FileKind = k === "binary" && sniffed ? (sniffed === "application/pdf" ? "pdf" : "image") : k;
+      const whole = shown !== "binary" && first.blob.size < first.size
+        ? await readFileBlob(client, spaceId, path, { signal: stop })
+        : first;
+      if (!alive) return;
+      setKind(shown);
+      setMedia({ mime: sniffed ?? mimeForExt(path), blob: whole.blob, size: whole.size });
       setStatus("ready");
     };
     if (MEDIA_KINDS.includes(ext)) {
@@ -727,7 +731,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           <MediaPreview
             kind={kind}
             mime={media.mime}
-            dataBase64={media.dataBase64}
+            blob={media.blob}
             name={filename}
             size={media.size}
             actions={

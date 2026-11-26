@@ -17,18 +17,19 @@ import {
 } from "./filePreview.js";
 import type { FileKind } from "./filePreview.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { clampQuickLook, errorText, formatBytes, formatModified, fsStat, kindLabel } from "./filesModel.js";
+import { clampQuickLook, errorText, formatBytes, formatModified, fsStat, kindLabel, readFileBlob } from "./filesModel.js";
 import { languageForPath } from "./util.js";
 import { applyMelonTheme, watchMelonTheme } from "./editorTheme.js";
 
 const TEXT_MAX_BYTES = 1_000_000; // above this a preview isn't worth reading
-const MEDIA_MAX_BYTES = 30_000_000;
+/** Media read for a preview up to this size (read in pieces, so it's memory, not the connection, that limits it). */
+const MEDIA_MAX_BYTES = 512 * 1024 * 1024;
 const CODE_PREVIEW_CHARS = 120_000;
 
 type Preview =
   | { t: "loading" }
   | { t: "text"; kind: FileKind; text: string; lines: number }
-  | { t: "media"; kind: FileKind; mime: string; dataBase64: string; size: number }
+  | { t: "media"; kind: FileKind; mime: string; blob: Blob; size: number }
   | { t: "none"; reason: string }
   | { t: "error"; message: string };
 
@@ -109,14 +110,14 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
           if (isMedia) {
             if ((size ?? 0) > MEDIA_MAX_BYTES)
               return setPreview({ t: "none", reason: "This file is too large to preview." });
-            const r = await client.call("fs.readBase64", { spaceId, path });
+            const r = await readFileBlob(client, spaceId, path, { signal: { get aborted() { return !alive; } } });
             if (!alive) return;
             setPreview({
               t: "media",
               kind,
-              mime: imageMimeFromBase64(r.dataBase64) ?? mimeForExt(path),
-              dataBase64: r.dataBase64,
-              size: size ?? Math.floor((r.dataBase64.length * 3) / 4),
+              mime: imageMimeFromBase64(r.head) ?? mimeForExt(path),
+              blob: r.blob,
+              size: r.size,
             });
             return;
           }
@@ -231,7 +232,7 @@ export function QuickLook(p: QuickLookProps): ReactNode {
               <MediaPreview
                 kind={preview.kind}
                 mime={preview.mime}
-                dataBase64={preview.dataBase64}
+                blob={preview.blob}
                 name={entry.name}
                 size={preview.size}
               />

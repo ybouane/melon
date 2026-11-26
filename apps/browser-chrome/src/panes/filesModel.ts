@@ -2,7 +2,7 @@
  * Pure logic behind the Files tool: paths, sorting, the flattened tree, breadcrumb fitting, navigation history,
  * type-ahead, naming and display formatting. Nothing here touches the DOM or the Core, so it stays unit-tested.
  */
-import type { FsEntry, GitFileState } from "@melon/types";
+import type { FsEntry, GitFileState, SpaceId } from "@melon/types";
 import type { MelonClient } from "@melon/client";
 
 // ── Paths ────────────────────────────────────────────────────────────────────────────────────────────
@@ -485,4 +485,54 @@ export async function fsStat(client: MelonClient, spaceId: string, path: string)
   } catch {
     return null;
   }
+}
+
+/** Bytes per `fs.readRange` call: under the Core's 4 MB cap, and far under what one message may carry. */
+export const READ_CHUNK = 4 * 1024 * 1024;
+
+const fromBase64 = (b64: string): Uint8Array<ArrayBuffer> => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+
+/**
+ * A whole file, any size, as a Blob: read in `READ_CHUNK` pieces (`fs.readRange`), so a large one never has to fit in
+ * one message (a Space on a server caps those). `head` is the first piece's base64, for sniffing the type. `limit`
+ * stops after that many bytes (a type check needs only the start). `onProgress` gets the bytes read and the total.
+ */
+export async function readFileBlob(
+  client: MelonClient,
+  spaceId: string,
+  path: string,
+  o: { mime?: string; limit?: number; onProgress?: (done: number, total: number) => void; signal?: { aborted: boolean } } = {},
+): Promise<{ blob: Blob; size: number; head: string }> {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let offset = 0;
+  let size = Infinity;
+  let head = "";
+  while (offset < size && offset < (o.limit ?? Infinity)) {
+    if (o.signal?.aborted) throw new Error("cancelled");
+    const length = Math.min(READ_CHUNK, (o.limit ?? Infinity) - offset);
+    const r = await client.call("fs.readRange", { spaceId: spaceId as SpaceId, path, offset, length });
+    size = r.size;
+    if (!head) head = r.dataBase64;
+    const bytes = fromBase64(r.dataBase64);
+    if (!bytes.length) break;
+    parts.push(bytes);
+    offset += bytes.length;
+    o.onProgress?.(offset, size);
+  }
+  return { blob: new Blob(parts, o.mime ? { type: o.mime } : undefined), size: Number.isFinite(size) ? size : offset, head };
+}
+
+/** Save a Blob to this machine under `name` (the browser's download). */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

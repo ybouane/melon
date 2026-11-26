@@ -24,6 +24,8 @@ import {
   navPush,
   nextSort,
   parentOf,
+  readFileBlob,
+  READ_CHUNK,
   joinPath,
   toSpacePath,
   aboveRoot,
@@ -309,5 +311,31 @@ describe("prefs", () => {
 describe("git folders", () => {
   it("marks every ancestor of a change", () => {
     expect([...dirtyFolders(["a/b/c.ts", "a/d.ts", "e.ts"])].sort()).toEqual(["a", "a/b"]);
+  });
+});
+
+describe("readFileBlob", () => {
+  const file = new Uint8Array(9 * 1024 * 1024 + 123).map((_, i) => i % 251);
+  const b64 = (u: Uint8Array) => { let s = ""; for (const x of u) s += String.fromCharCode(x); return btoa(s); };
+  const calls: { offset: number; length: number }[] = [];
+  const client = {
+    call: async (_m: string, p: { offset: number; length: number }) => {
+      calls.push(p);
+      return { dataBase64: b64(file.subarray(p.offset, p.offset + p.length)), size: file.length };
+    },
+  } as never;
+  it("reads a file bigger than one message in pieces, all of it, in order", async () => {
+    calls.length = 0;
+    const r = await readFileBlob(client, "s", "big.mov");
+    expect(r.size).toBe(file.length);
+    expect(calls.length).toBe(3);
+    expect(new Uint8Array(await r.blob.arrayBuffer())).toEqual(file);
+  });
+  it("stops at a limit (a type check reads only the start)", async () => {
+    calls.length = 0;
+    const r = await readFileBlob(client, "s", "big.bin", { limit: READ_CHUNK });
+    expect(calls.length).toBe(1);
+    expect(r.blob.size).toBe(READ_CHUNK);
+    expect(r.size).toBe(file.length);
   });
 });

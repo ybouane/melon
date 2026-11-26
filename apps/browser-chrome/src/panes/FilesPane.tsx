@@ -37,6 +37,8 @@ import {
   cleanRelPath,
   clampQuickLook,
   aboveRoot,
+  readFileBlob,
+  saveBlob,
   crumbsFor,
   toSpacePath,
   dirtyFolders,
@@ -540,8 +542,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             e.path === "." ? `${rootLabel}${r.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : r.filename,
           );
         } else {
-          const r = await client.call("fs.readBase64", { spaceId, path: e.path });
-          saveBase64(r.dataBase64, e.name);
+          // In pieces: any size, from a Space on this Mac or on a server.
+          const r = await readFileBlob(client, spaceId, e.path);
+          saveBlob(r.blob, e.name);
         }
       } catch (err) {
         setBanner({ text: `Couldn't download ${e.name}: ${errorText(err)}`, retry: () => void download(e) });

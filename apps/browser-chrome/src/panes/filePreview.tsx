@@ -4,7 +4,7 @@
  * triggers the "unusual line terminators" warning and corrupts the file). Markdown / SVG / HTML are text,
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
-import { useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { FileTypeIcon } from "./filesIcons.js";
@@ -236,18 +236,25 @@ export function MediaPreview({
   kind,
   mime,
   dataBase64,
+  blob,
   name,
   size,
   actions,
 }: {
   kind: FileKind;
   mime: string;
-  dataBase64: string;
+  /** The bytes: base64 (small files), or a Blob read in pieces (any size). */
+  dataBase64?: string;
+  blob?: Blob;
   name: string;
   size?: number;
   actions?: ReactNode;
 }): ReactNode {
-  const url = useMemo(() => `data:${mime};base64,${dataBase64}`, [mime, dataBase64]);
+  const blobUrl = useMemo(() => (blob ? URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: mime })) : null), [blob, mime]);
+  useEffect(() => () => {
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+  }, [blobUrl]);
+  const url = useMemo(() => blobUrl ?? `data:${mime};base64,${dataBase64 ?? ""}`, [blobUrl, mime, dataBase64]);
   const [dims, setDims] = useState<string | null>(null);
   if (kind === "image") {
     return (
