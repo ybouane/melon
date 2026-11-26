@@ -1080,13 +1080,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         if (local) this.noteRun(envId, r.id, r.state, { ...r, spaceId: local as never });
         if (local && gap) this.ctx.bus.emit("agent.updated", { run: { ...r, spaceId: local as never } });
       }
-      // A new session to the server has no subscriptions: views following its threads resubscribe (a snapshot or a
-      // replay from their last seq), which goes through this link again.
-      for (const threadId of this.ctx.runtime.agentSubs.openThreads())
-        if (this.runOwner.get(threadId) === envId) this.ctx.bus.emit("agent.resync", { threadId, reason: "resync_required" });
     } catch (e) {
       logDebug("supervisor", "agent-run gap replay failed (best effort)", e);
     }
+    // A new session to the server has no subscriptions: views following its threads resubscribe (a snapshot or a
+    // replay from their last seq), which goes through this link again. Even when the run list above failed (a link
+    // that drops again right away): a view left without its subscription shows no output until it resubscribes.
+    for (const threadId of this.ctx.runtime.agentSubs.openThreads())
+      if (this.runOwner.get(threadId) === envId) this.ctx.bus.emit("agent.resync", { threadId, reason: "resync_required" });
   }
 
   private async rebuildReverse(envId: string): Promise<void> {
@@ -1630,6 +1631,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       if (t) Object.assign(t, { cols: params.cols, rows: params.rows });
     }
     if (method === "pty.kill" && params?.id) this.forgetTerm(params.id);
+    // A view following a thread on the server is noted here too: after the link reconnects (a new session has no
+    // subscriptions) it is told to resubscribe. Without this, a view of a remote conversation stopped getting its live
+    // output at the first reconnect, until something else (sending a message) resubscribed it.
+    const subscriber = typeof params?.subscriberId === "string" && params.subscriberId ? params.subscriberId : undefined;
+    const followed = runKey(params);
+    if (subscriber && followed) {
+      if (method === "agents.subscribe" || method === "agents.follow") this.ctx.runtime.agentSubs.subscribe(subscriber, followed);
+      else if (method === "agents.unsubscribe" || method === "agents.unfollow") this.ctx.runtime.agentSubs.unsubscribe(subscriber, followed);
+    }
     if (method === "pty.list" && Array.isArray(result))
       result = result.map((t: { id: string; sid?: string; cols?: number; rows?: number }) => ({
         ...t,
