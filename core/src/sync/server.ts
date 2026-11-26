@@ -16,7 +16,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
-import { chmodSync, createReadStream, existsSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { extname, join, normalize, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -51,6 +51,37 @@ interface RespWriter {
   end(): void;
   /// Invoked when the peer disconnects (so long-lived responses, e.g. the event downlink, clean up).
   onClose(cb: () => void): void;
+}
+
+/** What the shell says about a page (engine-relayed, so the page can't set it): the Space its tab is in, its theme. */
+export interface PageContext {
+  spaceId?: string;
+  theme?: "light" | "dark";
+}
+
+/** The relayed context, kept to what's known and well-formed. */
+export function pageContext(raw: string | undefined): PageContext | null {
+  if (!raw) return null;
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    const out: PageContext = {};
+    if (typeof o.spaceId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(o.spaceId)) out.spaceId = o.spaceId;
+    if (o.theme === "light" || o.theme === "dark") out.theme = o.theme;
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** The page with its context set before its own scripts run (`window.__melonContext`, and the theme on <html>). */
+export function injectPageContext(html: string, ctx: PageContext): string {
+  const json = JSON.stringify(ctx).replace(/</g, "\\u003c");
+  const theme = ctx.theme ? `document.documentElement.dataset.theme=${JSON.stringify(ctx.theme)};` : "";
+  const tag = `<script>window.__melonContext=Object.freeze(${json});${theme}</script>`;
+  const at = html.search(/<head[^>]*>/i);
+  if (at < 0) return tag + html;
+  const end = html.indexOf(">", at) + 1;
+  return html.slice(0, end) + tag + html.slice(end);
 }
 
 /// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
@@ -282,7 +313,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   }
 
   /// Stream the built workspace file for `url`, SPA-falling-back to index.html. Traversal-safe.
-  function serveStatic(url: string, w: RespWriter): void {
+  function serveStatic(url: string, w: RespWriter, context?: PageContext | null): void {
     if (!webappDir) {
       w.head(503, { "content-type": "text/plain" });
       w.write(Buffer.from("Melon web workspace not built (run pnpm build)."));
@@ -309,6 +340,19 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     if (!existsSync(filePath)) {
       w.head(404, {});
       w.write(Buffer.from("Not found"));
+      w.end();
+      return;
+    }
+    // The page's context goes into the page itself, before any of its scripts: a tool page reads its Space from it.
+    if (context && filePath.endsWith("index.html")) {
+      let html: string;
+      try {
+        html = readFileSync(filePath, "utf8");
+      } catch {
+        html = "";
+      }
+      w.head(200, { "content-type": MIME[".html"]!, "cache-control": "no-store" });
+      w.write(Buffer.from(injectPageContext(html, context)));
       w.end();
       return;
     }
@@ -347,6 +391,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     // the unix transport must refuse non-melon:// initiators instead of treating them as the trusted shell.
     if (via === "tcp") {
       delete headers["x-melon-origin"]; // identity is only ever relayed out-of-band by the engine
+      delete headers["x-melon-context"];
       const denied = tcpDenial(headers);
       if (denied) return deny403(w, denied);
     } else if (path.startsWith("/__melon/") || path === "/shot" || path === "/clip") {
@@ -519,7 +564,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     if (path.startsWith("/clip/") && method === "GET")
       return serveStash(url, "/clip/", clips, "video/mp4", headers["range"], w);
 
-    serveStatic(url, w);
+    serveStatic(url, w, pageContext(headers["x-melon-context"]));
   }
 
   // ── Transport 1+3: the TCP HTTP listener (also upgrades to the legacy WebSocket) ───────────────
@@ -701,7 +746,7 @@ function serveFramedConn(
   let phase: "headlen" | "head" | "body" | "done" = "headlen";
   let headLen = 0;
   let bodyLen = 0;
-  let head: { method?: string; url?: string; origin?: string; headers?: Record<string, string>; bodyLen?: number } = {};
+  let head: { method?: string; url?: string; origin?: string; context?: string; headers?: Record<string, string>; bodyLen?: number } = {};
 
   const writer: RespWriter = {
     ended: false,
@@ -815,6 +860,9 @@ function serveFramedConn(
         // page-supplied value — this is the unforgeable identity capability gating keys on (capabilities.ts).
         if (head.origin) headers["x-melon-origin"] = head.origin;
         else delete headers["x-melon-origin"];
+        // Likewise the page's context (its Space and theme), which the shell gave the engine for that tab.
+        if (head.context) headers["x-melon-context"] = head.context;
+        else delete headers["x-melon-context"];
         void serve(head.method ?? "GET", head.url ?? "/", headers, body, writer);
         return;
       } else {
