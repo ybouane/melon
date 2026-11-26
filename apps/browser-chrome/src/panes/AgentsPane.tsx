@@ -961,7 +961,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const loadHistory = useCallback(
     async (runId: AgentRunId, afterSeq = 0) => {
       // A v2 Core streams the thread itself (agents.subscribe): the legacy log isn't needed.
-      if (loadingRef.current.has(runId) || coreSpeaksV2() === true) return;
+      // Not while that's still unknown either: on a long thread the legacy log is the whole history at once (tens of MB).
+      if (loadingRef.current.has(runId) || coreSpeaksV2() !== false) return;
       loadingRef.current.add(runId);
       try {
         const { events: evs, headSeq } = await client.call("agents.events", { runId, afterSeq });
@@ -1046,6 +1047,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // A v2 Core streams the thread (agents.subscribe); today's Core sends the legacy event log, folded to the same shape.
   const sub = useThreadSubscription(client, !creating && activeRun ? activeRun : null, connected);
   const v2 = sub.mode === "v2";
+  // An older Core turned out not to stream threads: now load the legacy log (held back while that was unknown).
+  useEffect(() => {
+    if (sub.mode === "legacy" && activeRun && headRef.current[activeRun] === undefined) void loadHistory(activeRun);
+  }, [sub.mode, activeRun, loadHistory]);
   // The open session as the header needs it: from the run list, else from the thread itself (a reload before the list
   // came back, an imported session, a thread the list doesn't carry), so the header never goes missing.
   const current = useMemo(

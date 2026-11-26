@@ -210,6 +210,12 @@ export function Timeline(props: {
     const late = [setTimeout(paint, 150), setTimeout(paint, 450)];
     return () => late.forEach(clearTimeout);
   }, [findOpen, paint, props.rows]);
+  // Nothing to show yet but older history exists (the newest turns were empty, as cancelled follow-ups): page it in
+  // until something shows, since there's no list to scroll up through.
+  const noRowsButMore = props.rows.length === 0 && !!history?.hasMore;
+  useEffect(() => {
+    if (noRowsButMore && history && !history.loading) history.onLoadEarlier();
+  }, [noRowsButMore, history?.loading]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Search older messages": page the whole history in, one page after another.
   useEffect(() => {
     if (!searchOlder || !history) return;
@@ -257,7 +263,7 @@ export function Timeline(props: {
         )}
         {props.rows.length === 0 ? (
           <div className="ag-log">
-            <div className="ag-column">{props.empty}</div>
+            <div className="ag-column">{noRowsButMore ? <div className="ag-loading-earlier">Loading the conversation…</div> : props.empty}</div>
           </div>
         ) : virtualize ? (
           <LegendList<TimelineRow>
