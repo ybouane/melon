@@ -140,6 +140,17 @@ enum SuggestionEngine {
         return Array(out.prefix(14))
     }
 
+    /// Nothing typed yet (the address panel): the tabs to jump back to, most recent first, not the one on screen.
+    static func recent(model: AppModel) -> [Suggestion] {
+        var out: [Suggestion] = []
+        for tab in model.phone.sortedTabs where model.currentRef != .phone(tab.id) {
+            out.append(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
+                                  subtitle: nil, symbol: "square.on.square", url: URL(string: tab.url)))
+            if out.count == 5 { break }
+        }
+        return out
+    }
+
     private static func stripScheme(_ s: String) -> String {
         var t = s.lowercased()
         for p in ["https://", "http://"] where t.hasPrefix(p) { t.removeFirst(p.count) }
@@ -166,6 +177,10 @@ struct AddressEntryView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var focused: Bool
     @State private var text = ""
+    /// The field's selection: an address being edited comes up all selected, so typing replaces it (Arc's).
+    @State private var selection: TextSelection?
+    /// How far the address panel is dragged down (past a threshold it goes away).
+    @State private var panelDrag: CGFloat = 0
     @State private var highlighted = 0
     @State private var hero = MelonHeroField()
     /// The field is asking what an agent should do (New Agent).
@@ -186,20 +201,26 @@ struct AddressEntryView: View {
         let suggestions = SuggestionEngine.suggestions(for: text, model: model, agentMode: agentMode)
         let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId))
             .effective(reduceTransparency: reduceTransparency)
-        ZStack {
-            background(theme)
-            VStack(spacing: 0) {
-                if suggestions.isEmpty {
-                    StartContent(theme: theme, hero: hero, heroPaused: heroPaused) { focused = false }
-                } else {
-                    suggestionList(suggestions)
+        Group {
+            if inPanel {
+                panel(suggestions, theme: theme)
+            } else {
+                ZStack {
+                    background(theme)
+                    VStack(spacing: 0) {
+                        if suggestions.isEmpty {
+                            StartContent(theme: theme, hero: hero, heroPaused: heroPaused) { focused = false }
+                        } else {
+                            suggestionList(suggestions)
+                        }
+                        toolStrip(theme)
+                        field(suggestions, theme: theme)
+                    }
+                    // On a Space's surface, text takes the Mac's ink for it (dark on a pale frame, light on a deep one),
+                    // whatever the system appearance.
+                    .environment(\.colorScheme, onSpaceSurface ? theme.colorScheme : systemScheme)
                 }
-                toolStrip(theme)
-                field(suggestions, theme: theme)
             }
-            // On a Space's surface, text takes the Mac's ink for it (dark on a pale frame, light on a deep one), whatever
-            // the system appearance.
-            .environment(\.colorScheme, onSpaceSurface ? theme.colorScheme : systemScheme)
         }
         // Another Space, or New Tab again while this screen is up: its tools are offered again from an empty field.
         .onChange(of: model.selectedSpaceId) { _, _ in failure = nil; agentMode = false }
@@ -210,7 +231,14 @@ struct AddressEntryView: View {
             if model.addressOpensNewTab { text = ""; failure = nil; agentMode = false }
         }
         .onAppear {
-            if !model.addressOpensNewTab, let url = model.currentPage?.url { text = url.absoluteString } else { text = "" }
+            if !model.addressOpensNewTab, let url = model.currentPage?.url {
+                text = url.absoluteString
+                // After the field takes focus (focusing puts the caret at the end): all of it selected.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if !model.addressOpensNewTab, text == url.absoluteString { selection = TextSelection(range: text.startIndex..<text.endIndex) }
+                }
+            } else { text = "" }
+            panelDrag = 0
             highlighted = 0
             agentMode = false
             failure = nil
@@ -237,6 +265,84 @@ struct AddressEntryView: View {
             // drawer when one of its menus opens); back on the fresh search screen, ready to type again.
             if open { focused = false } else if model.route == nil { focused = true }
         }
+    }
+
+    /// Something is on screen (a page, an agent, a tool): the field comes up as a panel over it rather than a screen of
+    /// its own, so what was open stays where it was under it (Arc's).
+    private var inPanel: Bool { model.route != nil }
+
+    /// Arc's address panel: the field at its top, what it suggests under it, over the page (dimmed above it). A tap above
+    /// it or a swipe down puts it away.
+    private func panel(_ suggestions: [Suggestion], theme: SpaceTheme) -> some View {
+        let rows = text.trimmingCharacters(in: .whitespaces).isEmpty && !agentMode ? SuggestionEngine.recent(model: model) : suggestions
+        return ZStack(alignment: .bottom) {
+            Color.black.opacity(0.22).ignoresSafeArea()
+                .contentShape(.rect)
+                .onTapGesture { cancel() }
+                // A swipe down over the page puts the panel away too.
+                .gesture(DragGesture(minimumDistance: 12).onEnded { v in if v.translation.height > 40 { cancel() } })
+                .accessibilityLabel("Close the address panel")
+                .accessibilityAddTraits(.isButton)
+            VStack(spacing: 0) {
+                Capsule().fill(.secondary.opacity(0.45)).frame(width: 38, height: 5)
+                    .padding(.top, 8).padding(.bottom, 4)
+                    .accessibilityHidden(true)
+                field(suggestions, theme: theme)
+                    .padding(.top, -2)
+                toolStrip(theme)
+                if !rows.isEmpty {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { i, s in panelRow(s, highlighted: i == highlighted && !text.isEmpty) }
+                        }
+                        .padding(.horizontal, 8)
+                    }
+                    .frame(maxHeight: min(CGFloat(rows.count) * 56 + 8, 340))
+                    .scrollDismissesKeyboard(.never)
+                }
+            }
+            .padding(.bottom, 6)
+            .frame(maxWidth: .infinity)
+            .background {
+                UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
+                    .fill(.regularMaterial)
+                    .shadow(color: .black.opacity(0.18), radius: 18, y: -4)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .offset(y: max(0, panelDrag))
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { panelDrag = $0.translation.height }
+                    .onEnded { v in
+                        if v.translation.height > 90 || v.predictedEndTranslation.height > 220 { cancel() }
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { panelDrag = 0 }
+                    }
+            )
+        }
+    }
+
+    private func panelRow(_ s: Suggestion, highlighted: Bool) -> some View {
+        Button { choose(s) } label: {
+            HStack(spacing: 14) {
+                Group {
+                    if let url = s.url, s.symbol != "magnifyingglass" { Favicon(url: url, size: 22, allowsNetwork: !model.isPrivateSelected) }
+                    else { Image(systemName: s.symbol).font(.title3.weight(.medium)).frame(width: 22) }
+                }
+                .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(s.title).font(.body.weight(.medium)).lineLimit(1)
+                    if let sub = s.subtitle { Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 54)
+            .contentShape(.rect)
+            .background {
+                if highlighted { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.primary.opacity(0.08)) }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     /// The screen shows the selected Space's own surface (not the page under a material, not This Phone's hero).
@@ -310,7 +416,8 @@ struct AddressEntryView: View {
                     Image(systemName: model.isPrivateSelected ? "eye.slash" : "magnifyingglass")
                         .foregroundStyle(.secondary)
                 }
-                TextField(placeholder, text: $text)
+                TextField(placeholder, text: $text, selection: $selection)
+                    .font(inPanel ? .title3 : .body)
                     .focused($focused)
                     .keyboardType(.webSearch)
                     .textContentType(.URL)
@@ -339,7 +446,9 @@ struct AddressEntryView: View {
             .frame(minHeight: 52)
             .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.fieldTint).interactive(), in: .capsule)
 
-            if model.currentPage != nil || model.route != nil {
+            if inPanel {
+                EmptyView()   // the panel goes away with a tap above it or a swipe down
+            } else if model.currentPage != nil || model.route != nil {
                 Button("Cancel") { cancel() }
                     .font(.body.weight(.medium))
                     .buttonStyle(.plain)
