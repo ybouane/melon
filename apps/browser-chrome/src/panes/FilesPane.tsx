@@ -23,7 +23,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import { paneParams } from "./util.js";
-import { toolURL } from "../toolUrl.js";
+import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 import { PREVIEW_CSS } from "./filePreview.js";
 import { FILES_CSS, FILES_UI_CSS } from "./filesCss.js";
@@ -240,6 +240,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         const base = s?.folder?.path ? baseName(s.folder.path) : "";
         // A folder-less Space browses the home directory, which is what its root is.
         setRootLabel(base && base !== "~" && base !== "/" ? base : "Home");
+        // Opened on an absolute folder inside the Space (the editor's breadcrumb for a file opened by its full path):
+        // browse it relative to the Space, so the path bar starts at the Space's folder.
+        const root = s?.folder?.path?.replace(/\/+$/, "");
+        const start = initialDirRef.current;
+        if (root && start?.startsWith("/") && (start === root || start.startsWith(root + "/"))) {
+          setNav(navInit(start === root ? "." : start.slice(root.length + 1)));
+        }
       })
       .catch(() => {});
   }, [client, spaceId]);
@@ -494,14 +501,15 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const toggle = (path: string) => (isOpen(path) ? collapse(path) : expand(path));
 
   // ── Actions ──
+  // The editor lives in this same tab: a file opens here (⌘-click or ⌘Return a new tab, ⌥-click a split).
   const openEditor = useCallback(
-    (path: string) => window.open(toolURL("editor", spaceId ? { spaceId, path } : { path }), "_blank"),
+    (path: string, ev?: OpenModifiers) => openToolPage(toolURL("editor", spaceId ? { spaceId, path } : { path }), ev),
     [spaceId],
   );
   const activate = useCallback(
-    (e: FsEntry) => {
+    (e: FsEntry, ev?: OpenModifiers) => {
       if (e.kind === "dir") goTo(e.path);
-      else openEditor(e.path);
+      else openEditor(e.path, ev);
     },
     [goTo, openEditor],
   );
@@ -727,6 +735,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const multi = sel.size > 1 && sel.has(e.path);
     const items: MenuItem[] = [
       { id: "open", label: isFile ? "Open in Editor" : "Open" },
+      ...(isFile
+        ? ([
+            { id: "openTab", label: "Open in New Tab" },
+            { id: "openSplit", label: "Open in Split" },
+          ] as MenuItem[])
+        : []),
       ...(isFile && runCommandFor(e.path) ? [{ id: "run", label: "Run" } as MenuItem] : []),
       ...(!isFile
         ? ([
@@ -746,6 +760,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     switch (await nativeMenu(items, x, y)) {
       case "open":
         activate(e);
+        break;
+      case "openTab":
+        openEditor(e.path, { metaKey: true });
+        break;
+      case "openSplit":
+        openEditor(e.path, { altKey: true });
         break;
       case "run":
         run(e);
@@ -928,7 +948,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         break;
       case "Enter":
         ev.preventDefault();
-        if (row) activate(row.entry);
+        if (row) activate(row.entry, ev);
         break;
       case "Backspace":
       case "Delete":
@@ -1184,7 +1204,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         onDragEnd={endDrag}
         {...dropHandlers(dest)}
         onClick={(ev) => onRowClick(e.path, ev)}
-        onDoubleClick={() => activate(e)}
+        onDoubleClick={(ev) => activate(e, ev)}
         onContextMenu={(ev) => onRowContextMenu(e, ev)}
       >
         <div className="fx-c fx-c-name">
@@ -1245,7 +1265,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             {...stop}
             onClick={(ev) => {
               ev.stopPropagation();
-              activate(e);
+              activate(e, ev);
             }}
           >
             <Ico name="open" />
@@ -1305,7 +1325,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         onDragEnd={endDrag}
         {...dropHandlers(e.kind === "dir" ? e.path : dir)}
         onClick={(ev) => onRowClick(e.path, ev)}
-        onDoubleClick={() => activate(e)}
+        onDoubleClick={(ev) => activate(e, ev)}
         onContextMenu={(ev) => onRowContextMenu(e, ev)}
       >
         <span className="fx-tile-pic">
@@ -1425,7 +1445,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 const target = (cursor && byPath.get(cursor)?.entry) || entryRows[0]?.entry;
-                if (target) activate(target);
+                if (target) activate(target, e);
               }
             }}
           />

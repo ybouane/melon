@@ -36,6 +36,24 @@ function onMelonScheme(): boolean {
   return typeof window !== "undefined" && window.location.protocol === "melon:";
 }
 
+/** The modifier keys of the click (or key press) that asked to open something. */
+export type OpenModifiers = { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; button?: number };
+
+/** Open another tool page the way a link opens: in this tab by default (the editor and Files share one tab, moving
+ *  between each other); ⌘-click (or a middle click) in a new tab; ⌥-click in a split beside this one (routed to the
+ *  native shell through the melon:// console bridge). */
+export function openToolPage(url: string, ev?: OpenModifiers | null): void {
+  if (ev?.metaKey || ev?.ctrlKey || ev?.button === 1) {
+    window.open(url, "_blank");
+    return;
+  }
+  if (ev?.altKey) {
+    console.log("__MELON_OPEN_SPLIT__" + url);
+    return;
+  }
+  window.location.href = url;
+}
+
 export function toolURL(tool: string, params: Record<string, unknown> = {}): string {
   if (onMelonScheme()) {
     // Per-tool origin: the tool kind is the host. `melon://terminal/?spaceId=…&sid=…`.

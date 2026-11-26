@@ -152,7 +152,7 @@ export interface QuickLookProps {
   reloadKey: number;
   onResize: (w: number) => void;
   onResizeEnd: (w: number) => void;
-  onOpen: (e: FsEntry) => void;
+  onOpen: (e: FsEntry, ev?: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; button?: number }) => void;
   onReveal: (e: FsEntry) => void;
   onDownload: (e: FsEntry) => void;
 }
@@ -302,7 +302,7 @@ export function QuickLook(p: QuickLookProps): ReactNode {
             </dl>
           </div>
           <div className="fx-ql-actions">
-            <button className="mln-btn mln-btn--primary" onClick={() => p.onOpen(entry)}>
+            <button className="mln-btn mln-btn--primary" onClick={(ev) => p.onOpen(entry, ev)}>
               Open
             </button>
             {p.remote ? (

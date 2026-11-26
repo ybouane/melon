@@ -38,7 +38,7 @@ import {
   TextPreview,
   type FileKind,
 } from "./filePreview.js";
-import { toolURL } from "../toolUrl.js";
+import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
 import { editorCrumbs, isNotFound, isPermission, selectionSummary } from "./editorModel.js";
 import { EditorStatus } from "./editorStatus.js";
@@ -475,21 +475,12 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   };
 
   // ── Breadcrumb ──
-  const openFilesAt = (dir: string) => window.open(toolURL("files", spaceId ? { spaceId, dir } : { dir }), "_blank");
-  // Open a file from the peek: this tab by default; ⌘-click a new tab; ⌥-click a split beside this one (routed to
-  // the native shell through the melon:// console bridge).
+  // Files lives in this same tab: a folder opens here (⌘-click a new tab, ⌥-click a split), as does a file from the peek.
+  const openFilesAt = (dir: string, ev?: OpenModifiers) =>
+    openToolPage(toolURL("files", spaceId ? { spaceId, dir } : { dir }), ev);
   const openFileInEditor = (p: string, ev?: ReactMouseEvent) => {
     setPeek(null);
-    const url = toolURL("editor", spaceId ? { spaceId, path: p } : { path: p });
-    if (ev?.metaKey) {
-      window.open(url, "_blank");
-      return;
-    }
-    if (ev?.altKey) {
-      console.log("__MELON_OPEN_SPLIT__" + url);
-      return;
-    }
-    window.location.href = url;
+    openToolPage(toolURL("editor", spaceId ? { spaceId, path: p } : { path: p }), ev);
   };
   useEffect(() => {
     if (!peek || !spaceId) {
@@ -509,7 +500,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   const onCrumb = (c: Crumb, ev: ReactMouseEvent) => {
     if (c.path === path) setPeek({ dir: parentOf(c.path), anchor: ev.currentTarget as HTMLElement });
-    else openFilesAt(c.path);
+    else openFilesAt(c.path, ev);
   };
 
   const createMissing = async () => {
@@ -537,7 +528,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__title">No file open</div>
             <div className="mln-empty__hint">Open a file from the Files tool to edit it here.</div>
             {spaceId && (
-              <button className="mln-btn" onClick={() => openFilesAt(".")}>
+              <button className="mln-btn" onClick={(ev) => openFilesAt(".", ev)}>
                 Open Files
               </button>
             )}
@@ -605,10 +596,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <PopItem
               icon={<Ico name="reveal" />}
               label="Reveal in Files"
-              onSelect={() => {
+              onSelect={(ev) => {
                 const d = peek.dir;
                 setPeek(null);
-                openFilesAt(d);
+                openFilesAt(d, ev);
               }}
             />
           </div>
@@ -717,7 +708,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             size={media.size}
             actions={
               <div style={{ display: "flex", gap: 6 }}>
-                <button className="mln-btn" onClick={() => openFilesAt(parentOf(path))}>
+                <button className="mln-btn" onClick={(ev) => openFilesAt(parentOf(path), ev)}>
                   Reveal in Files
                 </button>
                 {!remote && (
