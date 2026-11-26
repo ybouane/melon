@@ -358,3 +358,27 @@ test("defaults: the last model/effort per provider, from create, configure and d
     await h.stop();
   }
 });
+
+test("paging: cancelled follow-ups on top of a turn too big for a page don't leave the snapshot empty", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    await turn(h, id, "big", 260);
+    const last = h.svc.store.turnsWhere(id).at(-1)!;
+    // Three queued follow-ups that were cancelled: turns with no items.
+    const db = (h.svc.store as unknown as { db: { prepare(q: string): { run(...a: unknown[]): void } } }).db;
+    for (let i = 1; i <= 3; i++) {
+      const t = { ...last, turnId: randomUUID(), ordinal: last.ordinal + i, status: "cancelled", text: `cancelled ${i}` };
+      db.prepare(
+        "INSERT INTO ag_turns(turn_id,thread_id,ordinal,origin,status,gate,queue_pos,requested_at,started_at,completed_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      ).run(t.turnId, id, t.ordinal, "melon", "cancelled", null, null, Date.now(), null, null, JSON.stringify(t));
+    }
+    const snap = h.svc.hub.subscribe(id);
+    assert.ok(snap.kind === "snapshot");
+    if (snap.kind !== "snapshot") return;
+    assert.ok(snap.items.some((i) => i.type === "assistant_message" && i.payload.text === "answer to big"), "the big turn's newest items");
+    assert.ok(snap.turns.some((t) => t.text === "big"));
+  } finally {
+    await h.stop();
+  }
+});

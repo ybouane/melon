@@ -185,8 +185,9 @@ export class ThreadStreamHub {
         below = next.ordinal;
         continue;
       }
-      // Nothing on this page yet: the newest part of this turn. Otherwise it starts the next page.
-      if (!turns.length && !takeTail(next, undefined)) return this.finish(threadId, turns, items, cursor, withPending);
+      // Nothing to show on this page yet (no turns, or only empty ones, as cancelled follow-ups): the newest part of
+      // this turn. Otherwise it starts the next page.
+      if (!items.length && !takeTail(next, undefined)) return this.finish(threadId, turns, items, cursor, withPending);
       if (turns.length && turns[turns.length - 1] !== next) break;
       below = next.ordinal;
     }
