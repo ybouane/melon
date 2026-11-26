@@ -3437,6 +3437,9 @@ const CSS = `
 /* files changed in a turn */
 .ag-files{border-radius:12px;box-shadow:inset 0 0 0 1px var(--border-subtle);padding:4px}
 .ag-files__head{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 10px;font-size:12.5px;font-weight:500;color:var(--text-muted)}
+.ag-files__toggle{display:inline-flex;align-items:center;gap:6px;height:24px;margin:-3px 0 -3px -6px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:default}
+.ag-files__toggle:hover{background:var(--bg-hover);color:var(--text)}
+.ag-files__toggle:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-line)}
 .ag-files__row{gap:8px;font-size:12.5px}
 .ag-files__name{font-weight:500;white-space:nowrap}
 .ag-files__dir{color:var(--text-faint);font-size:12px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}

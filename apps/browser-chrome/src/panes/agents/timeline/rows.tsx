@@ -629,18 +629,23 @@ function WorkingRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> })
 function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): ReactNode {
   const ctx = useTl();
   const [showDiff, setShowDiff] = useOpen(`${row.key}:diff`, false);
+  // Folded until the person opens it: "4 files changed" says enough by default.
+  const [listOpen, setListOpen] = useOpen(`${row.key}:files`, false);
   const [confirm, setConfirm] = useState(false);
   const add = row.files.reduce((n, f) => n + (f.add ?? 0), 0);
   const del = row.files.reduce((n, f) => n + (f.del ?? 0), 0);
   return (
     <div className="ag-files">
       <div className="ag-files__head">
-        <span>
+        <button className="ag-files__toggle" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>
+          <span className={`ag-work__chev ${listOpen ? "is-open" : ""}`}>
+            <LineIcon name="right" size={12} />
+          </span>
           {row.files.length} file{row.files.length === 1 ? "" : "s"} changed
-        </span>
+        </button>
         <Counts add={add} del={del} />
         <span className="ag-spacer" />
-        {row.diff && (
+        {listOpen && row.diff && (
           <button className="ag-link" onClick={() => setShowDiff(!showDiff)}>
             {showDiff ? "Hide diff" : "Show diff"}
           </button>
@@ -681,8 +686,8 @@ function FilesRow({ row }: { row: Extract<TimelineRow, { kind: "files" }> }): Re
             </button>
           ))}
       </div>
-      {showDiff && row.diff && <DiffView diff={row.diff} />}
-      {row.files.map((f) => (
+      {listOpen && showDiff && row.diff && <DiffView diff={row.diff} />}
+      {listOpen && row.files.map((f) => (
         <button
           key={f.path}
           className="mln-listrow ag-files__row"
