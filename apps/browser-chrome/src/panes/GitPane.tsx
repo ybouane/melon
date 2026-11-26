@@ -66,7 +66,9 @@ const GROUP_ORDER: GitGroup[] = ["conflict", "staged", "unstaged"];
 export function GitPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { openTab } = useApp();
-  const { spaceId } = paneParams(props);
+  // `repo`: another repository than the Space folder's; `path`: a file to show first (from the agent's diff, Files…).
+  const { spaceId, repo, path: initialPath } = paneParams(props);
+  const rp = useMemo(() => (repo ? { repo } : {}), [repo]);
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
@@ -115,11 +117,11 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
       .call("git.branches", { spaceId })
       .then(setBranches)
       .catch(() => setBranches([]));
-  }, [client, spaceId]);
+  }, [client, spaceId, rp]);
 
   useEffect(refresh, [refresh]);
   useCoreEvent("git.changed", (p) => {
-    if (p.spaceId === spaceId) {
+    if (p.spaceId === spaceId && (p.repo ?? "") === (repo ?? "")) {
       setStatus(p.status);
       setStatusError(null);
     }
@@ -141,6 +143,16 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const rowKeys = useMemo(() => rows.map((r) => r.key), [rows]);
   const selRow = rows.find((r) => r.key === selKey) ?? null;
   const filesSig = useMemo(() => JSON.stringify(status?.files ?? []), [status]);
+
+  // Opened on a file (the agent's diff, Files): select it once it's listed.
+  const preselected = useRef(false);
+  useEffect(() => {
+    if (preselected.current || !initialPath || !status) return;
+    preselected.current = true;
+    const want = initialPath.replace(/^\.\//, "");
+    const hit = rows.find((r) => r.path === want) ?? rows.find((r) => want.endsWith("/" + r.path) || r.path.endsWith("/" + want));
+    if (hit) setSelKey(hit.key);
+  }, [initialPath, status, rows]);
 
   // A selected file that moved (staged elsewhere, say) follows to its other list. One that's gone clears.
   useEffect(() => {
@@ -167,6 +179,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     let live = true;
     diffDetail(client, {
       spaceId,
+      ...rp,
       path: selRow.path,
       staged: selRow.group === "staged",
       untracked: selRow.state === "untracked",
@@ -176,7 +189,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     return () => {
       live = false;
     };
-  }, [client, spaceId, selRow?.key, selRow?.path, selRow?.group, selRow?.state, filesSig, diffNonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [client, spaceId, rp, selRow?.key, selRow?.path, selRow?.group, selRow?.state, filesSig, diffNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── History, loaded once it's opened and kept fresh after that.
   useEffect(() => {
@@ -199,19 +212,19 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     return () => {
       live = false;
     };
-  }, [client, spaceId, tab, logLimit, logNonce]);
+  }, [client, spaceId, rp, tab, logLimit, logNonce]);
 
   useEffect(() => {
     if (!spaceId || !selCommit) return;
     setCommitDiff({ kind: "loading" });
     let live = true;
-    diffDetail(client, { spaceId, commit: selCommit.hash })
+    diffDetail(client, { spaceId, ...rp, commit: selCommit.hash })
       .then((files) => live && setCommitDiff({ kind: "ready", files }))
       .catch((e) => live && setCommitDiff({ kind: "error", message: errorText(e) }));
     return () => {
       live = false;
     };
-  }, [client, spaceId, selCommit]);
+  }, [client, spaceId, rp, selCommit]);
 
   // Keep the keyboard selection on screen.
   useEffect(() => {
@@ -254,13 +267,13 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     if (selKey === key) setSelKey(neighborKey(rowKeys, key));
   };
 
-  const pull = () => spaceId && run("pull", "Pull failed", () => client.call("git.pull", { spaceId }));
-  const push = () => spaceId && run("push", "Push failed", () => client.call("git.push", { spaceId }));
+  const pull = () => spaceId && run("pull", "Pull failed", () => client.call("git.pull", { spaceId, ...rp }));
+  const push = () => spaceId && run("push", "Push failed", () => client.call("git.push", { spaceId, ...rp }));
   const switchBranch = (branch: string) =>
-    spaceId && run("checkout", `Could not switch to ${branch}`, () => client.call("git.checkout", { spaceId, branch }));
+    spaceId && run("checkout", `Could not switch to ${branch}`, () => client.call("git.checkout", { spaceId, ...rp, branch }));
   const createBranch = (branch: string) =>
     spaceId &&
-    run("checkout", `Could not create ${branch}`, () => client.call("git.checkout", { spaceId, branch, create: true }));
+    run("checkout", `Could not create ${branch}`, () => client.call("git.checkout", { spaceId, ...rp, branch, create: true }));
 
   const stageRows = (list: GitRow[]) => {
     if (!spaceId || !list.length) return;
@@ -268,7 +281,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     rowAction(
       list.map((r) => r.key),
       "Could not stage",
-      () => client.call("git.stage", { spaceId, paths }),
+      () => client.call("git.stage", { spaceId, ...rp, paths }),
     );
   };
   const unstageRows = (list: GitRow[]) => {
@@ -277,7 +290,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     rowAction(
       list.map((r) => r.key),
       "Could not unstage",
-      () => client.call("git.unstage", { spaceId, paths }),
+      () => client.call("git.unstage", { spaceId, ...rp, paths }),
     );
   };
   const discardRows = (list: GitRow[]) => {
@@ -287,7 +300,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     rowAction(
       list.map((r) => r.key),
       "Could not discard",
-      () => client.call("git.discard", { spaceId, paths }),
+      () => client.call("git.discard", { spaceId, ...rp, paths }),
     );
   };
   const cancelConfirm = (refocus: boolean) => {
@@ -304,7 +317,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || !message.trim() || groups.staged.length === 0 || busy) return;
     const text = message;
     run("commit", "Commit failed", async () => {
-      const made = await client.call("git.commit", { spaceId, message: text });
+      const made = await client.call("git.commit", { spaceId, ...rp, message: text });
       setMessage("");
       setJustCommitted(made.shortHash);
     });
@@ -316,7 +329,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   }, [justCommitted]);
 
   const openFile = (path: string, line?: number) => {
-    if (spaceId && !path.endsWith("/")) window.open(toolURL("editor", { spaceId, path, line }), "_blank");
+    if (spaceId && !path.endsWith("/")) window.open(toolURL("editor", { spaceId, path: repo ? joinRepo(repo, path) : path, line }), "_blank");
   };
   const openPr = (url: string) => {
     if (isSinglePane()) window.open(url, "_blank");
@@ -657,6 +670,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             onClick={push}
           />
         </div>
+        <RepoBar repo={repo} />
         <div className="git-sub">
           <div className="mln-segmented git-seg" role="tablist">
             <button
@@ -680,6 +694,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
           {spaceId && (
             <MorePanel
               spaceId={spaceId}
+              repo={repo}
               worktrees={worktrees}
               onWorktrees={setWorktrees}
               onRefresh={() => {
@@ -981,7 +996,59 @@ function SyncButton(props: {
 /** Not in the typed method map until @melon/rpc-protocol's dist is rebuilt, so it goes through a narrow cast. */
 function diffDetail(
   client: unknown,
-  params: { spaceId: string; path?: string; staged?: boolean; untracked?: boolean; commit?: string },
+  params: { spaceId: string; repo?: string; path?: string; staged?: boolean; untracked?: boolean; commit?: string },
 ): Promise<GitFileDiff[]> {
   return (client as { call(method: string, p: unknown): Promise<GitFileDiff[]> }).call("git.diffDetail", params);
+}
+
+/** A path in a repository other than the Space folder's, for the editor (absolute, or under the Space folder). */
+function joinRepo(repo: string, path: string): string {
+  return path.startsWith("/") ? path : `${repo.replace(/\/+$/, "")}/${path}`;
+}
+
+/** Which repository this is, and a way to open another (any folder: in the Space or outside it). */
+function RepoBar(props: { repo?: string }): ReactNode {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(props.repo ?? "");
+  const go = (to: string) => {
+    const u = new URL(window.location.href);
+    if (to) u.searchParams.set("repo", to);
+    else u.searchParams.delete("repo");
+    u.searchParams.delete("path");
+    window.location.href = u.toString();
+  };
+  const name = props.repo ? props.repo.replace(/\/+$/, "").split("/").pop() || props.repo : "Space folder";
+  return (
+    <div className="git-repo">
+      <LineIcon name="folder" size={12} />
+      {editing ? (
+        <input
+          className="git-repo__input"
+          autoFocus
+          value={value}
+          placeholder="Path to a repository, e.g. ~/Projects/app"
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") go(value.trim());
+            if (e.key === "Escape") setEditing(false);
+          }}
+          onBlur={() => setEditing(false)}
+        />
+      ) : (
+        <>
+          <span className="git-repo__name" title={props.repo ?? "The Space folder's repository"}>
+            {name}
+          </span>
+          <button className="git-repo__btn" onClick={() => setEditing(true)} title="Open another repository">
+            Change…
+          </button>
+          {props.repo && (
+            <button className="git-repo__btn" onClick={() => go("")} title="Back to the Space folder's repository">
+              Space folder
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
 }

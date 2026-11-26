@@ -13,7 +13,7 @@ import { useApp } from "./store.js";
 import { currentTool, pageSpaceId } from "./toolUrl.js";
 import { toolAccent } from "./accent.js";
 
-const PARAM_KEYS = ["path", "dir", "url", "command", "resourceId", "image", "line", "sid", "note"] as const;
+const PARAM_KEYS = ["path", "dir", "url", "command", "resourceId", "image", "line", "sid", "note", "repo"] as const;
 
 /** Friendly tab titles per tool (the native tab reads document.title). */
 const TOOL_TITLE: Record<string, string> = {

@@ -185,4 +185,9 @@ export const GIT_CSS = `
 .gd-word{border-radius:3px;color:inherit}
 .gd-word.add{background:color-mix(in srgb,var(--diff-add-fg) 28%,transparent)}
 .gd-word.del{background:color-mix(in srgb,var(--diff-del-fg) 28%,transparent)}
+.git-repo{display:flex;align-items:center;gap:6px;padding:4px 12px 2px;font-size:11.5px;color:var(--text-muted);min-width:0}
+.git-repo__name{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.git-repo__btn{border:0;background:none;color:var(--accent-text);font:inherit;cursor:pointer;padding:0 2px;white-space:nowrap}
+.git-repo__btn:hover{text-decoration:underline}
+.git-repo__input{flex:1;min-width:0;font:inherit;color:var(--text);background:var(--bg-sunken);border:1px solid var(--border);border-radius:6px;padding:3px 6px;outline:none}
 `;

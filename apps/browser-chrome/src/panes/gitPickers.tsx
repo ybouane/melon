@@ -178,6 +178,7 @@ function InlineField(props: {
 /** Refresh, pull requests and worktrees: everything that shouldn't sit in the main toolbar. */
 export function MorePanel(props: {
   spaceId: SpaceId;
+  repo?: string;
   worktrees: GitWorktree[] | null;
   onWorktrees: (w: GitWorktree[]) => void;
   onRefresh: () => void;
@@ -185,6 +186,7 @@ export function MorePanel(props: {
 }): ReactNode {
   const client = useClient();
   const { spaceId, worktrees, onWorktrees } = props;
+  const rp = props.repo ? { repo: props.repo } : {};
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<"pr" | "worktree" | null>(null);
@@ -219,13 +221,13 @@ export function MorePanel(props: {
   };
   const addWorktree = (branch: string) =>
     act(async () => {
-      onWorktrees(await client.call("git.worktreeAdd", { spaceId, branch }));
+      onWorktrees(await client.call("git.worktreeAdd", { spaceId, ...rp, branch }));
       setForm(null);
     });
   const removeWorktree = (path: string, force: boolean) =>
     act(async () => {
       try {
-        onWorktrees(await client.call("git.worktreeRemove", { spaceId, path, force }));
+        onWorktrees(await client.call("git.worktreeRemove", { spaceId, ...rp, path, force }));
         setRemoving(null);
       } catch (e) {
         // Uncommitted work blocks a plain remove: the same confirm now offers to force it, and says what that loses.
@@ -235,12 +237,12 @@ export function MorePanel(props: {
     });
   const prune = () =>
     act(async () => {
-      onWorktrees(await client.call("git.worktreePrune", { spaceId }));
+      onWorktrees(await client.call("git.worktreePrune", { spaceId, ...rp }));
     });
   const createPr = (title: string) =>
     act(
       async () => {
-        const pr = await client.call("git.prCreate", { spaceId, title });
+        const pr = await client.call("git.prCreate", { spaceId, ...rp, title });
         setForm(null);
         setOpen(false);
         if (pr.url) props.onOpenPr(pr.url);

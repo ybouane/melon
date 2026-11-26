@@ -15,6 +15,8 @@ export interface PaneParams {
   sid?: string;
   /** A notes v2 node id (`n_…`) to open. */
   note?: string;
+  /** The Git tool: a repository other than the Space folder's (a path in or outside it). */
+  repo?: string;
 }
 
 const MAX_PARAM_LEN = 8192;
@@ -37,7 +39,7 @@ export function sanitizePaneParams(raw: unknown): PaneParams {
   const out: PaneParams = {};
   const spaceId = str(r.spaceId);
   if (spaceId) out.spaceId = spaceId as SpaceId;
-  for (const k of ["path", "dir", "url", "command", "resourceId"] as const) {
+  for (const k of ["path", "dir", "url", "command", "resourceId", "repo"] as const) {
     const v = str(r[k]);
     if (v !== undefined) out[k] = v;
   }
