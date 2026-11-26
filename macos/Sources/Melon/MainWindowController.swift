@@ -2221,8 +2221,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if route == .little, !isPrivate {
             // ⇧: a quick look in Little Melon (Open as Tab there keeps it).
             var p = params
-            p["theme"] = Prefs.shared.resolvedToolTheme
-            if p["spaceId"] == nil, let sid = browser.currentSpaceId { p["spaceId"] = sid }
             if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
             openLittleArc(BrowserModel.toolURL(kind, params: p))
         } else if route == .split {
@@ -2235,7 +2233,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func showCommandBar(_ mode: CommandBarMode, target: UUID? = nil, query: String? = nil) {
         guard let window else { return }
         let targetId = target ?? browser.activeTabId
-        let initial = query ?? (mode == .editURL ? (targetId.flatMap { browser.info($0)?.url } ?? "") : "")
+        // A Melon tool's address isn't shown for editing: the field starts empty there.
+        let initial = query ?? (mode == .editURL ? (targetId.flatMap { browser.info($0) }.flatMap { $0.kind == .tool || $0.url.hasPrefix("melon:") ? nil : $0.url } ?? "") : "")
 
         // Candidates: open tabs (switch) + recent history (open) — Arc's ⌘T search.
         var cands: [CommandCandidate] = []
@@ -2718,7 +2717,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func copyURLCommand(_ sender: Any?) {
-        guard let u = browser.activeURLString else { return }
+        guard let u = browser.activeURLString, let id = browser.activeTabId, browser.hasShareableLink(id) else { return }
         CopyLinkFeedback.shared.copy(u, tab: browser.activeTabId)   // the address bar confirms it, as its button does
     }
 

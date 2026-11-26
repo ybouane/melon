@@ -164,6 +164,9 @@ final class EngineBridge {
     /// Browser strip directly). `adopt` fires `(view, url)` when an extension opens a tab — the shell
     /// shows the view as a Little-Melon peek (the WebContents stays in the strip so the extension's tab id
     /// keeps working). `drop` fires `(view)` when the extension closes it — the shell closes that peek.
+    /// A page's context (JSON: the Space its tab is in, the theme), relayed by the engine with each melon:// request the
+    /// page makes and set in a tool page before its scripts run; the page can't change it. ObjC `setPageContext:forView:`.
+    @objc optional func setPageContext(_ json: String?, forView view: NSView)
     /// Task Manager sampling (ObjC `setTaskManagerObserver:`), and End Process (`endTask:`).
     @objc optional func setTaskManagerObserver(_ handler: (([[String: Any]]) -> Void)?)
     @objc optional func endTask(_ taskId: Int64) -> Bool

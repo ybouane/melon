@@ -192,6 +192,8 @@ protocol WebTabHosting: AnyObject {
     func evaluateJS(_ js: String, _ completion: @escaping (String?) -> Void)
     /// As `evaluateJS`, but the page sees a fresh user gesture (needed for Picture-in-Picture and similar).
     func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void)
+    /// The Space this tab is in, for its page: a tool page works in it (never the Space its URL might name).
+    func setPageSpace(_ spaceId: String?)
 }
 
 extension WebTabHosting {
@@ -200,6 +202,7 @@ extension WebTabHosting {
     func evaluateJSWithGesture(_ js: String, _ completion: @escaping (String?) -> Void) { evaluateJS(js, completion) }
     /// Zoom just this page, not every page on its site; 0 hands it back to the site's zoom. Engine tabs only.
     func setIsolatedZoom(_ z: Double) {}
+    func setPageSpace(_ spaceId: String?) {}
 }
 
 /// Builds the right tab backend for the current build (engine when available, else WKWebView).
@@ -559,10 +562,16 @@ final class BrowserModel: ObservableObject {
     /// web workspace). `window.location.origin` inside a tool is then `melon://<kind>`, so the web client's
     /// fetch transport + `window.open(toolURL(...))` resolve back to the same portless per-tool origin, and
     /// the Core can gate that tool's capabilities by its (unforgeable) origin.
+    /// Query keys of a tool URL the shell supplies itself (see `toolURL`).
+    static let shellToolKeys: Set<String> = ["spaceId", "theme"]
+
     static func toolURL(_ kind: String, params: [String: String] = [:]) -> URL {
         var comps = URLComponents()
         comps.scheme = "melon"; comps.host = kind; comps.path = "/"
-        let items = params.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // The Space and theme are the tab's (its page context), never the URL's: a URL can't open one Space's tool in
+        // another. Older saved URLs carry them; they're dropped here.
+        let items = params.filter { !Self.shellToolKeys.contains($0.key) }.sorted { $0.key < $1.key }
+            .map { URLQueryItem(name: $0.key, value: $0.value) }
         comps.queryItems = items.isEmpty ? nil : items
         return comps.url!
     }
@@ -574,8 +583,6 @@ final class BrowserModel: ObservableObject {
     func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true, id: UUID? = nil) -> UUID {
         if isPrivateWindow { return newTab(activate: activate) }
         var p = params
-        p["theme"] = Prefs.shared.resolvedToolTheme
-        if p["spaceId"] == nil, let sid = currentSpaceId { p["spaceId"] = sid }
         // Terminals get a STABLE session id baked into the URL so their scrollback can be revived on
         // reopen (the URL is what session-restore persists). A restored terminal already carries its sid.
         if kind == "terminal", p["sid"] == nil { p["sid"] = UUID().uuidString }
@@ -673,8 +680,15 @@ final class BrowserModel: ObservableObject {
         guard let t = tabs.first(where: { $0.id == id }), let u = URL(string: t.url) else { return }
         newTab(url: u)
     }
+    /// Whether a tab has a link to copy or share: a web page does; a Melon tool doesn't (its page takes its Space from
+    /// its tab, so its address means nothing elsewhere, and it isn't shown).
+    func hasShareableLink(_ id: UUID) -> Bool {
+        guard let t = info(id) else { return false }
+        return t.kind != .tool && !t.url.isEmpty && !t.url.hasPrefix("melon:")
+    }
+
     func copyLink(_ id: UUID) {
-        guard let t = tabs.first(where: { $0.id == id }), !t.url.isEmpty else { return }
+        guard hasShareableLink(id), let t = tabs.first(where: { $0.id == id }) else { return }
         NSPasteboard.general.copyURL(t.url)
     }
     func closeOthers(_ id: UUID) {
@@ -764,6 +778,16 @@ final class BrowserModel: ObservableObject {
     /// Wakes a hibernated (closed-but-kept) pinned tab.
     /// Visible tabs (current Space) in MRU order — front is the active tab; never-activated tabs trail in
     /// sidebar order. Drives the ⌃Tab switcher's row.
+    /// ⌃Tab's list: the recent tabs of every Space in this window, most recent first, then the rest of this Space's.
+    func mruSwitcherTabs() -> [TabInfo] {
+        let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [TabInfo] = []
+        var seen = Set<UUID>()
+        for id in mru { if let t = byId[id], seen.insert(id).inserted { out.append(t) } }
+        for t in visibleTabs where seen.insert(t.id).inserted { out.append(t) }
+        return out
+    }
+
     func mruVisibleTabs() -> [TabInfo] {
         let vis = visibleTabs
         let byId = Dictionary(vis.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -975,6 +999,7 @@ final class BrowserModel: ObservableObject {
         let theme = Prefs.shared.resolvedToolTheme
         let js = "window.__melonSetTheme&&window.__melonSetTheme('\(theme)');true"
         for t in tabs where t.kind == .tool && (id == nil || t.id == id) {
+            hosts[t.id]?.setPageSpace(t.spaceId)   // the context carries the theme too, for its next load
             hosts[t.id]?.evaluateJS(js) { _ in }
         }
     }
@@ -2029,7 +2054,7 @@ final class BrowserModel: ObservableObject {
     /// (a terminal gets its own shell).
     private static func duplicateURL(_ t: TabInfo) -> URL? {
         guard !t.url.isEmpty, var c = URLComponents(string: t.url) else { return nil }
-        if t.kind == .tool { c.queryItems = c.queryItems?.filter { !["sid", "run", "theme"].contains($0.name) } }
+        if t.kind == .tool { c.queryItems = c.queryItems?.filter { !["sid", "run", "theme", "spaceId"].contains($0.name) } }
         return c.url
     }
 
@@ -2075,7 +2100,7 @@ final class BrowserModel: ObservableObject {
 
     /// Copy Link as Markdown: `[title](url)`.
     func copyLinkAsMarkdown(_ id: UUID) {
-        guard let t = info(id), !t.url.isEmpty else { return }
+        guard hasShareableLink(id), let t = info(id) else { return }
         let title = t.displayTitle.replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
         let url = LinkCleaner.clean(t.url).replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
         NSPasteboard.general.clearContents()
@@ -2434,10 +2459,9 @@ final class BrowserModel: ObservableObject {
             let savedId = s.id.flatMap(UUID.init(uuidString:)).flatMap { sid in tabs.contains { $0.id == sid } ? nil : sid } ?? UUID()
             let id: UUID
             if let tk = s.toolKind, !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
-                // A tool keeps its params (a terminal's session id revives its scrollback) with today's theme.
+                // A tool keeps its params (a terminal's session id revives its scrollback); its Space and theme come from its tab.
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
-                params["theme"] = Prefs.shared.resolvedToolTheme
                 var t = TabInfo(id: savedId)
                 t.kind = .tool; t.toolKind = tk
                 t.url = Self.toolURL(tk, params: params).absoluteString
@@ -2510,6 +2534,11 @@ final class BrowserModel: ObservableObject {
         tabs[i].spaceId = spaceId
         tabs[i].folderId = nil
         tabs[i].splitId = nil
+        // A tool works in its tab's Space: it opens again in the new one.
+        if let h = hosts[id] {
+            h.setPageSpace(spaceId)
+            if tabs[i].kind == .tool { h.reload() }
+        }
         if wasShown {
             paneOrder.removeAll { $0 == id }
             if let next = visibleTabs.first(where: { $0.id != id }) { select(next.id) }
@@ -2720,8 +2749,6 @@ extension BrowserModel {
                              listPinned: Bool = false, customTitle: String? = nil) {
         guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }), Self.toolKinds.contains(kind) else { return }
         var p = params
-        p["theme"] = Prefs.shared.resolvedToolTheme
-        if let spaceId { p["spaceId"] = spaceId }
         var t = TabInfo(id: id)
         t.kind = .tool; t.toolKind = kind
         t.url = Self.toolURL(kind, params: p).absoluteString

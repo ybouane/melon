@@ -45,9 +45,19 @@ final class EngineWebTab: NSObject, WebTabHosting {
             self.contentsView = engine.makeWebContentsView(profileId: profileId)
         }
         super.init()
+        setPageSpace(spaceId)   // before anything loads: a tool page reads its Space from it
         engine.observe(contentsView) { [weak self] state in
             Task { @MainActor in self?.applyEngineState(state) }
         }
+    }
+
+    /// The page's context: its tab's Space and the theme (see MelonEngineProtocol.setPageContext). Read by the engine at
+    /// each request, so a change applies from the page's next load.
+    func setPageSpace(_ spaceId: String?) {
+        var o: [String: String] = ["theme": Prefs.shared.resolvedToolTheme]
+        if let spaceId { o["spaceId"] = spaceId }
+        let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) }
+        engine.setPageContext?(json, forView: contentsView)
     }
 
     /// Adopt an EXISTING engine WebContents view — an extension-created tab (chrome.tabs.create) the engine
@@ -62,6 +72,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
         self.contentsView = adoptedView
         self.profileId = spaceId.flatMap { SpaceProfiles.map[$0] } ?? spaceId ?? "default"
         super.init()
+        setPageSpace(spaceId)
         engine.observe(contentsView) { [weak self] state in
             Task { @MainActor in self?.applyEngineState(state) }
         }

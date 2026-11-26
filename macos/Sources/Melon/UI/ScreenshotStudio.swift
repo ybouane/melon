@@ -26,8 +26,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
         dismiss()
         let host = TabFactory.make(spaceId: spaceId)
         self.host = host
-        var p = params; p["spaceId"] = spaceId ?? ""
-        host.load(BrowserModel.toolURL(tool, params: p))
+        host.load(BrowserModel.toolURL(tool, params: params))   // its Space is the host's (TabFactory above)
 
         let pf = parent.frame
 
