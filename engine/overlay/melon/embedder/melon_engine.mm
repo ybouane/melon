@@ -6559,8 +6559,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // (so "bottom" is the 8-char "\"bottom\""). We set it only when unset so a user's later choice sticks.
   {
     ScopedDictPrefUpdate update(profile->GetPrefs(), prefs::kDevToolsPreferences);
-    if (!update->contains("currentDockState")) {
-      update->Set("currentDockState", "\"bottom\"");
+    // A front-end made for the pane is docked: a saved "undocked" (left by a DevTools window that was then closed)
+    // made it lay out as a separate window inside the pane, leaving the whole card to the page, so DevTools never
+    // showed again, refresh or not. A saved bottom/right/left (the person's choice) is kept.
+    const std::string* saved = update->FindString("currentDockState");
+    const bool docked_choice = saved && (*saved == "\"bottom\"" || *saved == "\"right\"" || *saved == "\"left\"");
+    if (!docked_choice) {
+      update->Set("currentDockState", "\"" + base::SysNSStringToUTF8(side) + "\"");
     }
   }
 

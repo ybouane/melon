@@ -132,8 +132,13 @@ class MelonURLLoader : public network::mojom::URLLoader {
         base::MakeRefCounted<net::StringIOBuffer>(std::move(frame)), frame_size);
     read_buf_ = base::MakeRefCounted<net::IOBufferWithSize>(kReadSize);
 
+    socket_path_ = socket_path;
+    StartConnect();
+  }
+
+  void StartConnect() {
     socket_ = std::make_unique<net::UnixDomainClientSocket>(
-        socket_path, /*use_abstract_namespace=*/false);
+        socket_path_, /*use_abstract_namespace=*/false);
     int rc = socket_->Connect(base::BindOnce(&MelonURLLoader::OnConnect,
                                              weak_factory_.GetWeakPtr()));
     if (rc != net::ERR_IO_PENDING) {
@@ -195,6 +200,15 @@ class MelonURLLoader : public network::mojom::URLLoader {
 
   void OnConnect(int rc) {
     if (rc != net::OK) {
+      // The Core isn't listening yet (Melon just started, or the Core is restarting): wait for it rather than show
+      // Chrome's "can't be reached" page, which a tool tab then had to reload from. About 15 s, then give up.
+      if (++connect_attempts_ <= kConnectRetries) {
+        socket_.reset();
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, base::BindOnce(&MelonURLLoader::StartConnect, weak_factory_.GetWeakPtr()),
+            base::Milliseconds(250));
+        return;
+      }
       Finish(net::ERR_CONNECTION_FAILED);
       return;
     }
@@ -409,6 +423,9 @@ class MelonURLLoader : public network::mojom::URLLoader {
   mojo::Receiver<network::mojom::URLLoader> receiver_;
   mojo::Remote<network::mojom::URLLoaderClient> client_;
   std::unique_ptr<net::UnixDomainClientSocket> socket_;
+  std::string socket_path_;
+  int connect_attempts_ = 0;
+  static constexpr int kConnectRetries = 60;
 
   scoped_refptr<net::DrainableIOBuffer> write_buf_;
   scoped_refptr<net::IOBufferWithSize> read_buf_;
