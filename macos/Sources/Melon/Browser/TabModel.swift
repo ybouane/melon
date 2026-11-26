@@ -585,11 +585,24 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Rename a tab (user-set title). Pass nil/empty to clear back to the page/tool title.
+    /// Renames an agent conversation (thread id, title); answers whether it took.
+    var onRenameAgent: ((_ threadId: String, _ title: String, _ done: @escaping (Bool) -> Void) -> Void)?
+
     func renameTab(_ id: UUID, to name: String) {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
         persistSession()
+        // An agent tab names its conversation: the session takes the name (on every device), and the tab then follows
+        // the conversation's title. If the rename doesn't take, the tab keeps its own name.
+        if !trimmed.isEmpty, let thread = Self.agentRunId(for: tabs[idx].url), let rename = onRenameAgent {
+            rename(thread, trimmed) { [weak self] ok in
+                guard ok, let self, let i = self.tabs.firstIndex(where: { $0.id == id }), self.tabs[i].customTitle == trimmed else { return }
+                self.tabs[i].customTitle = nil
+                self.tabs[i].title = trimmed
+                self.persistSession()
+            }
+        }
     }
 
     /// Show/hide a tab's header (address bar / tool title) — a compact, chrome-less card when hidden.

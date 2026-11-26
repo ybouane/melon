@@ -1271,6 +1271,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             return false
         }
+        // Renaming an agent tab renames its conversation (Core `agents.rename`, which a remote Space's server handles).
+        browser.onRenameAgent = { [weak self] threadId, title, done in
+            guard let client = self?.model.client else { return done(false) }
+            struct R: Decodable { let outcome: String? }
+            Task { @MainActor in
+                let r = await client.tryCall("agents.rename", params: ["commandId": UUID().uuidString, "threadId": threadId, "title": title], as: R.self)
+                done(r?.outcome != nil)
+            }
+        }
         // Little Melon's ⌘⇧O: which Space keeps the page.
         littleArc.spaceChoices = { [weak self] in
             guard let self, !self.isPrivate else { return [] }
