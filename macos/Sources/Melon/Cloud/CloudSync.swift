@@ -368,8 +368,11 @@ final class CloudSync: ObservableObject {
             if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key, Self.object(rec.data)) { continue }
             // Another device's tool tabs and split layouts never become tabs here: missing from this Mac is how they
             // always look, not a deletion. Only their own device removes them.
+            // One this Mac opened from another Mac's record and then closed is a deletion, like its own.
+            let shownHere = key.hasPrefix("tooltabs/") && shownToolTabs.contains(String(key.dropFirst("tooltabs/".count)))
             if !Self.ownsWhenMissing(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local"),
-               !opensToolTab(Self.object(rec.data)) { continue }
+               !opensToolTab(Self.object(rec.data)), !shownHere { continue }
+            if shownHere { forgetShownToolTab(String(key.dropFirst("tooltabs/".count))) }
             // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
             if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
                 state.base[key] = nil; state.outbox[key] = nil; changed = true
@@ -841,7 +844,56 @@ final class CloudSync: ObservableObject {
         }
         if changed.contains(where: { $0.col == "spaces" }) { rankSpaces() }
         Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
-                                 opensTool: { self.opensToolTab($0) })
+                                 opensTool: { self.showsToolTab($0) })
+        noteShownToolTabs(changed.filter { $0.col == "tooltabs" && $0.data != nil }.map(\.id), in: browser)
+        // Once per launch: another Mac's tool tabs that arrived before this Mac showed them (older builds kept each Mac's
+        // terminals and agents to itself) open now.
+        if !toolTabsCaughtUp {
+            toolTabsCaughtUp = true
+            let missing: [(col: String, id: String, data: [String: Any]?)] = state.base.compactMap { key, rec in
+                guard key.hasPrefix("tooltabs/"), let d = Self.object(rec.data) else { return nil }
+                let id = String(key.dropFirst("tooltabs/".count))
+                guard let u = UUID(uuidString: id), browser.info(u) == nil, showsToolTab(d) else { return nil }
+                return (col: "tooltabs", id: id, data: d)
+            }
+            if !missing.isEmpty {
+                Self.applyBrowserRecords(missing, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
+                                         opensTool: { self.showsToolTab($0) })
+                noteShownToolTabs(missing.map(\.id), in: browser)
+            }
+        }
+    }
+
+    // MARK: Tool tabs across Macs
+    //
+    // A Space with a folder has one set of tool tabs: its terminals, agents, notes and files run on the computer with the
+    // folder, and every Mac reaches them (the owner locally, the others through its server), as the phone does. So each
+    // Mac shows the others' tool tabs too; before, every Mac kept its own and the phone listed them all. A Space with no
+    // folder keeps its tool tabs on each device (their records never leave it).
+    private var toolTabsCaughtUp = false
+    private static let shownToolTabsKey = "melon.cloud.shownToolTabs"
+    /// Tool tabs this Mac opened from another device's record: closing one here deletes it everywhere.
+    private var shownToolTabs = Set(UserDefaults.standard.stringArray(forKey: CloudSync.shownToolTabsKey) ?? [])
+
+    private func showsToolTab(_ d: [String: Any]) -> Bool {
+        if opensToolTab(d) { return true }
+        guard let sid = d["spaceId"] as? String, let kind = d["kind"] as? String, BrowserModel.toolKinds.contains(kind),
+              let s = model?.spaces.first(where: { $0.id == sid }) else { return false }
+        let rec = Self.object(state.base["spaces/\(sid)"]?.data)
+        return !SpaceLocation.hasNoFolder(s, location: explicitLocation(sid, record: rec), record: rec,
+                                          me: CloudAccount.shared.session?.deviceId)
+    }
+
+    private func noteShownToolTabs(_ ids: [String], in browser: BrowserModel) {
+        let added = ids.filter { id in UUID(uuidString: id).map { browser.info($0)?.kind == .tool } ?? false }
+        guard !added.isEmpty else { return }
+        shownToolTabs.formUnion(added)
+        UserDefaults.standard.set(Array(shownToolTabs), forKey: Self.shownToolTabsKey)
+    }
+
+    private func forgetShownToolTab(_ id: String) {
+        guard shownToolTabs.remove(id) != nil else { return }
+        UserDefaults.standard.set(Array(shownToolTabs), forKey: Self.shownToolTabsKey)
     }
 
     /// Pulled folders and tabs into the browser (folders first: tabs point at them), then the order of everything from
