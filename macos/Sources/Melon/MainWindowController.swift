@@ -1071,6 +1071,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-git-repo <space folder> <repo> <file>: Source Control on a repository outside the Space folder,
+        // opened on <file>; then the same tab shows <repo>/<file> in the editor. Captures each (MELON_SHOT_PATH, -2).
+        if role == .primary, let folder = Self.argValue("--melon-test-git-repo"),
+           let i = CommandLine.arguments.firstIndex(of: "--melon-test-git-repo"), CommandLine.arguments.count > i + 3 {
+            let repo = CommandLine.arguments[i + 2], file = CommandLine.arguments[i + 3]
+            let shot = ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-git-repo.png"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Git", folder: folder) { space in
+                    DispatchQueue.main.async {
+                        self.switchToSpace(space.id)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            let id = self.browser.newToolTab("git", params: ["repo": repo, "path": file])
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                                WindowCapture.capture(to: shot)
+                                let js = "(() => { location.href = 'melon://editor/?path=' + encodeURIComponent('\(repo)/\(file)'); return {ok: true}; })()"
+                                (self.browser.host(for: id) as? EngineWebTab)?.evaluateJS(js) { _ in }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                                    WindowCapture.capture(to: shot.replacingOccurrences(of: ".png", with: "-2.png"))
+                                    NSLog("%@", "[Melon] git-repo-test: done")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-page-context <folder> opens <folder>/README.md in the editor and logs what the page was told
         // (its Space, theme) and its URL; then sends the tab to a Files URL naming another Space and a folder outside this
         // one (/etc): the page must stay in its tab's Space and list /etc. MELON_SHOT_PATH gets a capture of that.
