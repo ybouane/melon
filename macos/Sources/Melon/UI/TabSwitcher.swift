@@ -76,7 +76,8 @@ final class TabSwitcher {
         panel.hidesOnDeactivate = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The glass draws its own edge and shadow: the window's shadow traced the panel's rectangle (a stray border).
+        panel.hasShadow = false
         panel.contentView = host
         panel.ignoresMouseEvents = false
         if let win = browser.hostView?.window {
@@ -137,7 +138,9 @@ private struct SwitcherRoot: View {
             if items.indices.contains(i) { A11y.announce("\(items[i].displayTitle), \(i + 1) of \(items.count)") }
         }
         .padding(16)
-        .glassSurface(cornerRadius: 24, tint: Color(white: 0.1), veil: 0.42)
+        .switcherGlass()
+        // Room around the card for its shadow (the panel is sized to this view, and clipped the shadow to an edge).
+        .padding(28)
         .fixedSize()
     }
 }
@@ -195,3 +198,19 @@ private struct SwitcherCard: View {
         }
     }
 }
+
+private extension View {
+    /// The switcher on the system's Liquid Glass (macOS 26), dark like the macOS app switcher; a frosted card before.
+    @ViewBuilder
+    func switcherGlass() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        if #available(macOS 26, *) {
+            self.glassEffect(.regular, in: shape)
+                .environment(\.colorScheme, .dark)
+                .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
+        } else {
+            self.glassSurface(cornerRadius: 24, tint: Color(white: 0.1), veil: 0.42)
+        }
+    }
+}
+
