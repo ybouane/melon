@@ -648,7 +648,7 @@ private struct StartContent: View {
                                     Image(systemName: ToolKind.agents.symbol)
                                         .font(.system(size: 14, weight: .semibold))
                                         .frame(width: 18, height: 18)
-                                        .overlay(alignment: .topTrailing) { AgentStatusDot(status: a.status, size: 7).offset(x: 4, y: -4) }
+                                        .overlay(alignment: .topTrailing) { AgentStatusDot(summary: a, size: 10).offset(x: 4, y: -4) }
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(a.title.isEmpty ? "Agent session" : a.title).lineLimit(1)
                                         Text(agentDetail(a)).font(.caption).foregroundStyle(a.status == .needsYou ? AgentStatusDot.needsYou : .secondary).lineLimit(1)

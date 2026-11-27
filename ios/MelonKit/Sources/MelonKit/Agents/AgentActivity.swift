@@ -41,6 +41,49 @@ public struct AgentThreadSummary: Codable, Hashable, Sendable, Identifiable {
 
     /// Worth surfacing: it needs you, it's working, or it finished something you haven't seen.
     public var hasNews: Bool { status != .idle }
+
+    /// This session's badge (the desktop's standard).
+    public var badge: AgentBadge {
+        let attention: AgentBadge.Attention =
+            needsYou ? .needsYou : unseen && activeTurnId == nil ? (lastTurnStatus == "failed" ? .failed : .done) : .none
+        return AgentBadge(attention: attention, running: activeTurnId != nil)
+    }
+}
+
+/// The agent badge, the same as on the Mac (tabs, Spaces, the Dock): top-right, its colour says what happened — amber
+/// waiting for you, red stopped with an error, green finished and not seen, white while it only works — and never the
+/// Space's colour or the light/dark mode. Several sessions combine: the most urgent colour, and a spinner on it while
+/// any still runs ("!" wins when one waits for you).
+public struct AgentBadge: Equatable, Sendable {
+    public enum Attention: Int, Comparable, Sendable {
+        case none = 0, done, failed, needsYou
+        public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+    }
+    public var attention: Attention
+    public var running: Bool
+    public init(attention: Attention = .none, running: Bool = false) {
+        self.attention = attention
+        self.running = running
+    }
+    public var isEmpty: Bool { attention == .none && !running }
+    public static func of<S: Sequence>(_ s: S) -> AgentBadge where S.Element == AgentThreadSummary {
+        s.reduce(AgentBadge()) { b, t in
+            let x = t.badge
+            return AgentBadge(attention: max(b.attention, x.attention), running: b.running || x.running)
+        }
+    }
+    /// Words for VoiceOver: "Working, finished", "Needs you".
+    public var label: String? {
+        var parts: [String] = []
+        switch attention {
+        case .needsYou: parts.append("Needs you")
+        case .failed: parts.append("Stopped with an error")
+        case .done: parts.append("Finished")
+        case .none: break
+        }
+        if running && attention != .needsYou { parts.insert("Working", at: 0) }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
 }
 
 /// The desktop's agent badge states. A Space rolls its sessions up in this order: needs you, then working, then has
@@ -66,6 +109,12 @@ public final class AgentActivity {
 
     /// The badge for a Space.
     public func status(for spaceId: String) -> AgentAmbient { AgentAmbient.rollup(bySpace[spaceId] ?? []) }
+    /// A Space's combined badge (the desktop's standard).
+    public func badge(for spaceId: String) -> AgentBadge { AgentBadge.of(bySpace[spaceId] ?? []) }
+    /// The app icon's number: sessions that wait for you or finished something not yet seen, in every Space.
+    public var unreadCount: Int {
+        bySpace.values.reduce(0) { n, list in n + list.filter { $0.badge.attention != .none }.count }
+    }
 
     /// Sessions worth jumping back into, across Spaces: anything that needs you, is working or has news first, then
     /// the most recently active; at most `limit`.

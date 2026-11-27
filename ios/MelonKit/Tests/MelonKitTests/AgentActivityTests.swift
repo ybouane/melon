@@ -37,3 +37,16 @@ import Testing
     a.markSeen(threadId: "x")
     #expect(a.status(for: "s") == .idle)
 }
+
+@Test func badgesCombineLikeTheMac() {
+    let working = AgentThreadSummary(threadId: "w", spaceId: "s", activeTurnId: "t")
+    let done = AgentThreadSummary(threadId: "d", spaceId: "s", unseen: true)
+    let failed = AgentThreadSummary(threadId: "f", spaceId: "s", unseen: true, lastTurnStatus: "failed")
+    let asking = AgentThreadSummary(threadId: "a", spaceId: "s", needsYou: true)
+    #expect(AgentBadge.of([working]) == AgentBadge(attention: .none, running: true))
+    #expect(AgentBadge.of([working, done]) == AgentBadge(attention: .done, running: true))
+    #expect(AgentBadge.of([done, failed]) == AgentBadge(attention: .failed, running: false))
+    #expect(AgentBadge.of([working, asking, failed]).attention == .needsYou)
+    #expect(AgentBadge.of([AgentThreadSummary(threadId: "i", spaceId: "s")]).isEmpty)
+    #expect(AgentBadge.of([working, done]).label == "Working, Finished")
+}
