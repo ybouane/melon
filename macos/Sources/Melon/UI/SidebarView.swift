@@ -1851,7 +1851,7 @@ private struct SpaceTile: View {
 /// (a permission, a question, or an error), a green dot when a finished turn hasn't been looked at yet.
 /// The agent badge, the same on every icon (tab, Space, Dock; the iPhone follows it): top-right, its colour says what
 /// happened — amber waiting for you, red stopped with an error, green finished and not seen — never the Space's colour;
-/// graphite while it only works. The glyph says what's going on now: "!" when it waits for you, a spinner while any
+/// white (with a black spinner) while it only works. The same in light and dark mode. The glyph says what's going on now: "!" when it waits for you, a spinner while any
 /// agent runs, "!" on red. A ring in the surface's colour keeps it apart from the icon under it.
 struct AgentBadgeView: View {
     let badge: AgentBadge
@@ -1860,8 +1860,6 @@ struct AgentBadgeView: View {
     var ring: Color
     /// False when something else goes on the circle (the Dock's count).
     var glyph = true
-    @Environment(\.colorScheme) private var scheme
-
     static let needsYou = Color(red: 1, green: 0.624, blue: 0.039)      // #FF9F0A
     static let failed = Color(red: 1, green: 0.271, blue: 0.227)        // #FF453A
     static let done = Color(red: 0.188, green: 0.820, blue: 0.345)      // #30D158
@@ -1871,16 +1869,16 @@ struct AgentBadgeView: View {
         case .needsYou: Self.needsYou
         case .failed: Self.failed
         case .done: Self.done
-        case .none: scheme == .dark ? Color(white: 0.96) : Color(white: 0.11)
+        case .none: .white
         }
     }
 
-    /// Ink on the fill: dark on amber and green, white on red, the opposite of graphite.
+    /// Ink on the fill: black on white, amber and green, white on red — never by light or dark mode.
     private var ink: Color {
         switch badge.attention {
         case .needsYou, .done: Color.black.opacity(0.85)
         case .failed: .white
-        case .none: scheme == .dark ? .black : .white
+        case .none: .black
         }
     }
 
@@ -1888,6 +1886,8 @@ struct AgentBadgeView: View {
         if !badge.isEmpty {
             ZStack {
                 Circle().fill(fill)
+                // A white circle needs an edge to read on a light surface.
+                if badge.attention == .none { Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5) }
                 if !glyph {
                     EmptyView()
                 } else if badge.attention == .needsYou || (badge.attention == .failed && !badge.running) {
