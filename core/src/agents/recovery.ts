@@ -34,7 +34,7 @@ export function recoverOnStartup(store: ThreadStore, orch: Orchestrator): Recove
     const inFlight = store.turnsWhere(t.threadId, ["starting", "running", "waiting", "interrupting"]).length > 0;
     const pending = store.requestsOf(t.threadId, "pending").length > 0;
     const queued = t.counts.queued > 0 && !t.queuePaused;
-    if (!inFlight && !pending && !queued && t.availability.availability !== "melon" && !t.availability.conflict) continue;
+    if (!inFlight && !pending && !queued && !t.background && t.availability.availability !== "melon" && !t.availability.conflict) continue;
     orch.run({ type: "thread.recover", commandId: "", threadId: t.threadId }, CORE);
     threads++;
   }

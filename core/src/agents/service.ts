@@ -277,14 +277,8 @@ export class AgentService {
     this.ingest.stop();
     if (this.foldTimer) clearTimeout(this.foldTimer);
     if (this.pruneTimer) clearInterval(this.pruneTimer);
-    // An agent waiting on its background work loses it with its process: the conversation says so, instead of going quiet.
-    for (const threadId of this.registry.withBackgroundWork()) {
-      try {
-        this.orch.run({ type: "thread.revertNote", commandId: "", threadId, text: BACKGROUND_STOPPED }, CORE);
-      } catch {
-        /* the thread is gone */
-      }
-    }
+    // An agent waiting on background work keeps its list (thread.background): the next start says that work stopped and
+    // asks the agent to pick it back up (policy.ts lostBackgroundWork).
     this.orch.dispose();
     await this.registry.dispose();
     await Promise.race([this.worker.idle(), new Promise((r) => setTimeout(r, 3000).unref?.())]);
@@ -325,6 +319,3 @@ function lowerPriority(pid: number): void {
   }
 }
 
-/** The notice a conversation gets when Melon stops while its agent waits on background work. */
-export const BACKGROUND_STOPPED =
-  "Melon stopped while this agent was waiting on background work (a command or a subagent it started). That work stopped with it, so the agent won't report back on it: ask it to check where things got to.";

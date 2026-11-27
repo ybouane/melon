@@ -1042,27 +1042,81 @@ test("rename: the person's title is kept, trimmed and collapsed", async () => {
   }
 });
 
-test("an agent waiting on background work: updates count it as busy, and stopping Melon says the work stopped", async () => {
-  class BgFake extends FakeRuntime {
-    bg = true;
-    hasBackgroundWork(): boolean {
-      return this.bg;
-    }
+const bgTasks = [{ id: "bg9", kind: "command" as const, label: "Run the browser suites" }, { id: "a1", kind: "agent" as const, label: "Explore the parser" }];
+
+class BgFake extends FakeRuntime {
+  bg = true;
+  hasBackgroundWork(): boolean {
+    return this.bg;
   }
-  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
-  const home = h.home;
+}
+
+/** A turn that ends with background work still running (Claude: "I'll check when they finish"). */
+async function waitingAgent(h: Harness): Promise<string> {
   const id = newThread(h);
   send(h, id, "run the suites in the background", "start");
   await until(running(h, id));
+  h.fakes[0]!.emit({ t: "background", tasks: bgTasks });
   h.fakes[0]!.settle("completed", "The suites are running; I'll check when they finish.");
-  await until(() => !thread(h, id).activeTurnId);
-  assert.deepEqual(h.svc.registry.withBackgroundWork(), [id], "its turn ended but its process still has work");
-  await h.stop();
+  await until(() => !thread(h, id).activeTurnId && !!thread(h, id).background);
+  return id;
+}
+
+test("background work shows on the thread (Waiting on 2 background tasks), and updates count it as busy", async () => {
+  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
+  try {
+    const id = await waitingAgent(h);
+    assert.deepEqual(thread(h, id).background!.tasks.map((t) => t.id), ["bg9", "a1"]);
+    assert.deepEqual(h.svc.registry.withBackgroundWork(), [id], "its turn ended but its process still has work");
+    h.fakes[0]!.emit({ t: "background", tasks: [] });
+    await until(() => !thread(h, id).background, 8000, "the list empties");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("Melon restarting while an agent waits on background work: a notice, then the agent is asked to pick it back up", async () => {
+  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
+  const home = h.home;
+  const id = await waitingAgent(h);
+  await h.stop(); // the process (and its background work) dies with Melon
   const h2 = await harness({ home });
   try {
+    await until(() => turnsOf(h2, id).some((t) => t.origin === "continuation"), 8000, "a continuation turn");
+    const cont = turnsOf(h2, id).find((t) => t.origin === "continuation")!;
+    assert.match(cont.text, /Melon restarted while you were waiting on background work/);
+    assert.match(cont.text, /Run the browser suites: background command bg9/);
+    assert.match(cont.text, /SendMessage to 'a1'/);
     const all = h2.svc.store.itemsOfTurns(id, turnsOf(h2, id).map((t) => t.turnId));
-    assert.ok(all.some((i) => i.type === "system_notice" && /background work/.test(String(i.payload.text))), "the notice is in the conversation");
+    assert.ok(all.some((i) => i.type === "system_notice" && /Melon restarted while the agent waited on background work/.test(String(i.payload.text))));
+    assert.equal(thread(h2, id).background, undefined);
   } finally {
     await h2.stop();
+  }
+});
+
+test("the agent's process dying while background work runs asks it to pick the work back up; a release doesn't", async () => {
+  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
+  try {
+    const id = await waitingAgent(h);
+    h.fakes[0]!.exit(); // crashed
+    await until(() => turnsOf(h, id).some((t) => t.origin === "continuation"), 8000, "a continuation turn");
+    assert.match(turnsOf(h, id).find((t) => t.origin === "continuation")!.text, /The agent's process exited/);
+
+    const id2 = await (async () => {
+      const t = newThread(h);
+      send(h, t, "again in the background", "start");
+      await until(running(h, t), 8000, "the second thread runs");
+      const f = [...h.fakes].reverse().find((x) => x.spec.thread.threadId === t)!;
+      f.emit({ t: "background", tasks: bgTasks });
+      f.settle("completed");
+      await until(() => !!thread(h, t).background);
+      return t;
+    })();
+    await h.svc.registry.release(id2); // the person handed it back: nothing to resume
+    await until(() => !thread(h, id2).background, 8000, "the list cleared");
+    assert.ok(!turnsOf(h, id2).some((t) => t.origin === "continuation"));
+  } finally {
+    await h.stop();
   }
 });

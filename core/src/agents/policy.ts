@@ -4,9 +4,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
-import type { CommandResult, ThreadId, Turn } from "@melon/types";
+import type { BackgroundTask, CommandResult, ThreadId, Turn } from "@melon/types";
 import { asAgentRunId, asSpaceId } from "@melon/types";
-import { type AgentCommand, type Caller, CONTINUE_PROMPT, idleAvailability, type ThreadRow } from "./model.js";
+import { type AgentCommand, type Caller, CONTINUE_PROMPT, CORE, idleAvailability, type ThreadRow } from "./model.js";
 import {
   activeTurn,
   addItem,
@@ -568,7 +568,10 @@ function runtimeState(tx: Tx, cmd: Extract<AgentCommand, { type: "runtime.state"
     tx.putThread(t);
     return { threadId: t.threadId, outcome: "ready" };
   }
-  // The provider process exited.
+  // The provider process exited. Background work still running in it stopped too: unless the person released the session
+  // on purpose, the agent is asked to pick that work back up (T3's lost background work).
+  if (cmd.reason === "released") delete t.background;
+  else lostBackgroundWork(tx, t, "The agent's process exited");
   const active = activeTurn(tx, t);
   if (active && !(active.status === "starting" && !active.dispatchedAt)) {
     const interrupted = active.status === "interrupting";
@@ -695,9 +698,46 @@ function recover(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.recover" }>)
   if (t.availability.availability === "melon" || t.availability.conflict) setAvailability(tx, t, { availability: "idle" });
   if (queued(tx, t.threadId).length) t.queuePaused = { reason: "core_restart", since: tx.now };
   if (cut) t.internal = { ...t.internal, resumeInterrupted: true };
+  // Background work the agent waited on died with Melon's previous run: it is asked to pick it back up.
+  lostBackgroundWork(tx, t, "Melon restarted");
   recount(tx, t);
   tx.putThread(t);
   return { threadId: t.threadId, outcome: cut ? "recovered" : "clean" };
+}
+
+/**
+ * Background work lost with the agent's process (T3 `background_work.lost` + its restart continuation): the conversation
+ * says what stopped, and a continuation turn asks the agent to check what finished and resume or restart what it still
+ * needs (it decides; a dev server it no longer needs stays down). Not when another program holds the session now (it
+ * isn't Melon's to resume), and not for a deleted or archived conversation.
+ */
+function lostBackgroundWork(tx: Tx, t: ThreadRow, why: string): void {
+  const lost = t.background?.tasks ?? [];
+  delete t.background;
+  if (!lost.length || t.deletedAt || t.archivedAt) return;
+  const list = lost.map((b) => `“${b.label ?? b.id}”`).join(", ");
+  const resumable = !isExternal(t.availability) && !t.availability.conflict;
+  addNotice(tx, t, `${why} while the agent waited on background work (${list}). That work stopped with it.${resumable ? " Melon asked the agent to pick it back up." : ""}`, { notice: "info" });
+  if (!resumable) return;
+  try {
+    dispatch(tx, { type: "turn.dispatch", commandId: "", threadId: t.threadId, text: lostWorkPrompt(lost, why), mode: "auto", origin: "continuation" }, CORE);
+  } catch {
+    /* it can't be sent now (an empty thread, a closed session): the notice says what happened */
+  }
+}
+
+/** What the continuation tells the agent (T3's restart note, in Melon's words). */
+export function lostWorkPrompt(lost: BackgroundTask[], why: string): string {
+  const kind = (b: BackgroundTask) => (b.kind === "agent" ? "subagent" : b.kind === "monitor" ? "monitor" : b.kind === "command" ? "background command" : "background task");
+  const lines = lost.map((b) => {
+    const resume = b.kind === "agent" ? ` (you can resume it with SendMessage to '${b.id}')` : "";
+    return `- ${b.label ?? "(no description)"}: ${kind(b)} ${b.id}${resume}`;
+  });
+  return [
+    `[Melon] ${why} while you were waiting on background work, and this work was stopped with your process:`,
+    ...lines,
+    "Check what finished and what didn't (output files and logs may hold partial results), then resume or restart what you still need and carry on with what you were doing.",
+  ].join("\n");
 }
 
 export const continuePrompt = (): string => CONTINUE_PROMPT;
