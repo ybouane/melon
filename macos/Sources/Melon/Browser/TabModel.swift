@@ -67,6 +67,9 @@ struct TabInfo: Identifiable, Equatable {
     var pinnedTitle: String?
     /// Where the pinned URL landed the last time it was opened (a site that redirects, `/` → `/inbox`): still home.
     var pinnedLanding: String?
+    /// Another device moved this tab to this address while its page was loaded here but not on screen: it loads when the
+    /// tab is opened (loading it right away made sites that rewrite their own address push it back, a loop:).
+    var syncedURL: String?
 
     /// A Favorite or a Pinned-section web tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have.
     var keepsHomePage: Bool { kind == .web && !incognito && (pinned || listPinned || folderId != nil) }
@@ -819,6 +822,11 @@ final class BrowserModel: ObservableObject {
     }
 
     func select(_ id: UUID) {
+        // Another device's newer address for this tab, waiting while it was in the background: load it now.
+        if let i = tabIndex[id], tabs.indices.contains(i), let pending = tabs[i].syncedURL {
+            tabs[i].syncedURL = nil
+            if let h = hosts[id], let u = URL(string: pending), pending != tabs[i].url { navigate(h, to: u) }
+        }
         // Show where the tab lives: its Space, and the folders it sits in opened.
         if let t = info(id) {
             if let sid = t.spaceId, sid != currentSpaceId, !isPrivateWindow, let switchSpace = onSwitchSpaceForTab {
@@ -2866,12 +2874,16 @@ extension BrowserModel {
         if let pinnedURL, !pinnedURL.isEmpty, pinnedURL != tabs[j].pinnedURL {
             tabs[j].pinnedURL = pinnedURL; tabs[j].pinnedTitle = pinnedTitle; tabs[j].pinnedLanding = nil
         }
-        if tabs[j].url != url, let u = URL(string: url) {
-            if let h = hosts[id] {
-                if !paneOrder.contains(id) { navigate(h, to: u) }
+        if tabs[j].url != url, URL(string: url) != nil {
+            if hosts[id] != nil {
+                // Loaded but not on screen: remembered, loaded when the tab is opened (see `syncedURL`). On screen: the
+                // page someone is looking at isn't swapped under them.
+                if !paneOrder.contains(id) { tabs[j].syncedURL = url }
             } else {
                 tabs[j].url = url; tabs[j].title = title
             }
+        } else if tabs[j].url == url {
+            tabs[j].syncedURL = nil
         }
         persistSession()
     }
