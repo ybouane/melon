@@ -56,7 +56,7 @@ final class AgentConversationModel {
     /// and `status` instead, so a streamed frame doesn't invalidate everything that looks at the thread.
     var view: AgentThreadState { client.view }
 
-    /// The timeline's rows (the Working row left out: its clock is in the status line): the newest `visibleTurns` turns
+    /// The timeline's rows (the Working and Waiting rows left out: their clocks are in the status line): the newest `visibleTurns` turns
     /// only (a long thread renders its end first and grows upward as it's scrolled). Replaced only when they change.
     private(set) var rows: [AgentTimelineRow] = []
     /// Everything else the conversation shows around the rows; changes far less often than the rows while text streams.
@@ -68,6 +68,8 @@ final class AgentConversationModel {
         var subagents: [AgentThreadItem] = []
         var queue: [AgentTurn] = []
         var activeTurn: AgentTurn?
+        /// No turn runs but background work the agent started still does (the status line says so).
+        var background: AgentBackground?
         var nowLine: NowLine?
         var phaseHint: String?
         var lastTurn: AgentTurn?
@@ -118,7 +120,7 @@ final class AgentConversationModel {
         let v = view
         lastRefresh = .now
         let all = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
-            .filter { if case .working = $0.kind { false } else { true } }
+            .filter { switch $0.kind { case .working, .waiting: false; default: true } }
         // A turn can run for hours with thousands of steps: only the newest rows are rendered, more as the top nears.
         hiddenRows = max(0, all.count - visibleRows)
         let r = hiddenRows > 0 ? Array(all.suffix(visibleRows)) : all
@@ -128,6 +130,7 @@ final class AgentConversationModel {
         s.thread = v.thread
         s.queue = queue
         s.activeTurn = v.activeTurn
+        s.background = v.activeTurn == nil && v.thread?.background?.tasks.isEmpty == false ? v.thread?.background : nil
         s.subagents = AgentPresentation.liveSubagents(v)
         s.nowLine = AgentPresentation.nowLine(v).map { NowLine(tone: $0.tone, text: $0.text) }
         s.phaseHint = AgentPresentation.phaseHint(v.live)
@@ -167,6 +170,7 @@ final class AgentConversationModel {
     var loadingEarlier: Bool { status.loadingEarlier }
     var queue: [AgentTurn] { status.queue }
     var activeTurn: AgentTurn? { status.activeTurn }
+    var background: AgentBackground? { status.background }
     var isBusy: Bool { activeTurn != nil }
     var loaded: Bool { status.loaded }
     var error: String? { status.error }

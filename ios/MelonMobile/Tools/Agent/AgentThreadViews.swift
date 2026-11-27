@@ -131,6 +131,9 @@ struct AgentRowView: View, Equatable {
             LiveRow(action: action, thought: thought, openOutput: openOutput)
         case let .working(since, _, hint):
             WorkingRow(since: since, hint: hint)
+        case let .waiting(since, tasks):
+            BackgroundWaitLine(background: AgentBackground(tasks: tasks, since: since))
+                .font(.callout.weight(.medium)).foregroundStyle(.secondary)
         case .importing(let p):
             VStack(alignment: .leading, spacing: 6) {
                 Label(AgentPresentation.importLabel(p), systemImage: p.error == nil ? "square.and.arrow.down" : "exclamationmark.triangle")
@@ -856,6 +859,36 @@ struct QueueStrip: View {
     }
 }
 
+/// "Waiting on 2 background tasks · for 3m 05s" with the tasks by name under it (at most 4, then "+N more"): the turn
+/// ended, but work the agent started still runs and it comes back when that finishes.
+struct BackgroundWaitLine: View {
+    let background: AgentBackground
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                let title = AgentPresentation.waitingTitle(background.tasks.count)
+                if background.since > 0 {
+                    ElapsedText(since: background.since, prefix: title + " · for ").lineLimit(1)
+                } else {
+                    Text(title).lineLimit(1)
+                }
+            }
+            WrapLayout(spacing: 4) {
+                ForEach(Array(AgentPresentation.backgroundChips(background.tasks).enumerated()), id: \.offset) { _, name in
+                    Text(name)
+                        .font(.caption2.weight(.medium))
+                        .lineLimit(1)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(.quaternary.opacity(0.6), in: .capsule)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The line over the composer: needs you, working with its clock, held elsewhere, or cut short (with Continue).
 struct AgentStatusLine: View {
     let model: AgentConversationModel
@@ -873,6 +906,8 @@ struct AgentStatusLine: View {
                 } else {
                     Text("Working" + (hint.map { " · \($0)" } ?? "")).lineLimit(1)
                 }
+            } else if let bg = model.background {
+                BackgroundWaitLine(background: bg)
             } else if let line = model.nowLine {
                 Image(systemName: line.tone == .external ? "rectangle.portrait.and.arrow.right" : "gearshape.2").foregroundStyle(Color.accentColor)
                 Text(line.text).lineLimit(1)
