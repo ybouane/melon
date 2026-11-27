@@ -5,7 +5,7 @@
  * Timers tick through the DOM (tick.ts), never through React state.
  */
 import { highlightShell } from "../shellHighlight.js";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { baseName, shortPath } from "../../agentModel.js";
 import { fileIconName, LineIcon } from "../../gitIcons.js";
 import { ansiClass, parseAnsi } from "../ansi.js";
@@ -803,7 +803,32 @@ function PlanRow({ row }: { row: Extract<TimelineRow, { kind: "plan" }> }): Reac
   );
 }
 
+/** One row that fails to draw says so in its place: it must never take the whole conversation (and tab) down with it. */
+class RowBoundary extends Component<{ row: TimelineRow; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override componentDidCatch(e: unknown): void {
+    console.error("[agents] a timeline row failed to render", this.props.row.kind, e);
+  }
+  override componentDidUpdate(prev: { row: TimelineRow }): void {
+    if (this.state.failed && prev.row !== this.props.row) this.setState({ failed: false });
+  }
+  override render(): ReactNode {
+    return this.state.failed ? <div className="ag-quiet ag-rowfail">This part of the conversation couldn't be shown.</div> : this.props.children;
+  }
+}
+
 export const TimelineRowView = memo(function TimelineRowView({ row }: { row: TimelineRow }): ReactNode {
+  return (
+    <RowBoundary row={row}>
+      <TimelineRowBody row={row} />
+    </RowBoundary>
+  );
+});
+
+function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
   const ctx = useTl();
   switch (row.kind) {
     case "user":
@@ -896,7 +921,7 @@ export const TimelineRowView = memo(function TimelineRowView({ row }: { row: Tim
     default:
       return null;
   }
-});
+}
 
 /** A thought's lines from their start; when they run longer than the block, the end fades out (never the start). */
 function ThoughtLines(props: { lines: string[] }): ReactNode {
