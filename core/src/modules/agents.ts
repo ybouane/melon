@@ -11,7 +11,7 @@
  */
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -464,6 +464,8 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   /** Dispatch with the holder checked first when Melon doesn't have the session (§7.4 step 3, ahead of the guard). */
   async function dispatch(threadId: string, text: string, mode: DispatchMode, caller: Caller, o: { commandId: string; attachments?: TurnAttachment[]; targetTurnId?: string; followUp?: "queue" | "steer"; origin?: "continuation"; continues?: string }): Promise<CommandResult> {
     const t = requireThread(threadId);
+    const sp = await ctx.store.getSpace(t.spaceId).catch(() => null);
+    if (sp && !sp.folder?.ssh) text = absoluteAttachments(text, ctx.spaceRoot(sp));
     if (lostSession(t)) throw new RpcError("unavailable", "This session can no longer be resumed (no provider session was saved). Start a new session.", { reason: "no_native_session" });
     if (!service.registry.has(threadId) && !t.activeTurnId) await service.precheck(threadId);
     return service.orch.execute(
@@ -723,6 +725,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const spec = resolveModel(model);
         const remote = space.folder?.ssh;
         const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
+        if (!remote && typeof request.prompt === "string") request.prompt = absoluteAttachments(request.prompt, cwd);
         const harness = process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness;
         if (remote && harness !== "claude" && harness !== "codex") throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);
         const runId = randomUUID();
@@ -1176,3 +1179,14 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
 
   return self;
 };
+
+/**
+ * The composer uploads attachments into the Space folder and names them from there (`.melon/attachments/…`); the agent
+ * reads paths from ITS working folder, which isn't always the Space's (a session picked up from a terminal elsewhere,
+ * a worktree). Named absolutely, the path is the same file for both.
+ */
+export function absoluteAttachments(text: string, root: string): string {
+  if (!root.startsWith("/")) return text;
+  return text.replace(/^\[Attached (image|file): (?![\/~])(.+)\]$/gm, (_m, kind: string, rel: string) =>
+    `[Attached ${kind}: ${posix.join(root, rel)}]`);
+}
