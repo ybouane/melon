@@ -678,3 +678,26 @@ test("Claude goes on by itself after a background task finished: a turn of its o
   await rt.release();
   await done;
 });
+
+test("background work follows Claude Code's own list (background_tasks_changed): a missed notice can't leave it running", async () => {
+  const { rt, q, evs, done } = manual();
+  const p = randomUUID();
+  rt.dispatch({ turnId: "T1", promptUuid: p, text: "go" });
+  await until(() => !!q() && q().inputs.length === 1);
+  q().push(lifecycle(p, "started"), {
+    type: "assistant",
+    message: { id: "m1", content: [{ type: "tool_use", id: "toolu_B", name: "Bash", input: { command: "make", run_in_background: true } }] },
+    parent_tool_use_id: null,
+    uuid: randomUUID(),
+  });
+  q().push({ type: "system", subtype: "task_started", task_id: "b1", tool_use_id: "toolu_B", description: "make", task_type: "local_bash", is_backgrounded: true, session_id: "S", uuid: randomUUID() });
+  q().push({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1", task_type: "local_bash", description: "make" }, { task_id: "w1", task_type: "monitor", description: "watch", ambient: true }], session_id: "S", uuid: randomUUID() });
+  q().push(text("m2", "started it"), result([p]));
+  await until(() => of(evs, "turn.settled").length === 1, 2000, "settle");
+  assert.equal(rt.hasBackgroundWork(), true, "b1 runs (an ambient watcher doesn't count)");
+  // The task's notice never comes (it was killed, or the frame was lost): the list says it's gone.
+  q().push({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: "S", uuid: randomUUID() });
+  await until(() => !rt.hasBackgroundWork(), 2000, "no background work once the list is empty");
+  await rt.release();
+  await done;
+});

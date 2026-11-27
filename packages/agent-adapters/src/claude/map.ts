@@ -218,11 +218,23 @@ export class ClaudeMapper {
 
   constructor(private o: ClaudeMapOptions) {}
 
+  /** Claude Code's own list of live background tasks (`background_tasks_changed`, id → type), once it sent one: the
+   *  authority on what still runs (a missed completion notice can't leave a task "running" forever). Null before. */
+  private level: Map<string, string> | null = null;
+
   /** Tasks still running in the background (subagents or Bash): the idle TTL waits, an agent task holds the turn. */
   backgroundTasks(): { agents: number; commands: number; ids: string[] } {
     let agents = 0;
     let commands = 0;
     const ids: string[] = [];
+    if (this.level) {
+      for (const [id, type] of this.level) {
+        ids.push(id);
+        if (type === "local_agent") agents++;
+        else commands++;
+      }
+      return { agents, commands, ids };
+    }
     for (const [id, t] of this.tasks) {
       if (!t.running || !t.background) continue;
       ids.push(id);
@@ -738,8 +750,16 @@ export class ClaudeMapper {
         out.push(this.upd(task.key, task.turnId, { payload, ...(settleHere ? { status: st } : {}) }));
         break;
       }
+      case "background_tasks_changed": {
+        // REPLACE semantics (the SDK's level signal): what's not listed has ended, whatever bookend we missed. Ambient
+        // tasks (watchers) aren't activity.
+        const list = Array.isArray(m.tasks) ? (m.tasks as Msg[]) : [];
+        this.level = new Map(list.filter((t) => t.ambient !== true && typeof t.task_id === "string").map((t) => [String(t.task_id), String(t.task_type ?? "")]));
+        for (const [id, t] of this.tasks) if (t.running && t.background && !this.level.has(id)) this.endTask(id, t);
+        break;
+      }
       default:
-        break; // files_persisted, plugin_install, mirror_error, background_tasks_changed, session_state_changed, …
+        break; // files_persisted, plugin_install, mirror_error, session_state_changed, …
     }
   }
 
