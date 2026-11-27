@@ -237,6 +237,8 @@ export class ThreadStreamHub {
       ...(t.activeTurnId ? { activeTurnId: t.activeTurnId } : {}),
       ...(t.turnStartedAt ? { turnStartedAt: t.turnStartedAt } : {}),
       queued: t.counts.queued,
+      // Background work still running after the turn: the badge keeps its spinner ("Waiting on N background tasks").
+      ...(t.background?.tasks.length ? { background: t.background.tasks.length } : {}),
       ...(t.lastTurnStatus ? { lastTurnStatus: t.lastTurnStatus } : {}),
       updatedAt: t.updatedAt,
     };

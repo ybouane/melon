@@ -459,6 +459,9 @@ export interface Thread {
   releaseAtSettle?: boolean;
   /** The status of the newest settled turn. */
   lastTurnStatus?: TurnStatus;
+  /** Work the agent started in the background (commands, subagents, monitors) that still runs after its turn ended:
+   *  the conversation shows "Waiting on 2 background tasks" instead of looking finished. Absent when there is none. */
+  background?: { tasks: BackgroundTask[]; since: number };
   /** When the current (or last) turn began: the "Working for 12s" clock. */
   turnStartedAt?: number;
   slashCommands?: SlashCommand[];
@@ -494,6 +497,8 @@ export interface ThreadSummary {
   activeTurnId?: string;
   turnStartedAt?: number;
   queued: number;
+  /** Background tasks still running after the turn ended (absent when none). */
+  background?: number;
   lastTurnStatus?: TurnStatus;
   updatedAt: number;
 }
@@ -677,12 +682,22 @@ export interface DispatchParams {
 
 export type ProviderUsage = ThreadUsage;
 
+/** One piece of background work an agent started. */
+export interface BackgroundTask {
+  id: string;
+  kind: "command" | "agent" | "monitor" | "task";
+  /** What it is, in the agent's words ("Run the browser suites"). */
+  label?: string;
+}
+
 export type ProviderEvent =
   | { t: "native"; nativeId: string; path?: string }
   | { t: "turn.started"; providerTurnId: string; promptUuid?: string }
   /** The provider started a turn of its own while none of Melon's was open (Claude Code going on after a background
    *  task it started finished): Melon shows it as a turn with this id, ended by the next `turn.settled`. */
   | { t: "turn.own"; turnId: string; providerTurnId: string }
+  /** The background work still running in the agent's process (the full list, replacing the last one). */
+  | { t: "background"; tasks: BackgroundTask[] }
   | {
       t: "turn.settled";
       providerTurnId?: string;

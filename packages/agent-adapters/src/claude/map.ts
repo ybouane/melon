@@ -168,6 +168,8 @@ interface TaskInfo {
   toolUseId?: string;
   background: boolean;
   running: boolean;
+  /** What it is, in the agent's words (the task's description). */
+  label?: string;
 }
 
 export interface ClaudeMapOptions {
@@ -221,6 +223,19 @@ export class ClaudeMapper {
   /** Claude Code's own list of live background tasks (`background_tasks_changed`, id → type), once it sent one: the
    *  authority on what still runs (a missed completion notice can't leave a task "running" forever). Null before. */
   private level: Map<string, string> | null = null;
+  /** Each listed task's description (for "Waiting on …"). */
+  private levelLabels = new Map<string, string>();
+
+  /** The background work still running, as the conversation shows it ("Waiting on 2 background tasks"). */
+  backgroundList(): { id: string; kind: "command" | "agent" | "monitor" | "task"; label?: string }[] {
+    const kindOf = (type: string | undefined, k?: TaskInfo["kind"]): "command" | "agent" | "monitor" | "task" =>
+      type === "local_agent" || k === "agent" ? "agent" : type === "local_bash" || k === "bash" ? "command" : type === "monitor" ? "monitor" : "task";
+    return this.backgroundTasks().ids.map((id) => {
+      const t = this.tasks.get(id);
+      const label = this.levelLabels.get(id) ?? t?.label;
+      return { id, kind: kindOf(this.level?.get(id), t?.kind), ...(label ? { label: label.slice(0, 160) } : {}) };
+    });
+  }
 
   /** Tasks still running in the background (subagents or Bash): the idle TTL waits, an agent task holds the turn. */
   backgroundTasks(): { agents: number; commands: number; ids: string[] } {
@@ -754,7 +769,9 @@ export class ClaudeMapper {
         // REPLACE semantics (the SDK's level signal): what's not listed has ended, whatever bookend we missed. Ambient
         // tasks (watchers) aren't activity.
         const list = Array.isArray(m.tasks) ? (m.tasks as Msg[]) : [];
-        this.level = new Map(list.filter((t) => t.ambient !== true && typeof t.task_id === "string").map((t) => [String(t.task_id), String(t.task_type ?? "")]));
+        const live = list.filter((t) => t.ambient !== true && typeof t.task_id === "string");
+        this.level = new Map(live.map((t) => [String(t.task_id), String(t.task_type ?? "")]));
+        this.levelLabels = new Map(live.filter((t) => str(t.description)).map((t) => [String(t.task_id), String(t.description)]));
         for (const [id, t] of this.tasks) if (t.running && t.background && !this.level.has(id)) this.endTask(id, t);
         break;
       }
@@ -779,7 +796,7 @@ export class ClaudeMapper {
     const kind: TaskInfo["kind"] = type === "local_bash" ? "bash" : (type && AGENT_TASKS.has(type)) || m.subagent_type || tool?.type === "subagent" ? "agent" : "other";
     const key = tool?.key ?? `task:${id}`;
     const turnId = tool?.turnId ?? this.turnId;
-    this.tasks.set(id, { key, ...(turnId ? { turnId } : {}), kind, ...(toolUseId ? { toolUseId } : {}), background, running: true });
+    this.tasks.set(id, { key, ...(turnId ? { turnId } : {}), kind, ...(toolUseId ? { toolUseId } : {}), background, running: true, ...(str(m.description) ? { label: String(m.description) } : {}) });
     if (tool) {
       tool.taskId = id;
       tool.background = background;

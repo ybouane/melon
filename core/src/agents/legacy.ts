@@ -333,7 +333,8 @@ export function toAgentRun(t: Thread, queue: Turn[], rawState?: AgentState, acti
   let state: AgentState;
   if (activeStatus && isActive(activeStatus)) {
     state = activeStatus === "waiting" ? "waiting" : rawState && BUSY.has(rawState) && rawState !== "waiting" ? rawState : activeStatus === "starting" ? "thinking" : "running";
-  } else state = t.lastTurnStatus === "failed" || t.lastTurnStatus === "interrupted" ? "error" : "done";
+  } else if (t.background?.tasks.length) state = "running"; // waiting on its background work: not finished yet
+  else state = t.lastTurnStatus === "failed" || t.lastTurnStatus === "interrupted" ? "error" : "done";
   return {
     id: t.threadId,
     spaceId: t.spaceId,

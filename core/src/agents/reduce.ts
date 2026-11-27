@@ -49,6 +49,12 @@ export function applyProviderEvents(tx: Tx, thread: ThreadRow, events: ProviderE
         thread.nativeRef = tx.ref(thread.threadId);
         break;
       }
+      case "background": {
+        // The list replaces the last one; `since` keeps when the waiting began.
+        if (ev.tasks.length) thread.background = { tasks: ev.tasks.slice(0, 20), since: thread.background?.since ?? tx.now };
+        else delete thread.background;
+        break;
+      }
       case "turn.own": {
         // The provider went on by itself (a background task it started finished): its own turn, so what it says and
         // does shows, and a message sent meanwhile queues or steers behind it as behind any turn.

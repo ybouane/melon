@@ -175,6 +175,17 @@ export class ClaudeRuntime {
     return this.childPid;
   }
 
+  /** The last background list sent (so only a change is sent). */
+  private backgroundSig = "[]";
+  /** Tell the thread what background work still runs, whenever that changes (the "Waiting on …" line, the badges). */
+  private emitBackground(): void {
+    const tasks = this.mapper.backgroundList();
+    const sig = JSON.stringify(tasks);
+    if (sig === this.backgroundSig) return;
+    this.backgroundSig = sig;
+    this.emit({ t: "background", tasks });
+  }
+
   /** Background work still running (the idle TTL waits for it). */
   hasBackgroundWork(): boolean {
     return this.mapper.backgroundTasks().ids.length > 0;
@@ -498,6 +509,7 @@ export class ClaudeRuntime {
     // A frame of the next native turn while a held result waited: that turn belongs to this Melon turn.
     if (t?.held && m.type !== "result" && (m.type === "assistant" || m.type === "stream_event" || (m.type === "system" && m.subtype === "init"))) this.unhold(t);
     this.emitAll(this.mapper.map(m));
+    this.emitBackground();
     if (m.type === "system" && m.subtype === "init") this.readPlanUsage();
     if (m.type === "result") await this.onResult(m);
     // The background agent a held turn waited for is done: Claude answers it next; if it doesn't, the turn ends.

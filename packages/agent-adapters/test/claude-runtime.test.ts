@@ -698,6 +698,10 @@ test("background work follows Claude Code's own list (background_tasks_changed):
   // The task's notice never comes (it was killed, or the frame was lost): the list says it's gone.
   q().push({ type: "system", subtype: "background_tasks_changed", tasks: [], session_id: "S", uuid: randomUUID() });
   await until(() => !rt.hasBackgroundWork(), 2000, "no background work once the list is empty");
+  // The thread is told each change: the "Waiting on …" line, then nothing.
+  const lists = of(evs, "background").map((e) => e.tasks);
+  assert.deepEqual(lists[0], [{ id: "b1", kind: "command", label: "make" }]);
+  assert.deepEqual(lists.at(-1), []);
   await rt.release();
   await done;
 });
