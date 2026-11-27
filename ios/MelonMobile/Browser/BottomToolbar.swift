@@ -142,6 +142,8 @@ struct BottomToolbar: View {
             .opacity(1 - min(0.6, abs(dragX) / 240))
         }
         .buttonStyle(.plain)
+        // The page loading fills the address bar from the left, as Safari's address field used to.
+        .background(AddressProgress(progress: page.progress, loading: page.isLoading, tint: model.activeTheme.accent))
         .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
         .glassEffectID("address", in: glass)
         .simultaneousGesture(swipe)
@@ -201,6 +203,8 @@ struct BottomToolbar: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        // The page loading fills the address bar from the left, as Safari's address field used to.
+        .background(AddressProgress(progress: page.progress, loading: page.isLoading, tint: model.activeTheme.accent))
         .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
         .glassEffectID("address", in: glass)
         .offset(x: discardX)
@@ -303,6 +307,32 @@ struct BottomToolbar: View {
         }
         Section {
             Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(page.ref) }
+        }
+    }
+}
+
+/// The page loading as a fill across the address bar (old Safari), fading out once it's done.
+private struct AddressProgress: View {
+    var progress: Double
+    var loading: Bool
+    var tint: Color
+    @State private var shown = false
+
+    var body: some View {
+        GeometryReader { geo in
+            Capsule()
+                .fill(tint.opacity(0.3))
+                .frame(width: geo.size.width * (shown ? max(0.06, progress) : 0))
+                .frame(maxHeight: .infinity)
+                .opacity(loading ? 1 : 0)
+                .animation(.easeOut(duration: 0.3), value: progress)
+                .animation(.easeOut(duration: loading ? 0.15 : 0.45), value: loading)
+        }
+        .clipShape(.capsule)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: loading, initial: true) { _, on in
+            if on { shown = true } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !loading { shown = false } } }
         }
     }
 }

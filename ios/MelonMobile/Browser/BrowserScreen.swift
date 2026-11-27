@@ -21,7 +21,7 @@ struct BrowserScreen: View {
                         .background(Color(uiColor: .systemBackground))
                 }
             }
-            ProgressLine(progress: page.progress, visible: page.isLoading, tint: model.activeTheme.accent)
+            // Loading shows in the address bar itself (BottomToolbar's AddressProgress).
         }
         .overlay(alignment: .bottom) {
             BottomToolbar(page: page)
@@ -41,26 +41,6 @@ struct BrowserScreen: View {
             return "your computer"
         }
         return model.directory.place(of: space).subject
-    }
-}
-
-private struct ProgressLine: View {
-    var progress: Double
-    var visible: Bool
-    var tint: Color
-
-    var body: some View {
-        GeometryReader { geo in
-            Capsule()
-                .fill(tint)
-                .frame(width: geo.size.width * max(0.04, progress), height: 2.5)
-                .opacity(visible ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: progress)
-                .animation(.easeOut(duration: 0.4), value: visible)
-        }
-        .frame(height: 2.5)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
