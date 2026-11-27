@@ -2,6 +2,7 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
 import MelonKit
+import SwiftUI
 
 /// Back and forward by swiping anywhere on the page: right goes back, left goes forward, like WebKit's edge swipe but from
 /// the whole page. WebKit's own edge swipe stays on and keeps the screen edges; this takes the rest of the page only when
@@ -190,6 +191,15 @@ final class PageSwipeController: NSObject {
             iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             iv.contentMode = .scaleAspectFill
             preview.addSubview(iv)
+        } else if let item {
+            // No picture of it (the app restarted since, or it was never on screen): a card for the page — its icon,
+            // title and site — instead of a blank screen, shown until it has loaded.
+            let card = UIHostingController(rootView: SwipePageCard(title: item.title ?? "", url: item.url))
+            card.view.backgroundColor = .clear
+            card.view.frame = preview.bounds
+            card.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            card.view.isUserInteractionEnabled = false
+            preview.addSubview(card.view)
         }
         let dim = UIView(frame: bounds)
         dim.backgroundColor = .black
@@ -201,7 +211,8 @@ final class PageSwipeController: NSObject {
         shadow.layer.shadowColor = UIColor.black.cgColor
         shadow.layer.shadowOpacity = 0.22
         shadow.layer.shadowRadius = 12
-        let chevron = (image == nil || reduceMotion) ? ChevronView(step: step) : nil
+        // The chevron only where nothing slides (Reduce Motion); otherwise the page card says where the swipe goes.
+        let chevron = (reduceMotion || item == nil) ? ChevronView(step: step) : nil
 
         if reduceMotion {
             // Nothing slides: the picture waits, invisible, to cross-fade in on a step.
@@ -217,7 +228,7 @@ final class PageSwipeController: NSObject {
             container.insertSubview(preview, aboveSubview: shadow)
         }
         if let chevron { container.addSubview(chevron) }
-        overlay = Overlay(preview: preview, dim: dim, shadow: shadow, chevron: chevron, hasPicture: image != nil)
+        overlay = Overlay(preview: preview, dim: dim, shadow: shadow, chevron: chevron, hasPicture: image != nil || item != nil)
     }
 
     private func layout(dx: CGFloat) {
@@ -619,9 +630,41 @@ private final class ChevronView: UIView {
         guard on != armed else { return }
         armed = on
         UIView.animate(withDuration: 0.16) {
-            self.backgroundColor = on ? self.tintColor : .secondarySystemBackground
-            self.icon.tintColor = on ? .white : .label
+            self.backgroundColor = on ? .label : .secondarySystemBackground
+            self.icon.tintColor = on ? .systemBackground : .label
             self.transform = on ? CGAffineTransform(scaleX: 1.12, y: 1.12) : .identity
         }
+    }
+}
+
+/// What a swipe shows of a page it has no picture of: its icon, title and site, on a quiet surface.
+private struct SwipePageCard: View {
+    let title: String
+    let url: URL
+
+    var body: some View {
+        ZStack {
+            Color(uiColor: .secondarySystemBackground)
+            VStack(spacing: 14) {
+                Favicon(url: url, size: 30)
+                    .frame(width: 64, height: 64)
+                    .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .shadow(color: .black.opacity(0.08), radius: 10, y: 3)
+                VStack(spacing: 4) {
+                    if !title.isEmpty {
+                        Text(title)
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                    Text(url.host() ?? url.absoluteString)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 32)
+            }
+        }
+        .ignoresSafeArea()
     }
 }
