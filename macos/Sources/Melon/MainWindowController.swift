@@ -1071,6 +1071,35 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-badges makes four Spaces whose agents are in each badge state (working + done, waiting for you,
+        // failed, working), opens an agent tab in the first, and captures (MELON_SHOT_PATH).
+        if role == .primary, CommandLine.arguments.contains("--melon-test-badges") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                let names = [("Work", "💼"), ("Server", "🛰️"), ("Design", "🎨"), ("Docs", "📚")]
+                var made: [String] = []
+                for (n, icon) in names {
+                    self.model.createSpace(name: n, folder: nil, icon: icon) { sp in made.append(sp.id) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    let ids = made
+                    guard ids.count == 4 else { return }
+                    let b = AgentBadges.shared
+                    b.note("r1", state: "running", spaceId: ids[0])
+                    b.note("r2", state: "running", spaceId: ids[0]); b.note("r2", state: "done", spaceId: ids[0])
+                    b.note("r3", state: "waiting", spaceId: ids[1])
+                    b.note("r4", state: "running", spaceId: ids[2]); b.note("r4", state: "error", spaceId: ids[2])
+                    b.note("r5", state: "running", spaceId: ids[3])
+                    self.switchToSpace(ids[0])
+                    _ = self.browser.newTab(url: URL(string: "melon://agents/?run=r1"), kind: .tool)
+                    _ = self.browser.newTab(url: URL(string: "melon://agents/?run=r2"), kind: .tool)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-badges.png")
+                        NSLog("%@", "[Melon] badges-test: done")
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-spaces <n> makes n Spaces (switcher screenshots), then captures (MELON_SHOT_PATH).
         if role == .primary, let ns = Self.argValue("--melon-test-spaces"), let n = Int(ns) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
