@@ -923,13 +923,15 @@ final class PaneView: NSView {
         // strip: double-click maximizes, a drag moves the WINDOW. The header below is a separate view, so
         // this never fires for a click on the address bar — dragging a tab can't move the window.
         let y = convert(event.locationInWindow, from: nil).y
+        // A double-click on the header's empty space (around the address bar, a dimmed button, the mini app's title)
+        // is a double-click on the title bar too, as in every Mac app: the header doesn't use it, so it lands here.
+        if atWindowTop, event.clickCount == 2, y >= card.frame.maxY, let w = window {
+            MelonWindowZoom.titleBarDoubleClick(w)
+            return
+        }
         if atWindowTop, y >= bounds.height - Theme.headerDragStrip, let w = window {
-            if event.clickCount == 2, !(w.firstResponder is NSText) {
-                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-                case "Minimize": w.miniaturize(nil)
-                case "None":     break
-                default:         MelonWindowZoom.toggle(w)
-                }
+            if event.clickCount == 2 {
+                MelonWindowZoom.titleBarDoubleClick(w)
             } else {
                 w.performDrag(with: event)   // drag the window from the strip
             }
@@ -985,12 +987,30 @@ final class PaneView: NSView {
 @MainActor
 enum MelonWindowZoom {
     private static var saved: [ObjectIdentifier: NSRect] = [:]
+
+    /// A double-click on the title bar, as the person set it in System Settings ▸ Desktop & Dock ("Double-click a
+    /// window's title bar to"): fill the screen (and back), minimize, or nothing.
+    static func titleBarDoubleClick(_ w: NSWindow) {
+        switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": w.miniaturize(nil)
+        case "None":     break
+        default:         toggle(w)
+        }
+    }
+
+    /// Fill the screen's visible area, or go back to the size it had before. A window that already fills it with no
+    /// size to go back to (it was saved that way, or resized by hand) shrinks to a centered, comfortable size.
     static func toggle(_ w: NSWindow) {
-        guard w.styleMask.contains(.resizable), let vf = w.screen?.visibleFrame else { return }
+        guard w.styleMask.contains(.resizable), !w.styleMask.contains(.fullScreen), let vf = w.screen?.visibleFrame else { return }
         let key = ObjectIdentifier(w)
-        let maximized = abs(w.frame.width - vf.width) < 6 && abs(w.frame.height - vf.height) < 6
-        if maximized, let prev = saved[key] {
-            saved[key] = nil
+        let maximized = abs(w.frame.width - vf.width) < 32 && abs(w.frame.height - vf.height) < 32
+        if maximized {
+            var prev = saved.removeValue(forKey: key) ?? .zero
+            if prev.width < 200 || prev.height < 200 || (abs(prev.width - vf.width) < 32 && abs(prev.height - vf.height) < 32) {
+                let size = NSSize(width: max(w.minSize.width, (vf.width * 0.8).rounded()),
+                                  height: max(w.minSize.height, (vf.height * 0.85).rounded()))
+                prev = NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height)
+            }
             w.setFrame(prev, display: true, animate: true)
         } else {
             saved[key] = w.frame
@@ -1032,12 +1052,8 @@ final class DragHostingView<V: View>: NSHostingView<V> {
         }
         // SIDEBAR header: the top strip drags the WINDOW / double-click maximizes; below it, clicks pass.
         if inTitleStrip(event) {
-            if event.clickCount == 2, let w = window, !(w.firstResponder is NSText) {
-                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-                case "Minimize": w.miniaturize(nil)
-                case "None":     break
-                default:         MelonWindowZoom.toggle(w)
-                }
+            if event.clickCount == 2, let w = window {
+                MelonWindowZoom.titleBarDoubleClick(w)
                 return
             }
             window?.performDrag(with: event); return

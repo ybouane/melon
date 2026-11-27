@@ -3322,11 +3322,7 @@ private struct WindowDragArea: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             guard let w = window else { return }
             if event.clickCount == 2 {
-                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
-                case "Minimize": w.miniaturize(nil)
-                case "None": break
-                default: MelonWindowZoom.toggle(w)
-                }
+                MelonWindowZoom.titleBarDoubleClick(w)
                 return
             }
             w.performDrag(with: event)
