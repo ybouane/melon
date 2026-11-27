@@ -174,6 +174,7 @@ export async function authorizeSpaceCall(
   allowed: readonly string[],
   method: string,
   params: any,
+  scopes?: readonly string[],
 ): Promise<string | null> {
   if (DENY.test(method) && !NO_SPACE_ALLOW.has(method)) throw denied(method);
   if (NO_SPACE_ALLOW.has(method)) return null;
@@ -203,6 +204,9 @@ export async function authorizeSpaceCall(
     if (fork !== undefined && (typeof fork !== "string" || !allowed.includes(runSpace(ctx, fork) ?? "")))
       throw denied(method, "fork source not shared with this device");
   }
+  // A device with a terminal in the Space (a shell, and agents, that go anywhere the Mac's user can) gets the same reach
+  // in its files and editor: confining those to the folder protected nothing and only broke links to other places.
+  if (scopes?.includes("pty") || scopes?.includes("*")) return spaceId;
   const paths = pathsOf(method, params);
   if (paths.some((p) => p !== undefined && p !== null && p !== "")) {
     const space = await ctx.store.getSpace(spaceId as SpaceId);

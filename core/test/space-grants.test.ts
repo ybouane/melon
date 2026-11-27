@@ -62,9 +62,9 @@ const fakeRun = (id: string, space: Space): AgentRun =>
   }) as unknown as AgentRun;
 
 /** A phone authorized for one Space (what approving a Melon Mobile access request does on the server). */
-async function grantDevice(spaceId: string, label: string): Promise<{ dev: DeviceIdentity; deviceId: string }> {
+async function grantDevice(spaceId: string, label: string, scopes: readonly Scope[] = DEFAULT_DEVICE_SCOPES): Promise<{ dev: DeviceIdentity; deviceId: string }> {
   const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), `melon-grant-${label}-`)), label);
-  const info = runtime.authority.preauthorize({ edPub: dev.publicKey, clientId: dev.id, encKey: dev.encPublicKey, name: label }, { scopes: [...DEFAULT_DEVICE_SCOPES], spaces: [spaceId] }, "test");
+  const info = runtime.authority.preauthorize({ edPub: dev.publicKey, clientId: dev.id, encKey: dev.encPublicKey, name: label }, { scopes: [...scopes], spaces: [spaceId] }, "test");
   return { dev, deviceId: info.deviceId };
 }
 
@@ -141,19 +141,15 @@ test("restricted RPCs: listings filtered, other Spaces / Space-less / admin meth
     assert.equal((await c.call<{ content: string }>("fs.read", { spaceId: A.id, path: "a.txt" })).content, "in A\n");
     await assert.rejects(c.call("fs.read", { spaceId: B.id, path: "b.txt" }), denied);
     await assert.rejects(c.call("fs.tree", { spaceId: B.id, dir: "." }), denied);
-    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: "../" + B.folder!.path + "/b.txt" }), denied);
-    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: join(B.folder!.path, "b.txt") }), denied);
-    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: "escape/secret.txt" }), denied, "symlink escape");
-    await assert.rejects(c.call("fs.write", { spaceId: A.id, path: "escape/new.txt", content: "x" }), denied);
-    await assert.rejects(c.call("fs.rename", { spaceId: A.id, from: "a.txt", to: "../moved.txt" }), denied);
+    // It can open a terminal in A (a shell goes anywhere), so its files and editor reach outside A's folder too.
+    assert.equal((await c.call<{ content: string }>("fs.read", { spaceId: A.id, path: join(B.folder!.path, "b.txt") })).content, "in B\n");
+    assert.equal((await c.call<{ content: string }>("fs.read", { spaceId: A.id, path: "escape/secret.txt" })).content, "outside\n");
 
     assert.ok(await c.call("git.status", { spaceId: A.id }));
     await assert.rejects(c.call("git.status", { spaceId: B.id }), denied);
-    await assert.rejects(c.call("git.stage", { spaceId: A.id, paths: ["../x"] }), denied);
     await assert.rejects(c.call("git.worktreeAdd", { spaceId: A.id, branch: "x" }), denied);
     await assert.rejects(c.call("search.files", { spaceId: B.id, query: "b" }), denied);
     await assert.rejects(c.call("pty.create", { spaceId: B.id, cols: 80, rows: 24 }), denied);
-    await assert.rejects(c.call("pty.create", { spaceId: A.id, cols: 80, rows: 24, cwd: "/" }), denied);
     await assert.rejects(c.call("agents.start", { spaceId: B.id, model: "mock", request: { cwd: "", prompt: "x" } }), denied);
 
     for (const m of ["activity.snapshot", "profiles.list", "secrets.list", "remote.devices", "remote.pairingCreate", "ssh.hosts"])
@@ -172,6 +168,22 @@ test("restricted RPCs: listings filtered, other Spaces / Space-less / admin meth
     assert.ok(Array.isArray(await c.call("agents.models", {})));
     await assert.rejects(c.call("devices.list", {}), denied);
     await assert.rejects(c.call("pairing.invite", {}), denied);
+  } finally {
+    c.close();
+  }
+});
+
+test("a Space grant without a terminal: its files stay inside the Space folder", async () => {
+  const { dev, deviceId } = await grantDevice(A.id, "viewer", ["spaces", "fs", "git"] as Scope[]);
+  const { c } = await client(dev, deviceId);
+  try {
+    assert.equal((await c.call<{ content: string }>("fs.read", { spaceId: A.id, path: "a.txt" })).content, "in A\n");
+    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: "../" + B.folder!.path + "/b.txt" }), denied);
+    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: join(B.folder!.path, "b.txt") }), denied);
+    await assert.rejects(c.call("fs.read", { spaceId: A.id, path: "escape/secret.txt" }), denied, "symlink escape");
+    await assert.rejects(c.call("fs.write", { spaceId: A.id, path: "escape/new.txt", content: "x" }), denied);
+    await assert.rejects(c.call("fs.rename", { spaceId: A.id, from: "a.txt", to: "../moved.txt" }), denied);
+    await assert.rejects(c.call("git.stage", { spaceId: A.id, paths: ["../x"] }), denied);
   } finally {
     c.close();
   }

@@ -281,7 +281,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     // Notes v2 are this Mac's own (its notes tool, synced end-to-end encrypted through Melon Cloud): not served to devices.
     if (NOTES_V2_METHOD.test(method)) throw new RpcError("permission_denied", `${method} is only available on this Mac`);
     const restricted = c.device.spaces;
-    if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {});
+    if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {}, c.device.scopes);
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
     let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
