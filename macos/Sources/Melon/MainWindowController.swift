@@ -1464,6 +1464,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 while let c = w, !(c.windowController is MainWindowController) { w = c.parent }
                 guard let target = (w?.windowController as? MainWindowController) ?? Self.frontmost else { return }
                 if background { target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false) }
+                // A Claude artifact (a link in an agent's reply, say) opens in a split beside the conversation.
+                else if BrowserModel.isClaudeArtifact(url) { target.browser.splitWithTab(target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false)) }
                 else { target.peekAdoptedEngineTab(view, url) }
             }
         }

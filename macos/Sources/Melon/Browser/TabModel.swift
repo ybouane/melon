@@ -756,7 +756,8 @@ final class BrowserModel: ObservableObject {
     /// Adopt an EXTENSION-created tab (chrome.tabs.create on an http(s) URL) as a REGULAR sidebar tab —
     /// wrapping the engine view the engine already built (so the tab id stays valid), inserted after the
     /// active tab and focused. (chrome-extension:// URLs take the Little-Melon peek path instead.)
-    func adoptEngineViewAsTab(view: NSView, url: String, activate: Bool = true) {
+    @discardableResult
+    func adoptEngineViewAsTab(view: NSView, url: String, activate: Bool = true) -> UUID {
         let id = UUID()
         let host = TabFactory.makeAdopting(view: view, id: id, spaceId: currentSpaceId, url: url)
         host.onChange = { [weak self] info in self?.apply(info) }
@@ -770,6 +771,15 @@ final class BrowserModel: ObservableObject {
         }
         if activate { select(id) }
         persistSession()
+        return id
+    }
+
+    /// A Claude artifact (claude.ai/public/artifacts/…, claude.ai/artifacts/…, claude.site, *.claudeusercontent.com):
+    /// opened beside what you're doing rather than over it.
+    nonisolated static func isClaudeArtifact(_ url: String) -> Bool {
+        guard let u = URL(string: url), let host = u.host?.lowercased(), u.scheme == "https" else { return false }
+        if host == "claude.ai" || host == "www.claude.ai" { return u.path.contains("/artifacts/") }
+        return host == "claude.site" || host.hasSuffix(".claude.site") || host.hasSuffix(".claudeusercontent.com")
     }
 
     /// Select a tab from the sidebar: if it's already one of the visible split panes, just focus it
