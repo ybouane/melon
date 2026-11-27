@@ -589,6 +589,7 @@ final class AppModel {
         Task { await directory.refresh() }
         Task { await notes.refresh() }
         watchAgents()
+        AppIconBadge.shared.follow(agentActivity)
         services?.environments.setForeground(true)
         Task { await directory.reconnectAll() }
     }
