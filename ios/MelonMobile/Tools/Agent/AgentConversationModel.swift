@@ -89,7 +89,25 @@ final class AgentConversationModel {
     /// publish only what differs.
     private func observe() {
         withObservationTracking { refresh() } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.observe() }
+            Task { @MainActor [weak self] in self?.scheduleRefresh() }
+        }
+    }
+
+    /// At most ~20 rebuilds a second: a long running turn streams many frames, and each rebuild walks its items.
+    @ObservationIgnored private var refreshPending = false
+    @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
+    private func scheduleRefresh() {
+        guard !refreshPending else { return }
+        let gap = Duration.milliseconds(50)
+        if let last = lastRefresh, ContinuousClock.now - last < gap {
+            refreshPending = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: gap)
+                self?.refreshPending = false
+                self?.observe()
+            }
+        } else {
+            observe()
         }
     }
 
@@ -98,8 +116,12 @@ final class AgentConversationModel {
 
     private func refresh() {
         let v = view
-        let r = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
+        lastRefresh = .now
+        let all = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
             .filter { if case .working = $0.kind { false } else { true } }
+        // A turn can run for hours with thousands of steps: only the newest rows are rendered, more as the top nears.
+        hiddenRows = max(0, all.count - visibleRows)
+        let r = hiddenRows > 0 ? Array(all.suffix(visibleRows)) : all
         if r != rows { rows = r }
         let queue = v.queue
         var s = Status()
@@ -110,7 +132,7 @@ final class AgentConversationModel {
         s.nowLine = AgentPresentation.nowLine(v).map { NowLine(tone: $0.tone, text: $0.text) }
         s.phaseHint = AgentPresentation.phaseHint(v.live)
         s.lastTurn = v.timelineTurns.last
-        s.hasEarlier = max(0, v.timelineTurns.count - visibleTurns) > 0 || v.historyCursor != nil
+        s.hasEarlier = hiddenRows > 0 || max(0, v.timelineTurns.count - visibleTurns) > 0 || v.historyCursor != nil
         s.loadingEarlier = client.loadingEarlier
         s.loaded = client.showingCached || (started && !client.isLoading)
         s.refreshing = client.showingCached
@@ -135,6 +157,11 @@ final class AgentConversationModel {
     /// How many of the newest turns are rendered.
     private(set) var visibleTurns = AgentConversationModel.turnsPerStep
     static let turnsPerStep = 4
+    /// How many of the newest rows of those turns are rendered (a long turn's older steps wait above).
+    private(set) var visibleRows = AgentConversationModel.rowsPerStep * 2
+    static let rowsPerStep = 30
+    /// Rows of the rendered turns not shown yet (above the top).
+    @ObservationIgnored private var hiddenRows = 0
     /// Turns loaded but not rendered yet (above the top).
     var hiddenTurns: Int { max(0, view.timelineTurns.count - visibleTurns) }
     var loadingEarlier: Bool { status.loadingEarlier }
@@ -172,8 +199,14 @@ final class AgentConversationModel {
     /// rows were added above.
     @discardableResult
     func revealEarlier() async -> Bool {
+        if hiddenRows > 0 {
+            visibleRows += Self.rowsPerStep
+            refresh()
+            return true
+        }
         if hiddenTurns > 0 {
             visibleTurns += min(hiddenTurns, Self.turnsPerStep)
+            visibleRows += Self.rowsPerStep
             return true
         }
         guard view.historyCursor != nil, !client.loadingEarlier else { return false }
@@ -182,6 +215,7 @@ final class AgentConversationModel {
         let added = view.timelineTurns.count - before
         guard added > 0 else { return false }
         visibleTurns += min(added, Self.turnsPerStep)
+        visibleRows += Self.rowsPerStep
         return true
     }
 
