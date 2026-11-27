@@ -2421,6 +2421,35 @@ final class BrowserModel: ObservableObject {
         return here.first?.id
     }
 
+    /// A new window starts with every Space's Favorites, Pinned tabs and folders, as in Arc (each window shows the same
+    /// ones; Today's tabs are the window's own). Copies of `other`'s, under new ids and asleep: nothing loads until it's
+    /// opened, and each opens on its pinned page.
+    func adoptPinned(from other: BrowserModel) {
+        var ids: [UUID: UUID] = [:]
+        for f in other.folders { ids[f.id] = UUID() }
+        folders = other.folders.map {
+            TabFolder(id: ids[$0.id]!, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed, parentId: $0.parentId.flatMap { ids[$0] })
+        }
+        var adopted: [TabInfo] = []
+        for t in other.tabs where !t.incognito && (t.pinned || t.listPinned || t.folderId != nil) {
+            var n = TabInfo(id: UUID())
+            n.kind = t.kind; n.toolKind = t.toolKind
+            n.spaceId = t.spaceId
+            n.pinned = t.pinned; n.listPinned = t.listPinned
+            n.folderId = t.folderId.flatMap { ids[$0] }
+            n.customTitle = t.customTitle
+            n.pinnedURL = t.pinnedURL; n.pinnedTitle = t.pinnedTitle; n.pinnedLanding = t.pinnedLanding
+            n.url = t.keepsHomePage ? (t.pinnedURL ?? t.url) : t.url
+            n.title = t.keepsHomePage ? (t.pinnedTitle ?? t.title) : t.title
+            n.faviconURL = t.faviconURL; n.faviconCandidates = t.faviconCandidates
+            n.hideHeader = t.hideHeader
+            ids[t.id] = n.id
+            adopted.append(n)
+        }
+        tabs.append(contentsOf: adopted)
+        pinnedOrder = other.pinnedOrder.compactMap { ids[$0] }
+    }
+
     /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened. `activeSpace`: the Space to
     /// open on (default: the last one, as AppModel saved it).
     @discardableResult

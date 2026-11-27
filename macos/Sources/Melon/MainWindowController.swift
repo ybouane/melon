@@ -105,6 +105,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             let size = from?.size ?? NSSize(width: 1380, height: 900)
             window.setFrame(NSRect(origin: from.map { NSPoint(x: $0.minX + 28, y: $0.minY - 28) } ?? .zero, size: size), display: false)
             if from == nil { window.center() }
+            // The Spaces' Favorites, Pinned tabs and folders, as the main window has them (a private window has none).
+            if !isPrivate, let main = Self.all.first(where: { $0.role == .primary }) ?? Self.all.first(where: { $0 !== self && !$0.isPrivate }) {
+                browser.currentSpaceId = main.browser.currentSpaceId
+                browser.adoptPinned(from: main.browser)
+            }
             browser.newTab()
             return
         }
@@ -1142,12 +1147,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.model.createSpace(name: "Home", folder: nil, icon: "🏠") { _ in
                     self.model.createSpace(name: "Work", folder: nil, icon: "💼") { work in
                         self.model.activeSpaceId = work.id; self.browser.currentSpaceId = work.id
+                        let fav = self.browser.newTab(url: URL(string: "https://example.com/")!)
+                        self.browser.setPinned(fav, true)
+                        let inFolder = self.browser.newTab(url: URL(string: "https://example.org/")!)
+                        _ = self.browser.newFolder(named: "Docs", containing: inFolder, edit: false)
                         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                             self.newWindowCommand(nil)
                             for delay in [0.3, 4.0] {
                                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                                     guard let wc = AppDelegate.extraWindows.last else { return }
-                                    let tabs = wc.browser.tabs.map { "\($0.spaceId ?? "nil")" }.joined(separator: ",")
+                                    let tabs = wc.browser.tabs.map { t in "\(t.title)|fav=\(t.pinned)|folder=\(wc.browser.folders.first { f in f.id == t.folderId }?.name ?? "-")|asleep=\(wc.browser.isAsleep(t.id))" }.joined(separator: ", ")
                                     NSLog("%@", "[Melon] new-window-test +\(delay)s: spaces=\(wc.model.spaces.map(\.name)) active=\(wc.model.activeSpaceId ?? "nil") current=\(wc.browser.currentSpaceId ?? "nil") tabs=[\(tabs)] connected=\(wc.model.connected) primaryActive=\(self.model.activeSpaceId ?? "nil")")
                                     if delay > 1, let p = ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] { WindowCapture.png(of: wc.window) { d in try? d?.write(to: URL(fileURLWithPath: p)) } }
                                 }
