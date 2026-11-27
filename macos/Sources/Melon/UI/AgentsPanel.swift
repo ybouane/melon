@@ -6,6 +6,7 @@ import SwiftUI
 /// Complements the right-rail Activity panel (which only shows status) with a place to actually RUN one.
 struct AgentsPanel: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var logs = AgentLogStore.shared   // the console redraws with its log, the rest of the app doesn't
     @State private var prompt = ""
     @State private var selectedModel = ""
 

@@ -86,7 +86,12 @@ final class AppModel: ObservableObject {
     /// Agent console state (PLAN.md §7): selectable models + per-run live conversation logs, so you can
     /// START an agent and watch it stream from inside the running app (not just see status).
     @Published var agentModels: [AgentModelOption] = []
-    @Published var agentLog: [String: [AgentLogEntry]] = [:]
+    /// Each run's console log. Kept in its own store, not published here: it changes on every streamed agent event, and
+    /// everything that watches the app model (the sidebar in every window) would redraw with it.
+    var agentLog: [String: [AgentLogEntry]] {
+        get { AgentLogStore.shared.log }
+        set { AgentLogStore.shared.log = newValue.mapValues { $0.count > AgentLogStore.cap ? Array($0.suffix(AgentLogStore.cap)) : $0 } }
+    }
     /// The run currently shown in the agent console.
     @Published var activeRunId: String?
 
@@ -157,7 +162,8 @@ final class AppModel: ObservableObject {
     }
 
     private func applyRemote(_ list: [RemoteConn]) {
-        remoteConn = Dictionary(list.map { ($0.spaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        let next = Dictionary(list.map { ($0.spaceId, $0) }, uniquingKeysWith: { a, _ in a })
+        if next != remoteConn { remoteConn = next }
     }
 
     /// Whether a space has been manually disconnected (drives the Connect/Disconnect menu item).
@@ -185,14 +191,17 @@ final class AppModel: ObservableObject {
             for a in agents {
                 if let id = a["id"] as? String { AgentBadges.shared.note(id, state: (a["state"] as? String) ?? "running", spaceId: a["spaceId"] as? String) }
             }
-            agentRuns = agents.map { a in
+            let runs = agents.map { a in
                 AgentRunInfo(id: (a["id"] as? String) ?? UUID().uuidString,
                              title: (a["title"] as? String) ?? (a["adapterId"] as? String) ?? "Agent",
                              state: (a["state"] as? String) ?? "running",
                              spaceId: a["spaceId"] as? String)
             }
+            // Only a real change is published: snapshots come with every change to any run (while an agent streams,
+            // many a second), and each publish redraws the sidebar of every window.
+            if runs != agentRuns { agentRuns = runs }
         }
-        if let terms = snap["terminals"] as? [[String: Any]] { terminalCount = terms.count }
+        if let terms = snap["terminals"] as? [[String: Any]], terms.count != terminalCount { terminalCount = terms.count }
     }
 
     /// Last ambient state we notified per run, so we ping once per transition (not per event).
@@ -503,6 +512,15 @@ struct AgentBadge: Equatable {
         if running { parts.append("agent working") }
         return parts.joined(separator: ", ")
     }
+}
+
+/// The agent console's log per run, apart from the app model so its constant updates redraw only the console.
+@MainActor
+final class AgentLogStore: ObservableObject {
+    static let shared = AgentLogStore()
+    /// Entries kept per run: the console shows the recent part; older ones are in the conversation itself.
+    static let cap = 400
+    @Published var log: [String: [AgentLogEntry]] = [:]
 }
 
 /// Agent activity for the badges on tab and Space icons, shared by every window: each run's last state and Space,
