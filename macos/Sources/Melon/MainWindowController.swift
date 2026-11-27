@@ -1135,6 +1135,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-new-window: two Spaces, then File ▸ New Window; logs and captures what the new window shows.
+        if role == .primary, CommandLine.arguments.contains("--melon-test-new-window") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Home", folder: nil, icon: "🏠") { _ in
+                    self.model.createSpace(name: "Work", folder: nil, icon: "💼") { work in
+                        self.model.activeSpaceId = work.id; self.browser.currentSpaceId = work.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            self.newWindowCommand(nil)
+                            for delay in [0.3, 4.0] {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                                    guard let wc = AppDelegate.extraWindows.last else { return }
+                                    let tabs = wc.browser.tabs.map { "\($0.spaceId ?? "nil")" }.joined(separator: ",")
+                                    NSLog("%@", "[Melon] new-window-test +\(delay)s: spaces=\(wc.model.spaces.map(\.name)) active=\(wc.model.activeSpaceId ?? "nil") current=\(wc.browser.currentSpaceId ?? "nil") tabs=[\(tabs)] connected=\(wc.model.connected) primaryActive=\(self.model.activeSpaceId ?? "nil")")
+                                    if delay > 1, let p = ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] { WindowCapture.png(of: wc.window) { d in try? d?.write(to: URL(fileURLWithPath: p)) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
         if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
