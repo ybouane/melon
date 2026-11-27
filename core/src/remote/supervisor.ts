@@ -1639,6 +1639,12 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
     }
 
+    // The server knows this whole Mac as one subscriber: a view that stops following a thread another view here still
+    // shows must not unsubscribe the Mac (the other view would go on showing "working" with nothing new arriving).
+    if ((method === "agents.unfollow" || method === "agents.unsubscribe") && typeof params?.subscriberId === "string" && runKey(params)) {
+      this.ctx.runtime.agentSubs.unsubscribe(params.subscriberId, runKey(params)!);
+      if (this.ctx.runtime.agentSubs.wanted(runKey(params)!)) return { handled: true, result: undefined };
+    }
     const client = await this.link(envId).ready(25_000);
     const args = { ...params };
     if (space) args.spaceId = await this.ensureRemoteSpace(envId, space, client);
