@@ -351,3 +351,21 @@ test("a Space-restricted device may read the signed endpoint; an unknown termina
 });
 
 void coreDir;
+
+test("a lease's direct addresses rank by network: LAN, tailnet, IPv6, a mapped port, then the tunnel", () => {
+  const l = linkFor("ws://127.0.0.1:9");
+  l.applyLease({
+    v: 1, serverId: "ms2_test", generation: 1, issuedAt: Date.now(), expiresAt: Date.now() + 60_000, sig: "",
+    urls: [
+      { kind: "tunnel", url: "wss://x.trycloudflare.com" },
+      { kind: "direct", url: "ws://203.0.113.4:43118", via: "mapped" },
+      { kind: "direct", url: "ws://[2a01::5]:43118", via: "ipv6" },
+      { kind: "direct", url: "ws://studio.tail-abc.ts.net:43118", via: "tailnet" },
+      { kind: "direct", url: "ws://192.168.1.20:43118", via: "lan" },
+      { kind: "direct", url: "ws://192.168.1.21:43118" }, // an older server: no via, a LAN address
+    ],
+  });
+  const lease = l.rec.routes.filter((r) => r.source === "lease").sort((a, b) => a.priority - b.priority);
+  assert.deepEqual(lease.map((r) => r.via ?? r.kind), ["lan", "lan", "tailnet", "ipv6", "mapped", "tunnel"]);
+  assert.deepEqual(lease.slice(0, 2).map((r) => r.url).sort(), ["ws://192.168.1.20:43118", "ws://192.168.1.21:43118"]);
+});

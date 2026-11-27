@@ -277,7 +277,30 @@ export interface RouteConfig {
   url?: string;
   sshHost?: string;
   /** Where the URL came from: a pairing link, a signed lease (and its generation), or typed by hand. */
-  source?: "pairing" | "lease" | "manual" | "ssh";
+  source?: "pairing" | "lease" | "manual" | "ssh" | "bonjour";
+  /** A direct route's network (from the server's lease, or `lan` for a Bonjour find). */
+  via?: "lan" | "tailnet" | "ipv6" | "mapped";
+}
+
+/** Router port mapping (NAT-PMP / UPnP), when this server has it on. */
+export interface PortMappingInfo {
+  state: "off" | "mapping" | "mapped" | "failed";
+  mapping?: { externalIp: string; externalPort: number; protocol: "nat-pmp" | "upnp" };
+  reason?: string;
+  since?: number;
+  at?: number;
+}
+
+/** The route a live session uses right now, for the person: "Local network · 4 ms", "Cloudflare tunnel · 85 ms". */
+export interface ActiveRouteInfo {
+  kind: RouteKind;
+  via?: "lan" | "tailnet" | "ipv6" | "mapped";
+  /** The address it connects to (host only), or the SSH host. */
+  host?: string;
+  /** Round trip over the session (the encrypted channel's own pings), else the route's last probe. */
+  latencyMs?: number;
+  /** Where the address came from (a Bonjour find, the server's lease, …). */
+  source?: RouteConfig["source"];
 }
 
 export interface RouteStatus extends RouteConfig {
@@ -308,6 +331,8 @@ export interface SpaceConnection {
   stopped?: boolean;
   /** The failure's kind when stopped ("missing-library", "ssh-auth", "key-changed", "incompatible", …). */
   failure?: string;
+  /** While connected: how (the route, its network and latency). */
+  route?: ActiveRouteInfo;
 }
 
 export interface EnvironmentSummary {
@@ -316,6 +341,8 @@ export interface EnvironmentSummary {
   fingerprint: string;
   state: EnvironmentConnectionState;
   activeRoute?: RouteKind;
+  /** The live route in detail (network, address, latency). */
+  active?: ActiveRouteInfo;
   routes: RouteStatus[];
   coreVersion?: string;
   platform?: string;
@@ -366,7 +393,7 @@ export interface SignedServerEndpoint {
   generation: number;
   issuedAt: number;
   expiresAt: number;
-  urls: { kind: "tunnel" | "direct"; url: string }[];
+  urls: { kind: "tunnel" | "direct"; url: string; via?: "lan" | "tailnet" | "ipv6" | "mapped" }[];
   sig: string;
 }
 

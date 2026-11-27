@@ -11,6 +11,7 @@ import {
   RpcError,
   type EnvironmentConnectionState,
   type RouteConfig,
+  type ActiveRouteInfo,
   type RouteStatus,
   type StreamFrame,
 } from "@melon/rpc-protocol";
@@ -18,7 +19,8 @@ import type { DeviceIdentity } from "./device.js";
 import { EnvironmentClient, probeHello, type LinkTarget } from "./connection.js";
 import type { CacheDiscovery, DiscoveryProvider } from "./discovery.js";
 import type { SignedServerEndpoint } from "./endpoint.js";
-import { NetworkWatcher, classifyUrl, defaultPriority, normalizeRoute, sortRoutes } from "./routes.js";
+import { NetworkWatcher, classifyUrl, defaultPriority, directPriority, normalizeRoute, sortRoutes } from "./routes.js";
+import { bonjourSid, browseCached, forgetBrowse } from "./bonjour.js";
 import {
   Tunnel,
   detectPlatform,
@@ -213,6 +215,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   private tunnelRepairAt = 0;
   private onNet = (): void => {
     this.log("info", "network changed; re-probing routes");
+    forgetBrowse();
     this.routeFails.clear();
     this.failbackFails = 0;
     // A link that gave up after transient failures tries again on a new network; a permanent failure waits for the person.
@@ -674,7 +677,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const keep = this.rec.routes.filter((r) => r.source !== "lease");
     const fromLease: RouteConfig[] = lease.urls.map((u, i) => {
       const kind = u.kind === "tunnel" ? "tunnel" : classifyUrl(u.url) === "local" ? "direct" : "direct";
-      return { id: `lease-${u.kind}-${i}`, kind, priority: defaultPriority[kind] + i * 0.01, enabled: true, url: u.url, source: "lease" as const };
+      // A direct address ranks by its network (LAN, tailnet, IPv6, a mapped port); one from an older server is a LAN one.
+      const via = kind === "direct" ? (u.via && u.via in directPriority ? u.via : "lan") : undefined;
+      const priority = (via ? directPriority[via] : defaultPriority[kind]) + i * 0.01;
+      return { id: `lease-${u.kind}-${i}`, kind, priority, enabled: true, url: u.url, source: "lease" as const, ...(via ? { via } : {}) };
     });
     const before = JSON.stringify(this.rec.routes.filter((r) => r.source === "lease").map((r) => r.url));
     const after = JSON.stringify(fromLease.map((r) => r.url));
@@ -689,8 +695,34 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     return true;
   }
 
+  /**
+   * This server on the local network (Bonjour), when it announces itself there: an address to try even when the cached
+   * one is stale or Melon Cloud is down. Only a hint — the session handshake authenticates the server. True on a change.
+   */
+  private async discoverLocal(): Promise<boolean> {
+    const sid = this.rec.serverId;
+    if (!sid) return false;
+    const want = bonjourSid(sid);
+    const find = (await browseCached()).find((f) => f.sid === want);
+    const url = find ? (find.address.includes(":") ? `ws://[${find.address}]:${find.port}` : `ws://${find.address}:${find.port}`) : null;
+    const prev = this.rec.routes.find((r) => r.source === "bonjour");
+    // The same address the lease already has needs no second route.
+    const dup = !!url && this.rec.routes.some((r) => r.source !== "bonjour" && r.url === url);
+    const next = url && !dup ? url : null;
+    if ((prev?.url ?? null) === next) return false;
+    this.rec.routes = this.rec.routes.filter((r) => r.source !== "bonjour");
+    if (next) {
+      this.rec.routes.push({ id: "bonjour", kind: "direct", via: "lan", priority: directPriority.lan - 0.5, enabled: true, url: next, source: "bonjour" });
+      this.routeFails.delete("bonjour");
+      this.log("info", `found ${this.rec.name} on the local network`);
+    }
+    this.emit("persist");
+    return true;
+  }
+
   /** Ask every discovery provider for the newest lease (verified against the pinned key) and apply it. */
   private async discover(): Promise<void> {
+    await this.discoverLocal().catch(() => false);
     const d = this.lc.discovery;
     const sid = this.rec.serverId;
     if (!d || !sid || !this.rec.edPub) return;
@@ -832,6 +864,8 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     const cur = this.active;
     const live = this.client;
     if (!cur || !live || live.closed || this.failingBack) return false;
+    // A server that just appeared on this network is a better route too.
+    if (cur.kind !== "direct" || cur.via !== "lan") await this.discoverLocal().catch(() => false);
     const better = this.routes().filter((r) => r.priority < cur.priority && r.kind !== "ssh");
     if (!better.length) return false;
     this.failingBack = true;
@@ -1286,6 +1320,21 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.sshFallback) return `The tunnel to ${name} can't be reached; Melon needs to sign in over SSH to repair it.`;
     if (this.rec.routes.some((r) => r.kind !== "ssh" && r.enabled)) return `Melon needs to sign in over SSH to reach Melon Server on ${name}.`;
     return `Melon connects to ${name} over SSH.`;
+  }
+
+  /** The live route in the person's terms, with its latency (the session's own round trip, else the probe's). */
+  activeInfo(): ActiveRouteInfo | undefined {
+    const r = this.active;
+    const c = this.client;
+    if (!r || !c || c.closed) return undefined;
+    let host: string | undefined;
+    try {
+      host = r.kind === "ssh" ? this.rec.sshHost : r.url ? new URL(r.url).hostname.replace(/^\[|\]$/g, "") : undefined;
+    } catch {
+      host = undefined;
+    }
+    const latencyMs = c.rttMs ?? this.routeStatus.get(r.id)?.latencyMs;
+    return { kind: r.kind, ...(r.via ? { via: r.via } : {}), ...(host ? { host } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(r.source ? { source: r.source } : {}) };
   }
 
   summaryRoutes(): RouteStatus[] {

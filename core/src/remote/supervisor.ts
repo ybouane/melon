@@ -706,7 +706,15 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   /** Begin connecting every persisted environment in the background (called at Core start). */
   autoconnect(): void {
     for (const id of this.recs.keys()) this.link(id).start();
+    // The status carries each connected Space's latency: send it again now and then while something is connected.
+    if (!this.latencyTimer) {
+      this.latencyTimer = setInterval(() => {
+        if ([...this.links.values()].some((l) => l.state === "connected")) void this.publishStatus();
+      }, 30_000);
+      this.latencyTimer.unref?.();
+    }
   }
+  private latencyTimer: NodeJS.Timeout | null = null;
 
   /** A link changed state: push every remote Space's status (the sidebar shows it; no toast per transition). */
   private emitStatus(_envId: string): void {
@@ -758,6 +766,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           since: 0,
           ...(detail ? { detail } : {}),
           ...(l?.nextRetryAt && state !== "connected" ? { retryAt: l.nextRetryAt } : {}),
+          // Connected: by which route, on which network, how fast (the status tooltip).
+          ...(state === "connected" && l?.activeInfo() ? { route: l.activeInfo() } : {}),
           // Stopped retrying by itself: the sidebar offers Try Again instead of "retrying…".
           ...(l?.halted ? { stopped: true, ...(failureKind(l.halted.error) ? { failure: failureKind(l.halted.error) } : {}) } : {}),
         };
@@ -1221,6 +1231,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       fingerprint: r.fingerprint,
       state: l?.state ?? "disconnected",
       activeRoute: l?.active?.kind,
+      ...(l?.activeInfo() ? { active: l.activeInfo() } : {}),
       routes: l ? l.summaryRoutes() : r.routes.map((x) => ({ ...x, state: "unknown" as const })),
       coreVersion: r.coreVersion,
       platform: r.platform,
@@ -1896,6 +1907,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   async dispose(): Promise<void> {
     if (this.probeTimer) clearInterval(this.probeTimer);
+    if (this.latencyTimer) clearInterval(this.latencyTimer);
     if (this.accessTimer) clearTimeout(this.accessTimer);
     for (const r of this.discoveryRetry.values()) if (r.timer) clearTimeout(r.timer);
     this.discoveryRetry.clear();

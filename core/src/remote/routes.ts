@@ -27,6 +27,10 @@ export function normalizeRoute(r: RouteConfig): RouteConfig | null {
   return r;
 }
 
+/** A direct route's priority by its network: the local network first, then the tailnet, IPv6, a mapped router port —
+ *  all before the tunnel (20). Same order on every client (the iPhone uses it too). */
+export const directPriority: Record<"lan" | "tailnet" | "ipv6" | "mapped", number> = { lan: 10, tailnet: 12, ipv6: 14, mapped: 16 };
+
 export const sortRoutes = (r: RouteConfig[]): RouteConfig[] => [...r].sort((a, b) => a.priority - b.priority);
 
 /** A cheap fingerprint of the machine's addresses; a change means "re-probe the routes". */

@@ -198,6 +198,8 @@ export class SecureChannel extends EventEmitter {
   private overSince: number | undefined;
   private closing = false;
   readonly opts: Required<ChannelOptions>;
+  /** Round trip of this side's pings (ms), smoothed; undefined until the first pong. */
+  rttMs: number | undefined;
 
   constructor(
     private readonly ws: WireSocket,
@@ -344,7 +346,14 @@ export class SecureChannel extends EventEmitter {
       }
       if (msg.t === "rekey") return this.rx.rekey();
       if (msg.t === "ping") return this.control({ t: "pong", at: msg.at });
-      if (msg.t === "pong") return;
+      if (msg.t === "pong") {
+        // Our own ping, timed by our clock: smoothed so one slow answer doesn't swing what the person sees.
+        if (typeof msg.at === "number") {
+          const rtt = Math.max(0, Date.now() - msg.at);
+          if (rtt < 120_000) this.rttMs = this.rttMs === undefined ? rtt : Math.round(this.rttMs * 0.7 + rtt * 0.3);
+        }
+        return;
+      }
       if (msg.t === "close") return this.finish(msg.code ?? 1000, msg.reason ?? "");
     }
     this.emit("frame", { type, channel, body } satisfies Frame);

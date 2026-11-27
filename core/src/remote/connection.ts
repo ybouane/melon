@@ -153,6 +153,10 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
   get baseUrl(): string {
     return this.o.target.baseUrl;
   }
+  /** Round trip over the session (the channel's pings), once measured. */
+  get rttMs(): number | undefined {
+    return this.ch?.rttMs;
+  }
   has(cap: string): boolean {
     return this.capabilities.includes(cap);
   }
