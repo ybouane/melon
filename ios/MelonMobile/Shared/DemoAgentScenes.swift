@@ -6,7 +6,7 @@ import MelonKit
 /// and between them every row the phone draws. Pick one with `MELON_DEMO_AGENT=<scene>`; `legacy` answers like an older
 /// Core (no `agents.subscribe`), so the fallback is exercised too. The same scenes as the desktop pane's `fixture/scenes.ts`.
 nonisolated enum DemoAgentScenes {
-    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "long", "stream", "legacy"]
+    static let all = ["working", "thinking", "needs", "question", "plan", "external", "queued", "paused", "retry", "settled", "markdown", "background", "long", "stream", "legacy"]
 
     static var current: String { ProcessInfo.processInfo.environment["MELON_DEMO_AGENT"] ?? "working" }
 
@@ -36,6 +36,49 @@ nonisolated enum DemoAgentScenes {
     const body = new URLSearchParams({ user, password });
     ```
     """
+
+    /// The `markdown` scene's answer: what agents write (a table, nested and task lists, a code block, a quote, a rule).
+    static let richReply = #"""
+    ## Login rate limit — review
+
+    The limiter works, but two routes still skip it. Here's where each one stands:
+
+    | Route | Limit | Status | Notes |
+    |:------|------:|:------:|:------|
+    | `POST /login` | 5/min | Done | Sliding window per user, `Retry-After` in **seconds** |
+    | `POST /signup` | — | Missing | Not wired yet; shares `limit.ts` |
+    | `POST /reset` | 3/min | Partial | Counts by IP, so a shared NAT trips it early |
+    | `GET /health` | none | Done | Excluded on purpose (`a \| b` matcher) |
+
+    ### What changed
+    1. Added `src/server/limit.ts` with a *sliding* window.
+    2. Wired it into the login route:
+       - before the body parser
+       - after the session check
+    3. ~~Fixed-window counter~~ replaced, see the [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4) note.
+
+    ```ts
+    export function limit(max: number, windowMs: number) {
+      const hits = new Map<string, number[]>();
+      return (req: Request, res: Response, next: () => void) => {
+        const now = Date.now(), key = req.user?.id ?? req.ip;
+        const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
+        if (recent.length >= max) return res.status(429).set("Retry-After", String(Math.ceil(windowMs / 1000))).end();
+        hits.set(key, [...recent, now]);
+        next();
+      };
+    }
+    ```
+
+    > The `/reset` route should probably count by account, not IP.
+
+    ---
+
+    **Next steps**
+    - [x] Login route
+    - [ ] Signup route
+    - [ ] Reset route by account
+    """#
 
     // MARK: Builders
 
@@ -261,6 +304,25 @@ nonisolated enum DemoAgentScenes {
             let old2 = item(ord, "t1", "t1-old2", "command_execution", ["command": "git stash", "exitCode": 0, "superseded": true])
             return snapshot(thread: thread(extra: ["importProgress": ["phase": "history", "bytesDone": 31_000_000, "bytesTotal": 74_000_000, "startedAt": .number(n - 8000)]]),
                             turns: [t1], items: i1 + [compaction, old1, old2])
+        case "markdown":
+            let t2 = turn(2, "Review the rate limit work and tell me what's left.", start: n - 600_000, end: n - 540_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": "Review the rate limit work and tell me what's left."]),
+                item(ord, "t2", "t2-read", "file_read", ["tool": "Read", "path": "/Users/me/melon/src/server/limit.ts"]),
+                item(ord, "t2", "t2-a", "assistant_message", ["text": .string(richReply)]),
+            ]
+            return snapshot(thread: thread(), turns: [t1, t2], items: i1 + i2)
+        case "background":
+            // The turn ended but two commands and a subagent it started still run: "Waiting on 3 background tasks".
+            let t2 = turn(2, "Run the browser suites in the background and tell me when they pass.", start: n - 260_000, end: n - 190_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": "Run the browser suites in the background and tell me when they pass."]),
+                item(ord, "t2", "t2-c", "command_execution", ["tool": "Bash", "command": "npm run test:browser", "background": true, "exitCode": 0, "durationMs": 400]),
+                item(ord, "t2", "t2-a", "assistant_message", ["text": "Started the browser suites in the background. I'll report back when they finish."]),
+            ]
+            let bg: JSON = ["since": .number(n - 190_000), "tasks": [["id": "bg9", "kind": "command", "label": "Run the browser suites"],
+                                                                    ["id": "bg10", "kind": "command"], ["id": "a1", "kind": "agent", "label": "Watch the flaky tests"]]]
+            return snapshot(thread: thread(extra: ["background": bg, "lastTurnStatus": "completed"]), turns: [t1, t2], items: i1 + i2)
         case "thinking":
             let (t2, i2) = working(ord, start: n - 65_000, thinking: true)
             return snapshot(thread: thread(running, extra: ["activeTurnId": "t2"]), turns: [t1, t2], items: i1 + i2,
