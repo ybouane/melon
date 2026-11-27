@@ -1041,3 +1041,28 @@ test("rename: the person's title is kept, trimmed and collapsed", async () => {
     await h.stop();
   }
 });
+
+test("an agent waiting on background work: updates count it as busy, and stopping Melon says the work stopped", async () => {
+  class BgFake extends FakeRuntime {
+    bg = true;
+    hasBackgroundWork(): boolean {
+      return this.bg;
+    }
+  }
+  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
+  const home = h.home;
+  const id = newThread(h);
+  send(h, id, "run the suites in the background", "start");
+  await until(running(h, id));
+  h.fakes[0]!.settle("completed", "The suites are running; I'll check when they finish.");
+  await until(() => !thread(h, id).activeTurnId);
+  assert.deepEqual(h.svc.registry.withBackgroundWork(), [id], "its turn ended but its process still has work");
+  await h.stop();
+  const h2 = await harness({ home });
+  try {
+    const all = h2.svc.store.itemsOfTurns(id, turnsOf(h2, id).map((t) => t.turnId));
+    assert.ok(all.some((i) => i.type === "system_notice" && /background work/.test(String(i.payload.text))), "the notice is in the conversation");
+  } finally {
+    await h2.stop();
+  }
+});

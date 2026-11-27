@@ -344,6 +344,10 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     },
   });
   ctx.runtime.localThread = (id) => service.store.hasThread(id);
+  ctx.runtime.backgroundAgents = () => service.registry.withBackgroundWork().length;
+  // Background work starts and ends between turns: keep `melon-service status` (busy.json) current for the SSH update.
+  const busyTimer = setInterval(() => service.legacy.recordBusy(), 10_000);
+  busyTimer.unref?.();
   service.legacy.onRunsChanged = () => ctx.bus.emit("activity.updated", { snapshot: computeSnapshot(ctx) });
 
   /** Which provider CLIs a plain-SSH host has (cached a minute per host): the agent runs there, not here. */
@@ -1160,6 +1164,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       },
     },
     async dispose() {
+      clearInterval(busyTimer);
       sessionIndex.stop();
       if (indexStop) clearTimeout(indexStop);
       unsubscribe?.();

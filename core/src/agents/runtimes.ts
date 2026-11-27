@@ -271,6 +271,12 @@ export class RuntimeRegistry {
     return [...this.live.keys()];
   }
 
+  /** Threads whose live agent process still has background work (commands, subagents) running: stopping that process
+   *  (an update, a restart) would stop that work too, and with it the agent's reply to it. */
+  withBackgroundWork(): string[] {
+    return [...this.live.entries()].filter(([, e]) => !e.releasing && e.runtime.hasBackgroundWork?.()).map(([id]) => id);
+  }
+
   /** The only way to a runtime. Single-flight per native key. */
   acquire(threadId: string, purpose: string): Promise<ProviderRuntime> {
     const thread = this.store.getThread(threadId);

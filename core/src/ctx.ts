@@ -23,6 +23,9 @@ import type { NotesCloudSession } from "./notes/sync.js";
 export interface CoreRuntime {
   /** Agent runs, keyed by run id. Written by the agents module. */
   agentRuns: Map<string, AgentRun>;
+  /** Agents whose turn ended but whose background work (commands, subagents) still runs in their process (set by the
+   *  agents module). A restart would stop that work: updates wait for it as for running turns. */
+  backgroundAgents?: () => number;
   /** Snapshot of live terminals. Set by the pty module. */
   listTerminals: () => TerminalSession[];
   /** Terminal (stream) id → owning Space id, for local terminals and ones on environments reached through this

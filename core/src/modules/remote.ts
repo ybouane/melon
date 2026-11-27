@@ -149,7 +149,10 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
     "remote.selfUpdate": (p: { version?: string; feed?: string; channel?: string } = {}) => {
       need();
       return selfUpdate(p, {
-        busy: () => [...ctx.runtime.agentRuns.values()].filter((x) => x.state === "thinking" || x.state === "running" || x.state === "waiting").length,
+        // Turns in flight, and agents still waiting on background work (a restart would stop it and lose their reply).
+        busy: () =>
+          [...ctx.runtime.agentRuns.values()].filter((x) => x.state === "thinking" || x.state === "running" || x.state === "waiting").length +
+          (ctx.runtime.backgroundAgents?.() ?? 0),
         // boot() handles SIGTERM: dispose (flush terminal scrollback), then exit.
         stop: () => process.kill(process.pid, "SIGTERM"),
         log: (m) => logDebug("remote", `self-update: ${m}`),

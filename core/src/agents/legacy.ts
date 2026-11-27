@@ -515,7 +515,8 @@ export class LegacyProjection {
 
   /** How many turns are in flight, on disk for `melon-service status` (an update waits for zero). */
   recordBusy(): void {
-    const n = [...this.ctx.runtime.agentRuns.values()].filter((r) => BUSY.has(r.state)).length;
+    // Agents waiting on background work count too: restarting would stop that work (the SSH update reads this).
+    const n = [...this.ctx.runtime.agentRuns.values()].filter((r) => BUSY.has(r.state)).length + (this.ctx.runtime.backgroundAgents?.() ?? 0);
     if (n === this.busyRecorded) return;
     this.busyRecorded = n;
     try {
