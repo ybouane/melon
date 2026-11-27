@@ -37,7 +37,7 @@ export type NativeEvent =
       automation?: boolean;
     }
   /** A turn begins: a user message with real text (Claude), `task_started` (Codex). `nativeId` = the user record. */
-  | { t: "turn"; turn: string; text: string; at?: number; offset: number; nativeId?: string; images?: number }
+  | { t: "turn"; turn: string; text: string; at?: number; offset: number; nativeId?: string; images?: number; continuation?: boolean }
   /** An item, upserted by native id. `turn` = the native turn it belongs to; `parent` = a subagent's tool item. */
   | { t: "item"; turn?: string; id: string; type: ItemType; status: ItemStatus; payload: ItemPayload; at?: number; parent?: string; offset: number }
   /** A change to an item already seen (a tool result completes its call). Ignored when the item is unknown. */

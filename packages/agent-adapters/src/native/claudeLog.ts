@@ -111,6 +111,9 @@ export interface ClaudeState {
   /** The native turn in progress (the uuid of the user record that began it). */
   turn?: string;
   open?: boolean;
+  /** Melon ran a turn of its own after `turn` (the reader was fenced past it): records with no turn of their own start
+   *  a new one instead of reopening it. */
+  fenced?: boolean;
   /** The newest main-chain record. */
   head?: string;
   /** Items emitted from the main chain so far, and the newest one's native id. */
@@ -227,12 +230,30 @@ export class ClaudeLogParser implements NativeParser {
     this.s.lastItem = ev.id;
   }
 
+  /** Claude continuing on its own after a background task's notice: a new turn with no prompt of its own. */
+  private continuation(uuid: string | undefined, l: NativeLine, at: number | undefined, out: NativeEvent[]): void {
+    this.endTurn("completed", at, out);
+    const id = `cont-${uuid ?? l.offset}`;
+    this.s.turn = id;
+    this.s.open = true;
+    delete this.s.fenced;
+    this.s.turns = (this.s.turns ?? 0) + 1;
+    this.s.agents = [];
+    delete this.s.msg;
+    delete this.s.usage;
+    delete this.s.compaction;
+    out.push({ t: "turn", turn: id, text: "", ...(at ? { at } : {}), offset: l.offset, continuation: true });
+  }
+
   private ensureTurn(l: NativeLine, at: number | undefined, out: NativeEvent[]): string {
-    if (this.s.turn) return this.s.turn;
+    // The last turn takes more records (an interrupted turn's closing lines), unless Melon ran a turn of its own since
+    // (`fenced`): that one is never reopened, or later work lands under an old turn.
+    if (this.s.turn && !this.s.fenced) return this.s.turn;
     // Records before any user message (a session that starts mid-way, a window): a turn of their own.
     const id = `pre-${l.offset}`;
     this.s.turn = id;
     this.s.open = true;
+    delete this.s.fenced;
     out.push({ t: "turn", turn: id, text: "", ...(at ? { at } : {}), offset: l.offset });
     return id;
   }
@@ -291,7 +312,12 @@ export class ClaudeLogParser implements NativeParser {
     }
     if (results.length) return;
     const text = cleanUserText(raw);
-    if (text === null) return;
+    if (text === null) {
+      // A background task finished and Claude Code fed its notice back in: Claude goes on by itself, in a turn of its
+      // own (filing it under whatever turn came last put it days back in the conversation).
+      if (/^\s*<task-notification>/.test(raw)) this.continuation(uuid, l, at, out);
+      return;
+    }
     // A new turn whose parent isn't the head, with a turn begun after that parent: `/rewind` (or an edited earlier
     // message). Only then: Claude Code also interleaves chains (parallel tool results, a background continuation),
     // and a prompt hanging off the other chain's leaf rewinds nothing.
@@ -306,6 +332,7 @@ export class ClaudeLogParser implements NativeParser {
     const images = blocks.filter((b) => b.type === "image").length;
     this.s.turn = id;
     this.s.open = true;
+    delete this.s.fenced;
     this.s.turns = (this.s.turns ?? 0) + 1;
     this.s.agents = [];
     delete this.s.msg;

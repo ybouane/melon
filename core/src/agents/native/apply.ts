@@ -175,7 +175,10 @@ class Applier {
         return;
       }
     }
-    this.create(ev.turn, ev.text, ev.at, ev.nativeId);
+    const turn = this.create(ev.turn, ev.text, ev.at, ev.nativeId);
+    // Claude went on by itself after a background task finished (as Melon's own runtime says it, reduce.ts `turn.own`).
+    if (ev.continuation)
+      this.putNewItem(turn, `${turn.turnId}:sys-own`, "system_notice", "completed", { text: "Continued after a background task finished" }, ev.at ?? this.tx.now);
   }
 
   private create(nativeTurn: string, text: string, at: number | undefined, nativeId?: string): Turn {

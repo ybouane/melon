@@ -476,7 +476,7 @@ function fencedState(provider: string, path: string, prev: unknown): unknown {
     const p = (prev && typeof prev === "object" ? prev : { v: 1, items: 0, ring: [], agents: [] }) as native.ClaudeState;
     const head = native.claudeLastUuid(path);
     // Melon's turn counts as a turn and an item: a `/rewind` to before it is a branch that supersedes it.
-    return { ...p, open: false, agents: [], items: (p.items ?? 0) + 1, turns: (p.turns ?? 0) + 1, lastItem: `melon:${Date.now()}`, ...(head ? { head } : {}), msg: undefined, usage: undefined, compaction: undefined };
+    return { ...p, open: false, fenced: true, agents: [], items: (p.items ?? 0) + 1, turns: (p.turns ?? 0) + 1, lastItem: `melon:${Date.now()}`, ...(head ? { head } : {}), msg: undefined, usage: undefined, compaction: undefined };
   }
   if (provider === "codex") {
     const p = (prev && typeof prev === "object" ? prev : { v: 1, texts: [] }) as native.CodexState;

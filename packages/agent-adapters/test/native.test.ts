@@ -442,3 +442,40 @@ test("codex: request_user_input is a question with its answers, in rich and olde
     assert.deepEqual(upd.payload?.answers, { scope: ["Small"] }, `answers (rich=${rich})`);
   }
 });
+
+test("claude: after Melon's turn (fenced), a background task's notice starts a continuation turn of its own", async () => {
+  const dir = tmp("melon-natcont-");
+  const log = new ClaudeLog(uid(), "/tmp/cont");
+  log.turn("an old external question", "an old answer");
+  const p = log.pathIn(dir);
+  log.write(p);
+  // Read up to here (the old turn is the parser's last), then Melon ran a turn of its own: the fence closes the turn.
+  const before = await events("claude", p);
+  const fenced = { ...(before.state as Record<string, unknown>), open: false, fenced: true };
+  const from = before.end;
+  log.user("<task-notification>\n<task-id>bg9</task-id>\n<status>completed</status>\n</task-notification>");
+  log.text("The first suites passed. Starting the rest now.");
+  log.write(p);
+  const after = await events("claude", p, from, fenced);
+  const turnEv = after.events.find((e) => e.t === "turn") as Extract<NativeEvent, { t: "turn" }> | undefined;
+  assert.ok(turnEv?.continuation, "a continuation turn");
+  const oldTurn = before.events.find((e) => e.t === "turn") as Extract<NativeEvent, { t: "turn" }>;
+  const item = after.events.find((e) => e.t === "item") as { turn: string } | undefined;
+  assert.equal(item?.turn, turnEv!.turn, "Claude's reply is in the new turn");
+  assert.notEqual(item?.turn, oldTurn.turn, "not filed under the old one");
+});
+
+test("claude: records with no prompt of their own after Melon's turn start a new turn, never the old one", async () => {
+  const dir = tmp("melon-natfence-");
+  const log = new ClaudeLog(uid(), "/tmp/fence");
+  log.turn("an old external question", "an old answer");
+  const p = log.pathIn(dir);
+  log.write(p);
+  const before = await events("claude", p);
+  const oldTurn = (before.events.find((e) => e.t === "turn") as { turn: string }).turn;
+  log.text("Something Claude wrote with no user record before it.");
+  log.write(p);
+  const after = await events("claude", p, before.end, { ...(before.state as Record<string, unknown>), open: false, fenced: true });
+  const item = after.events.find((e) => e.t === "item") as { turn: string } | undefined;
+  assert.ok(item && item.turn !== oldTurn, "a new turn, not the fenced one");
+});
