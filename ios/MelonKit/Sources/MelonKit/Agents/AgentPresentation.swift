@@ -457,6 +457,9 @@ public struct AgentTimelineRow: Identifiable, Hashable, Sendable {
         case live(action: LiveAction?, thought: LiveThought?)
         /// "Working for 1m 05s · <hint>" at the end of a running turn.
         case working(since: Double?, phase: String?, hint: String?)
+        /// "Waiting on 2 background tasks · for 3m": no turn runs, but work the agent started in the background still
+        /// does (it comes back when that finishes).
+        case waiting(since: Double, tasks: [AgentBackground.Task])
         /// "3 messages added in Claude Code (Terminal)" before a turn written outside Melon.
         case external(turn: AgentTurn, label: String, count: Int)
         /// "Importing history… 42%" while the native session's history is still coming in.
@@ -633,8 +636,29 @@ extension AgentPresentation {
         if let lastActive {
             rows.append(.init(id: "working", kind: .working(since: lastActive.startedAt ?? lastActive.requestedAt ?? state.live?.since,
                                                             phase: state.live?.phase, hint: phaseHint(state.live))))
+        } else if let b = state.thread?.background, !b.tasks.isEmpty {
+            rows.append(.init(id: "waiting", kind: .waiting(since: b.since, tasks: b.tasks)))
         }
         return rows
+    }
+
+    /// "Waiting on 2 background tasks".
+    public static func waitingTitle(_ count: Int) -> String { "Waiting on \(plural(count, "background task", "background tasks"))" }
+
+    /// A background task by name: its label, else "command bg9" / "subagent a1".
+    public static func backgroundTaskLabel(_ t: AgentBackground.Task) -> String {
+        if let l = t.label { return l }
+        let what = switch t.kind { case "agent": "subagent"; case "command": "command"; case "monitor": "monitor"; default: "task" }
+        return "\(what) \(t.id)"
+    }
+
+    /// The tasks' chips: at most `max` names (each cut to `length` characters), then "+N more".
+    public static func backgroundChips(_ tasks: [AgentBackground.Task], max: Int = 4, length: Int = 32) -> [String] {
+        let names = tasks.prefix(max).map { t in
+            let l = backgroundTaskLabel(t).replacingOccurrences(of: "\n", with: " ")
+            return l.count > length ? String(l.prefix(length - 1)).trimmingCharacters(in: .whitespaces) + "…" : l
+        }
+        return tasks.count > max ? names + ["+\(tasks.count - max) more"] : names
     }
 
     /// Live subagents and background tasks, for the bar above the composer.

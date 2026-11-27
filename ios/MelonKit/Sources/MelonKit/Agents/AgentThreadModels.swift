@@ -106,17 +106,21 @@ public struct AgentThreadInfo: Hashable, Sendable {
     public var contextWindow: Int?
     /// The native history is still being imported.
     public var importProgress: AgentImportProgress?
+    /// Work the agent started in the background that still runs after its turn ended (nil when there is none).
+    public var background: AgentBackground?
 
     public init(threadId: String, spaceId: String = "", provider: String = "", title: String = "", cwd: String = "",
                 model: String? = nil, effort: String? = nil, permissionMode: String? = nil, availability: AgentAvailability? = nil,
                 activeTurnId: String? = nil, lastSeq: Int = 0, queuePaused: AgentQueuePause? = nil, takeOverArmed: Bool = false,
                 releaseAtSettle: Bool = false, lastTurnStatus: String? = nil, turnStartedAt: Double? = nil,
-                contextTokens: Int? = nil, contextWindow: Int? = nil, importProgress: AgentImportProgress? = nil) {
+                contextTokens: Int? = nil, contextWindow: Int? = nil, importProgress: AgentImportProgress? = nil,
+                background: AgentBackground? = nil) {
         self.threadId = threadId; self.spaceId = spaceId; self.provider = provider; self.title = title; self.cwd = cwd
         self.model = model; self.effort = effort; self.permissionMode = permissionMode; self.availability = availability
         self.activeTurnId = activeTurnId; self.lastSeq = lastSeq; self.queuePaused = queuePaused; self.takeOverArmed = takeOverArmed
         self.releaseAtSettle = releaseAtSettle; self.lastTurnStatus = lastTurnStatus; self.turnStartedAt = turnStartedAt
         self.contextTokens = contextTokens; self.contextWindow = contextWindow; self.importProgress = importProgress
+        self.background = background
     }
 
     init?(json j: JSON?) {
@@ -131,7 +135,36 @@ public struct AgentThreadInfo: Hashable, Sendable {
                   takeOverArmed: j["takeOverArmed"]?.bool ?? false, releaseAtSettle: j["releaseAtSettle"]?.bool ?? false,
                   lastTurnStatus: j["lastTurnStatus"]?.string, turnStartedAt: j["turnStartedAt"]?.number,
                   contextTokens: j["context"]?["tokens"]?.int, contextWindow: j["context"]?["window"]?.int,
-                  importProgress: AgentImportProgress(json: j["importProgress"]))
+                  importProgress: AgentImportProgress(json: j["importProgress"]), background: AgentBackground(json: j["background"]))
+    }
+}
+
+/// Background work an agent started (commands, subagents, monitors) that still runs after its turn ended: the agent comes
+/// back when it finishes. Replaced whole on every thread upsert.
+public struct AgentBackground: Hashable, Sendable {
+    public struct Task: Hashable, Sendable, Identifiable {
+        public var id: String
+        /// command | agent | monitor | task
+        public var kind: String
+        /// What it is, in the agent's words ("Run the browser suites").
+        public var label: String?
+        public init(id: String, kind: String = "task", label: String? = nil) { self.id = id; self.kind = kind; self.label = label }
+    }
+    public var tasks: [Task]
+    /// When the background work started being waited on (ms epoch).
+    public var since: Double
+    public init(tasks: [Task], since: Double) { self.tasks = tasks; self.since = since }
+
+    /// Nil when there's nothing running (no tasks, or not the expected shape).
+    init?(json j: JSON?) {
+        guard let j, let list = j["tasks"]?.array else { return nil }
+        let tasks = list.compactMap { t -> Task? in
+            guard let id = t["id"]?.string ?? t["id"]?.number.map({ String(Int($0)) }) else { return nil }
+            let label = t["label"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Task(id: id, kind: t["kind"]?.string ?? "task", label: label?.isEmpty == false ? label : nil)
+        }
+        guard !tasks.isEmpty else { return nil }
+        self.init(tasks: tasks, since: j["since"]?.number ?? 0)
     }
 }
 

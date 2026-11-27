@@ -16,11 +16,13 @@ public struct AgentThreadSummary: Codable, Hashable, Sendable, Identifiable {
     public var turnStartedAt: Double?
     public var lastTurnStatus: String?
     public var updatedAt: Double
+    /// Background tasks still running after the turn ended (nil = none).
+    public var background: Int?
 
     public var id: String { threadId }
 
     public init(threadId: String, spaceId: String, provider: String = "claude", title: String = "", needsYou: Bool = false,
-                unseen: Bool = false, activeTurnId: String? = nil, lastTurnStatus: String? = nil, updatedAt: Double = 0) {
+                unseen: Bool = false, activeTurnId: String? = nil, lastTurnStatus: String? = nil, updatedAt: Double = 0, background: Int? = nil) {
         self.threadId = threadId
         self.spaceId = spaceId
         self.provider = provider
@@ -30,11 +32,33 @@ public struct AgentThreadSummary: Codable, Hashable, Sendable, Identifiable {
         self.activeTurnId = activeTurnId
         self.lastTurnStatus = lastTurnStatus
         self.updatedAt = updatedAt
+        self.background = background
     }
+
+    /// Lenient: a field that's missing or of another shape takes its default instead of dropping the summary.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        threadId = try c.decode(String.self, forKey: .threadId)
+        spaceId = (try? c.decode(String.self, forKey: .spaceId)) ?? ""
+        provider = (try? c.decode(String.self, forKey: .provider)) ?? "claude"
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        needsYou = (try? c.decode(Bool.self, forKey: .needsYou)) ?? false
+        unseen = (try? c.decode(Bool.self, forKey: .unseen)) ?? false
+        activeTurnId = try? c.decode(String.self, forKey: .activeTurnId)
+        turnStartedAt = try? c.decode(Double.self, forKey: .turnStartedAt)
+        lastTurnStatus = try? c.decode(String.self, forKey: .lastTurnStatus)
+        updatedAt = (try? c.decode(Double.self, forKey: .updatedAt)) ?? 0
+        background = (try? c.decode(Double.self, forKey: .background)).map { Int($0) }
+    }
+
+    /// Background work still runs: the agent isn't done though no turn is open.
+    public var hasBackground: Bool { (background ?? 0) > 0 }
+    /// Working: a turn runs, or background work it started still does.
+    public var isRunning: Bool { activeTurnId != nil || hasBackground }
 
     public var status: AgentAmbient {
         if needsYou { return .needsYou }
-        if activeTurnId != nil { return .running }
+        if isRunning { return .running }
         if unseen { return lastTurnStatus == "failed" ? .needsYou : .doneUnseen }
         return .idle
     }
@@ -46,7 +70,7 @@ public struct AgentThreadSummary: Codable, Hashable, Sendable, Identifiable {
     public var badge: AgentBadge {
         let attention: AgentBadge.Attention =
             needsYou ? .needsYou : unseen && activeTurnId == nil ? (lastTurnStatus == "failed" ? .failed : .done) : .none
-        return AgentBadge(attention: attention, running: activeTurnId != nil)
+        return AgentBadge(attention: attention, running: isRunning)
     }
 }
 
