@@ -114,6 +114,7 @@
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/common/main_function_params.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
+#include "ui/base/cocoa/menu_utils.h"
 #include "ui/base/cocoa/nsmenu_additions.h"
 #include "ui/base/window_open_disposition.h"
 #include "melon/embedder/melon_main_delegate.h"
@@ -398,6 +399,21 @@ std::string ToStd(NSString* s) {
 #pragma mark - Web→native tool context menu
 
 // Target for a web-driven native tool menu: records the picked item's action id (its representedObject).
+
+// Pop a page's context menu up the way Chrome does (ui::ShowContextMenu → +[NSMenu popUpContextMenu:withEvent:forView:]),
+// not as a pop-up button menu (-popUpMenuPositioningItem:…): only a context menu takes the cursor over, so the page's
+// I-beam (a right-click in a text field) doesn't stay on over the menu. `where` is in `view`'s coordinates. Tasks stay
+// blocked while it is up, as before: the callers rely on the WebContents outliving the menu.
+static void MelonPopUpContextMenu(NSMenu* menu, NSPoint where, NSView* view) {
+  if (!view.window) {
+    [menu popUpMenuPositioningItem:nil atLocation:NSZeroPoint inView:nil];
+    return;
+  }
+  menu.allowsContextMenuPlugIns = NO;  // Melon's own items stand in for macOS's (Emoji, AutoFill); no Services menu.
+  NSEvent* event = ui::EventForPositioningContextMenuRelativeToWindow([view convertPoint:where toView:nil], view.window);
+  ui::ShowContextMenu(menu, event, view, /*allow_nested_tasks=*/false);
+}
+
 @interface MelonToolMenuTarget : NSObject
 @property(nonatomic, copy) NSString* picked;
 @end
@@ -453,8 +469,7 @@ void MelonShowNativeToolMenu(content::WebContents* source, const std::string& js
       mi.representedObject = actionId ? base::SysUTF8ToNSString(*actionId) : @"";
       [menu addItem:mi];
     }
-    NSPoint where = NSMakePoint(x, view.bounds.size.height - y);
-    [menu popUpMenuPositioningItem:nil atLocation:where inView:view];
+    MelonPopUpContextMenu(menu, NSMakePoint(x, view.bounds.size.height - y), view);
     pickedId = target.picked;
   } while (0);
 
@@ -1818,9 +1833,13 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
     [[NSRunLoop currentRunLoop] addTimer:t forMode:NSEventTrackingRunLoopMode];
   }
 
-  BOOL shown = [menu popUpMenuPositioningItem:nil atLocation:where inView:anchor];
-  NSLog(@"[MelonEngine] context menu popUp returned %@", shown ? @"YES" : @"NO");
-  return shown;
+  if (anchor) {
+    MelonPopUpContextMenu(menu, where, anchor);
+  } else {
+    [menu popUpMenuPositioningItem:nil atLocation:where inView:nil];
+  }
+  NSLog(@"[MelonEngine] context menu closed");
+  return YES;
 }
 
 // Open `urlSpec` in a new tab/window: route through WebContents::OpenURL with the given disposition.
@@ -2235,8 +2254,7 @@ static void MelonShowCustomContextMenu(content::WebContents* wc, const content::
   target->webContents = wc->GetWeakPtr();
   target->linkFollowed = params.link_followed;
   MelonAddCustomMenuItems(menu, params.custom_items, target);
-  NSPoint where = NSMakePoint(params.x, view.isFlipped ? params.y : NSHeight(view.bounds) - params.y);
-  [menu popUpMenuPositioningItem:nil atLocation:where inView:view];
+  MelonPopUpContextMenu(menu, NSMakePoint(params.x, view.isFlipped ? params.y : NSHeight(view.bounds) - params.y), view);
   base::WeakPtr<content::WebContents> weak = wc->GetWeakPtr();
   if (weak) {
     weak->NotifyContextMenuClosed(params.link_followed);
