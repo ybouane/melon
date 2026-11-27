@@ -65,6 +65,9 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "agents.commandOutput":
             guard DemoAgentScenes.current != "legacy" else { throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)") }
             return ["chunks": [["itemId": params["itemId"] ?? "", "seq": 0, "chunk": .string(DemoAgentScenes.ansiOut)]], "done": false]
+        case "agents.historyPage" where DemoAgentScenes.current == "file":
+            try await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["MELON_DEMO_PAGE_MS"] ?? "") ?? 400))
+            return DemoAgentScenes.filePage(before: params["before"]?.string, maxTurns: params["maxTurns"]?.int ?? 6)
         case "agents.historyPage" where DemoAgentScenes.current == "long":
             // Slow on purpose: the paging indicator shows (`MELON_DEMO_PAGE_MS`, default 1.5 s).
             let ms = Int(ProcessInfo.processInfo.environment["MELON_DEMO_PAGE_MS"] ?? "") ?? 1500
@@ -131,6 +134,22 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
     /// The `working` scene's running command keeps printing (its output sheet shows it live).
     func events() -> AsyncStream<RemoteEvent> {
         if DemoAgentScenes.current == "stream" { return DemoAgentStream.shared.events() }
+        if DemoAgentScenes.current == "file" {
+            // The held-back items arrive live, as a running turn's work does.
+            return AsyncStream { cont in
+                let t = Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    for (i, it) in DemoAgentScenes.fileHeld.enumerated() {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        if Task.isCancelled { return }
+                        let seq = Double(101 + i)
+                        cont.yield(RemoteEvent(name: "agent.thread", payload: ["threadId": "r-t1", "seq": .number(seq),
+                            "event": ["type": "item.upserted", "seq": .number(seq), "threadId": "r-t1", "item": it]], seq: 0))
+                    }
+                }
+                cont.onTermination = { _ in t.cancel() }
+            }
+        }
         return AsyncStream { cont in
             guard DemoAgentScenes.current == "working" else { return }
             let t = Task {

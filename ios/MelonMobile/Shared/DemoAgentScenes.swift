@@ -175,6 +175,68 @@ nonisolated enum DemoAgentScenes {
         return ["turns": .array(turns), "items": .array(items), "requests": [], "cursor": from > 1 ? .string("o\(from)") : .null]
     }
 
+    // MARK: A real thread from a file (MELON_DEMO_AGENT=file, MELON_DEMO_THREAD_FILE=<{thread,turns,items}>)
+
+    /// An exported conversation, served as the Core pages it (roughly): the phone's first snapshot (newest turns up to
+    /// 4 turns / 80 items / 96 KB, at least one turn), then pages of whole turns. For reproducing a real long thread.
+    private static let fileThread: (thread: JSON, turns: [JSON], items: [String: [JSON]])? = {
+        guard let path = ProcessInfo.processInfo.environment["MELON_DEMO_THREAD_FILE"],
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              let j = try? JSONDecoder().decode(JSON.self, from: data) else { return nil }
+        var byTurn: [String: [JSON]] = [:]
+        for it in j["items"]?.array ?? [] { if let t = it["turnId"]?.string { byTurn[t, default: []].append(it) } }
+        var thread = j["thread"] ?? .null
+        if case .object(var o) = thread { o["threadId"] = "r-t1"; o["spaceId"] = "melon"; thread = .object(o) }
+        return (thread, j["turns"]?.array ?? [], byTurn)
+    }()
+
+    private static func size(_ j: JSON) -> Int { (try? JSONEncoder().encode(j).count) ?? 0 }
+
+    /// The newest turn's last items, held back from the snapshot and sent as live events (`MELON_DEMO_HOLD`, default 40).
+    static var fileHeld: [JSON] {
+        guard let f = fileThread, let last = f.turns.last?["turnId"]?.string else { return [] }
+        let n = Int(ProcessInfo.processInfo.environment["MELON_DEMO_HOLD"] ?? "") ?? 40
+        return Array((f.items[last] ?? []).suffix(n))
+    }
+
+    private static func fileTurns(_ range: Range<Int>) -> ([JSON], [JSON]) {
+        guard let f = fileThread else { return ([], []) }
+        let held = Set(fileHeld.compactMap { $0["itemId"]?.string })
+        var turns: [JSON] = [], items: [JSON] = []
+        for k in range { let t = f.turns[k]; turns.append(t); items += (f.items[t["turnId"]?.string ?? ""] ?? []).filter { !held.contains($0["itemId"]?.string ?? "") } }
+        return (turns, items)
+    }
+
+    static func fileSnapshot() -> JSON? {
+        guard let f = fileThread else { return nil }
+        var start = f.turns.count
+        var items = 0, bytes = 0
+        while start > 0 {
+            let its = f.items[f.turns[start - 1]["turnId"]?.string ?? ""] ?? []
+            let b = its.reduce(0) { $0 + size($1) }
+            if start < f.turns.count, f.turns.count - start >= 4 || items + its.count > 80 || bytes + b > 98_304 { break }
+            items += its.count; bytes += b; start -= 1
+        }
+        let (turns, its) = fileTurns(start..<f.turns.count)
+        var s = snapshot(seq: 100, thread: f.thread, turns: turns, items: its)
+        if case .object(var o) = s { o["historyCursor"] = start > 0 ? .string("f\(start)") : .null; s = .object(o) }
+        return s
+    }
+
+    static func filePage(before: String?, maxTurns: Int) -> JSON {
+        guard let f = fileThread else { return ["turns": [], "items": [], "requests": [], "cursor": .null] }
+        let end = Int(before?.dropFirst() ?? "") ?? f.turns.count
+        var start = end, items = 0, bytes = 0
+        while start > 0, end - start < max(1, maxTurns) {
+            let its = f.items[f.turns[start - 1]["turnId"]?.string ?? ""] ?? []
+            let b = its.reduce(0) { $0 + size($1) }
+            if start < end, items + its.count > 200 || bytes + b > 512 * 1024 { break }
+            items += its.count; bytes += b; start -= 1
+        }
+        let (turns, its) = fileTurns(start..<end)
+        return ["turns": .array(turns), "items": .array(its), "requests": [], "cursor": start > 0 ? .string("f\(start)") : .null]
+    }
+
     // MARK: Scenes
 
     /// The snapshot for a scene (nil for `legacy`: that scene answers like an older Core).
@@ -188,6 +250,8 @@ nonisolated enum DemoAgentScenes {
             return nil
         case "long":
             return longSnapshot()
+        case "file":
+            return fileSnapshot()
         case "stream":
             return DemoAgentStream.snapshot()
         case "settled":
