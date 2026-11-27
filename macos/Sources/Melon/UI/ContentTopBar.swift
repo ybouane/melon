@@ -87,14 +87,6 @@ struct PaneHeader: View {
         // Ignore the title-bar safe-area inset (as the sidebar does) so the address bar keeps its height on
         // the top pane instead of being pushed down onto the card.
         .ignoresSafeArea(.container, edges: .top)
-        .overlay(alignment: .bottom) {
-            if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1 {
-                GeometryReader { g in
-                    Rectangle().fill(Theme.accent(accent))
-                        .frame(width: g.size.width * CGFloat(t.progress), height: 2)
-                }.frame(height: 2)
-            }
-        }
     }
 
     private var reloadIcon: String { info?.isLoading == true ? "xmark" : "arrow.clockwise" }
@@ -179,8 +171,14 @@ struct PaneHeader: View {
             Color.clear.frame(width: 18, height: 1).accessibilityHidden(true)
         }
         .padding(.horizontal, 10).frame(height: labelOnly ? 22 : 28)
-        .background(labelOnly && !capsuleHover ? Color.clear : Theme.frameField(accent, hover: capsuleHover),
-                    in: RoundedRectangle(cornerRadius: labelOnly ? 7 : 9, style: .continuous))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: labelOnly ? 7 : 9, style: .continuous)
+            ZStack {
+                shape.fill(labelOnly && !capsuleHover ? Color.clear : Theme.frameField(accent, hover: capsuleHover))
+                // Loading sweeps across the address itself, as on the iPhone.
+                if info?.kind != .tool { AddressLoadFill(progress: info?.progress ?? 0, loading: info?.isLoading ?? false, accentHex: accent).clipShape(shape) }
+            }
+        }
         .opacity(focused ? 1 : 0.8)
         .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .onHover { capsuleHover = $0 }
@@ -609,5 +607,36 @@ struct RecordingStopPill: View {
             .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
             .accessibilityLabel("Stop recording, elapsed \(recorder.formattedElapsed)")
         }
+    }
+}
+
+/// A page loading, drawn as a fill sweeping across the address field (the iPhone's address bar does the same): it
+/// grows with the load, brightens toward its leading edge with a solid line along its bottom, and fades out when the
+/// page is done. In the chrome's own ink (dark on a light frame, light on a dark one), so it reads on any Space colour.
+struct AddressLoadFill: View {
+    var progress: Double
+    var loading: Bool
+    var accentHex: String?
+    @State private var shown = false
+
+    var body: some View {
+        let ink = Theme.frameText(accentHex)
+        GeometryReader { g in
+            ZStack(alignment: .bottom) {
+                LinearGradient(colors: [ink.opacity(0.08), ink.opacity(0.2)], startPoint: .leading, endPoint: .trailing)
+                ink.opacity(0.55).frame(height: 2)
+            }
+            .frame(width: g.size.width * (shown ? max(0.06, min(1, progress)) : 0))
+            .frame(maxHeight: .infinity)
+            .opacity(loading ? 1 : 0)
+            .animation(Motion.anim(.easeOut(duration: 0.3)), value: progress)
+            .animation(Motion.anim(.easeOut(duration: loading ? 0.15 : 0.45)), value: loading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: loading) { on in
+            if on { shown = true } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !loading { shown = false } } }
+        }
+        .onAppear { if loading { shown = true } }
     }
 }

@@ -3446,8 +3446,14 @@ private struct SidebarAddressField: View {
             trailing
         }
         .padding(.leading, 10).padding(.trailing, 2).frame(height: 34)
-        .background(Theme.frameField(accentHex, hover: hover), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(alignment: .bottom) { progress }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            ZStack {
+                shape.fill(Theme.frameField(accentHex, hover: hover))
+                // Loading sweeps across the address itself, as on the iPhone and in the pane's address bar.
+                if !isTool { AddressLoadFill(progress: info?.progress ?? 0, loading: info?.isLoading ?? false, accentHex: accentHex).clipShape(shape) }
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hover = $0 }
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
@@ -3510,14 +3516,6 @@ private struct SidebarAddressField: View {
         }
     }
 
-    @ViewBuilder private var progress: some View {
-        if let t = info, t.isLoading, t.progress > 0.01, t.progress < 1, t.kind != .tool {
-            GeometryReader { g in
-                Capsule().fill(Theme.frameText(accentHex).opacity(0.7)).frame(width: g.size.width * CGFloat(t.progress), height: 1.5)
-            }
-            .frame(height: 1.5).padding(.horizontal, 6)
-        }
-    }
 }
 
 /// A grid of color swatches for picking a Space's accent.
