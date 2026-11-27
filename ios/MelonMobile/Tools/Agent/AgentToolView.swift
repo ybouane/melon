@@ -18,23 +18,12 @@ struct AgentToolView: View {
     var body: some View {
         Group {
             if let runId {
-                AgentConversationView(model: conversation(runId), catalog: catalog)
+                AgentConversationView(model: conversation(runId), catalog: catalog, newSession: { self.runId = nil })
                     .id(runId)
             } else {
                 NewAgentSessionView(ctx: ctx, catalog: catalog) { id in
                     AgentTabRuns.set(id, for: ctx.tab.id)
                     runId = id
-                }
-            }
-        }
-        .toolbar {
-            if runId != nil {
-                // The plan's weekly usage, as beside the desktop's context ring (nothing when the provider reports none).
-                if !catalog.planLimits(for: nil).isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) { AgentPlanMeter(limits: catalog.planLimits(for: nil)) }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("New Session", systemImage: "square.and.pencil") { runId = nil }
                 }
             }
         }
@@ -331,6 +320,8 @@ private struct AgentComposerBar: View {
 private struct AgentConversationView: View {
     @State var model: AgentConversationModel
     let catalog: AgentCatalog
+    /// Start a new session in this tab (in the ⋯ menu: the header keeps room for the title).
+    var newSession: () -> Void = {}
     @State private var attachments: [AgentAttachment] = []
     @State private var attachError: String?
     @State private var outputItem: OutputItem?
@@ -367,6 +358,16 @@ private struct AgentConversationView: View {
                 }
             }
             .toolbar {
+                // Plan usage as a small ring; tapping it shows this conversation's context too (the desktop's usage panel).
+                if !catalog.planLimits(for: model.provider).isEmpty || model.thread?.contextTokens != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        AgentPlanMeter(limits: catalog.planLimits(for: model.provider),
+                                       contextTokens: model.thread?.contextTokens, contextWindow: model.thread?.contextWindow)
+                    }
+                }
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("New Session", systemImage: "square.and.pencil", action: newSession)
+                }
                 if model.client.supportsHandoff, model.thread?.availability?.availability == "melon" || model.thread?.availability?.availability == "idle" {
                     ToolbarItem(placement: .secondaryAction) {
                         Button("Continue in Terminal", systemImage: "terminal") { Task { await model.release() } }
@@ -875,10 +876,13 @@ struct TypingDots: View {
     }
 }
 
-/// The plan's usage in the header, as the desktop shows it: the weekly window ("Week 18%" with a small bar; the 5-hour
-/// one when there's no weekly), amber from 80 %, red from 90 %. Tapping it shows every window and when each resets.
+/// The plan's usage in the header, compact: a small ring filled to the weekly window's share (the 5-hour one when there's no
+/// weekly), its percentage inside, amber from 80 %, red from 90 %. Tapping it shows what the desktop's usage panel does:
+/// this conversation's context window, then every plan window and when it resets.
 struct AgentPlanMeter: View {
     let limits: [AgentCatalog.PlanLimit]
+    var contextTokens: Int? = nil
+    var contextWindow: Int? = nil
     @State private var open = false
 
     static let names: [String: String] = [
@@ -887,51 +891,68 @@ struct AgentPlanMeter: View {
     ]
     static let order = ["five_hour", "primary", "seven_day", "secondary", "seven_day_opus", "seven_day_sonnet", "monthly"]
 
-    /// The one the header shows: weekly first, else monthly, else the 5-hour window.
+    /// The one the ring shows: weekly first, else monthly, else the 5-hour window.
     private var headline: AgentCatalog.PlanLimit? {
         for w in ["seven_day", "secondary", "monthly", "five_hour", "primary"] { if let l = limits.first(where: { $0.window == w }) { return l } }
         return limits.first
     }
 
+    /// The context window's share (0–1), when this conversation reported it.
+    private var contextUsed: Double? {
+        guard let t = contextTokens, t > 0 else { return nil }
+        return min(1, Double(t) / Double(max(1, contextWindow ?? 200_000)))
+    }
+
     static func tint(_ used: Double) -> Color { used >= 0.9 ? .red : used >= 0.8 ? .orange : .accentColor }
     static func pct(_ used: Double) -> Int { Int((used * 100).rounded()) }
+    static func k(_ n: Int) -> String { n >= 1000 ? "\(Int((Double(n) / 1000).rounded()))k" : "\(n)" }
 
     var body: some View {
-        if let h = headline {
-            Button { open = true } label: {
-                HStack(spacing: 5) {
-                    Text(h.window.hasPrefix("five") || h.window == "primary" ? "5h" : h.window == "monthly" ? "Month" : "Week")
-                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.secondary.opacity(0.25))
-                        Capsule().fill(Self.tint(h.used)).frame(width: max(2, 22 * min(1, h.used)))
-                    }
-                    .frame(width: 22, height: 4)
-                    Text("\(Self.pct(h.used))%").font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(h.used >= 0.8 ? Self.tint(h.used) : .primary)
-                }
-                .padding(.horizontal, 2)
+        // The ring: the plan's weekly share, else (no plan reported) the context window's.
+        let shown = headline?.used ?? contextUsed ?? 0
+        Button { open = true } label: {
+            ZStack {
+                Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
+                Circle().trim(from: 0, to: max(0.02, min(1, shown)))
+                    .stroke(Self.tint(shown), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(Self.pct(shown))").font(.system(size: 9, weight: .bold).monospacedDigit())
+                    .foregroundStyle(shown >= 0.8 ? Self.tint(shown) : .primary)
+                    .minimumScaleFactor(0.7)
             }
-            .accessibilityLabel("\(Self.names[h.window] ?? "Usage"): \(Self.pct(h.used)) percent used")
-            .popover(isPresented: $open) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Plan usage").font(.headline)
+            .frame(width: 24, height: 24)
+            .padding(.horizontal, 2)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(headline.map { "\(Self.names[$0.window] ?? "Usage"): \(Self.pct($0.used)) percent used" } ?? "Context: \(Self.pct(shown)) percent used")
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 14) {
+                if let used = contextUsed, let t = contextTokens {
+                    row(title: "Context window", detail: "\(Self.k(t)) / \(Self.k(contextWindow ?? 200_000)) · \(Self.pct(used))%", used: used, foot: nil)
+                }
+                if !limits.isEmpty {
+                    if contextUsed != nil { Divider() }
+                    Text("Plan usage").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                     ForEach(limits.sorted { (Self.order.firstIndex(of: $0.window) ?? 99) < (Self.order.firstIndex(of: $1.window) ?? 99) }, id: \.window) { l in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(Self.names[l.window] ?? l.window).font(.subheadline)
-                                Spacer()
-                                Text("\(Self.pct(l.used))% used").font(.subheadline.monospacedDigit()).foregroundStyle(l.used >= 0.8 ? Self.tint(l.used) : .secondary)
-                            }
-                            ProgressView(value: min(1, l.used)).tint(Self.tint(l.used))
-                            if let r = l.resetsAt { Text(Self.resets(r)).font(.caption).foregroundStyle(.secondary) }
-                        }
+                        row(title: Self.names[l.window] ?? l.window, detail: "\(Self.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(Self.resets))
                     }
                 }
-                .padding(16)
-                .frame(minWidth: 260)
-                .presentationCompactAdaptation(.popover)
             }
+            .padding(16)
+            .frame(minWidth: 270)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func row(title: String, detail: String, used: Double, foot: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.subheadline)
+                Spacer()
+                Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(used >= 0.8 ? Self.tint(used) : .secondary)
+            }
+            ProgressView(value: min(1, used)).tint(Self.tint(used))
+            if let foot { Text(foot).font(.caption).foregroundStyle(.secondary) }
         }
     }
 
