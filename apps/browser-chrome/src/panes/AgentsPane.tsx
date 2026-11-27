@@ -3350,12 +3350,13 @@ const CSS = `
 .ag-user{position:relative;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:48px}
 .ag-user__images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .ag-imgs{display:flex;flex-wrap:wrap;gap:6px}
-.ag-img{display:inline-flex;padding:0;border:0;background:none;border-radius:10px;overflow:hidden;cursor:zoom-in;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
-.ag-img img{display:block;max-height:192px;min-width:96px;max-width:min(100%,360px);object-fit:cover}
+.ag-img{display:inline-flex;max-width:min(100%,360px);padding:0;border:0;background:none;border-radius:10px;overflow:hidden;cursor:zoom-in;box-shadow:inset 0 0 0 .5px var(--border),var(--shadow-sm)}
+.ag-img img{display:block;max-height:192px;min-width:96px;max-width:100%;object-fit:cover}
 .ag-img--wait{width:120px;height:96px;background:var(--bg-raised);cursor:default}
 .ag-img--missing{align-items:center;gap:6px;font-size:12px;color:var(--text-faint);padding:6px 10px;background:var(--bg-raised);cursor:default}
 .ag-step__images{padding:4px 0 6px 26px}
-.ag-step__images .ag-img img{max-height:240px;max-width:min(100%,420px)}
+.ag-step__images .ag-img{max-width:min(100%,420px)}
+.ag-step__images .ag-img img{max-height:240px}
 .ag-attach img{cursor:zoom-in}
 .ag-attach__progress{position:absolute;left:5px;right:5px;bottom:5px;height:4px;border-radius:2px;background:rgba(0,0,0,.35);overflow:hidden}
 .ag-attach__progress>span{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .2s var(--ease)}
