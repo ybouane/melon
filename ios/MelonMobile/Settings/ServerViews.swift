@@ -14,16 +14,22 @@ enum ServerList {
         if server.needsPairing { return .needsPairing }
         return model.services?.environments.environmentStatuses[server.id] ?? .notConnected
     }
+
+    /// The live route, latency and other routes of a server.
+    static func link(_ model: AppModel, _ server: PairedServer) -> LinkRoutes? {
+        model.isDemo ? DemoServers.link(server.id) : model.services?.environments.linkRoutes[server.id]
+    }
 }
 
 /// A row in Settings › Servers.
 struct ServerRow: View {
     var server: PairedServer
     var status: EnvironmentStatus
+    var link: LinkRoutes? = nil
 
     var body: some View {
         LabeledContent {
-            ConnectionStatusLabel(status: status, font: .subheadline)
+            ConnectionStatusLabel(status: status, link: link, font: .subheadline)
         } label: {
             Label {
                 Text(server.name)
@@ -48,6 +54,7 @@ struct ServerDetailView: View {
         Form {
             if let server {
                 let status = ServerList.status(model, server)
+                let link = ServerList.link(model, server)
                 if server.keyChanged {
                     Section { KeyChangedCard(name: server.name) }
                         .listRowBackground(Color.clear)
@@ -61,7 +68,13 @@ struct ServerDetailView: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    LabeledContent("Status") { ConnectionStatusLabel(status: status, font: .body) }
+                    LabeledContent("Status") { ConnectionStatusLabel(status: status, link: link, font: .body) }
+                    if let summary = RouteText.summary(link) {
+                        LabeledContent("Route") {
+                            Text(summary).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        }
+                        .accessibilityIdentifier("server-active-route")
+                    }
                     if let fp = server.fingerprint {
                         LabeledContent("Identity") {
                             Text(fp).font(.footnote.monospaced()).multilineTextAlignment(.trailing).textSelection(.enabled)
@@ -71,11 +84,19 @@ struct ServerDetailView: View {
                         Text(why).font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if !server.addresses.isEmpty {
+                if let link, !link.entries.isEmpty {
+                    Section {
+                        ForEach(link.entries) { entry in RouteRow(entry: entry, link: link) }
+                    } header: {
+                        Text("Routes")
+                    } footer: {
+                        Text("The phone uses the best route that answers and moves to a better one when it becomes reachable, such as when you get home. Every route is end-to-end encrypted and checked against the server's identity.")
+                    }
+                } else if !server.addresses.isEmpty {
                     Section("Addresses") {
                         ForEach(server.addresses, id: \.url) { route in
                             VStack(alignment: .leading, spacing: 2) {
-                                Label(route.url, systemImage: route.kind == .tunnel ? "globe" : "wifi")
+                                Label(route.url, systemImage: RouteText.symbol(route))
                                     .font(.callout)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -131,13 +152,46 @@ struct ServerDetailView: View {
     }
 
     static func sourceText(_ r: MelonKit.Route) -> String {
-        let kind = r.kind == .tunnel ? "Internet tunnel" : "Direct"
-        let source = switch r.source {
-        case .pairing: "from the pairing code"
-        case .lease: "announced by the server"
-        case .manual: "added on this phone"
+        let kind = r.kind == .tunnel ? "Internet tunnel" : "Direct, \(RouteText.name(r).lowercased())"
+        return "\(kind), \(RouteText.source(r))"
+    }
+}
+
+/// One route of a server: what it is, its address, and its last check (or that the session runs over it).
+struct RouteRow: View {
+    var entry: LinkRoutes.Entry
+    var link: LinkRoutes
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: RouteText.symbol(entry.route))
+                .foregroundStyle(entry.state == .active ? Color.accentColor : .secondary)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(RouteText.name(entry.route)).font(.callout)
+                Text(entry.route.kind == .tunnel ? entry.route.host : "\(entry.route.host), \(RouteText.source(entry.route))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Text(RouteText.state(entry, link: link))
+                .font(.caption)
+                .foregroundStyle(stateColor)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
         }
-        return "\(kind), \(source)"
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stateColor: Color {
+        switch entry.state {
+        case .active: Color(red: 0.30, green: 0.80, blue: 0.45)
+        case .reachable: .secondary
+        case .unreachable, .notChecked: Color.secondary.opacity(0.7)
+        }
     }
 }
 

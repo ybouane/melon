@@ -269,7 +269,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Melon connects to your computers on this network to open their Spaces, terminals and agents.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Melon connects directly to your Mac or server when they're on the same network.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Melon uses the camera to scan the pairing code shown on your computer, and for websites you allow to use it.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Websites you allow can use your location, for example to show what is nearby.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Websites you allow can use the microphone, for example for calls.";
@@ -303,7 +303,7 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Melon connects to your computers on this network to open their Spaces, terminals and agents.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Melon connects directly to your Mac or server when they're on the same network.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Melon uses the camera to scan the pairing code shown on your computer, and for websites you allow to use it.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Websites you allow can use your location, for example to show what is nearby.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Websites you allow can use the microphone, for example for calls.";

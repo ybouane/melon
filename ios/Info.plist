@@ -15,6 +15,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_melon-service._tcp</string>
+		<string>_melon._tcp</string>
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>

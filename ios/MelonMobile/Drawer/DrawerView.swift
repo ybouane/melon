@@ -365,7 +365,7 @@ private struct SpaceHeader: View {
                         .layoutPriority(status == nil ? 1 : 0)
                     if let status {
                         Text("·").foregroundStyle(.tertiary)
-                        ConnectionStatusLabel(status: status)
+                        ConnectionStatusLabel(status: status, link: model.directory.linkRoutes(for: spaceId))
                             .layoutPriority(1)
                     }
                 }
@@ -405,18 +405,18 @@ enum EnvironmentStatusText {
         }
     }
 
-    /// How a connected phone reaches the server, as the desktop names its routes (nil when not connected).
-    static func route(_ s: EnvironmentStatus) -> String? {
-        guard case .connected(let route) = s else { return nil }
-        switch route {
-        case .direct: return "Local network"
-        case .tunnel: return "Tunnel"
-        }
+    /// How a connected phone reaches the server, as the desktop names its routes, with the latency when known
+    /// ("Local network · 4 ms", "Tailscale", "Tunnel · 85 ms"); nil when not connected.
+    static func route(_ s: EnvironmentStatus, link: LinkRoutes? = nil) -> String? {
+        guard case .connected(let kind) = s else { return nil }
+        guard let link, let active = link.active, active.kind == kind else { return kind == .direct ? "Local network" : "Tunnel" }
+        let name = active.kind == .tunnel ? "Tunnel" : RouteText.name(active)
+        return [name, link.latencyMs.map(RouteText.ms)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The whole status for VoiceOver ("Connected, local network").
-    static func accessibility(_ s: EnvironmentStatus) -> String {
-        [short(s), route(s)?.lowercased()].compactMap { $0 }.joined(separator: ", ")
+    /// The whole status for VoiceOver ("Connected, local network · 4 ms").
+    static func accessibility(_ s: EnvironmentStatus, link: LinkRoutes? = nil) -> String {
+        [short(s), route(s, link: link)?.lowercased()].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// The menu's connect action: "Connect" before the first connection, "Reconnect" after.

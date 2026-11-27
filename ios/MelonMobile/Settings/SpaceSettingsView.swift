@@ -27,6 +27,7 @@ struct SpaceSettingsView: View {
     private func form(_ space: SyncedSpace) -> some View {
         let place = model.directory.place(of: space)
         let status = model.directory.status(for: spaceId)
+        let link = model.directory.linkRoutes(for: spaceId)
         let owner = model.directory.ownerName(of: space)
         let hasServer = space.hasServer
         return Form {
@@ -86,7 +87,12 @@ struct SpaceSettingsView: View {
 
             if hasServer {
                 Section {
-                    LabeledContent("Status") { ConnectionStatusLabel(status: status, font: .body) }
+                    LabeledContent("Status") { ConnectionStatusLabel(status: status, link: link, font: .body) }
+                    if status.isConnected, let summary = RouteText.summary(link) {
+                        LabeledContent("Route") {
+                            Text(summary).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                        }
+                    }
                     if case .offline(let why) = status, !why.isEmpty {
                         Text(why).font(.footnote).foregroundStyle(.secondary)
                     }
@@ -109,7 +115,7 @@ struct SpaceSettingsView: View {
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text(connectionFooter(status, place: place))
+                    Text(connectionFooter(status, place: place, link: link))
                 }
             }
 
@@ -205,7 +211,7 @@ struct SpaceSettingsView: View {
         return servers.first { $0.spaceIds.contains(space.id) }
     }
 
-    private func connectionFooter(_ s: EnvironmentStatus, place: SpacePlace) -> String {
+    private func connectionFooter(_ s: EnvironmentStatus, place: SpacePlace, link: LinkRoutes?) -> String {
         switch s {
         case .notShared: "This phone can't open \(place.subject)'s terminals, agents or files for this Space. Turn on Available on All My Devices, or give this phone access from the computer that owns it."
         case .waitingForServer: "This Space's record doesn't name its server yet. It connects once its owner computer syncs again."
@@ -213,7 +219,13 @@ struct SpaceSettingsView: View {
         case .revoked: "Access to this Space was removed on its server."
         case .keyChanged: "The server answered with a different identity. Check the server, then pair again."
         case .needsPairing: "Pair this phone with the server again."
-        case .connected(let route): route == .direct ? "Connected over your local network." : "Connected through the server's tunnel, end-to-end encrypted."
+        case .connected(let route):
+            switch route == .direct ? link?.active?.effectiveVia ?? .lan : nil {
+            case .lan: "Connected directly over your local network."
+            case .tailnet: "Connected directly over Tailscale, end-to-end encrypted."
+            case .ipv6, .mapped: "Connected directly over the internet, end-to-end encrypted."
+            case nil: "Connected through the server's tunnel, end-to-end encrypted. The phone moves to a direct route when one becomes reachable."
+            }
         case .offline, .notConnected, .connecting: "Terminals, agents and files run on \(place.subject). The phone connects when you open one."
         }
     }

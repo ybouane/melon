@@ -564,6 +564,8 @@ final class AppModel {
     // MARK: - Lifecycle
 
     func didEnterBackground() {
+        // No looking for servers on the network or checking for better routes while away.
+        services?.environments.setForeground(false)
         finishSwipeRun()
         backgroundedAt = .now
         phone.flush()
@@ -587,6 +589,7 @@ final class AppModel {
         Task { await directory.refresh() }
         Task { await notes.refresh() }
         watchAgents()
+        services?.environments.setForeground(true)
         Task { await directory.reconnectAll() }
     }
 

@@ -45,7 +45,7 @@ struct SettingsView: View {
                 Section {
                     ForEach(ServerList.servers(model)) { server in
                         NavigationLink { ServerDetailView(serverId: server.id) } label: {
-                            ServerRow(server: server, status: ServerList.status(model, server))
+                            ServerRow(server: server, status: ServerList.status(model, server), link: ServerList.link(model, server))
                         }
                     }
                     NavigationLink { PairView(initialLink: nil, embedded: true) } label: {

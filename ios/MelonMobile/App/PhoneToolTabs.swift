@@ -53,6 +53,7 @@ final class PhoneToolDirectory: SpaceDirectory {
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { base.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
     func status(for spaceId: String) -> EnvironmentStatus { base.status(for: spaceId) }
+    func linkRoutes(for spaceId: String) -> LinkRoutes? { base.linkRoutes(for: spaceId) }
     func session(for spaceId: String) async throws -> RemoteSession { try await base.session(for: spaceId) }
     func reconnectAll() async { await base.reconnectAll() }
 }

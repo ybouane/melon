@@ -27,6 +27,8 @@ protocol SpaceDirectory: AnyObject {
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool)
 
     func status(for spaceId: String) -> EnvironmentStatus
+    /// How the live session of the Space's server runs (its route and latency), when connected.
+    func linkRoutes(for spaceId: String) -> LinkRoutes?
     func session(for spaceId: String) async throws -> RemoteSession
     func reconnectAll() async
 }
@@ -64,6 +66,7 @@ final class LiveSpaceDirectory: SpaceDirectory {
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { services.spaces.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
     func status(for spaceId: String) -> EnvironmentStatus { services.environments.status(for: spaceId) }
+    func linkRoutes(for spaceId: String) -> LinkRoutes? { services.environments.spaceLinkRoutes[spaceId] }
     func session(for spaceId: String) async throws -> RemoteSession { try await services.environments.session(for: spaceId) }
     func reconnectAll() async { await services.environments.reconnectAll() }
 }
@@ -159,6 +162,13 @@ final class DemoSpaceDirectory: SpaceDirectory {
     }
 
     func status(for spaceId: String) -> EnvironmentStatus { statuses[spaceId] ?? .notConnected }
+    func linkRoutes(for spaceId: String) -> LinkRoutes? {
+        switch spaceId {
+        case "melon": DemoServers.link("ms2_demostudio")
+        case "web": LinkRoutes(active: MelonKit.Route(kind: .tunnel, url: "wss://quiet-river-1234.trycloudflare.com", source: .lease), rttMs: 85)
+        default: nil
+        }
+    }
     func session(for spaceId: String) async throws -> RemoteSession {
         switch status(for: spaceId) {
         case .offline(let why): throw MelonKitError.offline(why)

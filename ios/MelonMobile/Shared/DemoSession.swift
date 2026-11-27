@@ -185,6 +185,17 @@ enum DemoServers {
         PairedServer(id: "env-legacy-demo", name: "Old iMac", fingerprint: nil, needsPairing: true),
     ]
 
+    /// The demo studio Mac: on the local network, its tunnel checked too.
+    static func link(_ id: String) -> LinkRoutes? {
+        guard id == "ms2_demostudio", let server = all.first else { return nil }
+        let lan = server.addresses[0], tunnel = server.addresses[1]
+        let tailnet = MelonKit.Route(kind: .direct, url: "ws://studio.tail-demo.ts.net:43117", source: .lease, via: .tailnet)
+        return LinkRoutes(active: lan, handshakeMs: 6, rttMs: 4,
+                          entries: [.init(route: lan, state: .active, checkedAt: .now),
+                                    .init(route: tailnet, state: .reachable(ms: 21), checkedAt: .now),
+                                    .init(route: tunnel, state: .reachable(ms: 85), checkedAt: .now)])
+    }
+
     static func status(_ id: String) -> EnvironmentStatus {
         switch id {
         case "ms2_demostudio": .connected(route: .direct)
