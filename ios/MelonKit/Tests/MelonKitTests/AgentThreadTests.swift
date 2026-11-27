@@ -682,3 +682,27 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     var g = AgentScrollFollow()
     for i in 0..<100 { #expect(g.geometry(offset: 0, distance: 30, now: 200 + Double(i) * 0.25) == .scrollToEnd) }
 }
+
+/// A fresh snapshot (newest turns only) keeps the older turns the phone already held when they join up, so what someone
+/// is reading doesn't vanish from above them; a copy with a gap before the snapshot is dropped.
+@Test func aSnapshotKeepsTheOlderTurnsThatJoinUp() {
+    let old = (1...10).map { AgentTurn(turnId: "t\($0)", ordinal: $0, status: "completed") }
+    let oldItems = (1...10).map { item("i\($0)", "assistant_message", turn: "t\($0)", ["text": .string("answer \($0)")]) }
+    var held = AgentThreadState(thread: AgentThreadInfo(threadId: "th1"), turns: old, items: oldItems, seq: 50)
+    held.historyCursor = "c-old"
+    var s = held
+    s.keepOlder(from: AgentThreadState())  // nothing to keep from an empty state
+    let fresh = (9...12).map { AgentTurn(turnId: "t\($0)", ordinal: $0, status: "completed") }
+    var next = AgentThreadState(thread: AgentThreadInfo(threadId: "th1"), turns: fresh, items: [item("i12", "assistant_message", turn: "t12")], seq: 60)
+    next.historyCursor = "c-new"
+    next.keepOlder(from: held)
+    #expect(next.timelineTurns.map(\.ordinal) == Array(1...12))
+    #expect(next.items["i3"] != nil, "an older turn's items stay")
+    #expect(next.historyCursor == "c-old", "paging goes on from the oldest held turn")
+
+    var gap = AgentThreadState(thread: AgentThreadInfo(threadId: "th1"), turns: (40...43).map { AgentTurn(turnId: "t\($0)", ordinal: $0, status: "completed") }, items: [], seq: 90)
+    gap.historyCursor = "c-gap"
+    gap.keepOlder(from: held)
+    #expect(gap.timelineTurns.map(\.ordinal) == Array(40...43), "a copy from long ago isn't glued on")
+    #expect(gap.historyCursor == "c-gap")
+}

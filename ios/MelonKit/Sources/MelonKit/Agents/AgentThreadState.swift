@@ -58,6 +58,7 @@ public struct AgentThreadState: Sendable, Equatable {
             next.threadJSON = [:]
             if let thread { next.threadJSON = Self.json(of: thread) }
             next.revision = revision &+ 1
+            next.keepOlder(from: self)
             self = next
         case let .replay(events, seq, live):
             for e in events.sorted(by: { $0.seq < $1.seq }) { apply(e.event, seq: e.seq) }
@@ -65,6 +66,32 @@ public struct AgentThreadState: Sendable, Equatable {
             if self.seq < seq { self.seq = seq }
             revision &+= 1
         }
+    }
+
+    /// A snapshot carries only the newest turns. The older ones this state already held (the conversation as the phone
+    /// last saw it, or pages scrolled to) stay when they join up with it, as on the Mac (`mergeOlder`): replacing them
+    /// took thousands of points of conversation out from under someone already reading it. A copy with a gap before the
+    /// snapshot is dropped (its history pages in again).
+    mutating func keepOlder(from prev: AgentThreadState) {
+        guard prev.seq > 0, let pt = prev.thread?.threadId, pt == thread?.threadId else { return }
+        let held = prev.turns.values.filter { $0.status != "queued" }
+        guard !held.isEmpty else { return }
+        let fresh = turns.values.filter { $0.status != "queued" }
+        let freshOldest = fresh.map(\.ordinal).min() ?? Int.max
+        let heldNewest = held.map(\.ordinal).max() ?? Int.min
+        if !fresh.isEmpty, heldNewest < freshOldest - 1 { return }
+        let keep = held.filter { $0.ordinal < freshOldest || ($0.ordinal == freshOldest && turns[$0.turnId] == nil) }
+        let oldestFresh = fresh.first { $0.ordinal == freshOldest }?.turnId
+        var kept = Set(keep.map(\.turnId))
+        if let oldestFresh { kept.insert(oldestFresh) }
+        for t in keep where turns[t.turnId] == nil { turns[t.turnId] = t }
+        // The older turns' items, and the rest of the snapshot's oldest turn when it came in part.
+        for (id, it) in prev.items where kept.contains(it.turnId) && items[id] == nil {
+            items[id] = it
+            byTurn[it.turnId, default: []].insert(id)
+        }
+        for (id, r) in prev.requests where requests[id] == nil { requests[id] = r }
+        if !keep.isEmpty { historyCursor = prev.historyCursor }
     }
 
     /// One committed event. Returns false when it was already applied (a replay overlapped the live stream).
