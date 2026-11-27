@@ -170,6 +170,8 @@ actor ConnectionCore {
     private let fetchLease: (@Sendable (String) async -> CloudLease?)?
     private let onState: @Sendable (LinkState) -> Void
     private let onRecord: @Sendable (ServerRecord) -> Void
+    /// The live route, its latency and the other routes' last check, whenever any of them changes.
+    private let onRoutes: (@Sendable (LinkRoutes) -> Void)?
     /// First contact through an invitation: used once.
     private var invite: SecureInvite?
     /// The account's access keys for a server, newest epoch first (docs/ACCOUNT-ACCESS.md §2), or none when no Space of
@@ -199,6 +201,8 @@ actor ConnectionCore {
     private var lastCloudLease = ContinuousClock.now - .seconds(3600)
     private var appWelcome: (gen: Int, cont: CheckedContinuation<JSON, Error>)?
     private var pending: [Int: CheckedContinuation<(JSON, Int), Error>] = [:]
+    /// Pending calls that can't simply be sent again on another link: a route switch waits for them to finish.
+    private var unsafePending = Set<Int>()
     private var timers: [Int: Task<Void, Never>] = [:]
     private var nextId = 1
     private(set) var state: LinkState = .offline("Not connected")
@@ -208,7 +212,8 @@ actor ConnectionCore {
     init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-ios/1", clientName: String = "Melon iOS",
          invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> CloudLease?)? = nil,
          accountProofs: (@Sendable (String) async -> [SecureAccountProof])? = nil,
-         onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void) {
+         onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void,
+         onRoutes: (@Sendable (LinkRoutes) -> Void)? = nil) {
         self.record = record
         self.identity = identity
         self.hub = hub
@@ -219,6 +224,7 @@ actor ConnectionCore {
         self.accountProofs = accountProofs
         self.onState = onState
         self.onRecord = onRecord
+        self.onRoutes = onRoutes
         if record.keyChanged == true { stopped = .keyChanged; state = .keyChanged }
         else if record.needsPairing { stopped = .needsPairing; state = .needsPairing }
     }
@@ -241,6 +247,7 @@ actor ConnectionCore {
     func addRoutes(_ routes: [Route]) {
         record.merge(routes)
         save()
+        routesChanged()
     }
 
     /// Merge a grant's synced → server Space ids.
@@ -266,8 +273,9 @@ actor ConnectionCore {
         guard case .success(let ok) = EndpointLease.check(lease, edPub: edPub, newest: record.leaseMark, leaseKey: leaseKey) else { return false }
         record.lease = lease
         record.leaseMark = ok.mark
-        record.merge(ok.urls.map { Route(kind: $0.kind, url: $0.url, source: .lease) }, replacingSource: .lease)
+        record.merge(ok.routes, replacingSource: .lease)
         save()
+        routesChanged()
         return true
     }
 
@@ -300,7 +308,12 @@ actor ConnectionCore {
         if let c = connecting { try await c.value; return }
         retry?.cancel()
         retry = nil
-        let t = Task { try await self.establish() }
+        try await run(Task { try await self.establish() })
+    }
+
+    /// Wait for a connection attempt (a fresh one, or a route switch finishing its new link) and take its outcome:
+    /// a refusal stops the link, any other failure schedules a retry.
+    private func run(_ t: Task<Void, Error>) async throws {
         connecting = t
         do {
             try await t.value
@@ -350,7 +363,7 @@ actor ConnectionCore {
         var lastError: Error = MelonKitError.offline("No address for \(record.name ?? "this server") yet.")
         while true {
             try Task.checkCancellation()
-            let candidates = record.routes.filter { !tried.contains($0.url) }
+            let candidates = allRoutes.filter { !tried.contains($0.url) }
             if candidates.isEmpty {
                 // After failures: a newer lease may name a new tunnel.
                 if let t = leaseTask {
@@ -367,7 +380,10 @@ actor ConnectionCore {
             do {
                 socket = try await Transport.race(candidates, lastGood: record.lastGoodRoute)
             } catch let f as Transport.RaceFailure {
-                for e in f.errors { tried.insert(e.url) }
+                for e in f.errors {
+                    tried.insert(e.url)
+                    noteProbe(e.url, .unreachable(Self.probeText(e.error)))
+                }
                 for c in candidates { tried.insert(c.url) }
                 lastError = MelonKitError.offline(Self.describe(f, name: record.name))
                 continue
@@ -397,6 +413,18 @@ actor ConnectionCore {
     /// device first tries its own row and, refused as unknown (or revoked), retries with the account's proof — newest
     /// epoch first, then the previous one (a server that hasn't been given the rotated key yet).
     private func session(on first: Transport.Socket, edPub: String) async throws {
+        try await finish(handshake(on: first, edPub: edPub))
+    }
+
+    /// A socket with a finished Noise handshake, before the app hello: what a route switch prepares on the new route
+    /// while the old link still serves.
+    private struct Handshaken {
+        var session: ClientSession
+        var socket: Transport.Socket
+        var used: SecureAccountProof?
+    }
+
+    private func handshake(on first: Transport.Socket, edPub: String) async throws -> Handshaken {
         var socket = first
         let direct = socket.route.kind == .direct
         let proofs = invite == nil ? (await accountProofs?(record.serverId) ?? []) : []
@@ -421,6 +449,13 @@ actor ConnectionCore {
                 throw error
             }
         }
+        return Handshaken(session: s, socket: socket, used: used)
+    }
+
+    /// The app hello on a handshaken socket, then it becomes the link.
+    private func finish(_ h: Handshaken) async throws {
+        let s = h.session, socket = h.socket, used = h.used
+        let direct = socket.route.kind == .direct
         generation += 1
         let gen = generation
         var l = Link(channel: s.channel, socket: socket, generation: gen)
@@ -443,7 +478,9 @@ actor ConnectionCore {
                 setState(.connecting)
             }
             invite = nil // consumed: from now on the server admits this device by its key
+            let helloAt = ContinuousClock.now
             let welcome = try await hello(on: s.channel, gen, timeout: .seconds(direct ? 8 : 15))
+            linkHandshakeMs = Self.ms(ContinuousClock.now - helloAt)
             guard welcome["serverId"]?.string.map({ $0 == record.serverId }) ?? true else {
                 throw MelonKitError.protocolError("Welcome from a different server.")
             }
@@ -460,11 +497,16 @@ actor ConnectionCore {
             throw error
         }
         opening = nil
+        l.tasks.append(watchRtt(s.channel, gen))
         link = l
         revoked = false
         lastDenial = nil
         connectedAt = .now
+        linkRttMs = nil
+        noteProbe(socket.route.url, .reachable(ms: linkHandshakeMs ?? 0))
         setState(.connected(socket.route.kind))
+        armChecker()
+        publishRoutes()
         let reconnect = everConnected
         everConnected = true
         if reconnect { hub.reconnected() }
@@ -553,6 +595,7 @@ actor ConnectionCore {
             }
         case "res":
             guard let id = f["id"]?.int, let cont = pending.removeValue(forKey: id) else { return }
+            unsafePending.remove(id)
             timers.removeValue(forKey: id)?.cancel()
             if f["ok"]?.bool == true {
                 cont.resume(returning: (f["result"] ?? .null, hub.frameMark))
@@ -595,6 +638,9 @@ actor ConnectionCore {
         l.socket.discard()
         failPending(LinkLost())
         save()
+        checker?.cancel()
+        checker = nil
+        publishRoutes()
         if closed { return }
         if revoked { setState(.revoked); return }
         setState(.connecting)
@@ -619,6 +665,7 @@ actor ConnectionCore {
     private func failPending(_ e: Error) {
         let p = pending
         pending = [:]
+        unsafePending = []
         for (_, t) in timers { t.cancel() }
         timers = [:]
         for (_, c) in p { c.resume(throwing: e) }
@@ -649,6 +696,9 @@ actor ConnectionCore {
         retry?.cancel()
         retry = nil
         if let l = link {
+            // Back in the foreground or on another network: a better route may answer now.
+            checkFailures = 0
+            Task { await self.checkBetterRoutes() }
             let before = await l.channel.pongsReceived
             await l.channel.control(["t": "ping", "at": .number((Date().timeIntervalSince1970 * 1000).rounded())])
             try? await Task.sleep(for: .seconds(4))
@@ -656,6 +706,245 @@ actor ConnectionCore {
         } else {
             try? await ensureConnected()
         }
+    }
+
+    // MARK: Better routes
+
+    /// Routes found on the local network by Bonjour (never stored: looked for again each time the app is in front).
+    private var nearby: [Route] = []
+    /// The last check of each route, by url.
+    private var probes: [String: (state: LinkRoutes.State, at: Date)] = [:]
+    private var linkHandshakeMs: Int?
+    private var linkRttMs: Int?
+    private var checker: Task<Void, Never>?
+    private var checkRunning = false
+    /// Checks in a row that found no better route answering: the next one waits longer (`checkDelay`).
+    private var checkFailures = 0
+    private var foreground = true
+
+    /// Every known route: the stored ones, then the nearby ones (one per url).
+    var allRoutes: [Route] {
+        var seen = Set<String>()
+        return (record.routes + nearby).filter { seen.insert($0.url).inserted }
+    }
+
+    /// The routes that beat the one the live session runs over.
+    private func betterRoutes(than current: Route) -> [Route] {
+        allRoutes.filter { $0.url != current.url && $0.preference < current.preference }
+    }
+
+    /// Seconds before the next better-route check after `failures` checks that found nothing: 30 s, 1, 2, 4 min, then
+    /// every 5 min. A network change or the app coming back checks at once and starts over.
+    static func checkDelay(failures: Int) -> Duration {
+        .seconds(min(300, 30 * Int(pow(2, Double(min(failures, 8))))))
+    }
+
+    /// Bonjour's finds for this server changed.
+    func setNearby(_ routes: [Route]) {
+        guard routes != nearby else { return }
+        let added = routes.contains { r in !nearby.contains { $0.url == r.url } }
+        nearby = routes
+        publishRoutes()
+        guard added, !closed, stopped == nil else { return }
+        if let current = link?.socket.route {
+            // Found on this network while on a worse route: try it now rather than at the next check.
+            if !betterRoutes(than: current).isEmpty {
+                checkFailures = 0
+                Task { await self.checkBetterRoutes() }
+            }
+        } else if retry != nil {
+            // Waiting to retry: a server that just showed up nearby is worth trying at once.
+            attempt = 0
+            retry?.cancel()
+            retry = nil
+            Task { try? await self.ensureConnected() }
+        }
+    }
+
+    /// The app is in front (true) or in the background: the periodic checks only run in front.
+    func setForeground(_ on: Bool) {
+        foreground = on
+        if on { armChecker() } else {
+            checker?.cancel()
+            checker = nil
+        }
+    }
+
+    /// Addresses changed (a lease, a manual address): a better route may be known now.
+    private func routesChanged() {
+        publishRoutes()
+        guard let current = link?.socket.route, checker == nil, !betterRoutes(than: current).isEmpty else { return }
+        armChecker()
+    }
+
+    /// Schedule the next check while the session runs over a route that isn't the best known one.
+    private func armChecker() {
+        checker?.cancel()
+        checker = nil
+        guard foreground, !closed, let current = link?.socket.route, !betterRoutes(than: current).isEmpty else { return }
+        let delay = Self.checkDelay(failures: checkFailures)
+        checker = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.checkBetterRoutes()
+        }
+    }
+
+    /// Probe the better routes (`GET /v2/hello`, a couple of seconds at most); when one answers, move the session to the
+    /// best of them (make-before-break, `switchRoute`). The check runs in its own task, so cancelling the timer that
+    /// started it (or the caller) never cuts a route switch in half.
+    func checkBetterRoutes() async {
+        guard !checkRunning, foreground, !closed, stopped == nil, connecting == nil, let l = link else { return }
+        guard !betterRoutes(than: l.socket.route).isEmpty else { return }
+        checkRunning = true
+        checker?.cancel()
+        checker = nil
+        let t = Task { await self.runCheck() }
+        await t.value
+    }
+
+    private func runCheck() async {
+        defer { checkRunning = false }
+        guard let l = link else { return }
+        let better = betterRoutes(than: l.socket.route)
+        let serverId = record.serverId
+        let results = await withTaskGroup(of: (Route, Result<Duration, Error>).self) { g in
+            for r in better {
+                g.addTask {
+                    do { return (r, .success(try await Transport.probeHello(r, serverId: serverId))) }
+                    catch { return (r, .failure(error)) }
+                }
+            }
+            var out: [(Route, Result<Duration, Error>)] = []
+            for await x in g { out.append(x) }
+            return out
+        }
+        var answered: [(route: Route, ms: Int)] = []
+        for (r, res) in results {
+            switch res {
+            case .success(let d):
+                let ms = Self.ms(d)
+                noteProbe(r.url, .reachable(ms: ms))
+                answered.append((r, ms))
+            case .failure(let e):
+                noteProbe(r.url, .unreachable(Self.probeText(e)))
+            }
+        }
+        publishRoutes()
+        var moved = false
+        // Best route first; among equals the quickest to answer.
+        for c in answered.sorted(by: { ($0.route.preference, $0.ms) < ($1.route.preference, $1.ms) }) {
+            guard link?.generation == l.generation else { break }
+            if await switchRoute(to: c.route) { moved = true; break }
+        }
+        checkFailures = moved ? 0 : checkFailures + 1
+        armChecker()
+    }
+
+    /// Move the live session to `route` without dropping it first: open and authenticate the new link (the Noise
+    /// handshake against the pinned key, as on every route), wait for the calls in flight that can't be sent again,
+    /// then retire the old link and finish the new one with the usual hello (event resume), so terminals, agents and
+    /// calls carry on as after any reconnect. Gives up (keeping the old link) if anything fails before the swap.
+    private func switchRoute(to route: Route) async -> Bool {
+        guard let old = link, connecting == nil, let edPub = record.edPub, record.isPinned, !closed else { return false }
+        let h: Handshaken
+        do {
+            let socket = try await Transport.open(route, timeout: .seconds(route.kind == .direct ? 3 : 10))
+            h = try await handshake(on: socket, edPub: edPub)
+        } catch {
+            noteProbe(route.url, .unreachable(Self.probeText(error)))
+            publishRoutes()
+            return false
+        }
+        // Calls that would have to fail rather than be sent again: give them a moment to answer on the old link.
+        let until = ContinuousClock.now + .seconds(5)
+        while !unsafePending.isEmpty, ContinuousClock.now < until, link?.generation == old.generation {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard link?.generation == old.generation, connecting == nil, !closed, unsafePending.isEmpty else {
+            await h.session.channel.close(code: 1000, reason: "not needed")
+            h.socket.discard()
+            return false
+        }
+        // The swap, in one actor turn: the old link is gone, the new one is "connecting" (calls wait for it), and the
+        // calls still pending on the old link are sent again on the new one (all of them safe to resend).
+        link = nil
+        for t in old.tasks { t.cancel() }
+        let t = Task {
+            do {
+                try await self.finish(h)
+            } catch let f as LinkFailure {
+                throw f
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // The new link failed after the old one was retired: the usual connect (every route) takes over.
+                try await self.establish()
+            }
+        }
+        connecting = t
+        failPending(LinkLost())
+        Task {
+            await old.channel.close(code: 1000, reason: "moved to a better route")
+            old.socket.discard()
+        }
+        do {
+            try await run(t)
+            return link?.socket.route.url == route.url
+        } catch {
+            return false
+        }
+    }
+
+    /// The session's ping round trip, read every few seconds (the channel pings every 15 s).
+    private func watchRtt(_ channel: SecureChannel, _ gen: Int) -> Task<Void, Never> {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let rtt = await channel.smoothedRttMs else { continue }
+                await self?.noteRtt(Int(rtt.rounded()), gen)
+            }
+        }
+    }
+
+    private func noteRtt(_ ms: Int, _ gen: Int) {
+        guard link?.generation == gen, ms != linkRttMs else { return }
+        linkRttMs = ms
+        publishRoutes()
+    }
+
+    private func noteProbe(_ url: String, _ state: LinkRoutes.State) { probes[url] = (state, Date()) }
+
+    /// The live route, its latency and every route's last check, for the UI.
+    var routes: LinkRoutes {
+        let active = link?.socket.route
+        let entries = allRoutes.sorted { $0.preference < $1.preference }.map { r in
+            let p = probes[r.url]
+            return LinkRoutes.Entry(route: r, state: r.url == active?.url ? .active : p?.state ?? .notChecked, checkedAt: p?.at)
+        }
+        return LinkRoutes(active: active, handshakeMs: active == nil ? nil : linkHandshakeMs, rttMs: active == nil ? nil : linkRttMs,
+                          entries: entries)
+    }
+
+    private func publishRoutes() { onRoutes?(routes) }
+
+    static func ms(_ d: Duration) -> Int {
+        Int((Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15).rounded())
+    }
+
+    /// A short reason a route didn't answer.
+    static func probeText(_ e: Error) -> String {
+        if let u = e as? URLError {
+            switch u.code {
+            case .timedOut: return "No answer"
+            case .cannotFindHost, .dnsLookupFailed: return "Name not found"
+            case .cannotConnectToHost: return "Refused"
+            case .notConnectedToInternet, .networkConnectionLost: return "No network"
+            default: return "Unreachable"
+            }
+        }
+        if let k = e as? MelonKitError, case .offline(let why) = k { return why }
+        return "Unreachable"
     }
 
     /// Tests: how many links this connection opened.
@@ -668,6 +957,8 @@ actor ConnectionCore {
         closed = true
         retry?.cancel()
         retry = nil
+        checker?.cancel()
+        checker = nil
         connecting?.cancel()
         for l in [link, opening].compactMap({ $0 }) {
             for t in l.tasks { t.cancel() }
@@ -730,6 +1021,7 @@ actor ConnectionCore {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { cont in
                 pending[id] = cont
+                if !Self.safeToResend(method, params) { unsafePending.insert(id) }
                 timers[id] = Task { [weak self] in
                     try? await Task.sleep(for: .seconds(deadline + 1.5))
                     guard !Task.isCancelled else { return }
@@ -746,6 +1038,7 @@ actor ConnectionCore {
 
     private func cancelCall(_ id: Int, _ gen: Int) async {
         guard let c = pending.removeValue(forKey: id) else { return }
+        unsafePending.remove(id)
         timers.removeValue(forKey: id)?.cancel()
         c.resume(throwing: CancellationError())
         if let l = link, l.generation == gen { await l.channel.send(type: .rpc, json: ["t": "cancel", "id": .number(Double(id))]) }
@@ -753,6 +1046,7 @@ actor ConnectionCore {
 
     private func expire(_ id: Int, method: String) async {
         guard let c = pending.removeValue(forKey: id) else { return }
+        unsafePending.remove(id)
         timers[id] = nil
         c.resume(throwing: MelonKitError.server(code: "deadline_exceeded", message: "\(method) took too long."))
         await link?.channel.send(type: .rpc, json: ["t": "cancel", "id": .number(Double(id))])

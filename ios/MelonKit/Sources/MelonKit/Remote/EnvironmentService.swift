@@ -33,6 +33,14 @@ final class EnvironmentService: EnvironmentImpl {
     private var pendingNarrow: [String: [String]] = [:]
     private var flushing = Set<String>()
 
+    /// Look for paired servers on the local network (Bonjour) while the app is in front. Off unless the app turns it on
+    /// (tests and previews never browse).
+    var discoversNearby = false { didSet { updateBrowsing() } }
+    private var foreground = true
+    private let nearbyBrowser = NearbyBrowser()
+    /// Bonjour's finds by advertised sid.
+    private var nearbyFinds: [String: [Route]] = [:]
+
     /// How long a pending grant is waited for before giving up.
     var grantTimeout: Duration = .seconds(120)
     static let recordsAccount = "environments"
@@ -64,6 +72,7 @@ final class EnvironmentService: EnvironmentImpl {
             }
         }
         path.start(queue: .main)
+        nearbyBrowser.onChange = { [weak self] finds in self?.nearbyChanged(finds) }
     }
 
     var pairedServerIds: [String] { records.keys.sorted() }
@@ -73,6 +82,33 @@ final class EnvironmentService: EnvironmentImpl {
     private func saveRecords() {
         secure.setCodable(records.values.sorted { $0.serverId < $1.serverId }, for: Self.recordsAccount)
         publishServers()
+        updateBrowsing()
+    }
+
+    // MARK: Nearby servers and the foreground
+
+    func setForeground(_ on: Bool) {
+        guard on != foreground else { return }
+        foreground = on
+        updateBrowsing()
+        for c in connections.values.map(\.core) { Task { await c.setForeground(on) } }
+    }
+
+    /// Browse only in front and only with a paired server to look for; stopping forgets what was found (addresses may
+    /// differ by the time the app comes back, and browsing again finds them within a second).
+    private func updateBrowsing() {
+        let sids = Set(records.values.filter(\.isPinned).map { NearbyServers.sid(serverId: $0.serverId) })
+        let want = discoversNearby && foreground && !sids.isEmpty
+        nearbyBrowser.wanted = sids
+        if want { nearbyBrowser.start() } else if nearbyBrowser.isRunning { nearbyBrowser.stop() }
+    }
+
+    private func nearbyChanged(_ finds: [String: [Route]]) {
+        nearbyFinds = finds
+        for (serverId, c) in connections {
+            let routes = finds[NearbyServers.sid(serverId: serverId)] ?? []
+            Task { await c.core.setNearby(routes) }
+        }
     }
 
     private func publishServers() {
@@ -146,7 +182,14 @@ final class EnvironmentService: EnvironmentImpl {
         let core = ConnectionCore(record: record, identity: identity, hub: hub, invite: invite, fetchLease: leaseFetcher,
                                   accountProofs: { [weak self] serverId in await self?.accountProofs(serverId: serverId) ?? [] },
                                   onState: { [weak self] s in Task { @MainActor in progress?(s); self?.linkChanged(sid, s) } },
-                                  onRecord: { [weak self] r in Task { @MainActor in self?.recordChanged(r) } })
+                                  onRecord: { [weak self] r in Task { @MainActor in self?.recordChanged(r) } },
+                                  onRoutes: { [weak self] r in Task { @MainActor in self?.routesChanged(sid, r) } })
+        let nearby = nearbyFinds[NearbyServers.sid(serverId: sid)] ?? []
+        let front = foreground
+        Task {
+            if !front { await core.setForeground(false) }
+            if !nearby.isEmpty { await core.setNearby(nearby) }
+        }
         return (core, hub)
     }
 
@@ -172,6 +215,12 @@ final class EnvironmentService: EnvironmentImpl {
         for sid in records[serverId]?.spaceIds ?? [] where hub?.statuses[sid] != nil || records[serverId] != nil {
             hub?.statuses[sid] = status
         }
+    }
+
+    private func routesChanged(_ serverId: String, _ r: LinkRoutes) {
+        guard connections[serverId] != nil || records[serverId] != nil else { return }
+        if hub?.linkRoutes[serverId] != r { hub?.linkRoutes[serverId] = r }
+        for sid in records[serverId]?.spaceIds ?? [] where hub?.spaceLinkRoutes[sid] != r { hub?.spaceLinkRoutes[sid] = r }
     }
 
     static func status(_ s: LinkState) -> EnvironmentStatus {
@@ -346,6 +395,7 @@ final class EnvironmentService: EnvironmentImpl {
             records[record.serverId] = r
         }
         if let s = linkStates[record.serverId] { linkChanged(record.serverId, s) } else { setStatus(spaceId, .connecting) }
+        if let r = hub?.linkRoutes[record.serverId], hub?.spaceLinkRoutes[spaceId] != r { hub?.spaceLinkRoutes[spaceId] = r }
         try await conn.core.ensureConnected()
         await ensureVisible(spaceId, on: conn)
         // Connected to the Space's server: its record gets the server's name if it lacks it (only next to that server).
@@ -365,6 +415,8 @@ final class EnvironmentService: EnvironmentImpl {
     private func dropConnection(_ serverId: String) async {
         if let c = connections.removeValue(forKey: serverId) { await c.core.close() }
         linkStates[serverId] = nil
+        hub?.linkRoutes[serverId] = nil
+        for sid in records[serverId]?.spaceIds ?? [] { hub?.spaceLinkRoutes[sid] = nil }
     }
 
     func session(environmentId: String) async throws -> RemoteSession {
@@ -596,6 +648,7 @@ final class EnvironmentService: EnvironmentImpl {
                                                         spaceMap: SpaceMapBox(SpaceMap(paired.spaceMap)))
         saveRecords()
         linkChanged(paired.serverId, await core.state)
+        routesChanged(paired.serverId, await core.routes)
         progress(.paired(serverName: paired.name ?? "the server"))
         return summary(paired.serverId)!
     }

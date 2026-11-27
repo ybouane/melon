@@ -501,6 +501,69 @@ struct RemoteEndToEndTests {
         #expect(await core.record.keyChanged == nil)                       // never re-pinned, never marked as a key change
         await core.close()
     }
+
+    /// On the tunnel, a direct route shows up (Bonjour): the session moves to it make-before-break, and calls, events and a
+    /// terminal carry on as after any reconnect. (Here the "tunnel" is the same server under another name.)
+    @Test func aBetterRouteThatAnswersTakesOverTheLiveSession() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let secure = SecureStore(.memory)
+        let device = DeviceIdentity.ephemeral()
+        let (hub, svc) = service(secure, device: device)
+        _ = try await hub.pair(url: r.link)
+        try await eventually("paired") { hub.environmentStatuses[r.serverId] == .connected(route: .direct) }
+        let first = try #require(try await hub.session(environmentId: r.serverId) as? RemoteConnection)
+        await first.core.close()
+
+        // The same phone later, knowing only the server's tunnel.
+        var rec = try #require(svc.record(r.serverId))
+        let tunnel = Route(kind: .tunnel, url: "ws://localhost:\(r.port)", source: .lease)
+        rec.routes = [tunnel]
+        rec.lastGoodRoute = nil
+        secure.setCodable([rec], for: EnvironmentService.recordsAccount)
+        let (hub2, svc2) = service(secure, device: device)
+        let conn = svc2.connection(for: try #require(svc2.record(r.serverId)))
+        try await conn.core.ensureConnected()
+        #expect(await conn.core.connectedRoute?.url == tunnel.url)
+        try await eventually("tunnel route published") { hub2.linkRoutes[r.serverId]?.active?.url == tunnel.url }
+        #expect(hub2.environmentStatuses[r.serverId] == .connected(route: .tunnel))
+
+        let out = Collector()
+        let term = try await conn.terminal(spaceId: r.spaceId, sid: "phone-route", cols: 80, rows: 24, resize: true)
+        let reader = collect(term, into: out)
+        term.send("echo before-$((1+1))\r")
+        try await eventually("terminal output") { out.has("before-2") }
+        let bus = Collector()
+        let busTask = collect(conn.events(), into: bus)
+        let generation = await conn.core.generationForTesting
+
+        // Found on the local network: checked at once, and the session moves.
+        let direct = Route(kind: .direct, url: "ws://127.0.0.1:\(r.port)", source: .bonjour, via: .lan)
+        await conn.core.setNearby([direct])
+        try await eventually("moved to the direct route") { await conn.core.connectedRoute?.url == direct.url }
+        #expect(await conn.core.generationForTesting == generation + 1)
+        try await eventually("direct status") { hub2.environmentStatuses[r.serverId] == .connected(route: .direct) }
+        try await eventually("routes published") {
+            let l = hub2.linkRoutes[r.serverId]
+            return l?.active?.url == direct.url && l?.latencyMs != nil
+                && l?.entries.first { $0.route.url == tunnel.url }?.state != .active
+        }
+        // Calls, events and the terminal carry on.
+        let spaces = try await conn.call("spaces.list", [:]).array ?? []
+        #expect(spaces.contains { $0["id"]?.string == r.spaceId })
+        try await server.command("emit git.changed")
+        try await eventually("event after the move") { bus.bus.withLock { $0.contains { $0.name == "git.changed" } } }
+        term.send("echo after-$((2+2))\r")
+        try await eventually("terminal output after the move") { out.has("after-4") }
+        // On the best route already: nothing more to check.
+        await conn.core.checkBetterRoutes()
+        #expect(await conn.core.generationForTesting == generation + 1)
+        term.close()
+        reader.cancel()
+        busTask.cancel()
+        await conn.core.close()
+    }
 }
 
 // MARK: - Account access (docs/ACCOUNT-ACCESS.md)

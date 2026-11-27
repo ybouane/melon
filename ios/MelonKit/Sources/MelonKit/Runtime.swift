@@ -6,6 +6,11 @@ import Foundation
     let device = DeviceIdentity.loadOrCreate(secure)
     let env = EnvironmentService(device: device, secure: secure, hub: services.environments)
     services.environments.impl = env
+    // The app looks for its servers on the local network (Bonjour; needs NSBonjourServices `_melon._tcp`). Not in the
+    // macOS test runs.
+    #if os(iOS)
+    env.discoversNearby = true
+    #endif
     services.runtime.environments = env
     guard let config = CloudConfig.current else {
         services.account.state = .unavailable

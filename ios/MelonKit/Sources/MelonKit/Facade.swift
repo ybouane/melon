@@ -342,6 +342,53 @@ public enum EnvironmentStatus: Equatable, Sendable {
     case needsPairing
 }
 
+/// How a server's live session reaches it, how fast, and what this phone knows about its other routes (the server
+/// settings and the connection status show it). The phone moves to a better route on its own when one answers.
+public struct LinkRoutes: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        /// The live session runs over it.
+        case active
+        /// Answered the last check, in this many milliseconds.
+        case reachable(ms: Int)
+        /// Didn't answer the last check (or the last connection attempt).
+        case unreachable(String)
+        /// Not checked yet (or not worth checking: no better than the active route).
+        case notChecked
+    }
+
+    public struct Entry: Equatable, Sendable, Identifiable {
+        public var route: Route
+        public var state: State
+        public var checkedAt: Date?
+        public var id: String { route.url }
+
+        public init(route: Route, state: State, checkedAt: Date? = nil) {
+            self.route = route
+            self.state = state
+            self.checkedAt = checkedAt
+        }
+    }
+
+    /// The live session's route (nil while not connected).
+    public var active: Route?
+    /// The session's first round trip (hello → welcome on the new link), in milliseconds.
+    public var handshakeMs: Int?
+    /// The rolling round trip of the session's keep-alive pings, in milliseconds (nil until the first pong).
+    public var rttMs: Int?
+    /// Every known route, best first.
+    public var entries: [Entry]
+
+    public init(active: Route? = nil, handshakeMs: Int? = nil, rttMs: Int? = nil, entries: [Entry] = []) {
+        self.active = active
+        self.handshakeMs = handshakeMs
+        self.rttMs = rttMs
+        self.entries = entries
+    }
+
+    /// The best estimate of the live session's latency: the rolling ping round trip, else the first one.
+    public var latencyMs: Int? { active == nil ? nil : rttMs ?? handshakeMs }
+}
+
 /// Progress of a QR / link pairing.
 public enum PairingProgress: Equatable, Sendable {
     case connecting
@@ -382,6 +429,9 @@ public final class EnvironmentHub {
     public internal(set) var environmentStatuses: [String: EnvironmentStatus] = [:]
     /// Every paired server, by name.
     public internal(set) var servers: [PairedServer] = []
+    /// The live route, latency and other routes per server id, and the same by Space id (for a Space's status).
+    public internal(set) var linkRoutes: [String: LinkRoutes] = [:]
+    public internal(set) var spaceLinkRoutes: [String: LinkRoutes] = [:]
     /// Server names by server id: the pinned servers' and the account's registrations in Melon Cloud (`GET /v1/servers`).
     public internal(set) var serverNames: [String: String] = [:]
     /// This phone's identity fingerprint, and its first three groups (what an approval prompt shows).
@@ -428,6 +478,10 @@ public final class EnvironmentHub {
     /// Re-probe every link now (call on app foreground; network changes are handled internally).
     public func reconnectAll() async { await impl?.reconnectAll(hub: self) }
 
+    /// The app went to the background (false) or came back (true): looking for servers on the local network and the
+    /// periodic better-route checks only run in the foreground.
+    public func setForeground(_ on: Bool) { impl?.setForeground(on) }
+
     /// The session of a paired server, by its server id.
     public func session(environmentId: String) async throws -> RemoteSession {
         guard let impl else { throw MelonKitError.cloudUnavailable }
@@ -449,6 +503,7 @@ public final class EnvironmentHub {
     func updateAddress(serverId: String, input: String) async throws
     func reconnectAll(hub: EnvironmentHub) async
     func forget(environmentId: String) async
+    func setForeground(_ on: Bool)
 }
 
 /// A bus event from the environment (`agent.event`, `git.changed`, `fs.changed`, `pty.exited`, …).

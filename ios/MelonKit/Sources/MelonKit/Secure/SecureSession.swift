@@ -326,6 +326,10 @@ public actor SecureChannel {
     public private(set) var rekeysSent = 0
     public private(set) var rekeysReceived = 0
     public private(set) var pongsReceived = 0
+    /// Round trips of this side's pings (the peer echoes the ping's `at`): the last one and a smoothed one (like TCP's
+    /// SRTT, 1/8 per sample), in milliseconds. Nil until the first pong.
+    public private(set) var lastRttMs: Double?
+    public private(set) var smoothedRttMs: Double?
 
     init(task: URLSessionWebSocketTask, send: CipherState, recv: CipherState, sessionHash: Data, options: Options) {
         self.task = task
@@ -497,6 +501,15 @@ public actor SecureChannel {
                 return control(pong)
             case "pong":
                 pongsReceived += 1
+                if let at = msg["at"]?.number {
+                    // `at` was rounded to the millisecond: a very short round trip can come out a fraction below 0.
+                    let rtt = max(0, Date().timeIntervalSince1970 * 1000 - at)
+                    // A pong for an `at` this side didn't send recently (a clock jump, a peer echoing junk) is ignored.
+                    if Date().timeIntervalSince1970 * 1000 - at > -1, rtt < 60_000 {
+                        lastRttMs = rtt
+                        smoothedRttMs = smoothedRttMs.map { $0 + (rtt - $0) / 8 } ?? rtt
+                    }
+                }
                 return
             case "close":
                 return finish(code: msg["code"]?.int ?? 1000, reason: msg["reason"]?.string ?? "")
