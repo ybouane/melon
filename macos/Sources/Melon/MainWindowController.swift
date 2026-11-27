@@ -1112,6 +1112,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-open-here: a page open in another Space, then "Open" on it from ⌘T in this Space (a history
+        // row): it must open here, not switch Space. Logs "open-here-test: …".
+        if role == .primary, CommandLine.arguments.contains("--melon-test-open-here") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "Home", folder: nil) { home in
+                    self.model.createSpace(name: "Other", folder: nil) { other in
+                        let url = URL(string: "https://www.instagram.com/")!
+                        self.model.activeSpaceId = other.id; self.browser.currentSpaceId = other.id
+                        _ = self.browser.newTab(url: url)
+                        self.model.activeSpaceId = home.id; self.browser.currentSpaceId = home.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            let before = self.browser.tabs.filter { $0.spaceId == home.id }.count
+                            self.openCommandBarResult(URL(string: "https://instagram.com")!, mode: .newTab, target: nil)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                let after = self.browser.tabs.filter { $0.spaceId == home.id }.count
+                                NSLog("%@", "[Melon] open-here-test: stayed=\(self.browser.currentSpaceId == home.id) homeTabs \(before)→\(after)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
         if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -2512,18 +2535,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         switch mode {
         case .newTab:
-            if let existing = existingTab(showing: url) { select(tab: existing) } else { browser.newTab(url: url) }
+            // "Open" stays in this Space: a tab on that page here is brought forward, one in another Space is not
+            // (that's what its own "Switch to Tab" row is for).
+            if let existing = existingTab(showing: url) { browser.select(existing.id) } else { browser.newTab(url: url) }
         case .editURL:
             if let id = target { browser.openFromAddressBar(id, url) } else { browser.newTab(url: url) }
         }
     }
 
-    /// A tab already showing `url` (http/https, www and a trailing slash count as the same page): this Space's first,
-    /// else another Space's.
+    /// A tab in this Space already showing `url` (http/https, www and a trailing slash count as the same page).
     private func existingTab(showing url: URL) -> TabInfo? {
         let key = CommandCandidate.pageKey(url.absoluteString)
-        let matches = browser.tabs.filter { !$0.url.isEmpty && CommandCandidate.pageKey($0.url) == key }
-        return matches.first { $0.spaceId == browser.currentSpaceId } ?? matches.first
+        return browser.tabs.first { $0.spaceId == browser.currentSpaceId && !$0.url.isEmpty && CommandCandidate.pageKey($0.url) == key }
     }
 
     /// Bring tab `id` forward (the Task Manager's Show Tab): its Space, then the tab.
