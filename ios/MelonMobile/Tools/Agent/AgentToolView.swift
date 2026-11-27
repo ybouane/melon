@@ -420,6 +420,8 @@ private struct AgentTimelineList: View {
         /// How far the end of the content (above the composer) is below the visible area.
         var distance: CGFloat
         var fromTop: CGFloat
+        var height: CGFloat
+        var insetTop: CGFloat
     }
 
     var body: some View {
@@ -428,7 +430,11 @@ private struct AgentTimelineList: View {
         let cwd = model.thread?.cwd
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: a lazy stack estimates the height of rows it hasn't laid out, and agent rows vary from a line to
+                // a long answer, so its estimate (and with it the scroll position) kept jumping as rows came into view —
+                // a small scroll landed far up the conversation. The rows are already windowed (the newest few dozen,
+                // more as the top nears), so laying them all out is affordable and every height is exact.
+                VStack(alignment: .leading, spacing: 12) {
                     if model.hasEarlier {
                         // Older turns come in on their own as the top nears (no button).
                         HStack(spacing: 8) {
@@ -473,9 +479,22 @@ private struct AgentTimelineList: View {
                 // `visibleRect` spans the insets too (the content under the composer), and the end rests above the composer.
                 Metrics(offset: g.contentOffset.y,
                         distance: g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY,
-                        fromTop: g.contentOffset.y + g.contentInsets.top)
-            } action: { _, m in
+                        fromTop: g.contentOffset.y + g.contentInsets.top,
+                        height: g.contentSize.height,
+                        insetTop: g.contentInsets.top)
+            } action: { old, m in
+                PerfProbe.scroll("geo offset \(Int(m.offset)) height \(Int(m.height)) Δoffset \(Int(m.offset - old.offset)) Δheight \(Int(m.height - old.height)) phase \(tracker.phase) following \(tracker.follow.following) prepending \(prepending)")
                 tracker.distance = m.distance
+                // Older rows went in above (paging, the list at rest): keep what's on screen where it was. The scroll
+                // position holds the raw offset once the reader has scrolled, so the bottom anchor alone left the view
+                // showing the new rows (thousands of points up). Once per change: the next pass sees no height change.
+                if prepending, !tracker.follow.following, m.height > old.height + 1, abs(m.offset - old.offset) < 1 {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    // `scrollTo(y:)` counts from the content's top; `contentOffset` from under the top inset.
+                    withTransaction(t) { position.scrollTo(y: m.offset + m.insetTop + (m.height - old.height)) }
+                    PerfProbe.scroll("kept the view: +\(Int(m.height - old.height)) above")
+                }
                 // Our own animated scroll to the end (the button) runs undisturbed.
                 if tracker.phase != .animating || tracker.follow.userScrolling {
                     // Asked for here, done on the next turn of the main loop: moving the scroll position from inside a
@@ -489,7 +508,9 @@ private struct AgentTimelineList: View {
                 if top != nearTop { nearTop = top }
             }
             // Runs again when the top comes near, the thread finishes loading, or a page added rows.
-            .task(id: nearTop && model.loaded && model.hasEarlier ? model.visibleTurns : -1) { await pageWhileNearTop() }
+            // (Also when the saved copy gives way to the live conversation: older pages can't be fetched before that, so a
+            // try made while the copy showed found nothing and paging stopped for good.)
+            .task(id: nearTop && model.loaded && model.hasEarlier ? model.visibleTurns * 2 + (model.status.refreshing ? 1 : 0) : -1) { await pageWhileNearTop() }
             .onChange(of: sent) {
                 // Sending something: show where it goes, and keep following to the answer.
                 perform(tracker.follow.jumpToEnd())
@@ -549,6 +570,9 @@ private struct AgentTimelineList: View {
         tracker.scrollPending = true
         Task { @MainActor in
             tracker.scrollPending = false
+            // A finger came down meanwhile (the first frames of a drag arrive before the scroll phase says so): the person
+            // is scrolling, and pulling the list back to the end would undo it.
+            guard !tracker.follow.userScrolling, tracker.phase == .idle || tracker.phase == .animating, tracker.follow.following else { return }
             perform(.scrollToEnd)
         }
     }
@@ -573,9 +597,16 @@ private struct AgentTimelineList: View {
 
     /// Near the top: add older turns above, one step at a time, while it stays near the top and there are more.
     private func pageWhileNearTop() async {
+        PerfProbe.scroll("paging start nearTop \(nearTop) loaded \(model.loaded) hasEarlier \(model.hasEarlier)")
+        defer { PerfProbe.scroll("paging end") }
         while nearTop, model.loaded, model.hasEarlier, !Task.isCancelled {
-            prepending = true
-            let added = await model.revealEarlier()
+            let added = await model.revealEarlier(whenSettled: {
+                // Rows go in above only while the list is at rest (no finger, no coasting), with the bottom anchored.
+                while tracker.phase != .idle && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(80)) }
+                prepending = true
+                // A frame for the bottom anchor to take hold before the rows change.
+                try? await Task.sleep(for: .milliseconds(20))
+            })
             // Let the new rows lay out with the bottom anchored before letting go of it.
             try? await Task.sleep(for: .milliseconds(350))
             prepending = false

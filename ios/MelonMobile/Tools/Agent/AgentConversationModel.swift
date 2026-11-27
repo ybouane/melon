@@ -119,11 +119,12 @@ final class AgentConversationModel {
     private func refresh() {
         let v = view
         lastRefresh = .now
-        let all = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: visibleTurns)
+        let all = AgentPresentation.timeline(v, cwd: v.thread?.cwd, lastTurns: turnCap.map { min(visibleTurns, max(1, $0)) } ?? visibleTurns)
             .filter { switch $0.kind { case .working, .waiting: false; default: true } }
         // A turn can run for hours with thousands of steps: only the newest rows are rendered, more as the top nears.
         hiddenRows = max(0, all.count - visibleRows)
         let r = hiddenRows > 0 ? Array(all.suffix(visibleRows)) : all
+        if r.count != rows.count { PerfProbe.scroll("model rows \(r.count) of \(all.count) turns \(v.timelineTurns.count) visibleTurns \(visibleTurns) cap \(turnCap.map(String.init) ?? "-") cursor \(v.historyCursor ?? "nil") cached \(client.showingCached)") }
         if r != rows { rows = r }
         let queue = v.queue
         var s = Status()
@@ -157,6 +158,9 @@ final class AgentConversationModel {
 
     var thread: AgentThreadInfo? { status.thread }
 
+    /// While an older page comes in: how many turns were here before it (the window doesn't take the page in until the
+    /// list is at rest).
+    @ObservationIgnored private var turnCap: Int?
     /// How many of the newest turns are rendered.
     private(set) var visibleTurns = AgentConversationModel.turnsPerStep
     static let turnsPerStep = 4
@@ -201,24 +205,35 @@ final class AgentConversationModel {
 
     /// Scrolled near the top: render more of the turns already here, else fetch the page before them. Returns whether
     /// rows were added above.
+    /// `settled` runs right before rows are added: the list waits there until it is at rest (rows added above while a finger
+    /// drags or the list coasts aren't anchored, so the conversation jumped thousands of points up under the reader).
     @discardableResult
-    func revealEarlier() async -> Bool {
+    func revealEarlier(whenSettled settled: () async -> Void = {}) async -> Bool {
         if hiddenRows > 0 {
+            await settled()
             visibleRows += Self.rowsPerStep
             refresh()
             return true
         }
         if hiddenTurns > 0 {
+            await settled()
             visibleTurns += min(hiddenTurns, Self.turnsPerStep)
             visibleRows += Self.rowsPerStep
             return true
         }
         guard view.historyCursor != nil, !client.loadingEarlier else { return false }
         let before = view.timelineTurns.count
+        // The window counts turns: while the page comes in, it covers only the turns already here, so the page stays out
+        // of it until `settled` (a larger window took it in the moment it arrived, mid-drag).
+        turnCap = before
+        defer { turnCap = nil }
+        // The page lands in the state only; it shows once `visibleTurns` grows (after `settled`).
         await client.loadEarlier()
         let added = view.timelineTurns.count - before
         guard added > 0 else { return false }
-        visibleTurns += min(added, Self.turnsPerStep)
+        await settled()
+        turnCap = nil
+        visibleTurns = min(visibleTurns, before) + min(added, Self.turnsPerStep)
         visibleRows += Self.rowsPerStep
         return true
     }
