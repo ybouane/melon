@@ -229,8 +229,16 @@ final class AppModel {
         switch ref {
         case .phone(let id): return phone.tabs.first { $0.id == id }?.title ?? ""
         case .privateTab(let id): return privateTabs.first { $0.id == id }?.title ?? ""
-        case .synced(let id): return directory.tab(id: id)?.shownTitle ?? ""
+        case .synced(let id): return directory.tab(id: id).map(shownTitle) ?? ""
         }
+    }
+
+    /// A synced tab's name: the person's rename, else for an agent tab its conversation's current title (the tab record
+    /// keeps the name it had when it was opened, e.g. "Agent", while the desktop follows the conversation), else the record's.
+    func shownTitle(_ tab: SyncedTab) -> String {
+        if let c = tab.customTitle, !c.isEmpty { return c }
+        if case .tool(.agents, _, let runId?, _) = tab.content, let t = agentActivity.title(forThread: runId) { return t }
+        return tab.shownTitle
     }
 
     func exists(_ ref: TabRef) -> Bool {

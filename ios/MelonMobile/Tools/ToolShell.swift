@@ -67,7 +67,7 @@ struct ToolShell: View {
                 connectionState(status)
             }
         }
-        .navigationTitle(kind == .notes ? "Notes" : tab.shownTitle)
+        .navigationTitle(kind == .notes ? "Notes" : model.shownTitle(tab))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if kind != .notes { SpacesToolbarButton() } }
         .task(id: attempt) { await connect() }

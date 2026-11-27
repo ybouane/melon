@@ -179,6 +179,17 @@ public final class AgentActivity {
         watchers.removeValue(forKey: spaceId)?.cancel()
     }
 
+    /// A session's current title (what the desktop's agent tab follows), when a watched Space has it and it's named.
+    public func title(forThread threadId: String) -> String? {
+        for list in bySpace.values {
+            if let s = list.first(where: { $0.threadId == threadId }) {
+                let t = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? nil : t
+            }
+        }
+        return nil
+    }
+
     /// A session the person just opened here: its news is read (the Core marks it seen too).
     public func markSeen(threadId: String) {
         for (space, list) in bySpace {

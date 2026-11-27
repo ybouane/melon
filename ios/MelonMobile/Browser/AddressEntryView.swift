@@ -113,13 +113,13 @@ enum SuggestionEngine {
         for space in model.directory.spaces {
             for tab in model.directory.tabs(in: space.id) {
                 if let url = tab.webURL {
-                    guard matches(tab.shownTitle, url.absoluteString) else { continue }
-                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: tab.shownTitle,
+                    guard matches(model.shownTitle(tab), url.absoluteString) else { continue }
+                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
                                    subtitle: "Switch to tab · \(space.name)", symbol: "square.on.square", url: url))
                 } else if let kind = tab.toolKind, kind.hasMobileView, space.id == model.selectedSpaceId,
-                          tab.shownTitle.lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
+                          model.shownTitle(tab).lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
                     // The Space's open tools: its terminals, agents and files.
-                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: tab.shownTitle,
+                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
                                    subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this phone" : space.name)", symbol: kind.symbol))
                 }
             }
@@ -248,7 +248,7 @@ struct AddressEntryView: View {
         .confirmationDialog("Open a Terminal", isPresented: Binding(get: { !openTerminals.isEmpty }, set: { if !$0 { openTerminals = [] } }),
                             titleVisibility: .visible, presenting: openTerminals) { terminals in
             ForEach(terminals) { t in
-                Button("Open “\(t.shownTitle)”") { openTerminals = []; model.open(synced: t) }
+                Button("Open “\(model.shownTitle(t))”") { openTerminals = []; model.open(synced: t) }
             }
             Button("New Terminal on This Phone") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
             Button("Cancel", role: .cancel) { openTerminals = [] }

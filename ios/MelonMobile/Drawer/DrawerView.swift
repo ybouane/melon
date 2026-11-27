@@ -582,7 +582,7 @@ private struct SyncedTabRow: View {
         Button {
             model.open(synced: tab)
         } label: {
-            RowChrome(title: tab.shownTitle, subtitle: subtitle, selected: isSelected) {
+            RowChrome(title: model.shownTitle(tab), subtitle: subtitle, selected: isSelected) {
                 TabGlyph(tab: tab)
             } trailing: {
                 if tab.toolKind == nil { closeButton { model.close(.synced(tab.id)) } }
@@ -633,7 +633,7 @@ private struct SplitRow: View {
 
     var body: some View {
         Button { isPresented = true } label: {
-            RowChrome(title: leaves.map(\.shownTitle).joined(separator: " · "), selected: leaves.contains { leaf in
+            RowChrome(title: leaves.map(model.shownTitle).joined(separator: " · "), selected: leaves.contains { leaf in
                 model.route == .web(.synced(leaf.id)) || model.route == .tool(tabId: leaf.id)
             }) {
                 Image(systemName: layoutIsVertical ? "rectangle.split.1x2" : "rectangle.split.2x1")
@@ -646,7 +646,7 @@ private struct SplitRow: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Split view: \(leaves.map(\.shownTitle).joined(separator: ", "))")
+        .accessibilityLabel("Split view: \(leaves.map(model.shownTitle).joined(separator: ", "))")
         .accessibilityHint("Choose which view to open")
         .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             SplitPicker(leaves: leaves) { leaf in
@@ -665,6 +665,7 @@ private struct SplitRow: View {
 /// "Select a view": each leaf of the split, in the layout's reading order. Opening one shows it alone, full screen;
 /// the desktop's layout is never changed.
 struct SplitPicker: View {
+    @Environment(AppModel.self) private var model
     var leaves: [SyncedTab]
     var pick: (SyncedTab) -> Void
 
@@ -680,7 +681,7 @@ struct SplitPicker: View {
                 Button { pick(leaf) } label: {
                     HStack(spacing: 12) {
                         TabGlyph(tab: leaf, size: 20)
-                        Text(leaf.shownTitle).lineLimit(1)
+                        Text(model.shownTitle(leaf)).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16)
@@ -804,7 +805,7 @@ private struct SyncedFavoritesStrip: View {
                         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(tab.shownTitle)
+                .accessibilityLabel(model.shownTitle(tab))
             }
         }
     }
