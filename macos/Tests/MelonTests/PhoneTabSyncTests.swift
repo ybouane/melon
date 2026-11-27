@@ -78,7 +78,9 @@ final class PhoneTabSyncTests: XCTestCase {
         XCTAssertTrue(browser.isAsleep(id), "asleep until opened")
         let q = URLComponents(string: t.url)?.queryItems ?? []
         XCTAssertEqual(q.first { $0.name == "sid" }?.value, "phone-abc")
-        XCTAssertEqual(q.first { $0.name == "spaceId" }?.value, sid)
+        // Its Space is the tab's, never in the address (a URL can't open one Space's tool in another).
+        XCTAssertNil(q.first { $0.name == "spaceId" })
+        XCTAssertEqual(t.spaceId, sid)
         XCTAssertEqual(browser.tabs.filter { $0.spaceId == sid }.last?.id, id)
 
         // From now on it's this Mac's tab: its record is the Mac's own (same session, order and title), written once.
