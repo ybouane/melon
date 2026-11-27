@@ -175,15 +175,41 @@ export function selfUpdate(
     }
     const got = await installRelease(root, { version, channel, feed, onProgress: o.log });
     const busy = o.busy();
-    if (busy > 0) return { state: "deferred", version: got.version, running: CORE_VERSION, busy };
     if (a.managed === "foreground") return { state: "manual", version: got.version, running: CORE_VERSION };
     const bin = join(root, "current", "bin", "melon-service");
     if (!existsSync(bin)) throw new RpcError("internal", "the new version has no bin/melon-service");
+    if (busy > 0) {
+      // The server moves over by itself as soon as its agent turns are done: a client that stays connected (a tunnel
+      // link lasts for days) would otherwise never ask again, and this server would keep running the old version.
+      whenIdle(o.busy, () => {
+        o.log?.("agent turns are done: restarting onto the installed update");
+        restartOnto(bin, a, root, o.stop);
+      });
+      return { state: "deferred", version: got.version, running: CORE_VERSION, busy };
+    }
     // Answer first; the restart begins a moment later (the client expects the drop that follows).
     setTimeout(() => restartOnto(bin, a, root, o.stop), 400).unref?.();
     return { state: "restarting", version: got.version, running: CORE_VERSION };
   })().finally(() => (inflight = null));
   return inflight;
+}
+
+/** While an installed update waits for agent turns to end: checked every IDLE_CHECK_MS, it restarts after two quiet
+ *  checks in a row (a turn that ends and a queued one that starts right after it don't look idle). */
+export const IDLE_CHECK_MS = 15_000;
+let idleWatch: ReturnType<typeof setInterval> | null = null;
+/** Run `then` once `busy()` has read zero on two checks in a row (one pending wait at a time). */
+export function whenIdle(busy: () => number, then: () => void, everyMs = IDLE_CHECK_MS): void {
+  if (idleWatch) return;
+  let quiet = 0;
+  idleWatch = setInterval(() => {
+    quiet = busy() > 0 ? 0 : quiet + 1;
+    if (quiet < 2) return;
+    clearInterval(idleWatch!);
+    idleWatch = null;
+    then();
+  }, everyMs);
+  idleWatch.unref?.();
 }
 
 const sq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
