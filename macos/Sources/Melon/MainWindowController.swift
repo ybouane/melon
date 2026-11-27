@@ -1189,6 +1189,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-titlebar-dblclick "x,y;x,y": double-clicks at those points (window coordinates from its top-left),
+        // through the window's own event path, logging the window frame after each. Logs "titlebar-dblclick-test: …".
+        if role == .primary, let spec = Self.argValue("--melon-test-titlebar-dblclick") {
+            let points = spec.split(separator: ";").compactMap { pair -> NSPoint? in
+                let v = pair.split(separator: ",").compactMap { Double($0) }
+                return v.count == 2 ? NSPoint(x: v[0], y: v[1]) : nil
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, let window = self.window else { return }
+                func step(_ i: Int) {
+                    guard i < points.count else { return }
+                    let at = NSPoint(x: points[i].x, y: window.frame.height - points[i].y)
+                    let hit = window.contentView?.superview?.hitTest(at)
+                    let before = window.frame
+                    // Only the second click: a first click on a drag strip starts the window server's drag, which synthetic
+                    // events can't end.
+                    for n in 2...2 {
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            // Straight to the view under the point: AppKit sends a synthetic double-click to the view that took
+                            // the previous click, wherever it lands.
+                            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: n, pressure: 1) {
+                                if type == .leftMouseDown { hit?.mouseDown(with: e) } else { hit?.mouseUp(with: e) }
+                            }
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        NSLog("%@", "[Melon] titlebar-dblclick-test: \(Int(points[i].x)),\(Int(points[i].y)) hit=\(hit.map { String(describing: type(of: $0)) } ?? "-") \(NSStringFromRect(before)) → \(NSStringFromRect(window.frame))")
+                        step(i + 1)
+                    }
+                }
+                step(0)
+            }
+        }
         // Dev: --melon-test-synced-bg <urlA> <urlB> <urlX>: A loaded in the background, B in front; another device moves A
         // to X (a synced record). A must not load X until it is opened ('s loop). Logs "synced-bg-test: …".
         if role == .primary, let a = Self.argValue("--melon-test-synced-bg"),
