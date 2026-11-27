@@ -163,13 +163,17 @@ export function QuestionCard(props: {
   /** Once answered: the read-only record (each question's answer, or Skipped). */
   answered?: { answers: Record<string, string[]>; skipped?: boolean };
 }): ReactNode {
+  // Every hook before the answered branch: the card turns into the record in place, with the same hooks.
   const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
   if (props.answered) {
     const a = props.answered;
     return (
       <div className="ag-ask ag-ask--done" role="group" aria-label="The agent's question, answered">
         {props.questions.map((q) => {
-          const got = a.answers[q.id] ?? a.answers[q.question] ?? [];
+          // Claude records an answer as one string ("a, b"); Melon's own answers are lists.
+          const raw: unknown = a.answers[q.id] ?? a.answers[q.question];
+          const got = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" && raw ? [raw] : [];
           return (
             <div key={q.id} className="ag-ask__q">
               {q.header && <div className="ag-ask__h">{q.header}</div>}
@@ -187,7 +191,6 @@ export function QuestionCard(props: {
       </div>
     );
   }
-  const [other, setOther] = useState<Record<string, string>>({});
   const answerFor = (q: AgentQuestion): string[] => {
     const typed = (other[q.id] ?? "").trim();
     return [...(picked[q.id] ?? []), ...(typed ? [typed] : [])];
