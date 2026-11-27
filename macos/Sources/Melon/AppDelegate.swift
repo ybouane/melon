@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             showBrowser(wc, fadeIn: false)
         }
         installCaptureSignal()
+        DayOneCheckIn.shared.start()   // a day after the first launch: default browser + "what would make it better?"
         ContentBlocker.shared.start()
         GoogleServices.apply()
         Updater.shared.start()
