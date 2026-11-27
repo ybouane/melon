@@ -411,6 +411,8 @@ private struct AgentTimelineList: View {
         var follow = AgentScrollFollow()
         var phase: ScrollPhase = .idle
         var distance: CGFloat = 0
+        /// A scroll to the end is queued for the next main-loop turn.
+        var scrollPending = false
     }
 
     private struct Metrics: Equatable {
@@ -476,9 +478,14 @@ private struct AgentTimelineList: View {
                 tracker.distance = m.distance
                 // Our own animated scroll to the end (the button) runs undisturbed.
                 if tracker.phase != .animating || tracker.follow.userScrolling {
-                    perform(tracker.follow.geometry(offset: m.offset, distance: m.distance))
+                    // Asked for here, done on the next turn of the main loop: moving the scroll position from inside a
+                    // geometry change re-ran layout in the same pass, and with lazy rows whose real heights move the end
+                    // that never settled (the app froze until the watchdog killed it).
+                    if tracker.follow.geometry(offset: m.offset, distance: m.distance) == .scrollToEnd { scheduleScrollToEnd() }
+                    else { syncFollowing() }
                 }
-                let top = m.fromTop < 700
+                // Near the top from 700 pt, no longer from 1100 pt: paging can't flip it back and forth.
+                let top = nearTop ? m.fromTop < 1100 : m.fromTop < 700
                 if top != nearTop { nearTop = top }
             }
             // Runs again when the top comes near, the thread finishes loading, or a page added rows.
@@ -533,6 +540,16 @@ private struct AgentTimelineList: View {
                 }
             }
             .task { await demoScrollIfAsked(proxy) }
+        }
+    }
+
+    /// One scroll to the end on the next main-loop turn, however many geometry changes asked for it meanwhile.
+    private func scheduleScrollToEnd() {
+        guard !tracker.scrollPending else { return }
+        tracker.scrollPending = true
+        Task { @MainActor in
+            tracker.scrollPending = false
+            perform(.scrollToEnd)
         }
     }
 

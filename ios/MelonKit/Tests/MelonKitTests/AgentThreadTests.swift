@@ -667,3 +667,18 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(AgentFileLink.resolve("/abs/c.ts", cwd: "/repo") == "/abs/c.ts")
     #expect(AgentFileLink.resolve("src/a.ts", cwd: nil) == "src/a.ts")
 }
+
+/// A layout that never settles (each scroll to the end moves the end again) pauses following for a moment instead of
+/// scrolling on every pass forever (the iPhone froze until the watchdog killed it); it resumes on its own.
+@Test func followingPausesWhenTheEndKeepsMoving() {
+    var f = AgentScrollFollow()
+    var jumps = 0
+    for i in 0..<40 { if f.geometry(offset: 0, distance: 50, now: 100 + Double(i) * 0.01) == .scrollToEnd { jumps += 1 } }
+    #expect(jumps == 12, "at most a dozen in that second")
+    #expect(f.geometry(offset: 0, distance: 50, now: 100.9) == .none, "paused")
+    #expect(f.geometry(offset: 0, distance: 50, now: 102) == .scrollToEnd, "following again afterwards")
+    #expect(f.following)
+    // Ordinary streaming (a few batches a second) never trips it.
+    var g = AgentScrollFollow()
+    for i in 0..<100 { #expect(g.geometry(offset: 0, distance: 30, now: 200 + Double(i) * 0.25) == .scrollToEnd) }
+}
