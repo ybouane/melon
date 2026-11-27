@@ -604,6 +604,29 @@ function LiveRow({ row }: { row: Extract<TimelineRow, { kind: "live" }> }): Reac
   );
 }
 
+/** "Waiting on 2 background tasks · for 3m": the agent's turn ended but work it started still runs, and it comes back
+ *  when that finishes. Each task by name (a command, a subagent). */
+function WaitingRow({ row }: { row: Extract<TimelineRow, { kind: "waiting" }> }): ReactNode {
+  const n = row.tasks.length;
+  const what = (k: string) => (k === "agent" ? "subagent" : k === "command" ? "command" : k === "monitor" ? "monitor" : "task");
+  return (
+    <div className="ag-working ag-waiting" aria-live="polite">
+      <span className="ag-shimmer">Waiting on {n} background {n === 1 ? "task" : "tasks"}</span>
+      <span className="ag-working__time">
+        for <Elapsed live since={row.since} />
+      </span>
+      <span className="ag-waiting__list">
+        {row.tasks.slice(0, 4).map((t) => (
+          <span key={t.id} className="ag-waiting__task" title={`${what(t.kind)} ${t.id}`}>
+            {t.label ?? `${what(t.kind)} ${t.id}`}
+          </span>
+        ))}
+        {n > 4 && <span className="ag-waiting__task">+{n - 4} more</span>}
+      </span>
+    </div>
+  );
+}
+
 /** "Working for 1m 05s · Compacting context", with the stop hint (T3 WorkingTimelineRow). */
 function WorkingRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }): ReactNode {
   return (
@@ -918,6 +941,8 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
       return <LiveRow row={row} />;
     case "working":
       return <WorkingRow row={row} />;
+    case "waiting":
+      return <WaitingRow row={row} />;
     default:
       return null;
   }

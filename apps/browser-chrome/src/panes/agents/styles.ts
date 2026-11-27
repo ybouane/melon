@@ -114,6 +114,9 @@ ${COMPOSER_CSS}
 .ag-live__lines.is-clipped{-webkit-mask-image:linear-gradient(to top,transparent,#000 1.2em);mask-image:linear-gradient(to top,transparent,#000 1.2em)}
 .ag-live__lines>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ag-working__phase{color:var(--text-muted);display:inline-flex;align-items:center;gap:6px}
+.ag-waiting{flex-wrap:wrap;row-gap:4px}
+.ag-waiting__list{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%;min-width:0}
+.ag-waiting__task{font-size:11.5px;color:var(--text-muted);background:var(--bg-raised);border-radius:6px;padding:2px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:inset 0 0 0 .5px var(--border)}
 .ag-working__phase::before{content:"";width:3px;height:3px;border-radius:50%;background:var(--text-faint)}
 
 /* dividers */

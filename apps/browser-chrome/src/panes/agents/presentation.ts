@@ -72,6 +72,8 @@ export type TimelineRow =
       thought?: { lines: string[]; startedAt?: number; live?: boolean };
     }
   | { kind: "working"; key: string; since?: number; phase?: LivePhase; hint?: string }
+  /** No turn runs, but work the agent started in the background still does: it will be back when that finishes. */
+  | { kind: "waiting"; key: string; since: number; tasks: { id: string; kind: string; label?: string }[] }
   /** Turns written outside Melon: the Core's own divider ("3 messages added in Claude Code (Terminal) · 10:42",
    *  `text`), or one the pane makes for a run of external turns that has none (an older Core). */
   | { kind: "external"; key: string; turn: ThreadTurn; label: string; count: number; text?: string }
@@ -637,6 +639,9 @@ export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): T
       phase: state.live?.phase,
       hint: phaseHint(state.live),
     });
+  } else if (state.thread?.background?.tasks.length) {
+    const b = state.thread.background;
+    rows.push({ kind: "waiting", key: "waiting", since: b.since, tasks: b.tasks });
   }
   return rows;
 }

@@ -178,6 +178,19 @@ describe("the timeline", () => {
     expect((rows[0] as Extract<TimelineRow, { kind: "user" }>).inline).toEqual(["s1", "s2"]);
   });
 
+  it("a settled turn with background work still running ends with 'Waiting on N background tasks'", () => {
+    const tasks = [{ id: "bg9", kind: "command", label: "Run the browser suites" }, { id: "a1", kind: "agent", label: "Explore" }];
+    const s = reduceThread(emptyThreadState(), {
+      kind: "subscribe",
+      result: { kind: "snapshot", seq: 1, thread: { threadId: "th", background: { tasks, since: 7000 } } as never, turns: [turn("t1", 1, "completed")], items: [it_("user_message", { text: "go" })] } as never,
+    });
+    const rows = buildTimeline(s);
+    const last = rows.at(-1) as Extract<TimelineRow, { kind: "waiting" }>;
+    expect(last.kind).toBe("waiting");
+    expect(last.tasks.map((t) => t.label)).toEqual(["Run the browser suites", "Explore"]);
+    expect(last.since).toBe(7000);
+  });
+
   it("a running turn keeps its groups open and shows what's happening and for how long", () => {
     const items = [
       it_("user_message", { text: "go" }),

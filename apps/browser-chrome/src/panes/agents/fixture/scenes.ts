@@ -218,6 +218,7 @@ export type SceneName =
   | "queued"
   | "paused"
   | "settled"
+  | "background"
   | "legacy"
   | "composer"
   | "imported"
@@ -263,6 +264,27 @@ export function scene(name: SceneName): Scene {
         v2: true,
         run: run(),
         snapshot: { kind: "snapshot", seq: 40, thread: thread(), turns: [a.t], items: a.items },
+      };
+    case "background":
+      // The turn ended; the suites it started in the background still run (the agent comes back when they finish).
+      return {
+        v2: true,
+        run: run({ state: "running" }),
+        snapshot: {
+          kind: "snapshot",
+          seq: 40,
+          thread: thread({
+            background: {
+              since: now() - 185_000,
+              tasks: [
+                { id: "bg9kigz9n", kind: "command", label: "Run the first 44 browser suites" },
+                { id: "a1b2c3", kind: "agent", label: "Check the GPU parity results" },
+              ],
+            },
+          } as never),
+          turns: [a.t],
+          items: a.items,
+        },
       };
     case "working":
     case "thinking": {
