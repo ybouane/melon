@@ -320,8 +320,12 @@ private struct AddressProgress: View {
 
     var body: some View {
         GeometryReader { geo in
-            Capsule()
-                .fill(tint.opacity(0.3))
+            // Strong enough to read at a glance: the fill brightens toward its leading edge, with a solid line along its
+            // bottom; the address text stays readable over it.
+            ZStack(alignment: .bottom) {
+                LinearGradient(colors: [tint.opacity(0.32), tint.opacity(0.62)], startPoint: .leading, endPoint: .trailing)
+                tint.frame(height: 2.5)
+            }
                 .frame(width: geo.size.width * (shown ? max(0.06, progress) : 0))
                 .frame(maxHeight: .infinity)
                 .opacity(loading ? 1 : 0)
