@@ -414,7 +414,8 @@ async function pair(args: Args, home: string, json: boolean): Promise<number> {
   return 0;
 }
 
-/** `melon-service tunnel on|off|status [--direct on|off]`: the running server applies it within a couple of seconds. */
+/** `melon-service tunnel on|off|status [--direct on|off] [--port-mapping on|off]`: the running server applies it within a
+ *  couple of seconds. Direct access follows the tunnel unless `--direct` says otherwise. */
 async function tunnel(args: Args, home: string, json: boolean): Promise<number> {
   const sub = args._[1] ?? "status";
   const { existsSync: ex, readFileSync: rd, writeFileSync: wr, renameSync: mv, mkdirSync: mk } = await import("node:fs");
@@ -427,18 +428,23 @@ async function tunnel(args: Args, home: string, json: boolean): Promise<number> 
   }
   if (sub === "on" || sub === "off") {
     cur.tunnel = sub === "on";
+    // Direct access follows the tunnel unless chosen here; port mapping is off unless turned on.
     const d = str(args, "direct");
-    if (d === "on" || d === "off") cur.direct = d === "on";
+    if (d === "on" || d === "off") cur.directChoice = d === "on";
+    const pm = str(args, "port-mapping");
+    if (pm === "on" || pm === "off") cur.portMapping = pm === "on";
     mk(join(home, "environment"), { recursive: true, mode: 0o700 });
     wr(`${f}.tmp`, JSON.stringify(cur), { mode: 0o600 });
     mv(`${f}.tmp`, f);
   } else if (sub !== "status") {
-    console.error("usage: melon-service tunnel on|off|status [--direct on|off]");
+    console.error("usage: melon-service tunnel on|off|status [--direct on|off] [--port-mapping on|off]");
     return 2;
   }
   const { loadEndpointState } = await import("./remote/endpoint.js");
   const ep = loadEndpointState(home);
-  out(json, `tunnel ${cur.tunnel ? "on" : "off"}${cur.direct ? ", direct access on" : ""}; addresses: ${ep.urls.map((u) => u.url).join(", ") || "none yet"} (generation ${ep.generation})`, { settings: cur, endpoint: ep });
+  const { RemoteRuntime } = await import("./remote/runtime.js");
+  const eff = RemoteRuntime.effective(cur);
+  out(json, `tunnel ${eff.tunnel ? "on" : "off"}${eff.direct ? ", direct access on" : ""}${eff.portMapping ? ", router port mapping on" : ""}; addresses: ${ep.urls.map((u) => u.url).join(", ") || "none yet"} (generation ${ep.generation})`, { settings: cur, endpoint: ep });
   return 0;
 }
 

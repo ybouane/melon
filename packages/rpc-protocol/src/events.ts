@@ -2,7 +2,7 @@
  * Core → view push events (state patches/events — PLAN.md §2.3). The Core never re-pushes
  * whole-app state; it emits incremental events the view applies to its local store.
  */
-import type { DiscoveryStatusInfo, PairingRequest, SignedServerEndpoint, SpaceConnection, TunnelStatusInfo } from "./remote.js";
+import type { DiscoveryStatusInfo, PairingRequest, PortMappingInfo, SignedServerEndpoint, SpaceConnection, TunnelStatusInfo } from "./remote.js";
 import type {
   ActivitySnapshot,
   AgentDefaults,
@@ -106,7 +106,7 @@ export interface CoreEvents {
   /** MCP clients were added, paired or revoked (Settings refreshes its list). */
   "agentMcp.clientsChanged": Record<string, never>;
   /** This Core as a Melon Server: tunnel state or a new signed endpoint. */
-  "remote.server": { tunnel?: TunnelStatusInfo; endpoint?: SignedServerEndpoint; discovery?: DiscoveryStatusInfo };
+  "remote.server": { tunnel?: TunnelStatusInfo; endpoint?: SignedServerEndpoint; discovery?: DiscoveryStatusInfo; portMapping?: PortMappingInfo };
   /** Every remote Space's connection state, re-sent whenever one changes. */
   "remote.status": { spaces: SpaceConnection[] };
   /** macOS refused a device's request on this Mac (a protected folder it hasn't allowed Melon, TCC). Never leaves the

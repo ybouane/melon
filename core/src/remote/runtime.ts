@@ -23,7 +23,9 @@ import { bumpEndpointGeneration, loadEndpointState, updateEndpoint, type Endpoin
 import type { DiscoveryStatusInfo } from "@melon/rpc-protocol";
 import { loadOrCreateIdentity, type EnvironmentIdentityStore } from "./identity.js";
 import { removeInstance, writeInstance } from "./instance.js";
-import { lanAddresses } from "./net.js";
+import { acceptsPeer, directAddresses, directUrl, probeCloudVm, tailscaleStatus, type DirectAddress } from "./addresses.js";
+import { advertise as bonjourAdvertise } from "./bonjour.js";
+import { PortMapper, type PortMapState } from "./portmap.js";
 import { networkSignature } from "./routes.js";
 import { startRemoteServer, type RemoteServer } from "./server.js";
 import { QuickTunnel, wsBase, type TunnelStatus } from "./tunnel.js";
@@ -38,9 +40,17 @@ export interface ListenOptions {
 export interface RemoteSettings {
   /** Run a Cloudflare Quick Tunnel to this server. */
   tunnel: boolean;
-  /** Also listen on all interfaces (LAN / Tailscale); sessions are end-to-end encrypted either way. */
+  /** Also listen for direct connections (LAN, tailnet, IPv6); sessions are end-to-end encrypted either way. Effective
+   *  value: the person's own choice (`directChoice`) when they made one, else on whenever the tunnel is on — devices
+   *  on the same network then connect straight to the server and the tunnel is the fallback. */
   direct: boolean;
+  /** The person turned direct access on or off themselves (overrides following the tunnel). */
+  directChoice?: boolean;
   directPort?: number;
+  /** Ask the router to forward a public port here (NAT-PMP / UPnP). Off unless turned on. */
+  portMapping?: boolean;
+  /** 2: saved since direct follows the tunnel (its `direct` is computed, not a choice). */
+  v?: number;
   /** Publish signed endpoint leases to Melon Cloud (set once a signed-in device linked this server to its account). */
   publish: boolean;
 }
@@ -142,12 +152,28 @@ export class RemoteRuntime {
   }
   get settings(): RemoteSettings {
     if (this.settingsCache) return this.settingsCache;
+    let raw: Partial<RemoteSettings> = {};
     try {
-      if (existsSync(this.settingsFile())) return (this.settingsCache = { ...DEFAULTS, ...JSON.parse(readFileSync(this.settingsFile(), "utf8")) });
+      if (existsSync(this.settingsFile())) raw = JSON.parse(readFileSync(this.settingsFile(), "utf8"));
     } catch {
       /* defaults */
     }
-    return (this.settingsCache = { ...DEFAULTS });
+    return (this.settingsCache = RemoteRuntime.effective(raw));
+  }
+
+  /**
+   * Settings as they apply: direct follows the tunnel unless the person chose. Files written before `directChoice`
+   * always held `direct: false` (the old default), so only `true` there was a choice.
+   */
+  static effective(raw: Partial<RemoteSettings>): RemoteSettings {
+    const s = { ...DEFAULTS, ...raw };
+    // Settings saved since direct follows the tunnel (`v: 2`) hold the computed `direct`: only `directChoice` is a choice.
+    const legacy = raw.v !== 2 && raw.direct === true;
+    const choice = typeof raw.directChoice === "boolean" ? raw.directChoice : legacy ? true : undefined;
+    // MELON_DIRECT_FOLLOWS_TUNNEL=0: tunnel only unless chosen (tests about the tunnel itself).
+    const follows = process.env.MELON_DIRECT_FOLLOWS_TUNNEL !== "0";
+    const { directChoice: _old, ...base } = s;
+    return { ...base, v: 2, ...(choice !== undefined ? { directChoice: choice } : {}), direct: choice ?? (follows && s.tunnel) };
   }
   private saveSettings(s: RemoteSettings): void {
     mkdirSync(join(this.ctx.config.home, "environment"), { recursive: true, mode: 0o700 });
@@ -158,14 +184,19 @@ export class RemoteRuntime {
 
   /** Apply settings (persisted): start/stop the tunnel and the direct listener. Needs a running loopback listener. */
   async configure(patch: Partial<RemoteSettings>): Promise<RemoteSettings> {
-    const next = { ...this.settings, ...patch };
+    // Asking for direct on or off is the person's choice from now on; otherwise it follows the tunnel.
+    const { direct: wantDirect, ...rest } = patch;
+    const raw: Partial<RemoteSettings> = { ...this.settings, ...rest };
+    if (wantDirect !== undefined) raw.directChoice = wantDirect;
+    const next = RemoteRuntime.effective(raw);
     this.saveSettings(next);
     if (next.tunnel || next.direct) await this.ensureListening();
     if (next.tunnel) this.tunnel.start();
     else await this.tunnel.stop();
     await this.setDirect(next.direct, next.directPort);
-    if (patch.tunnel !== undefined || patch.direct !== undefined) {
-      this.audit.write({ event: "exposure.changed", detail: `tunnel=${next.tunnel} direct=${next.direct}` });
+    this.applyPortMapping();
+    if (patch.tunnel !== undefined || patch.direct !== undefined || patch.portMapping !== undefined) {
+      this.audit.write({ event: "exposure.changed", detail: `tunnel=${next.tunnel} direct=${next.direct} portMapping=${!!next.portMapping}` });
       this.refreshEndpoint();
     }
     return next;
@@ -204,6 +235,7 @@ export class RemoteRuntime {
     const s = this.settings;
     if (s.tunnel) this.tunnel.start();
     if (s.direct) await this.setDirect(true, s.directPort);
+    this.applyPortMapping();
     this.refreshEndpoint();
     this.restoreCloudSink();
     this.watchNetwork();
@@ -229,23 +261,74 @@ export class RemoteRuntime {
     if (!on) {
       const d = this.directServer;
       this.directServer = null;
+      this.bonjour?.stop();
+      this.bonjour = null;
       await d?.close();
       return;
     }
     if (this.directServer || !this.router) return;
-    const d = await startRemoteServer({
-      ctx: this.ctx,
-      router: this.router,
-      authority: this.authority,
-      identity: this.identity,
-      audit: this.audit,
-      coreVersion: this.coreVersion,
-      host: "0.0.0.0",
-      port: port ?? DEFAULT_DIRECT_PORT,
-      managedBy: this.lastListen?.managedBy ?? "foreground",
-    });
+    const start = (host: string, p: number) =>
+      startRemoteServer({
+        ctx: this.ctx,
+        router: this.router!,
+        authority: this.authority,
+        identity: this.identity,
+        audit: this.audit,
+        coreVersion: this.coreVersion,
+        host,
+        port: p,
+        managedBy: this.lastListen?.managedBy ?? "foreground",
+        // Only peers on this machine's networks (or from anywhere, with a router port mapped on purpose).
+        acceptPeer: (a) => acceptsPeer(a, { ipv6: !this.facts.cloudVm, mapped: this.portMapper.status.state === "mapped" }),
+      });
+    // Both IPv4 and IPv6 ("::" is dual-stack), else IPv4 only; the usual port, else any free one (another server here).
+    const want = port ?? DEFAULT_DIRECT_PORT;
+    let d: RemoteServer | null = null;
+    for (const [host, p] of [["::", want], ["0.0.0.0", want], ["::", 0], ["0.0.0.0", 0]] as const) {
+      d = await start(host, p).catch(() => null);
+      if (d) break;
+    }
+    if (!d) {
+      logWarn("remote", "direct access couldn't listen on any port");
+      return;
+    }
     if (this.server?.isReady()) d.setReady();
     this.directServer = d;
+    void this.refreshFacts();
+  }
+
+  // ── what the direct addresses depend on ─────────────────────────────────────────────────────────────
+  /** Learned in the background (a cloud VM check, Tailscale's status): the URL set is recomputed when they change. */
+  private facts: { cloudVm: boolean; cloudChecked: boolean; tailscale: string | null } = { cloudVm: false, cloudChecked: false, tailscale: null };
+  private bonjour: { stop(): void } | null = null;
+  readonly portMapper = new PortMapper((st: PortMapState) => {
+    this.ctx.bus.emit("remote.server", { portMapping: st });
+    this.refreshEndpoint();
+  });
+
+  /** Cloud VM (once), Tailscale's MagicDNS name, and the Bonjour announcement — then the URL set. */
+  private async refreshFacts(): Promise<void> {
+    if (!this.facts.cloudChecked) {
+      this.facts.cloudVm = await probeCloudVm();
+      this.facts.cloudChecked = true;
+    }
+    const ts = await tailscaleStatus().catch(() => null);
+    this.facts.tailscale = ts?.running && ts.dnsName ? ts.dnsName : null;
+    const d = this.directServer;
+    // Announced on the local network only where there is one to share (not a cloud VM's).
+    if (d && !this.facts.cloudVm && !this.bonjour) this.bonjour = bonjourAdvertise(this.identity.serverId, d.port);
+    this.refreshEndpoint();
+  }
+
+  private applyPortMapping(): void {
+    const d = this.directServer;
+    if (this.settings.portMapping && d) this.portMapper.start(d.port);
+    else void this.portMapper.stop();
+  }
+
+  /** This machine's direct addresses right now (for the URL set and `remote.access`). */
+  directAddresses(): DirectAddress[] {
+    return directAddresses({ onCloudVm: this.facts.cloudVm });
   }
 
   setReady(): void {
@@ -261,7 +344,11 @@ export class RemoteRuntime {
       const sig = networkSignature();
       if (sig === this.netSig) return;
       this.netSig = sig;
-      if (this.directServer) this.refreshEndpoint();
+      if (this.directServer) {
+        this.refreshEndpoint();
+        void this.refreshFacts(); // a tailnet that came up, a new Wi-Fi: its name, the announcement
+        this.portMapper.refresh();
+      }
     }, Number(process.env.MELON_NET_POLL_MS) || 5000);
     this.netTimer.unref?.();
   }
@@ -272,6 +359,9 @@ export class RemoteRuntime {
     this.netTimer = null;
     this.stopping = true;
     await this.tunnel.stop().finally(() => (this.stopping = false));
+    this.bonjour?.stop();
+    this.bonjour = null;
+    await this.portMapper.stop();
     const d = this.directServer;
     this.directServer = null;
     await d?.close();
@@ -294,7 +384,13 @@ export class RemoteRuntime {
     const t = this.tunnel.url;
     if (t) out.push({ kind: "tunnel", url: wsBase(t) });
     const d = this.directServer;
-    if (d) for (const ip of lanAddresses()) out.push({ kind: "direct", url: `ws://${ip}:${d.port}` });
+    if (d) {
+      for (const a of this.directAddresses()) out.push({ kind: "direct", url: directUrl(a.address, d.port), via: a.via });
+      // The MagicDNS name reaches this server from any device on the tailnet, whatever its address there.
+      if (this.facts.tailscale) out.push({ kind: "direct", url: `ws://${this.facts.tailscale}:${d.port}`, via: "tailnet" });
+      const pm = this.portMapper.status;
+      if (pm.state === "mapped") out.push({ kind: "direct", url: `ws://${pm.mapping.externalIp}:${pm.mapping.externalPort}`, via: "mapped" });
+    }
     return out;
   }
 

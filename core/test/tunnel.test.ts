@@ -20,6 +20,9 @@ import { loadEndpointState } from "../src/remote/endpoint.js";
 import { EnvironmentClient } from "../src/remote/connection.js";
 import { loadOrCreateDevice } from "../src/remote/device.js";
 
+// These tests are about the tunnel: servers here publish it alone (direct addresses would rightly win).
+process.env.MELON_DIRECT_FOLLOWS_TUNNEL = "0";
+
 /** A cloudflared stand-in: prints a fresh quick-tunnel URL (counter in a file), registers, then lives or dies. */
 async function fakeCloudflared(dir: string, lifeMs: number): Promise<string> {
   const bin = join(dir, "cloudflared");

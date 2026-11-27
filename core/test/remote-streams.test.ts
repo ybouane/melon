@@ -26,6 +26,9 @@ import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 
+// These tests are about the tunnel: servers here publish it alone (direct addresses would rightly win).
+process.env.MELON_DIRECT_FOLLOWS_TUNNEL = "0";
+
 const here = dirname(fileURLToPath(import.meta.url));
 const coreDir = resolve(here, "..");
 const os = process.platform === "darwin" ? "darwin" : "linux";

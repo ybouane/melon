@@ -213,8 +213,9 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   assert.equal(cloud.okPuts(sidS()).length, 0);
 
   await r.configure({ tunnel: true });
-  await until(() => cloud.okPuts(sidS()).length >= 1, 10_000, "the first tunnel address in the cloud");
-  const first = cloud.okPuts(sidS()).at(-1)!;
+  // Direct addresses follow the tunnel and may be published a moment before it is up: wait for the tunnel's.
+  await until(() => cloud.okPuts(sidS()).some((p) => !!tunnelUrlOf(p.lease, key)), 10_000, "the first tunnel address in the cloud");
+  const first = cloud.okPuts(sidS()).filter((p) => !!tunnelUrlOf(p.lease, key)).at(-1)!;
   assert.ok(first.lease.box, "published sealed: Melon Cloud doesn't see the address");
   assert.equal((first.lease as { urls?: unknown }).urls, undefined);
   const url1 = tunnelUrlOf(first.lease, key)!;
@@ -235,8 +236,10 @@ test("a linked server publishes every new tunnel host name at once (higher gener
   // The tunnel dies (a crash, or the health check gave up on it): it comes back with a new host name, published at once.
   const n0 = cloud.okPuts(sidS()).length;
   r.tunnel.restart("test: tunnel died");
-  await until(() => cloud.okPuts(sidS()).length > n0, 15_000, "the new host name in the cloud");
-  const next = cloud.okPuts(sidS()).at(-1)!;
+  // (While it restarts, the direct addresses alone are published: no dead tunnel name is left in the cloud.)
+  const newTunnel = (p: { lease: unknown }) => { const u = tunnelUrlOf(p.lease as never, key); return !!u && u !== url1; };
+  await until(() => cloud.okPuts(sidS()).slice(n0).some(newTunnel), 15_000, "the new host name in the cloud");
+  const next = cloud.okPuts(sidS()).slice(n0).find(newTunnel)!;
   const url2 = tunnelUrlOf(next.lease, key)!;
   assert.notEqual(url2, url1);
   assert.ok(next.lease.generation > first.lease.generation, "higher generation");
@@ -264,8 +267,9 @@ test("Melon Cloud down: publishing is retried with backoff and lands as soon as 
   const st = JSON.parse(readFileSync(join(S.home, "environment", "discovery-status.json"), "utf8"));
   assert.equal(st.state, "retrying");
   cloud.mode = "ok";
-  await until(() => cloud.okPuts(sidS()).length > n0, 5000, "the retry to land");
-  assert.equal(tunnelUrlOf(cloud.okPuts(sidS()).at(-1)!.lease, key), r.tunnel.url!.replace("https:", "wss:"));
+  // The lease that lands carries the new tunnel name (a direct-only one may land first while the tunnel comes up).
+  const current = (p: { lease: unknown }) => !!r.tunnel.url && tunnelUrlOf(p.lease as never, key) === r.tunnel.url.replace("https:", "wss:");
+  await until(() => cloud.okPuts(sidS()).slice(n0).some(current), 15_000, "the retry to land");
   await until(() => r.discoveryStatus().state === "ok", 2000, "status ok");
 });
 
@@ -294,10 +298,14 @@ test("a restarted server keeps publishing by itself (restored credential and tun
   assert.equal(cloud.deletes.filter((d) => d.serverId === sid).length, 0, "a shutdown doesn't take the lease down");
   S = await serverCore(home);
   assert.equal(S.runtime.identity.serverId, sid);
-  await until(() => cloud.okPuts(sid).length > cloud.okPuts(sid).indexOf(before) + 1 && cloud.okPuts(sid).at(-1)!.lease.generation > before.lease.generation, 15_000, "a publish after the restart");
-  const after = cloud.okPuts(sid).at(-1)!;
+  // The last tunnel name published before, and the first one after (direct-only leases may come between).
+  const tunnelOf = (p: { lease: unknown }) => tunnelUrlOf(p.lease as never, key);
+  const oldUrl = cloud.okPuts(sid).slice(0, cloud.okPuts(sid).indexOf(before) + 1).map(tunnelOf).filter(Boolean).at(-1);
+  const fresh = () => cloud.okPuts(sid).slice(cloud.okPuts(sid).indexOf(before) + 1).find((p) => p.lease.generation > before.lease.generation && !!tunnelOf(p));
+  await until(() => !!fresh(), 15_000, "a publish after the restart");
+  const after = fresh()!;
   assert.equal(after.token, before.token, "the stored server credential");
-  assert.notEqual(tunnelUrlOf(after.lease, key), tunnelUrlOf(before.lease, key), "the restarted tunnel's new host name");
+  assert.notEqual(tunnelOf(after), oldUrl, "the restarted tunnel's new host name");
   assert.equal(S.runtime.discoveryStatus().cloud?.account, cloud.account);
 });
 

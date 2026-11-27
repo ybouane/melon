@@ -16,6 +16,9 @@ export interface EndpointUrl {
   kind: EndpointKind;
   /** `wss://x.trycloudflare.com` / `ws://192.168.1.5:43117` (base URL; the client appends `/v2/connect`). */
   url: string;
+  /** A direct address's network: the local network, the tailnet, a global IPv6 address, or a port the router maps to
+   *  this server. Absent on tunnel URLs and from older servers (a direct URL without it is a LAN one). */
+  via?: "lan" | "tailnet" | "ipv6" | "mapped";
 }
 
 /**

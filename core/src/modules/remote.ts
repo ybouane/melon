@@ -122,14 +122,22 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
         : {}),
     }),
     /** Remote access for this machine: `{tunnel?, direct?, directPort?}` → settings + live status. */
-    "remote.access": async (p: { tunnel?: boolean; direct?: boolean; directPort?: number; repairTunnel?: boolean } = {}) => {
+    "remote.access": async (p: { tunnel?: boolean; direct?: boolean; directPort?: number; portMapping?: boolean; repairTunnel?: boolean } = {}) => {
       const r = need();
       const patch: Record<string, unknown> = {};
-      for (const k of ["tunnel", "direct", "directPort"] as const) if (p[k] !== undefined) patch[k] = p[k];
+      for (const k of ["tunnel", "direct", "directPort", "portMapping"] as const) if (p[k] !== undefined) patch[k] = p[k];
       const settings = Object.keys(patch).length ? await r.configure(patch) : r.settings;
       // A client fell back to SSH because the tunnel didn't answer: get it working again (never turns it on).
       const repair = p.repairTunnel ? await r.repairTunnel() : undefined;
-      return { settings, tunnel: r.tunnel.status, endpoint: r.endpoint(), listening: !!r.server, ...(repair ? { repair } : {}) };
+      return {
+        settings,
+        tunnel: r.tunnel.status,
+        endpoint: r.endpoint(),
+        listening: !!r.server,
+        direct: r.directServer ? { port: r.directServer.port, addresses: r.directAddresses() } : null,
+        portMapping: r.portMapper.status,
+        ...(repair ? { repair } : {}),
+      };
     },
     /**
      * Update this Melon Server to a signed release and restart onto it (docs/MELON-REMOTE.md, "Updates"): what a client

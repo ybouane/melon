@@ -63,6 +63,8 @@ export interface RemoteServerOptions {
   coreVersion: string;
   host?: string;
   port?: number;
+  /** Peers this listener talks to (the direct listener's network policy); others are dropped on connect. Default: all. */
+  acceptPeer?: (remoteAddress: string | undefined) => boolean;
   /** Browser Origins allowed to open the WebSocket (native clients send none). Default: none. */
   allowedOrigins?: string[];
   managedBy?: EnvironmentIdentity["managedBy"];
@@ -411,6 +413,10 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     send(res, 404, { ok: false, error: { code: "not_found", message: "no such endpoint" } });
   };
   const server: Server = createHttpServer(handler);
+  // Before a byte is read: a peer outside the listener's networks gets nothing at all.
+  if (o.acceptPeer) server.on("connection", (sock) => {
+    if (!o.acceptPeer!(sock.remoteAddress)) sock.destroy();
+  });
   server.headersTimeout = 15_000;
   server.requestTimeout = 60_000;
 
