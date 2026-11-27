@@ -62,7 +62,7 @@ struct RowDrop {
 /// Catches ONLY the middle mouse button (button 2) — SwiftUI has no middle-click gesture. hitTest
 /// returns self only while a middle-click is being routed, so left/right clicks, drags and hover pass
 /// straight through to the SwiftUI row underneath. Used to close a tab on middle-click (Chrome parity).
-private final class MiddleClickNSView: NSView {
+final class MiddleClickNSView: NSView {
     var onMiddleClick: () -> Void = {}
     override func hitTest(_ point: NSPoint) -> NSView? {
         switch NSApp.currentEvent?.type {
@@ -74,10 +74,21 @@ private final class MiddleClickNSView: NSView {
         if event.buttonNumber == 2 { onMiddleClick() } else { super.otherMouseUp(with: event) }
     }
 }
-private struct MiddleClick: NSViewRepresentable {
+struct MiddleClick: NSViewRepresentable {
     var action: () -> Void
     func makeNSView(context: Context) -> MiddleClickNSView { let v = MiddleClickNSView(); v.onMiddleClick = action; return v }
     func updateNSView(_ v: MiddleClickNSView, context: Context) { v.onMiddleClick = action }
+}
+
+extension View {
+    /// A middle-click (button 2) on this view; every other click passes through to it as usual.
+    func onMiddleClick(_ action: @escaping () -> Void) -> some View { overlay(MiddleClick(action: action)) }
+}
+
+/// Chrome's rule for the toolbar's Back / Forward / Reload: a middle-click or ⌘-click opens the page in a new tab
+/// behind this one instead of navigating it.
+enum NavClick {
+    static var wantsNewTab: Bool { NSEvent.modifierFlags.contains(.command) }
 }
 
 /// The active Space's accent hex, pushed into the environment so every sidebar row can auto-adapt its
@@ -3348,12 +3359,21 @@ private struct SidebarNavCluster: View {
                 .onAppear { DownloadsPopover.currentAnchor = downloadsAnchor }
                 .help("Downloads").accessibilityLabel("Downloads")
             }
-            button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) { if let id { browser.back(id) } }
-            button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) { if let id { browser.forward(id) } }
+            button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) {
+                if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: -1) } else { browser.back(id) } }
+            }
+            .onMiddleClick { if let id, !isTool, info?.canGoBack == true { browser.openHistoryInNewTab(id, offset: -1) } }
+            button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) {
+                if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: 1) } else { browser.forward(id) } }
+            }
+            .onMiddleClick { if let id, !isTool, info?.canGoForward == true { browser.openHistoryInNewTab(id, offset: 1) } }
             let loading = info?.isLoading == true && !isTool
             button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
-                if let id { if loading { browser.stop(id) } else { browser.reload(id) } }
+                if let id {
+                    if loading { browser.stop(id) } else if NavClick.wantsNewTab, !isTool { browser.openHistoryInNewTab(id, offset: 0) } else { browser.reload(id) }
+                }
             }
+            .onMiddleClick { if let id, !isTool, !loading { browser.openHistoryInNewTab(id, offset: 0) } }
         }
     }
 

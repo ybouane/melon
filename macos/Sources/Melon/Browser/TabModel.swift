@@ -877,6 +877,14 @@ final class BrowserModel: ObservableObject {
     func load(_ id: UUID, _ url: URL) { if let h = hosts[id] { navigate(h, to: url) } }
     /// A pane's back/forward history (for its header's long-press history menu).
     func historyEntries(_ id: UUID) -> [HistoryNavEntry] { hosts[id]?.historyEntries() ?? [] }
+
+    /// The page `offset` steps through this tab's history (−1 back, +1 forward, 0 this page) in a new tab right after it,
+    /// in the background: a middle-click or ⌘-click on Back / Forward / Reload, as in Chrome. This tab stays where it is.
+    func openHistoryInNewTab(_ id: UUID, offset: Int) {
+        let raw = offset == 0 ? info(id)?.url : historyEntries(id).first(where: { $0.offset == offset })?.url
+        guard let raw, !raw.isEmpty, let url = URL(string: raw) else { return }
+        _ = newTab(url: url, activate: false)
+    }
     func goToHistoryOffset(_ id: UUID, _ offset: Int) { hosts[id]?.goToHistoryOffset(offset) }
 
     /// Audio: toggle/set mute for a tab; the page security/SSL info for the Secure modal.

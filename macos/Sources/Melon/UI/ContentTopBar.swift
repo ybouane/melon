@@ -53,8 +53,11 @@ struct PaneHeader: View {
                         backForward(forward: true)
                         navButton(reloadIcon, info != nil) {
                             browser.focusPane(tabId)
-                            if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
+                            if info?.isLoading == true { browser.stop(tabId) }
+                            else if NavClick.wantsNewTab, info?.kind != .tool { browser.openHistoryInNewTab(tabId, offset: 0) }
+                            else { browser.reload(tabId) }
                         }
+                        .onMiddleClick { if info?.isLoading != true, info?.kind != .tool { browser.openHistoryInNewTab(tabId, offset: 0) } }
                     }
                     capsule
                     if #available(macOS 13.0, *), !labelOnly { RecordingStopPill() }
@@ -98,8 +101,11 @@ struct PaneHeader: View {
         let enabled = forward ? (info?.canGoForward ?? false) : (info?.canGoBack ?? false)
         navButton(forward ? "chevron.forward" : "chevron.backward", enabled) {
             browser.focusPane(tabId)
-            forward ? browser.forward(tabId) : browser.back(tabId)
+            // ⌘-click: that page in a new tab behind this one (Chrome).
+            if NavClick.wantsNewTab { browser.openHistoryInNewTab(tabId, offset: forward ? 1 : -1) }
+            else { forward ? browser.forward(tabId) : browser.back(tabId) }
         }
+        .onMiddleClick { if enabled { browser.openHistoryInNewTab(tabId, offset: forward ? 1 : -1) } }
         .contextMenu { historyMenu(forward: forward) }
     }
 
