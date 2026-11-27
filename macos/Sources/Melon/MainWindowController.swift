@@ -1189,6 +1189,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-synced-bg <urlA> <urlB> <urlX>: A loaded in the background, B in front; another device moves A
+        // to X (a synced record). A must not load X until it is opened ('s loop). Logs "synced-bg-test: …".
+        if role == .primary, let a = Self.argValue("--melon-test-synced-bg"),
+           let i = CommandLine.arguments.firstIndex(of: "--melon-test-synced-bg"), CommandLine.arguments.count > i + 3,
+           let ua = URL(string: a), let ub = URL(string: CommandLine.arguments[i + 2]) {
+            let x = CommandLine.arguments[i + 3]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                let ta = self.browser.newTab(url: ua)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    _ = self.browser.newTab(url: ub)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        let t = self.browser.info(ta)!
+                        self.browser.updateSyncedTab(id: ta, url: x, title: "X", spaceId: t.spaceId, pinned: false, folderId: nil)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                            NSLog("%@", "[Melon] synced-bg-test: background after sync url=\(self.browser.info(ta)?.url ?? "-") pending=\(self.browser.info(ta)?.syncedURL ?? "-")")
+                            self.browser.select(ta)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                                NSLog("%@", "[Melon] synced-bg-test: after opening url=\(self.browser.info(ta)?.url ?? "-") pending=\(self.browser.info(ta)?.syncedURL ?? "-")")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
         if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
