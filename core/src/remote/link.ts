@@ -157,6 +157,8 @@ export interface LinkContext {
 /** After a server restarts onto an update it applied itself, its new address arrives as a lease: wait this long for it
  *  (tunnel/direct only) before SSH may be used, so an update over the tunnel never ends in an SSH sign-in. */
 const SELF_UPDATE_WAIT_MS = 120_000;
+/** While a server waits for agent turns to end before moving onto an update: how often to ask it again. */
+const UPGRADE_RETRY_MS = 120_000;
 
 export class EnvironmentLink extends EventEmitter<LinkEvents> {
   state: EnvironmentConnectionState = "disconnected";
@@ -1147,6 +1149,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         this.log("info", `${this.rec.name} installed Melon Server ${r.version} and is restarting onto it`);
       } else if (r.state === "deferred") {
         this.upgradeTried.delete(want); // look again on the next connect
+        // …and while this link stays up (a tunnel link lasts for days): a server from before it restarts by itself once
+        // its turns end only moves over when asked again.
+        this.retryUpgradeLater(c);
         this.log("info", `${this.rec.name} installed Melon Server ${r.version}; it takes over after the ${r.busy ?? "running"} agent turn(s)`);
       } else if (r.state === "manual") {
         this.log("info", `${this.rec.name} installed Melon Server ${r.version}; it was started by hand, so restart it there to use it`);
@@ -1157,6 +1162,16 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       this.log("info", `${this.rec.name} couldn't update itself (${(e as Error).message}); trying over SSH`);
       return false;
     }
+  }
+
+  private upgradeRetry: ReturnType<typeof setTimeout> | null = null;
+  private retryUpgradeLater(c: EnvironmentClient): void {
+    if (this.upgradeRetry) return;
+    this.upgradeRetry = setTimeout(() => {
+      this.upgradeRetry = null;
+      if (this.client === c && !c.closed && this.state === "connected") void this.upgradeIfBehind(c).catch(() => {});
+    }, UPGRADE_RETRY_MS);
+    this.upgradeRetry.unref?.();
   }
 
   private feed(): string | null {
