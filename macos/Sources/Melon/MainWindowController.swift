@@ -1166,6 +1166,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-history-newtab <urlA> <urlB>: A, then B in the same tab, then Back's middle-click (history -1 in a
+        // new tab). Logs "history-newtab-test: …".
+        if role == .primary, let a = Self.argValue("--melon-test-history-newtab"),
+           let i = CommandLine.arguments.firstIndex(of: "--melon-test-history-newtab"), CommandLine.arguments.count > i + 2,
+           let ua = URL(string: a), let ub = URL(string: CommandLine.arguments[i + 2]) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self else { return }
+                let id = self.browser.newTab(url: ua)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    self.browser.go(ub.absoluteString)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        let before = self.browser.tabs.count
+                        self.browser.openHistoryInNewTab(id, offset: -1)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                            let ids = self.browser.tabs.map(\.id)
+                            let idx = ids.firstIndex(of: id) ?? -1
+                            let next = idx >= 0 && idx + 1 < ids.count ? self.browser.info(ids[idx + 1]) : nil
+                            NSLog("%@", "[Melon] history-newtab-test: tabs \(before)→\(self.browser.tabs.count) original=\(self.browser.info(id)?.url ?? "-") active=\(self.browser.activeTabId == id) newRight=\(next?.url ?? "-")")
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
         if role == .primary, CommandLine.arguments.contains("--melon-test-settings-spaces") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
