@@ -471,6 +471,8 @@ struct RemoteConn: Decodable, Equatable {
     var stopped: Bool? = nil
     /// The failure's kind when stopped ("missing-library", "ssh-auth", "key-changed", "incompatible", …).
     var failure: String? = nil
+    /// While connected: the route (tunnel, local network, Tailscale, …) and its latency.
+    var route: ActiveRouteInfo? = nil
 }
 
 /// What an agent badge shows (see AgentBadgeView): the most urgent thing to look at, and whether anything still runs.

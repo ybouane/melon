@@ -3688,6 +3688,16 @@ struct RemoteStatusPill: View {
         guard let c = conn else { return "Checking the connection…" }
         let host = fullHost ?? "the host"
         var t = c.via == "environment" ? "Melon on \(host)." : "Over SSH: \(host)."
+        if c.state == .connected {
+            // How it's reached right now: the route, its address and how fast — and that it's encrypted either way.
+            if let r = c.route {
+                t += "\n" + RouteKindLabel.describe(r)
+                if let a = r.host, a != host, r.kind != "tunnel" { t += "\nAddress: \(a)" }
+                t += "\nEnd-to-end encrypted."
+            } else if c.via != "environment" {
+                t += "\nEach command runs over SSH."
+            }
+        }
         if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
         if c.stopped == true { t += "\nMelon stopped retrying. Fix the problem above, then choose Try Again." }
         else if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
@@ -3743,7 +3753,7 @@ struct RemoteStatusPill: View {
             }
         }
         .onReceive(tick) { if conn?.state == .offline { now = $0 } }
-        .accessibilityLabel("Connection: \(conn?.state == .connected ? "Connected to \(fullHost ?? "the server")" : Self.label(conn, now: now))")
+        .accessibilityLabel("Connection: \(conn?.state == .connected ? "Connected to \(fullHost ?? "the server")\(conn?.route.map { ", " + RouteKindLabel.describe($0) } ?? "")" : Self.label(conn, now: now))")
     }
 }
 

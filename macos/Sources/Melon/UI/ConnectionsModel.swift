@@ -19,6 +19,17 @@ struct RouteStatusInfo: Codable, Identifiable, Hashable {
     var state: String
     var latencyMs: Int?
     var error: String?
+    /// A direct route's network: `lan`, `tailnet`, `ipv6` or `mapped`.
+    var via: String?
+}
+
+/// The route a live session uses: its kind and network, the address, the latency (session pings, else the probe).
+struct ActiveRouteInfo: Codable, Hashable {
+    var kind: String
+    var via: String?
+    var host: String?
+    var latencyMs: Int?
+    var source: String?
 }
 
 /// The server's identity key changed: the link is stopped until the person verifies the new one.
@@ -34,6 +45,7 @@ struct EnvironmentInfo: Codable, Identifiable, Hashable {
     var fingerprint: String
     var state: String
     var activeRoute: String?
+    var active: ActiveRouteInfo?
     var routes: [RouteStatusInfo]
     var coreVersion: String?
     var platform: String?
@@ -114,7 +126,7 @@ struct TunnelStatus: Codable, Hashable {
     var error: String?
 }
 
-struct EndpointURL: Codable, Hashable { var kind: String; var url: String }
+struct EndpointURL: Codable, Hashable { var kind: String; var url: String; var via: String? }
 struct SignedEndpoint: Codable, Hashable {
     var serverId: String
     var generation: Int
@@ -122,13 +134,26 @@ struct SignedEndpoint: Codable, Hashable {
     var expiresAt: Double
     var urls: [EndpointURL]
 }
-struct RemoteSettings: Codable, Hashable { var tunnel: Bool; var direct: Bool; var directPort: Int?; var publish: Bool }
+struct RemoteSettings: Codable, Hashable {
+    var tunnel: Bool; var direct: Bool; var directPort: Int?; var publish: Bool
+    /// The person chose direct on or off (else it follows the tunnel).
+    var directChoice: Bool?
+    var portMapping: Bool?
+}
+/// Router port mapping (NAT-PMP / UPnP) on this Mac.
+struct PortMappingInfo: Codable, Hashable {
+    struct Mapping: Codable, Hashable { var externalIp: String; var externalPort: Int; var `protocol`: String }
+    var state: String
+    var mapping: Mapping?
+    var reason: String?
+}
 /// `remote.access`: this Mac's remote-access settings + live tunnel status + signed endpoint.
 struct AccessInfo: Codable, Hashable {
     var settings: RemoteSettings
     var tunnel: TunnelStatus
     var endpoint: SignedEndpoint?
     var listening: Bool
+    var portMapping: PortMappingInfo?
 }
 
 struct PendingRevocation: Codable, Identifiable, Hashable {
@@ -147,6 +172,35 @@ struct DiagLine: Codable, Identifiable, Hashable { var at: Double; var level: St
 
 /// Display names for route kinds (v1 kinds still decode: `lan`/`vpn` are direct routes).
 enum RouteKindLabel {
+    /// A route's name with its network: "Local network", "Tailscale", "IPv6", "Router port mapping", "Cloudflare tunnel".
+    static func name(_ kind: String?, via: String?) -> String {
+        guard kind == "direct" || kind == "lan" || kind == "vpn" else { return name(kind) }
+        switch via {
+        case "tailnet": return "Tailscale"
+        case "ipv6": return "IPv6"
+        case "mapped": return "Router port mapping"
+        default: return "Local network"
+        }
+    }
+
+    /// The live route in a few words: "Directly, on the local network · 4 ms" / "Through the Cloudflare tunnel · 85 ms".
+    static func describe(_ a: ActiveRouteInfo) -> String {
+        let how: String
+        switch a.kind {
+        case "tunnel": how = "Through the Cloudflare tunnel"
+        case "ssh": how = "Through an SSH connection"
+        case "local": how = "On this computer"
+        default:
+            switch a.via {
+            case "tailnet": how = "Directly, over Tailscale"
+            case "ipv6": how = "Directly, over IPv6"
+            case "mapped": how = "Directly, through your router's port mapping"
+            default: how = a.source == "bonjour" ? "Directly, on the local network (found nearby)" : "Directly, on the local network"
+            }
+        }
+        return a.latencyMs.map { "\(how) · \($0) ms" } ?? how
+    }
+
     static func name(_ kind: String?) -> String {
         switch kind {
         case "direct", "lan", "vpn": return "Local network"
@@ -164,6 +218,7 @@ enum RouteKindLabel {
         case "pairing": return "pairing link"
         case "manual": return "entered by hand"
         case "ssh": return "SSH"
+        case "bonjour": return "found on the local network"
         default: return nil
         }
     }
@@ -357,6 +412,7 @@ final class ConnectionsModel: ObservableObject {
         await setAccess(["direct": on])
         if on { RemoteAccessPrep.offer(.reachable) }
     }
+    func setPortMapping(_ on: Bool) async { await setAccess(["portMapping": on]) }
     private func setAccess(_ p: [String: Any]) async {
         await run("access") { if let a = await rpc("remote.access", p, as: AccessInfo.self) { access = a } }
     }

@@ -146,14 +146,27 @@ struct ConnectionsView: View {
                     Toggle("Reachable through a Cloudflare tunnel", isOn: Binding(get: { m.access?.settings.tunnel ?? false }, set: { v in Task { await m.setTunnel(v) } }))
                         .disabled(m.busy.contains("access") || m.access == nil)
                     if let a = m.access, a.settings.tunnel { tunnelStatus(a.tunnel) }
-                    Toggle("Direct access on the local network", isOn: Binding(get: { m.access?.settings.direct ?? false }, set: { v in Task { await m.setDirect(v) } }))
+                    Toggle("Direct access (local network, Tailscale, IPv6)", isOn: Binding(get: { m.access?.settings.direct ?? false }, set: { v in Task { await m.setDirect(v) } }))
                         .disabled(m.busy.contains("access") || m.access == nil)
+                    if m.access?.settings.directChoice == nil {
+                        Text("On whenever the tunnel is: your devices on the same network (or tailnet) connect straight to this Mac, and the tunnel is the fallback. Connections are end-to-end encrypted and only your devices are let in.")
+                            .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
+                    }
                     if let a = m.access, a.settings.direct {
                         let urls = a.endpoint?.urls.filter { $0.kind == "direct" } ?? []
                         if urls.isEmpty {
                             Text(a.listening ? "Listening; no local address found yet." : "Starting…").font(.system(size: 11)).foregroundStyle(.secondary)
                         }
-                        ForEach(urls, id: \.url) { Text($0.url).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).padding(.leading, 20) }
+                        ForEach(urls, id: \.url) { u in
+                            HStack(spacing: 6) {
+                                Text(RouteKindLabel.name("direct", via: u.via)).font(.system(size: 10.5)).foregroundStyle(.secondary).frame(width: 128, alignment: .leading)
+                                Text(u.url).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                            }
+                            .padding(.leading, 20)
+                        }
+                        Toggle("Ask the router to forward a port (NAT-PMP / UPnP)", isOn: Binding(get: { m.access?.settings.portMapping ?? false }, set: { v in Task { await m.setPortMapping(v) } }))
+                            .disabled(m.busy.contains("access"))
+                        portMappingStatus(a.portMapping)
                     }
                     if m.access == nil {
                         Text("Melon Server isn't available in this Core.").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -162,6 +175,23 @@ struct ConnectionsView: View {
                     pairDevice
                 }.padding(6)
             }
+        }
+    }
+
+    /// What the router said: the public address it forwards, or why it can't (carrier NAT, no NAT-PMP/UPnP).
+    @ViewBuilder private func portMappingStatus(_ p: PortMappingInfo?) -> some View {
+        if let p, p.state != "off" {
+            let text: String = {
+                switch p.state {
+                case "mapped": return p.mapping.map { "Forwarded from \($0.externalIp):\($0.externalPort) (\($0.protocol == "upnp" ? "UPnP" : "NAT-PMP"))" } ?? "Forwarded"
+                case "mapping": return "Asking the router…"
+                default: return "Not available: \(p.reason ?? "the router didn't answer")"
+                }
+            }()
+            Text(text).font(.system(size: 10.5)).foregroundStyle(p.state == "failed" ? Color.orange : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
+        } else {
+            Text("Works on many home routers, not behind carrier NAT. Off unless you turn it on.").font(.system(size: 10.5)).foregroundStyle(.secondary).padding(.leading, 20)
         }
     }
 
@@ -442,7 +472,7 @@ private struct EnvironmentCard: View {
                 HStack(spacing: 8) {
                     Circle().fill(dot).frame(width: 9, height: 9)
                     Text(env.name).font(.system(size: 13.5, weight: .semibold))
-                    Text(env.state + (env.state == "connected" && env.activeRoute != nil ? " · \(RouteKindLabel.name(env.activeRoute))" : ""))
+                    Text(env.state == "connected" ? (env.active.map(RouteKindLabel.describe) ?? "connected · \(RouteKindLabel.name(env.activeRoute))") : env.state)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                     if let m = env.managedBy { Text(m == "service" ? "service" : (m == "ephemeral" ? "temporary" : m)).font(.system(size: 10)).padding(.horizontal, 6).padding(.vertical, 1).background(Color.primary.opacity(0.08)).cornerRadius(4) }
                     Spacer()
@@ -516,6 +546,10 @@ private struct EnvironmentCard: View {
     /// v1 summaries report `lan`/`vpn` where routes now say `direct`; match on the normalized kind.
     private static func isActive(_ r: RouteStatusInfo, _ env: EnvironmentInfo) -> Bool {
         guard env.state == "connected", let a = env.activeRoute else { return false }
+        // Several direct addresses: the one in use is the one whose host the session connects to.
+        if let h = env.active?.host, let u = r.url, let rh = URL(string: u)?.host {
+            return rh.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) == h && r.kind == env.active?.kind
+        }
         let norm: (String) -> String = { ["lan", "vpn"].contains($0) ? "direct" : $0 }
         return norm(a) == norm(r.kind)
     }
@@ -563,7 +597,7 @@ private struct RouteRow: View {
         HStack(spacing: 8) {
             Toggle("", isOn: Binding(get: { route.enabled }, set: { _ in toggle() })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
             Circle().fill(stateColor).frame(width: 7, height: 7)
-            Text(RouteKindLabel.name(route.kind)).font(.system(size: 12, weight: isActive ? .semibold : .regular))
+            Text(RouteKindLabel.name(route.kind, via: route.via)).font(.system(size: 12, weight: isActive ? .semibold : .regular))
             Text(route.url ?? route.sshHost ?? "").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             if let s = RouteKindLabel.source(route.source), route.kind != "ssh" { Text(s).font(.system(size: 9.5)).foregroundStyle(.secondary) }
             if isActive { Text("in use").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green) }
@@ -680,7 +714,7 @@ struct SpaceConnectionStatus: View {
                     Text("The server presented a different identity")
                 } else {
                     Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
-                    Text(e.state == "connected" ? "Connected via \(RouteKindLabel.name(e.activeRoute))" : e.state.capitalized)
+                    Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? "Connected via \(RouteKindLabel.name(e.activeRoute))") : e.state.capitalized)
                     if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· temporary server").foregroundStyle(.secondary) }
                 }
                 Button("Connections…") { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
