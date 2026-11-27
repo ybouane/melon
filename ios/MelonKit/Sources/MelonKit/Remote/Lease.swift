@@ -24,12 +24,15 @@ enum EndpointLease {
     struct Accepted: Equatable, Sendable {
         var mark: LeaseMark
         var expiresAt: Double
-        var urls: [(kind: Route.Kind, url: String)]
+        var urls: [(kind: Route.Kind, url: String, via: Route.Via?)]
 
         static func == (a: Accepted, b: Accepted) -> Bool {
             a.mark == b.mark && a.expiresAt == b.expiresAt && a.urls.map(\.url) == b.urls.map(\.url)
-                && a.urls.map(\.kind) == b.urls.map(\.kind)
+                && a.urls.map(\.kind) == b.urls.map(\.kind) && a.urls.map(\.via) == b.urls.map(\.via)
         }
+
+        /// The lease's addresses as routes.
+        var routes: [Route] { urls.map { Route(kind: $0.kind, url: $0.url, source: .lease, via: $0.via) } }
     }
 
     static func message(_ bodyWithoutSig: JSON) -> String { "melon-endpoint/1\n" + MelonSecure.canonicalJSON(bodyWithoutSig) }
@@ -70,11 +73,14 @@ enum EndpointLease {
             body["urls"] = nil
         }
         guard let urls = (opened ?? body["urls"])?.array else { return .failure(.malformed) }
-        var parsed: [(kind: Route.Kind, url: String)] = []
+        var parsed: [(kind: Route.Kind, url: String, via: Route.Via?)] = []
         for u in urls {
             guard let k = u["kind"]?.string, let kind = Route.Kind(rawValue: k), let url = u["url"]?.string,
                   url.hasPrefix("ws://") || url.hasPrefix("wss://") else { return .failure(.malformed) }
-            parsed.append((kind, url))
+            // `via` (and any other field a newer server adds) is part of what was signed and stays in `body`; a `via`
+            // this phone doesn't know just leaves the route unlabelled (a direct one then counts as the local network).
+            let via = kind == .direct ? u["via"]?.string.flatMap(Route.Via.init(rawValue:)) : nil
+            parsed.append((kind, url, via))
         }
         guard MelonSecure.serverId(of: edPub) == serverId else { return .failure(.wrongServer) }
         body["sig"] = nil

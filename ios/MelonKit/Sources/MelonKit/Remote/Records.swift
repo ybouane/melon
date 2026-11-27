@@ -124,15 +124,16 @@ struct ServerRecord: Codable, Equatable, Sendable {
 private struct LossyRoute: Decodable {
     let route: Route?
 
-    private enum K: String, CodingKey { case kind, url, source }
+    private enum K: String, CodingKey { case kind, url, source, via }
 
     init(from decoder: Decoder) throws {
         guard let c = try? decoder.container(keyedBy: K.self), let kind = try? c.decode(String.self, forKey: .kind),
               let url = try? c.decode(String.self, forKey: .url) else { route = nil; return }
         let source = ((try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil).flatMap(Route.Source.init(rawValue:)) ?? .pairing
+        let via = ((try? c.decodeIfPresent(String.self, forKey: .via)) ?? nil).flatMap(Route.Via.init(rawValue:))
         switch kind {
         case "direct", "tunnel":
-            route = Route(kind: Route.Kind(rawValue: kind)!, url: url, source: source)
+            route = Route(kind: Route.Kind(rawValue: kind)!, url: url, source: source, via: via)
         case "lan", "tailscale":
             // v1: https://host:port served `/v1`; the same host may serve `/v2` — kept as a hint, never trusted.
             let ws = url.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://")

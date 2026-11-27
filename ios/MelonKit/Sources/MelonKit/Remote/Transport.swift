@@ -104,12 +104,15 @@ enum Transport {
         return u.code == .cannotFindHost || u.code == .dnsLookupFailed
     }
 
-    /// When each route is tried: direct routes at once (the last good one first), tunnels a little later so a reachable
-    /// LAN address wins without waiting on the internet; with no direct route, tunnels start at once.
+    /// When each route is tried: direct routes at once, best first (local network, tailnet, IPv6, a router-mapped port;
+    /// within one kind the last good one, then manual ones), tunnels a little later so a reachable direct address wins
+    /// without waiting on the internet; with no direct route, or when the tunnel was the last good route, tunnels start
+    /// at once.
     static func schedule(_ routes: [Route], lastGood: String?) -> [(route: Route, delay: Duration)] {
         let rank = { (r: Route) in r.url == lastGood ? 0 : r.source == .manual ? 1 : 2 }
-        let direct = routes.filter { $0.kind == .direct }.sorted { rank($0) < rank($1) }
-        let tunnels = routes.filter { $0.kind == .tunnel }.sorted { rank($0) < rank($1) }
+        let order = { (a: Route, b: Route) in (a.preference, rank(a)) < (b.preference, rank(b)) }
+        let direct = routes.filter { $0.kind == .direct }.sorted(by: order)
+        let tunnels = routes.filter { $0.kind == .tunnel }.sorted(by: order)
         var out: [(Route, Duration)] = []
         for (i, r) in direct.enumerated() { out.append((r, .milliseconds(100 * i))) }
         let lastWasTunnel = tunnels.contains { $0.url == lastGood }
@@ -120,13 +123,25 @@ enum Transport {
 
     struct RaceFailure: Error, Sendable { var errors: [(url: String, error: Error)] }
 
-    /// Open the first route that answers. Routes start staggered (`schedule`); a tunnel whose name doesn't resolve yet
-    /// is retried quickly (1 s, 2 s, 4 s) since new Quick Tunnel names take a few seconds to appear in DNS.
+    /// How long an opened route waits for a better one still being tried before it is taken (a LAN address answering
+    /// 100 ms after the tunnel still wins).
+    static let betterRouteGrace: Duration = .milliseconds(300)
+
+    private enum Outcome: Sendable {
+        case opened(Socket)
+        case failed(url: String)
+        case graceOver
+    }
+
+    /// Open the best route that answers. Routes start staggered (`schedule`); once one opens, a better one still being
+    /// tried gets `grace` to open too (then the best opened wins). A tunnel whose name doesn't resolve yet is retried
+    /// quickly (1 s, 2 s, 4 s) since new Quick Tunnel names take a few seconds to appear in DNS.
     static func race(_ routes: [Route], lastGood: String?, directTimeout: Duration = .seconds(3),
-                     tunnelTimeout: Duration = .seconds(10), dnsRetries: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) async throws -> Socket {
+                     tunnelTimeout: Duration = .seconds(10), grace: Duration = betterRouteGrace,
+                     dnsRetries: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) async throws -> Socket {
         let plan = schedule(routes, lastGood: lastGood)
         guard !plan.isEmpty else { throw RaceFailure(errors: []) }
-        return try await withThrowingTaskGroup(of: Socket?.self) { group in
+        return try await withThrowingTaskGroup(of: Outcome.self) { group in
             let errors = Mutex<[(url: String, error: Error)]>([])
             for (route, delay) in plan {
                 group.addTask {
@@ -134,7 +149,7 @@ enum Transport {
                     var retries = route.kind == .tunnel ? dnsRetries[...] : []
                     while true {
                         do {
-                            return try await open(route, timeout: route.kind == .direct ? directTimeout : tunnelTimeout)
+                            return .opened(try await open(route, timeout: route.kind == .direct ? directTimeout : tunnelTimeout))
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
@@ -143,26 +158,87 @@ enum Transport {
                                 continue
                             }
                             errors.withLock { $0.append((route.url, error)) }
-                            return nil
+                            return .failed(url: route.url)
                         }
                     }
                 }
             }
-            var winner: Socket?
-            while true {
-                let next: Socket??
-                do { next = try await group.next() } catch { continue } // a child cancelled after the winner
-                guard let result = next else { break }                  // every route answered
-                guard let s = result else { continue }
-                if winner == nil {
-                    winner = s
-                    group.cancelAll()
-                } else {
-                    s.discard() // opened in the same instant as the winner
-                }
+            // Routes still being tried, by url → preference (a finished route leaves; a socket names its route).
+            var running = Dictionary(plan.map { ($0.route.url, $0.route.preference) }, uniquingKeysWith: min)
+            var best: Socket?
+            var graceArmed = false
+            var done = false
+            func betterStillRunning() -> Bool {
+                guard let best else { return true }
+                return running.values.contains { $0 < best.route.preference }
             }
-            if let winner { return winner }
+            while true {
+                let next: Outcome?
+                do { next = try await group.next() } catch { continue } // a child cancelled after the winner
+                guard let outcome = next else { break }                 // every route answered
+                switch outcome {
+                case .opened(let s):
+                    running[s.route.url] = nil
+                    if done { s.discard(); continue }                   // opened in the same instant as the winner
+                    if let b = best, b.route.preference <= s.route.preference { s.discard() }
+                    else {
+                        best?.discard()
+                        best = s
+                    }
+                case .failed(let url):
+                    running[url] = nil
+                case .graceOver:
+                    if !done, best != nil { done = true }
+                }
+                if !done, best != nil {
+                    if !betterStillRunning() { done = true }
+                    else if !graceArmed {
+                        graceArmed = true
+                        group.addTask {
+                            try await Task.sleep(for: grace)
+                            return .graceOver
+                        }
+                    }
+                }
+                if done { group.cancelAll() }
+            }
+            if let best { return best }
             throw RaceFailure(errors: errors.withLock { $0 })
         }
+    }
+
+    /// The cheap check before moving a live session to another route: `GET <base>/v2/hello` (ws → http, wss → https)
+    /// must answer `{melon: true, serverId}` with this server's id, within `timeout`. Returns how long it took. Proves
+    /// nothing about identity (the Noise handshake on the new route does); it only says the address answers now.
+    static func probeHello(_ route: Route, serverId: String, timeout: Duration = .milliseconds(2500)) async throws -> Duration {
+        guard var c = URLComponents(string: route.url), let scheme = c.scheme?.lowercased() else {
+            throw MelonKitError.protocolError("Not a server address: \(route.url)")
+        }
+        c.scheme = scheme == "wss" || scheme == "https" ? "https" : "http"
+        c.path = "/v2/hello"
+        c.query = nil
+        c.fragment = nil
+        guard let url = c.url else { throw MelonKitError.protocolError("Not a server address: \(route.url)") }
+        let config = URLSessionConfiguration.ephemeral
+        let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+        config.timeoutIntervalForRequest = seconds
+        config.timeoutIntervalForResource = seconds
+        config.waitsForConnectivity = false
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: seconds)
+        req.setValue("application/json", forHTTPHeaderField: "accept")
+        let clock = ContinuousClock()
+        let t0 = clock.now
+        let (data, response) = try await session.data(for: req)
+        let took = clock.now - t0
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 64 * 1024, let j = try? JSON.parse(data),
+              j["melon"]?.bool == true else {
+            throw MelonKitError.offline("\(route.host) is not a Melon Server.")
+        }
+        guard j["serverId"]?.string == serverId else { throw MelonKitError.offline("\(route.host) is a different Melon Server.") }
+        return took
     }
 }

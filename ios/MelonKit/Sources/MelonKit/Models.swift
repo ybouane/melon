@@ -314,16 +314,22 @@ public struct SpaceGrant: Identifiable, Hashable, Codable, Sendable {
 public struct Route: Hashable, Codable, Sendable {
     /// `direct` = LAN / Tailscale / any address the phone dials itself; `tunnel` = a Cloudflare Quick Tunnel.
     public enum Kind: String, Codable, Sendable { case direct, tunnel }
-    /// Where the address came from: the pairing link, a signed endpoint lease, or "Update server address".
-    public enum Source: String, Codable, Sendable { case pairing, lease, manual }
+    /// Where the address came from: the pairing link, a signed endpoint lease, "Update server address", or found on the
+    /// local network by Bonjour (never stored: it is looked for again each time).
+    public enum Source: String, Codable, Sendable { case pairing, lease, manual, bonjour }
+    /// How a direct address reaches the server (a lease's `via`): the local network, a Tailscale tailnet, a global IPv6
+    /// address, or a port the server mapped on its router (a public IPv4). Absent on tunnels and on older servers' entries.
+    public enum Via: String, Codable, Sendable { case lan, tailnet, ipv6, mapped }
     public var kind: Kind
     public var url: String
     public var source: Source
+    public var via: Via?
 
-    public init(kind: Kind, url: String, source: Source) {
+    public init(kind: Kind, url: String, source: Source, via: Via? = nil) {
         self.kind = kind
         self.url = url
         self.source = source
+        self.via = kind == .direct ? via : nil
     }
 
     /// `wss://x.trycloudflare.com` (or any `wss`) is a tunnel; a `ws://` address is dialled directly.
@@ -331,6 +337,49 @@ public struct Route: Hashable, Codable, Sendable {
         guard let u = URLComponents(string: url) else { return .direct }
         if u.host?.lowercased().hasSuffix(".trycloudflare.com") == true { return .tunnel }
         return u.scheme?.lowercased() == "wss" ? .tunnel : .direct
+    }
+
+    /// How a direct route reaches the server; a direct entry without `via` (an older server, a pairing link) counts as
+    /// the local network. Nil for a tunnel.
+    public var effectiveVia: Via? { kind == .tunnel ? nil : via ?? .lan }
+
+    /// Lower is better: the phone prefers the shortest path and moves to it when it becomes reachable. The same order
+    /// as the Mac's (core/src/remote/link.ts).
+    public var preference: Int {
+        switch effectiveVia {
+        case .lan: 10
+        case .tailnet: 12
+        case .ipv6: 14
+        case .mapped: 16
+        case nil: 20
+        }
+    }
+
+    /// The address's host (no brackets around IPv6) and port, for showing.
+    public var host: String {
+        guard let u = URLComponents(string: url), let h = u.host else { return url }
+        let bare = h.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return u.port.map { bare.contains(":") ? "[\(bare)]:\($0)" : "\(bare):\($0)" } ?? bare
+    }
+
+    private enum K: String, CodingKey { case kind, url, source, via }
+
+    /// Lenient about `via` and `source`: a value a newer Melon adds never makes the route unreadable.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        let kind = try c.decode(Kind.self, forKey: .kind)
+        let url = try c.decode(String.self, forKey: .url)
+        let source = ((try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil).flatMap(Source.init(rawValue:)) ?? .pairing
+        let via = ((try? c.decodeIfPresent(String.self, forKey: .via)) ?? nil).flatMap(Via.init(rawValue:))
+        self.init(kind: kind, url: url, source: source, via: via)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: K.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(url, forKey: .url)
+        try c.encode(source, forKey: .source)
+        try c.encodeIfPresent(via, forKey: .via)
     }
 }
 
