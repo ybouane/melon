@@ -1438,12 +1438,8 @@ private struct SpaceSwitcher: View {
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
         if space.folder?.ssh != nil { l += ", remote, " + RemoteStatusPill.label(model.remoteConn[space.id]) }
-        switch badges.status(space: space.id) {
-        case .running: l += ", agent working"
-        case .needsYou: l += ", needs your attention"
-        case .doneUnseen: l += ", agent has updates"
-        case .idle: break
-        }
+        let b = badges.badge(space: space.id)
+        if !b.isEmpty { l += ", " + b.label }
         return l
     }
 
@@ -1577,14 +1573,14 @@ private struct SpaceSwitcher: View {
             ForEach(spaces) { space in
                 let isActive = space.id == model.activeSpaceId
                 SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: isActive, size: size,
-                          status: badges.status(space: space.id),
+                          badge: badges.badge(space: space.id),
                           remote: space.folder?.ssh != nil,
                           conn: model.remoteConn[space.id]?.state,
                           accentHex: accentHex,
                           onHover: { hoverChanged(space.id, $0) })
                     .id(space.id)
                     // A tile's badges stick out past its corner: keep them above the next tile.
-                    .zIndex(badges.status(space: space.id) != .idle || space.folder?.ssh != nil ? 1 : 0)
+                    .zIndex(!badges.badge(space: space.id).isEmpty || space.folder?.ssh != nil ? 1 : 0)
                     .anchorPreference(key: SpaceTileAnchors.self, value: .bounds) { [space.id: $0] }
                     .contentShape(Rectangle())
                     .onTapGesture { hideTip(); select(space.id) }
@@ -1767,7 +1763,7 @@ private struct SpaceTile: View {
     let space: Space
     let active: Bool
     let size: CGFloat
-    let status: AmbientStatus
+    let badge: AgentBadge
     let remote: Bool
     let conn: RemoteConn.State?
     let accentHex: String?
@@ -1837,8 +1833,8 @@ private struct SpaceTile: View {
         // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
         // connecting/reconnecting, red offline, faint when disconnected).
         // The agent badge takes the top-right corner; a remote marker then moves to the bottom-right.
-        if status != .idle {
-            AgentStatusDot(status: status, size: 7, backing: Theme.frame(accentHex)).offset(x: 1, y: -1)
+        if !badge.isEmpty {
+            AgentBadgeView(badge: badge, size: max(10, size * 0.38), ring: Theme.frame(accentHex)).offset(x: 3, y: -3)
         }
         if remote && hasIcon {
             Image(systemName: "network")
@@ -1846,39 +1842,80 @@ private struct SpaceTile: View {
                 .foregroundStyle(RemoteStatusPill.color(conn) ?? Theme.frameTextFaint(accentHex))
                 .padding(1.5)
                 .background(Circle().fill(Theme.frame(accentHex)))
-                .offset(x: 3, y: status != .idle ? size - 9 : -3)
+                .offset(x: 3, y: !badge.isEmpty ? size - 9 : -3)
         }
     }
 }
 
 /// The agent badge on a tab or Space icon: a spinning ring while an agent works, an orange dot when it waits on you
 /// (a permission, a question, or an error), a green dot when a finished turn hasn't been looked at yet.
-struct AgentStatusDot: View {
-    let status: AmbientStatus
-    var size: CGFloat = 7
-    /// The surface behind the icon, drawn as a rim so the badge reads on top of any favicon.
-    var backing: Color
-    @State private var spin = false
+/// The agent badge, the same on every icon (tab, Space, Dock; the iPhone follows it): top-right, its colour says what
+/// happened — amber waiting for you, red stopped with an error, green finished and not seen — never the Space's colour;
+/// graphite while it only works. The glyph says what's going on now: "!" when it waits for you, a spinner while any
+/// agent runs, "!" on red. A ring in the surface's colour keeps it apart from the icon under it.
+struct AgentBadgeView: View {
+    let badge: AgentBadge
+    var size: CGFloat = 9
+    /// The surface behind the icon: the ring around the badge.
+    var ring: Color
+    /// False when something else goes on the circle (the Dock's count).
+    var glyph = true
+    @Environment(\.colorScheme) private var scheme
+
+    static let needsYou = Color(red: 1, green: 0.624, blue: 0.039)      // #FF9F0A
+    static let failed = Color(red: 1, green: 0.271, blue: 0.227)        // #FF453A
+    static let done = Color(red: 0.188, green: 0.820, blue: 0.345)      // #30D158
+
+    private var fill: Color {
+        switch badge.attention {
+        case .needsYou: Self.needsYou
+        case .failed: Self.failed
+        case .done: Self.done
+        case .none: scheme == .dark ? Color(white: 0.96) : Color(white: 0.11)
+        }
+    }
+
+    /// Ink on the fill: dark on amber and green, white on red, the opposite of graphite.
+    private var ink: Color {
+        switch badge.attention {
+        case .needsYou, .done: Color.black.opacity(0.85)
+        case .failed: .white
+        case .none: scheme == .dark ? .black : .white
+        }
+    }
 
     var body: some View {
-        ZStack {
-            Circle().fill(backing).frame(width: size + 3, height: size + 3)
-            switch status {
-            case .running:
-                Circle().trim(from: 0, to: 0.72)
-                    .stroke(Theme.running, style: StrokeStyle(lineWidth: max(1.4, size * 0.24), lineCap: .round))
-                    .frame(width: size - 1, height: size - 1)
-                    .rotationEffect(.degrees(spin ? 360 : 0))
-                    .animation(Motion.anim(.linear(duration: 0.9).repeatForever(autoreverses: false)), value: spin)
-                    .onAppear { spin = true }
-            case .needsYou: Circle().fill(Theme.needsYou).frame(width: size, height: size)
-            case .doneUnseen: Circle().fill(Theme.doneUnseen).frame(width: size, height: size)
-            case .idle: EmptyView()
+        if !badge.isEmpty {
+            ZStack {
+                Circle().fill(fill)
+                if !glyph {
+                    EmptyView()
+                } else if badge.attention == .needsYou || (badge.attention == .failed && !badge.running) {
+                    Text("!").font(.system(size: size * 0.72, weight: .heavy, design: .rounded)).foregroundStyle(ink)
+                } else if badge.running {
+                    BadgeSpinner(color: ink, lineWidth: max(1.1, size * 0.15)).frame(width: size * 0.58, height: size * 0.58)
+                }
             }
+            .frame(width: size, height: size)
+            .background(Circle().fill(ring).padding(-1.5))
+            .allowsHitTesting(false)
+            .help(badge.label.prefix(1).uppercased() + badge.label.dropFirst())
+            .accessibilityHidden(true)
         }
-        .allowsHitTesting(false)
-        .help(status == .running ? "Agent working" : status == .needsYou ? "Agent needs you" : "Agent has updates")
-        .accessibilityHidden(true)
+    }
+}
+
+/// The badge's spinner: an open arc turning once a second (still under Reduce Motion).
+private struct BadgeSpinner: View {
+    let color: Color
+    let lineWidth: CGFloat
+    @State private var spin = false
+    var body: some View {
+        Circle().trim(from: 0, to: 0.72)
+            .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+            .rotationEffect(.degrees(spin ? 360 : 0))
+            .animation(Motion.anim(.linear(duration: 0.9).repeatForever(autoreverses: false)), value: spin)
+            .onAppear { spin = true }
     }
 }
 
@@ -3175,13 +3212,10 @@ private struct Favicon: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 4))
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .topTrailing) {
             if let run = BrowserModel.agentRunId(for: tab.url) {
-                let status = badges.status(run: run)
-                if status != .idle {
-                    AgentStatusDot(status: status, size: max(6, size * 0.42), backing: Theme.frame(accentHex))
-                        .offset(x: size * 0.22, y: size * 0.22)
-                }
+                AgentBadgeView(badge: badges.badge(run: run), size: max(8, size * 0.5), ring: Theme.frame(accentHex))
+                    .offset(x: size * 0.25, y: -size * 0.25)
             }
         }
     }

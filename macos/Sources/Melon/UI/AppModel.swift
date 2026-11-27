@@ -473,6 +473,36 @@ struct RemoteConn: Decodable, Equatable {
     var failure: String? = nil
 }
 
+/// What an agent badge shows (see AgentBadgeView): the most urgent thing to look at, and whether anything still runs.
+/// A Space's or the app's badge combines its runs' (`merge`).
+struct AgentBadge: Equatable {
+    enum Attention: Int, Comparable {
+        case none = 0, done, failed, needsYou
+        static func < (a: Attention, b: Attention) -> Bool { a.rawValue < b.rawValue }
+    }
+    var attention: Attention = .none
+    var running = false
+    var isEmpty: Bool { attention == .none && !running }
+
+    mutating func merge(_ o: AgentBadge) {
+        attention = max(attention, o.attention)
+        running = running || o.running
+    }
+
+    /// Spoken form ("agent working, has updates").
+    var label: String {
+        var parts: [String] = []
+        switch attention {
+        case .needsYou: parts.append("an agent needs you")
+        case .failed: parts.append("an agent stopped with an error")
+        case .done: parts.append("agent has updates")
+        case .none: break
+        }
+        if running { parts.append("agent working") }
+        return parts.joined(separator: ", ")
+    }
+}
+
 /// Agent activity for the badges on tab and Space icons, shared by every window: each run's last state and Space,
 /// local (activity snapshots) and remote (relayed `agent.updated`).
 @MainActor
@@ -481,7 +511,7 @@ final class AgentBadges: ObservableObject {
     @Published private(set) var runStates: [String: (state: String, spaceId: String?)] = [:]
     /// Runs whose turn ended while they weren't on screen: done → "has updates", error → "needs you". Cleared when
     /// the run's tab is shown or the run starts another turn.
-    @Published private(set) var unseenRuns: [String: AmbientStatus] = [:]
+    @Published private(set) var unseenRuns: [String: AgentBadge.Attention] = [:]
     /// Each window's agent runs on screen right now (registered by the window controllers).
     var visibleProviders: [ObjectIdentifier: () -> Set<String>] = [:]
     private func visibleRuns() -> Set<String> { visibleProviders.values.reduce(into: Set<String>()) { $0.formUnion($1()) } }
@@ -496,7 +526,7 @@ final class AgentBadges: ObservableObject {
         if Self.busyStates.contains(state) {
             if unseenRuns[id] != nil { unseenRuns[id] = nil }
         } else if let prev, Self.busyStates.contains(prev), state == "done" || state == "error", !visibleRuns().contains(id) {
-            unseenRuns[id] = state == "error" ? .needsYou : .doneUnseen
+            unseenRuns[id] = state == "error" ? .failed : .done
         }
     }
 
@@ -505,14 +535,38 @@ final class AgentBadges: ObservableObject {
         for id in ids where unseenRuns[id] != nil { unseenRuns[id] = nil }
     }
 
-    /// The badge for one run: working, waiting on you (a permission or question), or finished with unseen output.
-    func status(run id: String) -> AmbientStatus {
-        guard let s = runStates[id]?.state else { return .idle }
+    /// One run's badge: waiting on you (a permission or question), working, or finished with output not seen yet.
+    func badge(run id: String) -> AgentBadge {
+        guard let s = runStates[id]?.state else { return AgentBadge() }
         switch s {
-        case "waiting": return .needsYou
-        case "thinking", "running": return .running
-        default: return unseenRuns[id] ?? .idle
+        case "waiting": return AgentBadge(attention: .needsYou)
+        case "thinking", "running": return AgentBadge(running: true)
+        default: return AgentBadge(attention: unseenRuns[id] ?? .none)
         }
+    }
+
+    /// A Space's badge: all its runs combined.
+    func badge(space id: String) -> AgentBadge {
+        var b = AgentBadge()
+        for (rid, r) in runStates where r.spaceId == id { b.merge(badge(run: rid)) }
+        return b
+    }
+
+    /// The app's badge (the Dock icon): every run combined, and how many want a look (unseen results, waiting on you).
+    func appBadge() -> (badge: AgentBadge, count: Int) {
+        var b = AgentBadge(), n = 0
+        for rid in runStates.keys {
+            let one = badge(run: rid)
+            b.merge(one)
+            if one.attention != .none { n += 1 }
+        }
+        return (b, n)
+    }
+
+    /// The single-status form some callers still read.
+    func status(run id: String) -> AmbientStatus {
+        let b = badge(run: id)
+        return b.attention == .needsYou || b.attention == .failed ? .needsYou : b.running ? .running : b.attention == .done ? .doneUnseen : .idle
     }
 
     /// A Space's badge rolls up its runs: needs you > working > has updates.

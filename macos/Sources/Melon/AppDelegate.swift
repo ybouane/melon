@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DockBadge.shared.start()   // agents' badge on the Dock icon
         Diagnostics.shared.start()   // first, so the log file catches everything after it
         TestKeys.startIfAsked()
         // Load the Chromium engine framework (if embedded) BEFORE anything touches EngineBridge.
