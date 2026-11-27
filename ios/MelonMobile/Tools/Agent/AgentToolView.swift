@@ -29,9 +29,20 @@ struct AgentToolView: View {
         }
         .toolbar {
             if runId != nil {
+                // The plan's weekly usage, as beside the desktop's context ring (nothing when the provider reports none).
+                if !catalog.planLimits(for: nil).isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) { AgentPlanMeter(limits: catalog.planLimits(for: nil)) }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("New Session", systemImage: "square.and.pencil") { runId = nil }
                 }
+            }
+        }
+        // Other sessions on the machine report usage too: look again now and then while the conversation is open.
+        .task(id: runId) {
+            while runId != nil, !Task.isCancelled {
+                await catalog.refreshPlan()
+                try? await Task.sleep(for: .seconds(60))
             }
         }
         .task { await catalog.load() }
@@ -861,5 +872,74 @@ struct TypingDots: View {
             }
             .accessibilityLabel("Writing")
         }
+    }
+}
+
+/// The plan's usage in the header, as the desktop shows it: the weekly window ("Week 18%" with a small bar; the 5-hour
+/// one when there's no weekly), amber from 80 %, red from 90 %. Tapping it shows every window and when each resets.
+struct AgentPlanMeter: View {
+    let limits: [AgentCatalog.PlanLimit]
+    @State private var open = false
+
+    static let names: [String: String] = [
+        "five_hour": "5-hour limit", "primary": "5-hour limit", "seven_day": "Weekly limit", "secondary": "Weekly limit",
+        "seven_day_opus": "Weekly · Opus", "seven_day_sonnet": "Weekly · Sonnet", "monthly": "Monthly limit",
+    ]
+    static let order = ["five_hour", "primary", "seven_day", "secondary", "seven_day_opus", "seven_day_sonnet", "monthly"]
+
+    /// The one the header shows: weekly first, else monthly, else the 5-hour window.
+    private var headline: AgentCatalog.PlanLimit? {
+        for w in ["seven_day", "secondary", "monthly", "five_hour", "primary"] { if let l = limits.first(where: { $0.window == w }) { return l } }
+        return limits.first
+    }
+
+    static func tint(_ used: Double) -> Color { used >= 0.9 ? .red : used >= 0.8 ? .orange : .accentColor }
+    static func pct(_ used: Double) -> Int { Int((used * 100).rounded()) }
+
+    var body: some View {
+        if let h = headline {
+            Button { open = true } label: {
+                HStack(spacing: 5) {
+                    Text(h.window.hasPrefix("five") || h.window == "primary" ? "5h" : h.window == "monthly" ? "Month" : "Week")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.25))
+                        Capsule().fill(Self.tint(h.used)).frame(width: max(2, 22 * min(1, h.used)))
+                    }
+                    .frame(width: 22, height: 4)
+                    Text("\(Self.pct(h.used))%").font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(h.used >= 0.8 ? Self.tint(h.used) : .primary)
+                }
+                .padding(.horizontal, 2)
+            }
+            .accessibilityLabel("\(Self.names[h.window] ?? "Usage"): \(Self.pct(h.used)) percent used")
+            .popover(isPresented: $open) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Plan usage").font(.headline)
+                    ForEach(limits.sorted { (Self.order.firstIndex(of: $0.window) ?? 99) < (Self.order.firstIndex(of: $1.window) ?? 99) }, id: \.window) { l in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(Self.names[l.window] ?? l.window).font(.subheadline)
+                                Spacer()
+                                Text("\(Self.pct(l.used))% used").font(.subheadline.monospacedDigit()).foregroundStyle(l.used >= 0.8 ? Self.tint(l.used) : .secondary)
+                            }
+                            ProgressView(value: min(1, l.used)).tint(Self.tint(l.used))
+                            if let r = l.resetsAt { Text(Self.resets(r)).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
+                .padding(16)
+                .frame(minWidth: 260)
+                .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    static func resets(_ at: Date) -> String {
+        let d = at.timeIntervalSinceNow
+        if d <= 0 { return "Resets now" }
+        if d < 3600 { return "Resets in \(max(1, Int(d / 60))) min" }
+        if d < 86_400 { return "Resets at \(at.formatted(date: .omitted, time: .shortened))" }
+        return "Resets \(at.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 }

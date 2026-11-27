@@ -41,6 +41,9 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
                     ["id": "claude-opus-4-8", "label": "Opus 4.8", "harness": "claude", "available": true, "efforts": ["low", "medium", "high", "xhigh", "max"]],
                     ["id": "claude-sonnet-4-8", "label": "Sonnet 4.8", "harness": "claude", "available": true, "efforts": ["low", "medium", "high", "max"]],
                     ["id": "claude-haiku-4-8", "label": "Haiku 4.8", "harness": "claude", "available": true],
+                ], "planLimits": [
+                    ["window": "five_hour", "used": 0.42, "resetsAt": .number((Date().timeIntervalSince1970 + 7_200) * 1000), "status": "allowed", "at": 0],
+                    ["window": "seven_day", "used": 0.83, "resetsAt": .number((Date().timeIntervalSince1970 + 300_000) * 1000), "status": "allowed_warning", "at": 0],
                 ]],
                 ["id": "codex", "label": "Codex", "available": false, "models": [
                     ["id": "gpt-5-codex", "label": "GPT-5 Codex", "harness": "codex", "available": false, "efforts": ["low", "medium", "high"]],

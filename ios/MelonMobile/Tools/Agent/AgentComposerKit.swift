@@ -23,6 +23,43 @@ final class AgentCatalog {
         var label: String
         var available: Bool
         var models: [Model]
+        /// The subscription's usage windows the provider last reported on this machine (5-hour, weekly, …).
+        var planLimits: [PlanLimit] = []
+    }
+
+    /// One usage window of the plan ("five_hour", "seven_day", …), as `agents.platforms` reports it.
+    struct PlanLimit: Hashable {
+        var window: String
+        /// 0–1 of the window used.
+        var used: Double
+        var resetsAt: Date?
+    }
+
+    /// The plan windows of the provider a conversation runs on (Claude first when unknown), unexpired.
+    func planLimits(for provider: String?) -> [PlanLimit] {
+        let p = providers.first(where: { $0.id == provider && !$0.planLimits.isEmpty }) ?? providers.first(where: { $0.id == "claude" && !$0.planLimits.isEmpty })
+        let now = Date()
+        return (p?.planLimits ?? []).filter { ($0.resetsAt ?? .distantFuture) > now }
+    }
+
+    @ObservationIgnored private var planFetchedAt: Date?
+    /// The usage windows again (other sessions on the machine report them too), at most every 30 s.
+    func refreshPlan() async {
+        if let at = planFetchedAt, Date().timeIntervalSince(at) < 30 { return }
+        planFetchedAt = Date()
+        guard let list = try? await session.call("agents.platforms", ["spaceId": .string(spaceId)]).array else { return }
+        for j in list {
+            guard let id = j["id"]?.string, let i = providers.firstIndex(where: { $0.id == id }) else { continue }
+            let fresh = Self.planLimits(j)
+            if providers[i].planLimits != fresh { providers[i].planLimits = fresh }
+        }
+    }
+
+    nonisolated private static func planLimits(_ j: JSON) -> [PlanLimit] {
+        (j["planLimits"]?.array ?? []).compactMap { l in
+            guard let w = l["window"]?.string, let used = l["used"]?.number, used.isFinite else { return nil }
+            return PlanLimit(window: w, used: max(0, used), resetsAt: l["resetsAt"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) })
+        }
     }
 
     private(set) var providers: [Provider] = []
@@ -90,7 +127,7 @@ final class AgentCatalog {
     nonisolated private static func provider(_ j: JSON) -> Provider? {
         guard let id = j["id"]?.string else { return nil }
         return Provider(id: id, label: j["label"]?.string ?? id, available: j["available"]?.bool ?? false,
-                        models: (j["models"]?.array ?? []).compactMap(model))
+                        models: (j["models"]?.array ?? []).compactMap(model), planLimits: planLimits(j))
     }
 
     nonisolated private static func model(_ j: JSON) -> Model? {
