@@ -374,3 +374,24 @@ test("Space.sync: accepted on create, patchable, preserved on other updates, per
   const plain = await router.dispatch("spaces.create", { name: "Local" });
   assert.equal(plain.sync, undefined);
 });
+
+test("live thread events reach a restricted device subscribed to a conversation in its Space", async () => {
+  const g = await grantDevice(A.id, "laptop-live");
+  const r = await client(g.dev, g.deviceId);
+  resetLimits();
+  ctx.runtime.agentRuns.set("thr-a3", fakeRun("thr-a3", A));
+  ctx.runtime.agentRuns.set("thr-b3", fakeRun("thr-b3", B));
+  try {
+    for (const t of ["thr-a3", "thr-b3"]) await r.c.call("agents.subscribe", { threadId: t }).catch(() => undefined);
+    ctx.bus.emit("agent.thread", { threadId: "thr-b3", seq: 1, event: { type: "turn.upserted", turn: { status: "completed" } } } as never);
+    ctx.bus.emit("agent.thread", { threadId: "thr-a3", seq: 1, event: { type: "turn.upserted", turn: { status: "completed" } } } as never);
+    ctx.bus.emit("agent.live", { threadId: "thr-a3", chunk: { itemId: "i1", text: "hi" } } as never);
+    await until(() => r.events.filter((e) => e.event.startsWith("agent.")).length >= 2, 3000, "live thread events");
+    await sleep(80);
+    assert.deepEqual(r.events.filter((e) => e.event.startsWith("agent.")).map((e) => `${e.event}:${e.payload.threadId}`), ["agent.thread:thr-a3", "agent.live:thr-a3"]);
+  } finally {
+    r.c.close();
+    ctx.runtime.agentRuns.delete("thr-a3");
+    ctx.runtime.agentRuns.delete("thr-b3");
+  }
+});

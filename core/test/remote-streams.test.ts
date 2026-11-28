@@ -256,7 +256,28 @@ test("a remote terminal and agent session keep working across failover, failback
 
     const term = (await router.dispatch("pty.create", { spaceId: sp.id, cols: 80, rows: 24, sid: "term-a" } as never)) as { id: string };
     await roundTrip(term.id, "on the tunnel");
-    await agentTurn(sp.id, "on the tunnel");
+    const firstRun = await agentTurn(sp.id, "on the tunnel");
+
+    // 0. A view of the conversation (agents.subscribe with its subscriber id) gets the next turn's thread events live.
+    await router.dispatch("agents.subscribe", { threadId: firstRun, subscriberId: "view-1" } as never);
+    // Like the real view: told to resync (a new session to the server), it subscribes again.
+    let resyncs = 0;
+    bus.subscribe((event, payload: any) => {
+      if (event === "agent.resync" && payload?.threadId === firstRun) {
+        resyncs++;
+        void router.dispatch("agents.subscribe", { threadId: firstRun, subscriberId: "view-1" } as never).catch(() => undefined);
+      }
+    });
+    const followUp = async (what: string): Promise<void> => {
+      const mark = events.length;
+      await router.dispatch("agents.dispatch", { threadId: firstRun, text: what, mode: "auto", subscriberId: "view-1", commandId: `cmd-${what.replace(/\W+/g, "-")}` } as never);
+      await until(
+        () => events.slice(mark).some((e) => e.event === "agent.thread" && e.payload.threadId === firstRun && /turn\.(completed|finished|settled)|turn\.upserted/.test(e.payload.event?.type ?? "") && ["completed", "interrupted", "failed"].includes(e.payload.event?.turn?.status)),
+        15_000,
+        `live thread events ${what} (resyncs so far: ${resyncs})`,
+      );
+    };
+    await followUp("a follow-up on the tunnel");
 
     // 1. The tunnel breaks: failover to SSH. The same server keeps the same shell.
     const first = tunnelHost()!;
@@ -264,11 +285,13 @@ test("a remote terminal and agent session keep working across failover, failback
     await until(() => summary().activeRoute === "ssh" && summary().state === "connected", 30_000, "SSH fallback");
     await roundTrip(term.id, "over the SSH fallback");
     await agentTurn(sp.id, "over the SSH fallback");
+    await followUp("a follow-up over the SSH fallback");
 
     // 2. Back to the (repaired) tunnel: failback swaps the session under the open terminal.
     await until(() => summary().activeRoute === "tunnel" && tunnelHost() !== first, 45_000, "back on the new tunnel");
     await roundTrip(term.id, "after the failback");
     await agentTurn(sp.id, "after the failback");
+    await followUp("a follow-up after the failback");
 
     // 3. The server restarts (an update): its shells end with it. The terminal must not be left silently dead: it is
     //    revived in place (same id for the view, a fresh shell on the server), and typing works again.
@@ -288,6 +311,7 @@ test("a remote terminal and agent session keep working across failover, failback
       "the view was told the terminal is reconnecting",
     );
     const lastRun = await agentTurn(sp.id, "after the server restarted");
+    await followUp("a follow-up after the server restarted");
 
     // 4. A view asks for a remote run's log before this Core has heard of the run (it just started and its server is
     //    still connecting): the log comes from the server, not from this Core's empty one.
