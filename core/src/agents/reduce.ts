@@ -52,7 +52,17 @@ export function applyProviderEvents(tx: Tx, thread: ThreadRow, events: ProviderE
       case "background": {
         // The list replaces the last one; `since` keeps when the waiting began.
         if (ev.tasks.length) thread.background = { tasks: ev.tasks.slice(0, 20), since: thread.background?.since ?? tx.now };
-        else delete thread.background;
+        else {
+          delete thread.background;
+          // Nothing runs in the background any more: a background row whose own notice never came (the process that
+          // ran it stopped, a notice that was lost) is done too, instead of showing as running forever.
+          for (const it of tx.openItems(thread.threadId)) {
+            if (!it.payload.background || it.streaming) continue;
+            it.status = "completed";
+            it.completedAt ??= tx.now;
+            tx.putItem(it);
+          }
+        }
         break;
       }
       case "turn.own": {

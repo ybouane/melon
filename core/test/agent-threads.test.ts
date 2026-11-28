@@ -1075,6 +1075,26 @@ test("background work shows on the thread (Waiting on 2 background tasks), and u
   }
 });
 
+test("a background row whose own notice never came is done once nothing runs in the background (no subagent 'running' forever)", async () => {
+  const h = await harness({ makeFake: (spec) => new BgFake(spec) });
+  try {
+    const id = newThread(h);
+    send(h, id, "explore in the background", "start");
+    await until(running(h, id));
+    const f = h.fakes[0]!;
+    f.emit({ t: "item.open", key: "sub", type: "subagent", payload: { background: true, subagentType: "general-purpose", description: "Checking redraw gating" }, status: "running" });
+    f.emit({ t: "background", tasks: bgTasks });
+    f.settle("completed", "Started; I'll report back.");
+    await until(() => !thread(h, id).activeTurnId && !!thread(h, id).background);
+    const sub = () => h.svc.store.itemsOfTurns(id, turnsOf(h, id).map((t) => t.turnId)).find((i) => i.type === "subagent")!;
+    assert.equal(sub().status, "running", "a background subagent outlives its turn");
+    f.emit({ t: "background", tasks: [] }); // its notice never arrives: the list just empties
+    await until(() => sub().status === "completed", 8000, "the subagent row settles");
+  } finally {
+    await h.stop();
+  }
+});
+
 test("Melon restarting while an agent waits on background work: a notice, then the agent is asked to pick it back up", async () => {
   const h = await harness({ makeFake: (spec) => new BgFake(spec) });
   const home = h.home;

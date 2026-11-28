@@ -519,6 +519,15 @@ export class Tx {
     const r = this.store.db.prepare("SELECT payload_json FROM ag_items WHERE thread_id=? AND native_id=?").get(threadId, nativeId) as { payload_json: string } | undefined;
     return r ? (JSON.parse(r.payload_json) as Item) : undefined;
   }
+  /** A thread's items still running or pending, in any turn (a background command or subagent outlives its turn). */
+  openItems(threadId: string): Item[] {
+    const rows = this.store.db
+      .prepare("SELECT payload_json FROM ag_items WHERE thread_id=? AND status IN ('running','pending')")
+      .all(threadId) as { payload_json: string }[];
+    const base = new Map(rows.map((r) => JSON.parse(r.payload_json) as Item).map((i) => [i.itemId, i]));
+    for (const d of this.dirty.values()) if (d.kind === "item" && d.v.threadId === threadId) base.set(d.v.itemId, structuredClone(d.v));
+    return [...base.values()].filter((i) => i.status === "running" || i.status === "pending");
+  }
   itemsOfTurn(threadId: string, turnId: string): Item[] {
     const base = new Map(this.store.itemsOfTurns(threadId, [turnId]).map((i) => [i.itemId, i]));
     for (const d of this.dirty.values()) if (d.kind === "item" && d.v.turnId === turnId) base.set(d.v.itemId, structuredClone(d.v));
