@@ -101,6 +101,8 @@ function applySnapshot(s: ViewSnapshot): ThreadState {
  * snapshot is the newest page; what the view held before it stays when it joins up with it (no turns missing between),
  * so a long conversation reopens with its earlier messages already there instead of only the newest page.
  */
+const STALE_TURN = new Set(["starting", "running", "waiting", "interrupting"]);
+
 export function mergeOlder(prev: ThreadState, next: ThreadState): ThreadState {
   if (!prev.seq || !prev.thread || prev.thread.threadId !== next.thread?.threadId) return next;
   const held = Object.values(prev.turns).filter((t) => t.status !== "queued" && !t.turnId.startsWith("opt:"));
@@ -113,11 +115,22 @@ export function mergeOlder(prev: ThreadState, next: ThreadState): ThreadState {
   const keepTurns = held.filter((t) => t.ordinal < freshOldest || (t.ordinal === freshOldest && !(t.turnId in next.turns)));
   const oldestFresh = fresh.find((t) => t.ordinal === freshOldest);
   const turns = { ...next.turns };
-  for (const t of keepTurns) turns[t.turnId] ??= t;
+  // Older than the snapshot's turns, a held turn can't still run (one turn runs at a time, and it's in the snapshot):
+  // one the view still shows as running missed its end (a copy kept from a dropped update) and is settled here, or it
+  // would show "Working" for ever.
+  for (const t of keepTurns) turns[t.turnId] ??= STALE_TURN.has(t.status) ? { ...t, status: "completed" } : t;
   const kept = new Set([...keepTurns.map((t) => t.turnId), ...(oldestFresh ? [oldestFresh.turnId] : [])]);
+  const settledTurns = new Set(keepTurns.map((t) => t.turnId));
+  const live = new Set(next.thread?.background?.tasks?.length ? Object.values(next.items).map((i) => i.itemId) : []);
   const items = { ...next.items };
-  // The older turns' items, and the rest of the snapshot's oldest turn when it came in part.
-  for (const it of Object.values(prev.items)) if (kept.has(it.turnId) && !(it.itemId in items)) items[it.itemId] = it;
+  // The older turns' items, and the rest of the snapshot's oldest turn when it came in part. Their rows can't still run
+  // either, background work aside while the thread says some still runs.
+  for (const it of Object.values(prev.items)) {
+    if (!kept.has(it.turnId) || it.itemId in items) continue;
+    const stale = settledTurns.has(it.turnId) && (it.status === "running" || it.status === "pending" || it.streaming) &&
+      !(it.payload.background && next.thread?.background?.tasks?.length) && !live.has(it.itemId);
+    items[it.itemId] = stale ? { ...it, status: "completed", streaming: false } : it;
+  }
   const requests = { ...prev.requests, ...next.requests };
   return { ...next, turns, items, requests, historyCursor: keepTurns.length ? prev.historyCursor : next.historyCursor };
 }

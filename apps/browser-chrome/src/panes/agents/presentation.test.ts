@@ -305,8 +305,15 @@ describe("ThreadNow", () => {
       },
     });
     expect(threadNowLine(ext)).toBeNull();
-    const bg = state([turn("t1", 1, "completed")], [it_("background_task", { command: "dev" }, { status: "running" })]);
+    const bg = state([turn("t1", 1, "completed")], [it_("background_task", { command: "dev" }, { status: "running" })], {
+      thread: { threadId: "th", background: { tasks: [{ id: "b1", kind: "command" }], since: 0 } } as never,
+    });
     expect(threadNowLine(bg)).toEqual({ tone: "busy", text: "1 background task running" });
+    // The thread says nothing runs in the background any more: a row still marked running missed its end.
+    const stale = state([turn("t1", 1, "completed")], [it_("background_task", { command: "dev" }, { status: "running" })], {
+      thread: { threadId: "th" } as never,
+    });
+    expect(threadNowLine(stale)).toBeNull();
     expect(threadNowLine(state([], []))).toBeNull();
   });
 });

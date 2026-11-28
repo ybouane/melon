@@ -555,7 +555,10 @@ export function buildTimeline(state: ThreadState, opts: TimelineOptions = {}): T
   const ix = indexThread(state);
   const cache = opts.cache;
   const seen = new Set<string>();
-  const lastActive = [...timeline].reverse().find(isTurnActive);
+  // Only the newest turn that started can be running (one runs at a time): an older one still marked running missed its
+  // end, and mustn't keep the view on "Working".
+  const newestStarted = [...timeline].reverse().find((t) => t.status !== "queued");
+  const lastActive = newestStarted && isTurnActive(newestStarted) ? newestStarted : undefined;
   const external = (t: ThreadTurn | undefined): boolean => !!t && t.origin === "external";
   // Runs of turns written outside Melon, found once: at a run's first turn, how many messages it holds and whether the
   // Core already marked it with a divider.
@@ -936,9 +939,15 @@ const liveSubagentCache = new WeakMap<ThreadState["items"], ThreadItem[]>();
 export function liveSubagents(state: ThreadState): ThreadItem[] {
   const hit = liveSubagentCache.get(state.items);
   if (hit) return hit;
-  const out = Object.values(state.items).filter(
-    (i) => (i.type === "subagent" || i.type === "background_task") && isItemActive(i),
-  );
+  // Running means: in the turn that runs now, or background work while the thread still has some. A row whose end
+  // never reached this view (a dropped update, a copy kept from before) doesn't stay in the bar for hours.
+  const bg = !!(state.thread as { background?: { tasks?: unknown[] } } | null)?.background?.tasks?.length;
+  const out = Object.values(state.items).filter((i) => {
+    if (!(i.type === "subagent" || i.type === "background_task") || !isItemActive(i)) return false;
+    const turn = state.turns[i.turnId];
+    if (turn && isTurnActive(turn)) return true;
+    return (i.type === "background_task" || !!i.payload.background) && bg;
+  });
   liveSubagentCache.set(state.items, out);
   return out;
 }

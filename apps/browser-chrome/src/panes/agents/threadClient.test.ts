@@ -243,6 +243,22 @@ describe("a snapshot over a kept copy", () => {
     expect(s.seq).toBe(20);
   });
 
+  it("settles an older held turn (and its rows) still marked running: it missed its end, and can't run any more", () => {
+    const stale = reduceThread(emptyThreadState(), {
+      kind: "restore",
+      state: {
+        ...emptyThreadState(),
+        seq: 5,
+        thread: { threadId: "th" } as never,
+        turns: { t1: T(1), t2: { ...T(2), status: "running" as never } },
+        items: { i1: I(1, 1), i2: item("i2", "", { turnId: "t2", type: "subagent", status: "running" }) },
+      },
+    });
+    const s = reduceThread(stale, { kind: "subscribe", result: snap({ seq: 20, turns: [T(3)], items: [I(3, 3)] }) });
+    expect(s.turns.t2!.status).toBe("completed");
+    expect(s.items.i2!.status).toBe("completed");
+  });
+
   it("takes the snapshot alone when turns are missing between them", () => {
     const s = reduceThread(kept(), { kind: "subscribe", result: snap({ seq: 20, turns: [T(9)], items: [I(9, 9)], historyCursor: "tt9" }) });
     expect(orderedTurns(s).timeline.map((t) => t.turnId)).toEqual(["t9"]);

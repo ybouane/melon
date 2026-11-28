@@ -13,6 +13,11 @@ import type { AgentRunId } from "@melon/types";
 import { emptyThreadState, isUnknownMethod, reduceThread, type ThreadState } from "./threadClient.js";
 import { newCommandId, type ThreadItem, type ThreadSubscribeResult } from "./threadTypes.js";
 import { dropCachedThread, loadCachedThread, saveCachedThread } from "./threadCache.js";
+import { isTurnActive, liveSubagents } from "./presentation.js";
+
+/** The view shows work going on: a turn running, or a subagent or background task in the bar. */
+const viewLooksBusy = (s: ThreadState): boolean =>
+  Object.values(s.turns).some((t) => t.status !== "queued" && isTurnActive(t)) || liveSubagents(s).length > 0;
 
 /** Whether this Core speaks v2, learned once per page. */
 let v2Known: boolean | null = null;
@@ -186,27 +191,37 @@ export function useThreadSubscription(
     };
   }, [threadId, subscribe, client, sub]);
 
-  /** Ask for everything after the seq the view holds (a replay; nothing new = a tiny answer). */
-  const catchUp = useCallback((): void => {
-    if (catchingUp.current || !ready.current || !threadRef.current) return;
-    catchingUp.current = true;
-    void subscribe(seqRef.current).finally(() => {
-      catchingUp.current = false;
-      lastHeard.current = performance.now();
-    });
-  }, [subscribe]);
+  /** Ask for everything after the seq the view holds (a replay; nothing new = a tiny answer), or with `full` for the
+   *  whole current state (a snapshot: it also corrects what a dropped update left wrong, which a replay can't). */
+  const catchUp = useCallback(
+    (full = false): void => {
+      if (catchingUp.current || !ready.current || !threadRef.current) return;
+      catchingUp.current = true;
+      void subscribe(full ? undefined : seqRef.current).finally(() => {
+        catchingUp.current = false;
+        lastHeard.current = performance.now();
+      });
+    },
+    [subscribe],
+  );
 
-  // While a turn runs, silence is suspicious: a remote conversation whose events stopped reaching this view (MacBook
-  // showing "Working" while the server's turn had long finished) catches up on its own after 20 s without a word.
-  const runningTurn = state.thread?.activeTurnId ?? null;
+  // While the view shows work going on (a running turn, a subagent in the bar), silence is suspicious: a conversation
+  // whose updates stopped reaching this view (another Mac showing "Working" long after the turn ended, a subagent
+  // "running" for hours) catches up on its own. First the events after what it holds, then, still silent, its whole
+  // state, less and less often (20 s, 40 s, … 5 min).
+  const looksBusy = !!state.thread?.activeTurnId || viewLooksBusy(state);
   useEffect(() => {
-    if (mode !== "v2" || !runningTurn) return;
+    if (mode !== "v2" || !looksBusy) return;
     lastHeard.current = performance.now();
+    let checks = 0;
+    let wait = 20_000;
     const t = setInterval(() => {
-      if (document.visibilityState === "visible" && performance.now() - lastHeard.current > 20_000) catchUp();
+      if (document.visibilityState !== "visible" || performance.now() - lastHeard.current < wait) return;
+      catchUp(checks++ > 0);
+      wait = Math.min(300_000, wait * 2);
     }, 5_000);
     return () => clearInterval(t);
-  }, [mode, runningTurn, catchUp]);
+  }, [mode, looksBusy, catchUp]);
 
   useEffect(() => {
     // Live events are applied at most every 33 ms, as one change (as on the phone): a burst of streamed text renders
