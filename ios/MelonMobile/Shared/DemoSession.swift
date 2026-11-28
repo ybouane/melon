@@ -1,9 +1,26 @@
 import Foundation
+import UIKit
 import MelonKit
 
 /// A canned environment for previews and `MELON_DEMO=1`: answers the calls the mini-apps make with plausible data.
 nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
     let environmentId = "demo"
+
+    /// A stand-in picture for an image path in the demo: a gradient card with the file's name.
+    static func demoImage(_ path: String) -> Data {
+        let name = (path as NSString).lastPathComponent
+        let hue = CGFloat(name.unicodeScalars.reduce(7) { ($0 * 31 + Int($1.value)) % 360 }) / 360
+        let size = CGSize(width: 640, height: 420)
+        let img = UIGraphicsImageRenderer(size: size).image { c in
+            let colors = [UIColor(hue: hue, saturation: 0.6, brightness: 0.9, alpha: 1).cgColor,
+                          UIColor(hue: (hue + 0.16).truncatingRemainder(dividingBy: 1), saturation: 0.7, brightness: 0.7, alpha: 1).cgColor]
+            let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1])!
+            c.cgContext.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            (name as NSString).draw(at: CGPoint(x: 28, y: size.height - 64),
+                                    withAttributes: [.font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white])
+        }
+        return img.pngData() ?? Data()
+    }
 
     func call(_ method: String, _ params: JSON) async throws -> JSON {
         try await Task.sleep(for: .milliseconds(150))
@@ -32,7 +49,9 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
         case "fs.read":
             return ["content": .string(DemoFiles.text(params["path"]?.string ?? "") ?? "# Melon\n\nAn AI-first, project-centric browser.\n")]
         case "fs.readBase64":
-            return ["dataBase64": .string((DemoFiles.data(params["path"]?.string ?? "") ?? Data()).base64EncodedString())]
+            let path = params["path"]?.string ?? ""
+            if AgentImageRef.drawable(path), DemoFiles.data(path) == nil { return ["dataBase64": .string(Self.demoImage(path).base64EncodedString())] }
+            return ["dataBase64": .string((DemoFiles.data(path) ?? Data()).base64EncodedString())]
         case "fs.readRange":
             return DemoFiles.readRange(params["path"]?.string ?? "", offset: Int(params["offset"]?.number ?? 0), length: Int(params["length"]?.number ?? 0))
         case "agents.platforms":

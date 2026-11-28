@@ -312,6 +312,18 @@ nonisolated enum DemoAgentScenes {
                 item(ord, "t2", "t2-a", "assistant_message", ["text": .string(richReply)]),
             ]
             return snapshot(thread: thread(), turns: [t1, t2], items: i1 + i2)
+        case "images":
+            // Images from everywhere: an attached one, a screenshot the agent read, a chart it wrote, a file its reply names.
+            let ask = "Here is how it looks now. Make the header match the mockup.\n\n[Attached image: .melon/attachments/1795-mockup.png]"
+            let t2 = turn(2, ask, start: n - 300_000, end: n - 180_000)
+            let i2 = [
+                item(ord, "t2", "t2-u", "user_message", ["text": .string(ask)]),
+                item(ord, "t2", "t2-read", "file_read", ["tool": "Read", "path": "/tmp/melon/before.png"]),
+                item(ord, "t2", "t2-cmd", "command_execution", ["tool": "Bash", "command": "npm run build", "exitCode": 0, "durationMs": 4200]),
+                item(ord, "t2", "t2-w", "file_change", ["tool": "Write", "path": "/Users/me/melon/docs/header-chart.png"]),
+                item(ord, "t2", "t2-a", "assistant_message", ["text": "Done: the header now uses the mockup's spacing and type. The new screenshot is at `/tmp/melon/after.png`."]),
+            ]
+            return snapshot(thread: thread(), turns: [t1, t2], items: i1 + i2)
         case "background":
             // The turn ended but two commands and a subagent it started still run: "Waiting on 3 background tasks".
             let t2 = turn(2, "Run the browser suites in the background and tell me when they pass.", start: n - 260_000, end: n - 190_000)
