@@ -224,7 +224,9 @@ public struct AgentThreadState: Sendable, Equatable {
     }
 
     /// The active turn: the newest one that is still going.
-    public var activeTurn: AgentTurn? { timelineTurns.last(where: \.isActive) }
+    /// Only the newest turn can be running (one runs at a time): an older one still marked running missed its end, and
+    /// mustn't keep the conversation on "Working".
+    public var activeTurn: AgentTurn? { timelineTurns.last.flatMap { $0.isActive ? $0 : nil } }
 
     // MARK: Helpers
 

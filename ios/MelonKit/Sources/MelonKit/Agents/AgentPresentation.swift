@@ -663,7 +663,14 @@ extension AgentPresentation {
 
     /// Live subagents and background tasks, for the bar above the composer.
     public static func liveSubagents(_ state: AgentThreadState) -> [AgentThreadItem] {
-        state.items.values.filter { ($0.type == "subagent" || $0.type == "background_task") && $0.isActive }
+        // Running means: in the turn that runs now, or background work while the thread still has some. A row whose end
+        // never reached the phone doesn't stay in the bar for hours.
+        let active = state.activeTurn?.turnId
+        let bg = state.thread?.background?.tasks.isEmpty == false
+        return state.items.values.filter {
+            ($0.type == "subagent" || $0.type == "background_task") && $0.isActive
+                && ($0.turnId == active || (($0.type == "background_task" || $0.payload.background) && bg))
+        }
             .sorted { ($0.startedAt ?? 0, $0.itemId) < ($1.startedAt ?? 0, $1.itemId) }
     }
 
