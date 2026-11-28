@@ -3698,26 +3698,6 @@ struct RemoteStatusPill: View {
     /// never the address it resolves to.
     private var fullHost: String? { conn?.host.map(SSHHostNames.bare).flatMap { $0.isEmpty ? nil : $0 } }
 
-    private var tooltip: String {
-        guard let c = conn else { return "Checking the connection…" }
-        let host = fullHost ?? "the host"
-        var t = c.via == "environment" ? "Melon on \(host)." : "Over SSH: \(host)."
-        if c.state == .connected {
-            // How it's reached right now: the route, its address and how fast — and that it's encrypted either way.
-            if let r = c.route {
-                t += "\n" + RouteKindLabel.describe(r)
-                if let a = r.host, a != host, r.kind != "tunnel" { t += "\nAddress: \(a)" }
-                t += "\nEnd-to-end encrypted."
-            } else if c.via != "environment" {
-                t += "\nEach command runs over SSH."
-            }
-        }
-        if c.state != .connected, let d = c.detail, !d.isEmpty { t += "\n\(d)" }
-        if c.stopped == true { t += "\nMelon stopped retrying. Fix the problem above, then choose Try Again." }
-        else if c.state == .reconnecting || c.state == .offline { t += "\nMelon keeps retrying by itself." }
-        return t
-    }
-
     private var busyState: Bool { conn?.state == .connecting || conn?.state == .reconnecting }
 
     /// Connected and not hovered: only the dot.
@@ -3756,7 +3736,7 @@ struct RemoteStatusPill: View {
         .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.86)), value: conn?.state)
         .fixedSize(horizontal: false, vertical: true)
         .layoutPriority(1)
-        .help(tooltip)
+        .hoverTip(id: TipKey(conn: conn, host: fullHost)) { ConnectionTipCard(conn: conn, host: fullHost) }
         // Right-click: the connection's own menu, not the sidebar's.
         .contextMenu {
             Button(conn?.state == .connected ? "Reconnect Now" : busyState ? "Retry Now" : "Connect", action: connect)
@@ -3768,6 +3748,154 @@ struct RemoteStatusPill: View {
         }
         .onReceive(tick) { if conn?.state == .offline { now = $0 } }
         .accessibilityLabel("Connection: \(conn?.state == .connected ? "Connected to \(fullHost ?? "the server")\(conn?.route.map { ", " + RouteKindLabel.describe($0) } ?? "")" : Self.label(conn, now: now))")
+    }
+}
+
+private struct TipKey: Equatable { var conn: RemoteConn?; var host: String? }
+
+/// What a Space's connection is, on hover: the server, its state, how it's reached right now (route, address, speed)
+/// and what Melon is doing about it when it isn't connected.
+struct ConnectionTipCard: View {
+    let conn: RemoteConn?
+    let host: String?
+
+    private var stateColor: Color { RemoteStatusPill.color(conn?.state) ?? .secondary }
+    private var stateText: String {
+        guard let c = conn else { return "Checking…" }
+        switch c.state {
+        case .connected: return "Connected"
+        case .connecting: return "Connecting…"
+        case .reconnecting: return "Reconnecting…"
+        case .offline: return c.stopped == true ? "Couldn't connect" : "Offline"
+        case .disconnected: return "Disconnected"
+        }
+    }
+    private var serverKind: String { conn?.via == "environment" ? "Melon Server" : "SSH host" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(stateColor.opacity(0.16))
+                    Image(systemName: conn?.via == "environment" ? "server.rack" : "terminal")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(stateColor)
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(host ?? "Server").font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 5) {
+                        Circle().fill(stateColor).frame(width: 6, height: 6).shadow(color: stateColor.opacity(0.7), radius: 2.5)
+                        Text(stateText).font(.system(size: 11, weight: .medium)).foregroundStyle(stateColor)
+                        Text("· \(serverKind)").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            if let c = conn {
+                if c.state == .connected {
+                    if let r = c.route { routeBlock(r) }
+                    else if c.via != "environment" { row("terminal", "Each command runs over SSH") }
+                } else {
+                    if let d = c.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
+                        Text(d).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if c.stopped == true {
+                        row("exclamationmark.triangle", "Melon stopped retrying. Fix the problem, then choose Connect.")
+                    } else if c.state == .reconnecting || c.state == .offline || c.state == .connecting {
+                        row("arrow.triangle.2.circlepath", c.retryAt.map { at in
+                            let s = Int((at / 1000 - Date().timeIntervalSince1970).rounded(.up))
+                            return s > 0 ? "Trying again in \(s)s, by itself" : "Trying again, by itself"
+                        } ?? "Melon keeps trying by itself")
+                    }
+                }
+            }
+            Divider().opacity(0.6)
+            HStack(spacing: 6) {
+                if conn?.state == .connected {
+                    Image(systemName: "lock.fill").font(.system(size: 9, weight: .semibold))
+                    Text("End-to-end encrypted")
+                    Spacer(minLength: 8)
+                } else { Spacer(minLength: 0) }
+                Text("Click for options")
+            }
+            .font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder private func routeBlock(_ r: ActiveRouteInfo) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: Self.symbol(r)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 16)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(Self.routeName(r)).font(.system(size: 12, weight: .medium))
+                    Text(Self.routeHow(r)).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let ms = r.latencyMs { LatencyChip(ms: ms) }
+            }
+            if let a = r.host, r.kind != "tunnel", a != host {
+                HStack(spacing: 8) {
+                    Image(systemName: "number").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary).frame(width: 16)
+                    Text(a).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .textSelection(.disabled)
+                }
+            }
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+
+    private func row(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(width: 16)
+            Text(text).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func symbol(_ r: ActiveRouteInfo) -> String {
+        switch r.kind {
+        case "tunnel": return "cloud"
+        case "ssh": return "terminal"
+        case "local": return "desktopcomputer"
+        default:
+            switch r.via {
+            case "tailnet": return "point.3.connected.trianglepath.dotted"
+            case "ipv6": return "globe"
+            case "mapped": return "arrow.left.arrow.right"
+            default: return "wifi"
+            }
+        }
+    }
+    static func routeName(_ r: ActiveRouteInfo) -> String {
+        switch r.kind {
+        case "tunnel": return "Cloudflare tunnel"
+        case "ssh": return "SSH"
+        case "local": return "This computer"
+        default: return RouteKindLabel.name(r.kind, via: r.via)
+        }
+    }
+    static func routeHow(_ r: ActiveRouteInfo) -> String {
+        switch r.kind {
+        case "tunnel": return "Through Cloudflare"
+        case "ssh": return "Through an SSH connection"
+        case "local": return "On this Mac"
+        default: return r.source == "bonjour" ? "Direct · found nearby" : "Direct connection"
+        }
+    }
+}
+
+/// A connection's round trip, coloured by how it feels: quick, fine, slow.
+private struct LatencyChip: View {
+    let ms: Int
+    var body: some View {
+        let c: Color = ms < 40 ? Color(red: 0.30, green: 0.80, blue: 0.45) : ms < 150 ? Color(red: 0.96, green: 0.70, blue: 0.25) : Color(red: 0.95, green: 0.38, blue: 0.35)
+        HStack(spacing: 4) {
+            Image(systemName: "bolt.fill").font(.system(size: 8, weight: .bold))
+            Text("\(ms) ms").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+        }
+        .foregroundStyle(c)
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Capsule().fill(c.opacity(0.14)))
     }
 }
 
