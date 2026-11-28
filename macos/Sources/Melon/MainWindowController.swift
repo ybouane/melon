@@ -198,14 +198,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-spacerow") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 guard let self else { return }
+                // MELON_TEST_ACCENT: the Spaces' colour (the badges must look the same on any). The last Space is on another
+                // computer (an SSH host that doesn't answer), for the remote marker.
+                let accent = ProcessInfo.processInfo.environment["MELON_TEST_ACCENT"] ?? "#5B8DEF"
                 for (n, icon) in [("Travel", "✈️"), ("Film", "🎬"), ("Ring", "💍"), ("Melon", "🍉"), ("Code", "🐙"), ("Calm", "🌸"), ("Work", "💼")] {
-                    self.model.createSpace(name: n, folder: nil, icon: icon, accent: "#5B8DEF")
+                    self.model.createSpace(name: n, folder: n == "Work" ? "/srv/work" : nil, icon: icon, accent: accent, ssh: n == "Work" ? "nohost.invalid" : nil)
                 }
-                let ids = self.model.spaces.map(\.id)
-                for (i, state) in [(ids.count - 3, "waiting"), (ids.count - 2, "running"), (ids.count - 1, "waiting")] where i >= 0 {
-                    AgentBadges.shared.note("test-run-\(i)", state: state, spaceId: ids[i])
+                // Once they exist (creating a Space is asynchronous).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    let ids = self.model.spaces.map(\.id)
+                    for (i, state) in [(ids.count - 4, "done"), (ids.count - 3, "waiting"), (ids.count - 2, "running"), (ids.count - 1, "waiting")] where i >= 0 {
+                        AgentBadges.shared.note("test-run-\(i)", state: "running", spaceId: ids[i])
+                        AgentBadges.shared.note("test-run-\(i)", state: state, spaceId: ids[i])
+                    }
+                    if let last = ids.last { self.switchToSpace(last) }
                 }
-                if let last = ids.last { self.switchToSpace(last) }
             }
         }
         if CommandLine.arguments.contains("--melon-test-reorder") {
