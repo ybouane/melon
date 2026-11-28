@@ -98,6 +98,7 @@ export function installMockCore(sc: Scene): void {
     "secrets.list": () => ({ names: [] }),
     "agents.commandOutput": () => ({ text: "", seq: 0 }),
     // Images for the image scene: a coloured card with the file's name, drawn here.
+    "agents.media": (p) => ({ dataUrl: `data:image/svg+xml;base64,${btoa(fixtureImage(String(p.ref)))}` }),
     "agents.readImage": (p) => ({ dataUrl: `data:image/svg+xml;base64,${btoa(fixtureImage(String(p.path)))}` }),
   };
   if (sc.v2 && sc.snapshot) handlers["agents.subscribe"] = () => sc.snapshot;

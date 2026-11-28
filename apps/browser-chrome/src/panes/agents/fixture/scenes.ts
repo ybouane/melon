@@ -294,7 +294,13 @@ export function scene(name: SceneName): Scene {
       const id = t.turnId;
       const items: ThreadItem[] = [
         item(id, "user_message", { text: t.text }),
-        item(id, "file_read", { tool: "Read", input: { file_path: "/tmp/melon/before.png" }, path: "/tmp/melon/before.png" }),
+        // As Claude's Read of a picture comes back: the image itself (a stored copy) besides the path it read.
+        item(id, "file_read", {
+          tool: "Read",
+          input: { file_path: "/tmp/melon/before.png" },
+          path: "/tmp/melon/before.png",
+          images: [{ mime: "image/svg+xml", ref: "before.png" }],
+        }),
         item(id, "command_execution", { tool: "Bash", command: "npm run build", exitCode: 0, durationMs: 4200, output: "built in 4.1s" }),
         item(id, "file_change", {
           tool: "Write",
