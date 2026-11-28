@@ -521,11 +521,13 @@ function GroupImages({ items }: { items: ThreadItem[] }): ReactNode {
     const seen = new Set<string>();
     for (const it of items) {
       if (isItemActive(it)) continue;
-      for (const img of it.payload.images ?? []) {
+      // A step's own images (a Read of a picture returns it) stand for the file it read: the path only when it has none.
+      const own = it.payload.images ?? [];
+      for (const img of own) {
         const k = img.path ?? img.ref ?? img.data?.slice(0, 64) ?? "";
         if (!seen.has(k)) (seen.add(k), imgs.push(img));
       }
-      const p = stepImagePath(it);
+      const p = own.length ? undefined : stepImagePath(it);
       if (p && !seen.has(p)) (seen.add(p), imgs.push({ mime: "", path: p }));
     }
     return { images: imgs.slice(-8), path: undefined };

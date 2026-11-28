@@ -352,8 +352,10 @@ extension WorkGroupView {
     static func images(_ items: [AgentThreadItem]) -> [AgentImageRef] {
         var out: [AgentImageRef] = []
         for it in items where it.status != "running" && it.status != "pending" {
-            for r in it.payload.images where !out.contains(r) && (r.path.map(AgentImageRef.drawable) ?? true) { out.append(r) }
-            if let r = AgentImageRef.ofStep(type: it.type, path: it.payload.path), !out.contains(r) { out.append(r) }
+            // A step's own images (a Read of a picture returns it) stand for the file it read: the path only when it has none.
+            let own = it.payload.images
+            for r in own where !out.contains(r) && (r.path.map(AgentImageRef.drawable) ?? true) { out.append(r) }
+            if own.isEmpty, let r = AgentImageRef.ofStep(type: it.type, path: it.payload.path), !out.contains(r) { out.append(r) }
         }
         return Array(out.suffix(8))
     }
