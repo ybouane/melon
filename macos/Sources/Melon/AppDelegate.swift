@@ -251,6 +251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(edit, "Cut", #selector(NSText.cut(_:)), "x")
         add(edit, "Copy", #selector(NSText.copy(_:)), "c")
         add(edit, "Paste", #selector(NSText.paste(_:)), "v")
+        // ⇧⌘V as in Arc (Chrome's ⌥⇧⌘V works too): paste without the copied text's formatting.
+        add(edit, "Paste and Match Style", Selector(("pasteAndMatchStyle:")), "v", [.command, .shift])
         add(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
         edit.addItem(.separator())
         let find = NSMenu(title: "Find")
@@ -411,8 +413,13 @@ final class WebAwareEditMenu: NSMenu {
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if mods == [.command], ["a", "z", "x", "c", "v"].contains(key) { return false }
-            if mods == [.command, .shift], key == "z" { return false }
+            if mods == [.command, .shift], key == "z" || key == "v" { return false }
         }
         return super.performKeyEquivalent(with: event)
     }
+}
+
+/// Paste and Match Style in Melon's own text fields (the command bar, rename fields): plain text, as in a web page.
+extension NSTextView {
+    @objc func pasteAndMatchStyle(_ sender: Any?) { pasteAsPlainText(sender) }
 }
