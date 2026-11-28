@@ -147,6 +147,54 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-paste-plain <out>: opens a page with a contenteditable #ed, puts rich text on the clipboard,
+        // presses ⌘V then ⇧⌘V in it and writes what each pasted (its HTML) to <out>. The clipboard is put back after.
+        if let out = Self.argValue("--melon-test-paste-plain") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                self?.browser.newTab(url: URL(string: "data:text/html,%3Cdiv%20id%3D%22ed%22%20contenteditable%20style%3D%22min-height%3A80px%22%3E%3C%2Fdiv%3E"))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self, let window = self.window else { return }
+                let pb = NSPasteboard.general
+                let saved = pb.pasteboardItems?.map { item in item.types.compactMap { t in item.data(forType: t).map { (t, $0) } } } ?? []
+                pb.clearContents()
+                pb.setString("<b>Bold</b> <i>styled</i>", forType: .html)
+                pb.setString("Bold styled", forType: .string)
+                func press(_ mods: NSEvent.ModifierFlags) {
+                    for type in [NSEvent.EventType.keyDown, .keyUp] {
+                        if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+                                                    isARepeat: false, keyCode: 9) { window.sendEvent(e) }
+                    }
+                }
+                var results: [String] = []
+                let focus = "(()=>{const e=document.getElementById('ed');e.innerHTML='';e.focus();return {ok:true}})()"
+                let read = "(()=>({html:document.getElementById('ed').innerHTML}))()"
+                self.browser.evalActive(focus) { _ in
+                    press([.command])
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        self.browser.evalActive(read) { r in
+                            results.append("cmd-v: \(r ?? "nil")")
+                            self.browser.evalActive(focus) { _ in
+                                press([.command, .shift])
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                    self.browser.evalActive(read) { r2 in
+                                        results.append("shift-cmd-v: \(r2 ?? "nil")")
+                                        pb.clearContents()
+                                        for item in saved {
+                                            let it = NSPasteboardItem()
+                                            for (t, d) in item { it.setData(d, forType: t) }
+                                            pb.writeObjects([it])
+                                        }
+                                        try? results.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-autofill <password|code|card> opens that AutoFill picker on the active tab's focused field
         // (as AutoFill ▸ … from its context menu would) after --melon-eval-delay + 1 s.
         if let k = Self.argValue("--melon-test-autofill"), let kind = WebAutoFill.Kind(rawValue: k) {
@@ -2431,7 +2479,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return runShortcut(command.id)
     }
 
-    /// ⌘A/⌘C/⌘V/⌘X/⌘Z/⇧⌘Z (and ⌥⇧⌘V) the page let through: run the edit command on the focused web view. Chrome
+    /// ⌘A/⌘C/⌘V/⌘X/⌘Z/⇧⌘Z (and ⇧⌘V / ⌥⇧⌘V, Paste and Match Style) the page let through: run the edit command on the focused web view. Chrome
     /// does this by redispatching the key to its Edit menu; Blink doesn't select, copy or paste on these keys itself,
     /// and Melon's Edit menu stands aside for web views (WebAwareEditMenu), so without this a mini app's text field
     /// (the agent composer, a search box) ignored them. A page that handles the key itself (Monaco, xterm) never
@@ -2447,7 +2495,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case ([.command], "x"): sel = #selector(NSText.cut(_:))
         case ([.command], "z"): sel = Selector(("undo:"))
         case ([.command, .shift], "z"): sel = Selector(("redo:"))
-        case ([.command, .shift, .option], "v"): sel = Selector(("pasteAndMatchStyle:"))
+        case ([.command, .shift, .option], "v"), ([.command, .shift], "v"): sel = Selector(("pasteAndMatchStyle:"))
         default: sel = nil
         }
         guard let sel, let responder = (event.window ?? NSApp.keyWindow)?.firstResponder,
