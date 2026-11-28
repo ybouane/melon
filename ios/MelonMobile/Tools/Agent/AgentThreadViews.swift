@@ -78,13 +78,21 @@ struct AgentRowView: View, Equatable {
         let _ = PerfProbe.body("Row")
         switch row.kind {
         case let .user(turn, text, _):
-            UserBubble(turn: turn, raw: text)
+            UserBubble(turn: turn, raw: text, model: model, cwd: cwd)
         case let .steer(_, text, status, first):
-            SteerBubble(raw: text, status: status, first: first)
+            SteerBubble(raw: text, status: status, first: first, model: model, cwd: cwd)
         case let .assistant(_, text, streaming):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownText(text)
                 if streaming { TypingDots() }
+                else {
+                    // Image files the reply names ("the screenshot is at /tmp/after.png"): shown when they can be read.
+                    let named = AgentImageRef.named(in: text).filter(AgentImageRef.drawable)
+                    if !named.isEmpty {
+                        AgentImageStrip(refs: named.map { AgentImageRef(path: $0) }, model: model, cwd: cwd, height: 140, hideMissing: true)
+                            .padding(.top, 4)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case let .work(_, items, summary, live, failed, tookMs, folded):
@@ -158,9 +166,12 @@ struct SteerBubble: View {
     let raw: String
     let status: String
     let first: Bool
+    let model: AgentConversationModel
+    let cwd: String?
 
     var body: some View {
         let (text, files) = EntryHelpers.splitAttachments(raw)
+        let pictures = files.filter { $0.image && AgentImageRef.drawable($0.path) }.map { AgentImageRef(path: $0.path) }
         HStack {
             Spacer(minLength: 64)
             VStack(alignment: .trailing, spacing: 4) {
@@ -176,7 +187,8 @@ struct SteerBubble: View {
                         .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 16, style: .continuous))
                         .textSelection(.enabled)
                 }
-                ForEach(files, id: \.path) { f in
+                if !pictures.isEmpty { AgentImageStrip(refs: pictures, model: model, cwd: cwd, height: 90, trailing: true) }
+                ForEach(files.filter { !($0.image && AgentImageRef.drawable($0.path)) }, id: \.path) { f in
                     Label((f.path as NSString).lastPathComponent, systemImage: f.image ? "photo" : "doc")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -190,9 +202,12 @@ struct SteerBubble: View {
 private struct UserBubble: View {
     let turn: AgentTurn
     let raw: String
+    let model: AgentConversationModel
+    let cwd: String?
 
     var body: some View {
         let (text, files) = EntryHelpers.splitAttachments(raw)
+        let pictures = files.filter { $0.image && AgentImageRef.drawable($0.path) }.map { AgentImageRef(path: $0.path) }
         HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
@@ -205,7 +220,8 @@ private struct UserBubble: View {
                         .background(Color.accentColor.opacity(turn.origin == "external" ? 0.1 : 0.22), in: .rect(cornerRadius: 18, style: .continuous))
                         .textSelection(.enabled)
                 }
-                ForEach(files, id: \.path) { f in
+                if !pictures.isEmpty { AgentImageStrip(refs: pictures, model: model, cwd: cwd, height: 150, trailing: true) }
+                ForEach(files.filter { !($0.image && AgentImageRef.drawable($0.path)) }, id: \.path) { f in
                     Label((f.path as NSString).lastPathComponent.replacingOccurrences(of: #"^\d+-"#, with: "", options: .regularExpression),
                           systemImage: f.image ? "photo" : "doc")
                         .font(.caption).foregroundStyle(.secondary)
@@ -320,11 +336,26 @@ private struct WorkGroupView: View {
                     ForEach(items) { it in StepRow(item: it, cwd: cwd, model: model, openOutput: openOutput) }
                 }
                 .transition(.opacity)
+            } else if !live {
+                // Folded, it still shows the images its steps looked at or made (a screenshot read, a chart written).
+                let refs = Self.images(items)
+                if !refs.isEmpty { AgentImageStrip(refs: refs, model: model, cwd: cwd, height: 96).padding(.leading, 26) }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 14, style: .continuous))
+    }
+}
+
+extension WorkGroupView {
+    static func images(_ items: [AgentThreadItem]) -> [AgentImageRef] {
+        var out: [AgentImageRef] = []
+        for it in items where it.status != "running" && it.status != "pending" {
+            for r in it.payload.images where !out.contains(r) && (r.path.map(AgentImageRef.drawable) ?? true) { out.append(r) }
+            if let r = AgentImageRef.ofStep(type: it.type, path: it.payload.path), !out.contains(r) { out.append(r) }
+        }
+        return Array(out.suffix(8))
     }
 }
 
@@ -362,6 +393,10 @@ private struct StepRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            if !item.isActive {
+                let refs = WorkGroupView.images([item])
+                if !refs.isEmpty { AgentImageStrip(refs: refs, model: model, cwd: cwd, height: 120).padding(.leading, 26) }
+            }
             if open { detail.padding(.leading, 26) }
         }
         .padding(.vertical, 4)

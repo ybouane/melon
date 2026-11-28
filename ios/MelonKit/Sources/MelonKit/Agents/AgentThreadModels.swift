@@ -273,6 +273,13 @@ public struct AgentItemPayload: Hashable, Sendable {
     public var explanation: String? { raw["explanation"]?.string }
     public var requestId: String? { raw["requestId"]?.string }
     public var hookName: String? { raw["hook"]?["name"]?.string }
+    /** Images a tool returned or looked at: inline data, a stored copy (`agents.media`), or a file on disk. */
+    public var images: [AgentImageRef] {
+        (raw["images"]?.array ?? []).compactMap { j in
+            let r = AgentImageRef(data: j["data"]?.string, ref: j["ref"]?.string, path: j["path"]?.string)
+            return r.data == nil && r.ref == nil && r.path == nil ? nil : r
+        }
+    }
     public var hookEvent: String? { raw["hook"]?["event"]?.string }
     public var hookOutcome: String? { raw["hook"]?["outcome"]?.string }
     public var hookOutput: String? { raw["hook"]?["output"]?.string }
@@ -541,4 +548,45 @@ public struct AgentResumeCommand: Sendable, Hashable {
     public var command: String
     public var cwd: String
     public init(command: String, cwd: String) { self.command = command; self.cwd = cwd }
+}
+
+/// One image in a thread: inline base64 data, a stored copy's name (read with `agents.media`), or a path on the host.
+public struct AgentImageRef: Hashable, Sendable {
+    public var data: String?
+    public var ref: String?
+    public var path: String?
+    public init(data: String? = nil, ref: String? = nil, path: String? = nil) {
+        self.data = data
+        self.ref = ref
+        self.path = path
+    }
+    public var label: String { path.map { ($0 as NSString).lastPathComponent } ?? "image" }
+    /// Image files the phone can draw (no SVG).
+    public static func drawable(_ path: String) -> Bool {
+        ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "bmp"].contains((path as NSString).pathExtension.lowercased())
+    }
+    /// The image a step read or wrote, by its path.
+    public static func ofStep(type: String, path: String?) -> AgentImageRef? {
+        guard let path, drawable(path), type == "file_read" || type == "file_change" else { return nil }
+        return AgentImageRef(path: path)
+    }
+    /// Image files a reply names (`/tmp/shot.png`, `~/Desktop/a.jpg`, `docs/chart.png`) that it doesn't already show as
+    /// markdown images; each once, at most 8. Paths without a folder are too vague to look up.
+    public static func named(in text: String) -> [String] {
+        let shown = Set(matches(#"!\[[^\]]*\]\(([^)\s]+)"#, in: text))
+        var out: [String] = []
+        for p in matches(#"(?:^|[\s`'"(\[])((?:~|\.{0,2})?/?[\w@.+-]+(?:/[\w@.+ -]*[\w@.+-])*\.(?:png|jpe?g|gif|webp|heic))(?=$|[\s`'"),.:;\]])"#, in: text) {
+            guard p.contains("/"), !p.lowercased().hasPrefix("http"), !shown.contains(p), !out.contains(p) else { continue }
+            out.append(p)
+            if out.count >= 8 { break }
+        }
+        return out
+    }
+    private static func matches(_ pattern: String, in text: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .anchorsMatchLines]) else { return [] }
+        let ns = text as NSString
+        return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            m.numberOfRanges > 1 && m.range(at: 1).location != NSNotFound ? ns.substring(with: m.range(at: 1)) : nil
+        }
+    }
 }

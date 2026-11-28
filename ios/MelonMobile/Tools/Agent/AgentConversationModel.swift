@@ -24,6 +24,8 @@ final class AgentConversationModel {
     let ctx: ToolContext
     let runId: String
     let client: AgentThreadClient
+    /// The conversation's images, read once each (AgentImages.swift).
+    @ObservationIgnored lazy var images = AgentImageLoader(ctx: ctx, runId: runId)
     private(set) var started = false
     /// Local failures (a send that didn't go through), shown above the composer.
     private(set) var note: String?
