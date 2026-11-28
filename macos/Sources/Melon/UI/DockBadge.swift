@@ -45,7 +45,7 @@ private struct DockIconWithBadge: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().interpolation(.high).scaledToFit()
                 let showsCount = count > 1 && !badge.running && badge.attention != .needsYou
                 ZStack {
-                    AgentBadgeView(badge: badge, size: side * 0.34, ring: .clear, glyph: !showsCount)
+                    AgentBadgeView(badge: badge, size: side * 0.34, ringed: false, glyph: !showsCount)
                     // More than one result: the count on the circle, in the glyph's place.
                     if showsCount {
                         Text("\(min(count, 99))").font(.system(size: side * 0.2, weight: .bold, design: .rounded))

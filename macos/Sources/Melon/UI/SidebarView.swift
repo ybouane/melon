@@ -1840,20 +1840,40 @@ private struct SpaceTile: View {
 
     private var remoteRing: Color? { remote ? RemoteStatusPill.color(conn) : nil }
 
+    /// The remote marker's glyph on its white disc: deeper shades of the connection colours, so they read on white.
+    static func remoteInk(_ s: RemoteConn.State?) -> Color {
+        switch s {
+        case .connected: return Color(red: 0.13, green: 0.62, blue: 0.29)
+        case .connecting, .reconnecting: return Color(red: 0.85, green: 0.52, blue: 0.0)
+        case .offline: return Color(red: 0.86, green: 0.2, blue: 0.18)
+        case .disconnected, .none: return Color.black.opacity(0.4)
+        }
+    }
+
     @ViewBuilder private var badges: some View {
         // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
         // connecting/reconnecting, red offline, faint when disconnected).
         // The agent badge takes the top-right corner; a remote marker then moves to the bottom-right.
         if !badge.isEmpty {
-            AgentBadgeView(badge: badge, size: max(10, size * 0.38), ring: Theme.frame(accentHex)).offset(x: 3, y: -3)
+            AgentBadgeView(badge: badge, size: max(10, size * 0.38)).offset(x: 3, y: -3)
         }
         if remote && hasIcon {
-            Image(systemName: "network")
-                .font(.system(size: 7, weight: .bold))
-                .foregroundStyle(RemoteStatusPill.color(conn) ?? Theme.frameTextFaint(accentHex))
-                .padding(1.5)
-                .background(Circle().fill(Theme.frame(accentHex)))
-                .offset(x: 3, y: !badge.isEmpty ? size - 9 : -3)
+            // The same standard as the agent badge: a white disc with a white ring and a soft shadow; only the glyph's
+            // colour says how the connection is.
+            let d = max(10, size * 0.38)
+            ZStack {
+                Circle().fill(Color.white)
+                Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5)
+                Image(systemName: "network")
+                    .font(.system(size: d * 0.62, weight: .bold))
+                    .foregroundStyle(Self.remoteInk(conn))
+            }
+            .frame(width: d, height: d)
+            .background(Circle().fill(Color.white).padding(-1.5))
+            .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
+            .offset(x: 3, y: !badge.isEmpty ? size - d + 3 : -3)
+            .help(conn == .connected ? "On another computer · connected" : conn == .offline ? "On another computer · offline"
+                  : conn == .disconnected ? "On another computer · disconnected" : "On another computer · connecting")
         }
     }
 }
@@ -1867,8 +1887,8 @@ private struct SpaceTile: View {
 struct AgentBadgeView: View {
     let badge: AgentBadge
     var size: CGFloat = 9
-    /// The surface behind the icon: the ring around the badge.
-    var ring: Color
+    /// The white ring around it (off where the badge sits on nothing, like the Dock's).
+    var ringed = true
     /// False when something else goes on the circle (the Dock's count).
     var glyph = true
     static let needsYou = Color(red: 1, green: 0.624, blue: 0.039)      // #FF9F0A
@@ -1908,7 +1928,9 @@ struct AgentBadgeView: View {
                 }
             }
             .frame(width: size, height: size)
-            .background(Circle().fill(ring).padding(-1.5))
+            // The same on every surface: a white ring and a soft shadow, never the Space's colour or the appearance's.
+            .background(Circle().fill(ringed ? Color.white : .clear).padding(-1.5))
+            .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
             .allowsHitTesting(false)
             .help(badge.label.prefix(1).uppercased() + badge.label.dropFirst())
             .accessibilityHidden(true)
@@ -3225,7 +3247,7 @@ private struct Favicon: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(alignment: .topTrailing) {
             if let run = BrowserModel.agentRunId(for: tab.url) {
-                AgentBadgeView(badge: badges.badge(run: run), size: max(8, size * 0.5), ring: Theme.frame(accentHex))
+                AgentBadgeView(badge: badges.badge(run: run), size: max(8, size * 0.5))
                     .offset(x: size * 0.25, y: -size * 0.25)
             }
         }

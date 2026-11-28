@@ -8,18 +8,14 @@ import MelonKit
 struct AgentStatusDot: View {
     let badge: AgentBadge
     var size: CGFloat = 9
-    /// The surface behind the icon, drawn as a rim so the badge reads over anything.
-    var backing: Color = Color(.systemBackground)
-
-    init(badge: AgentBadge, size: CGFloat = 9, backing: Color = Color(.systemBackground)) {
+    init(badge: AgentBadge, size: CGFloat = 9) {
         self.badge = badge
         self.size = size
-        self.backing = backing
     }
 
     /// One session's badge.
-    init(summary: AgentThreadSummary, size: CGFloat = 9, backing: Color = Color(.systemBackground)) {
-        self.init(badge: summary.badge, size: size, backing: backing)
+    init(summary: AgentThreadSummary, size: CGFloat = 9) {
+        self.init(badge: summary.badge, size: size)
     }
 
     static let needsYou = Color(red: 1, green: 0.624, blue: 0.039)      // #FF9F0A
@@ -54,7 +50,9 @@ struct AgentStatusDot: View {
                 }
             }
             .frame(width: size, height: size)
-            .background(Circle().fill(backing).padding(-1.5))
+            // The same everywhere (the Mac's standard): a white ring and a soft shadow, whatever the surface or appearance.
+            .background(Circle().fill(Color.white).padding(-1.5))
+            .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
