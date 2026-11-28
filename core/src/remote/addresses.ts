@@ -155,7 +155,13 @@ export function probeCloudVm(timeoutMs = 400): Promise<boolean> {
 
 // ── Tailscale ───────────────────────────────────────────────────────────────────────────────────────────────
 
-const TAILSCALE_BINS = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale", "/usr/sbin/tailscale"];
+// The standalone CLI first; the Mac app's own executable last (run with no app open, it starts Tailscale).
+const TAILSCALE_BINS = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/usr/bin/tailscale", "/usr/sbin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+
+/** Whether this machine is on its tailnet right now (an interface holds a tailnet address). */
+export function onTailnet(ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = networkInterfaces()): boolean {
+  return Object.entries(ifaces).some(([name, list]) => !!list && isTailscaleInterface(name, list));
+}
 
 export interface TailscaleInfo {
   /** `mac.tailnet-abc.ts.net` (no trailing dot); null when MagicDNS is off. */
@@ -180,6 +186,9 @@ export function parseTailscaleStatus(json: string): TailscaleInfo | null {
 export async function tailscaleStatus(timeoutMs = 3000): Promise<TailscaleInfo | null> {
   if (process.env.MELON_TAILSCALE_STATUS !== undefined) return parseTailscaleStatus(process.env.MELON_TAILSCALE_STATUS);
   if (process.env.NODE_TEST_CONTEXT) return null; // tests never ask the machine's real Tailscale
+  // Only a Tailscale that is already up is asked. On a Mac the CLI is the Tailscale app itself: running it while the
+  // app is closed or disconnected starts the app, which then connects on its own (the person saw Tailscale turn on).
+  if (!onTailnet()) return null;
   const bin = TAILSCALE_BINS.find((b) => existsSync(b)) ?? "tailscale";
   return new Promise((resolve) => {
     execFile(bin, ["status", "--json", "--peers=false"], { timeout: timeoutMs, maxBuffer: 4 << 20 }, (err, stdout) => {

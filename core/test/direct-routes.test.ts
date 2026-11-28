@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { NetworkInterfaceInfo } from "node:os";
-import { acceptsPeer, directAddresses, directUrl, parseTailscaleStatus } from "../src/remote/addresses.js";
+import { acceptsPeer, directAddresses, directUrl, parseTailscaleStatus, onTailnet } from "../src/remote/addresses.js";
 import { bonjourSid, parseAvahiBrowse, parseDnsSdLookup } from "../src/remote/bonjour.js";
 import { igdControl } from "../src/remote/portmap.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
@@ -85,4 +85,13 @@ test("settings: direct follows the tunnel unless the person chose; old files' `d
   const saved = RemoteRuntime.effective({ tunnel: true });
   assert.equal(RemoteRuntime.effective({ ...saved, tunnel: false }).direct, false);
   assert.equal(RemoteRuntime.effective({ ...RemoteRuntime.effective({ tunnel: false, directChoice: true }), tunnel: false }).direct, true);
+});
+
+test("Tailscale is only asked while the machine is on its tailnet (running the Mac app's CLI would start Tailscale)", () => {
+  const v4 = (address: string) => ({ address, family: "IPv4", internal: false, netmask: "", mac: "", cidr: null }) as never;
+  const v6 = (address: string) => ({ address, family: "IPv6", internal: false, netmask: "", mac: "", cidr: null, scopeid: 0 }) as never;
+  assert.equal(onTailnet({ en0: [v4("192.168.0.12")], utun3: [v6("fe80::1")] }), false, "no tailnet address: not asked");
+  assert.equal(onTailnet({ en0: [v4("192.168.0.12")], utun4: [v4("100.101.102.103"), v6("fd7a:115c:a1e0::1234")] }), true, "the macOS tailnet utun");
+  assert.equal(onTailnet({ tailscale0: [v4("100.101.102.103")] }), true, "Linux's tailscale0");
+  assert.equal(onTailnet({ utun5: [v4("100.96.0.2")] }), false, "a 100.64/10 VPN that isn't Tailscale (WARP)");
 });
