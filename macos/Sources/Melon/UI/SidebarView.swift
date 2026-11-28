@@ -1838,43 +1838,46 @@ private struct SpaceTile: View {
         }
     }
 
-    private var remoteRing: Color? { remote ? RemoteStatusPill.color(conn) : nil }
+    private var remoteRing: Color? { connectionProblem.flatMap(RemoteStatusPill.color) }
 
-    /// The remote marker's glyph on its white disc: deeper shades of the connection colours, so they read on white.
-    static func remoteInk(_ s: RemoteConn.State?) -> Color {
-        switch s {
-        case .connected: return Color(red: 0.13, green: 0.62, blue: 0.29)
-        case .connecting, .reconnecting: return Color(red: 0.85, green: 0.52, blue: 0.0)
-        case .offline: return Color(red: 0.86, green: 0.2, blue: 0.18)
-        case .disconnected, .none: return Color.black.opacity(0.4)
-        }
+    /// A remote Space whose connection is down or coming back: that is what its badge shows (its agents can't be reached
+    /// meanwhile). A first connect at launch isn't a problem yet; a Space disconnected on purpose isn't one either.
+    private var connectionProblem: RemoteConn.State? {
+        guard remote, let conn, conn == .reconnecting || conn == .offline else { return nil }
+        return conn
     }
 
     @ViewBuilder private var badges: some View {
-        // Remote (ssh) marker: a small network glyph in the connection's color (green connected, amber while
-        // connecting/reconnecting, red offline, faint when disconnected).
-        // The agent badge takes the top-right corner; a remote marker then moves to the bottom-right.
-        if !badge.isEmpty {
+        // One badge, top-right: the connection when it has a problem, else the agents' (a healthy connection shows
+        // nothing: the sidebar's connection pill says where the Space runs).
+        if let problem = connectionProblem {
+            ConnectionBadgeView(state: problem, size: max(10, size * 0.38)).offset(x: 3, y: -3)
+        } else if !badge.isEmpty {
             AgentBadgeView(badge: badge, size: max(10, size * 0.38)).offset(x: 3, y: -3)
         }
-        if remote && hasIcon {
-            // The same standard as the agent badge: a white disc with a white ring and a soft shadow; only the glyph's
-            // colour says how the connection is.
-            let d = max(10, size * 0.38)
-            ZStack {
-                Circle().fill(Color.white)
-                Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5)
-                Image(systemName: "network")
-                    .font(.system(size: d * 0.62, weight: .bold))
-                    .foregroundStyle(Self.remoteInk(conn))
-            }
-            .frame(width: d, height: d)
-            .background(Circle().fill(Color.white).padding(-1.5))
-            .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
-            .offset(x: 3, y: !badge.isEmpty ? size - d + 3 : -3)
-            .help(conn == .connected ? "On another computer · connected" : conn == .offline ? "On another computer · offline"
-                  : conn == .disconnected ? "On another computer · disconnected" : "On another computer · connecting")
+    }
+}
+
+/// A remote Space's connection trouble in the agent badge's place and style: amber while it reconnects, red when it's
+/// offline, the network glyph on it. White ring, soft shadow, never the Space's colour.
+struct ConnectionBadgeView: View {
+    let state: RemoteConn.State
+    var size: CGFloat = 10
+
+    var body: some View {
+        let offline = state == .offline
+        ZStack {
+            Circle().fill(offline ? AgentBadgeView.failed : AgentBadgeView.needsYou)
+            Image(systemName: "network")
+                .font(.system(size: size * 0.6, weight: .bold))
+                .foregroundStyle(offline ? Color.white : Color.black.opacity(0.85))
         }
+        .frame(width: size, height: size)
+        .background(Circle().fill(Color.white).padding(-1.5))
+        .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
+        .allowsHitTesting(false)
+        .help(offline ? "Its computer is offline: Melon keeps trying" : "Reconnecting to its computer")
+        .accessibilityHidden(true)
     }
 }
 
