@@ -11,7 +11,8 @@ import { fileIconName, LineIcon } from "../../gitIcons.js";
 import { ansiClass, parseAnsi } from "../ansi.js";
 import { AssistantText } from "../markdown.js";
 import { Approval, FailureCard, PlanList, PlanReview, QuestionCard } from "../cards.js";
-import { CopyButton, Counts, Spinner, StepGlyph, StepImages, THOUGHT_PATH, UserMessage, dirOf } from "../ui.js";
+import { CopyButton, Counts, Spinner, StepGlyph, StepImages, THOUGHT_PATH, UserMessage, dirOf, stepImagePath } from "../ui.js";
+import type { AgentImage } from "@melon/types";
 import { describeItem, formatElapsed, isItemActive, todoSummary, type TimelineRow } from "../presentation.js";
 import { tickTextContent } from "../tick.js";
 import { DiffView } from "./DiffView.js";
@@ -346,8 +347,8 @@ export const WorkItem = memo(function WorkItem({ it }: { it: ThreadItem }): Reac
   if (it.type === "reasoning") return <ThoughtItem it={it} />;
   const d = describeItem(it, ctx.cwd);
   const p = it.payload;
-  const readsImage = it.type === "file_read" && /\.(png|jpe?g|gif|webp)$/i.test(p.path ?? "");
-  const showImages = !active && (!!p.images?.length || readsImage);
+  const imagePath = stepImagePath(it);
+  const showImages = !active && (!!p.images?.length || !!imagePath);
   const elapsed = active ? (progress ?? p.elapsedMs) : undefined;
   const sub = it.type === "subagent" || it.type === "background_task";
   return (
@@ -392,7 +393,7 @@ export const WorkItem = memo(function WorkItem({ it }: { it: ThreadItem }): Reac
           </span>
         )}
       </button>
-      {showImages && <StepImages images={p.images} path={readsImage ? p.path : undefined} />}
+      {showImages && <StepImages images={p.images} path={imagePath} />}
       {open && (
         <div className="ag-step__body">
           {isCommand ? (
@@ -499,6 +500,7 @@ function WorkGroupRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }):
         </span>
         {row.failed > 0 && <span className="ag-work__failed">{row.failed} failed</span>}
       </button>
+      {!open && <GroupImages items={row.items} />}
       {open && (
         <div className="ag-work__list">
           {row.items.map((it) => (
@@ -511,6 +513,26 @@ function WorkGroupRow({ row }: { row: Extract<TimelineRow, { kind: "work" }> }):
 }
 
 /** What a `/rewind` left behind, folded into one quiet line; open, its messages (dimmed) and its work. */
+/** A folded group still shows the images its steps looked at or made (a screenshot read, a chart written), so they
+ *  can be seen without opening every step. */
+function GroupImages({ items }: { items: ThreadItem[] }): ReactNode {
+  const { images, path } = useMemo(() => {
+    const imgs: AgentImage[] = [];
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (isItemActive(it)) continue;
+      for (const img of it.payload.images ?? []) {
+        const k = img.path ?? img.ref ?? img.data?.slice(0, 64) ?? "";
+        if (!seen.has(k)) (seen.add(k), imgs.push(img));
+      }
+      const p = stepImagePath(it);
+      if (p && !seen.has(p)) (seen.add(p), imgs.push({ mime: "", path: p }));
+    }
+    return { images: imgs.slice(-8), path: undefined };
+  }, [items]);
+  return images.length ? <StepImages images={images} path={path} className="ag-work__images" /> : null;
+}
+
 function EarlierRow({ row }: { row: Extract<TimelineRow, { kind: "earlier" }> }): ReactNode {
   const [open, setOpen] = useOpen(row.key, false);
   return (
@@ -861,11 +883,11 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
     case "assistant":
       return row.at ? (
         <div className="ag-answer">
-          <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} />
+          <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} imageThumbs />
           <Stamp at={row.at} align="start" />
         </div>
       ) : (
-        <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} />
+        <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} imageThumbs />
       );
     case "work":
       return <WorkGroupRow row={row} />;

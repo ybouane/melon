@@ -50,6 +50,13 @@ const platforms: PlatformInfo[] = [
   },
 ];
 
+/** A stand-in image (SVG) for `path`: a gradient card with the file's name. */
+function fixtureImage(path: string): string {
+  const name = path.split("/").pop() ?? path;
+  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,62%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360},70%,45%)"/></linearGradient></defs><rect width="640" height="400" fill="url(#g)"/><text x="32" y="368" font-family="-apple-system,Helvetica" font-size="30" fill="white">${name}</text></svg>`;
+}
+
 export function installMockCore(sc: Scene): void {
   const enc = new TextEncoder();
   let push: ((line: string) => void) | null = null;
@@ -90,6 +97,8 @@ export function installMockCore(sc: Scene): void {
       ),
     "secrets.list": () => ({ names: [] }),
     "agents.commandOutput": () => ({ text: "", seq: 0 }),
+    // Images for the image scene: a coloured card with the file's name, drawn here.
+    "agents.readImage": (p) => ({ dataUrl: `data:image/svg+xml;base64,${btoa(fixtureImage(String(p.path)))}` }),
   };
   if (sc.v2 && sc.snapshot) handlers["agents.subscribe"] = () => sc.snapshot;
   // Shared drafts (compare-and-set, as the Core does) and new-thread defaults.

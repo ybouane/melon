@@ -219,6 +219,7 @@ export type SceneName =
   | "paused"
   | "settled"
   | "background"
+  | "images"
   | "legacy"
   | "composer"
   | "imported"
@@ -286,6 +287,26 @@ export function scene(name: SceneName): Scene {
           items: a.items,
         },
       };
+    case "images": {
+      // Images everywhere they can come from: an attached one, a screenshot the agent read, a chart it wrote (the folded
+      // group shows both), and a file its reply names.
+      const t = turn(1, "Here is how it looks now. Make the header match the mockup.\n\n[Attached image: .melon/attachments/1795-mockup.png]");
+      const id = t.turnId;
+      const items: ThreadItem[] = [
+        item(id, "user_message", { text: t.text }),
+        item(id, "file_read", { tool: "Read", input: { file_path: "/tmp/melon/before.png" }, path: "/tmp/melon/before.png" }),
+        item(id, "command_execution", { tool: "Bash", command: "npm run build", exitCode: 0, durationMs: 4200, output: "built in 4.1s" }),
+        item(id, "file_change", {
+          tool: "Write",
+          path: "/Users/me/proj/docs/header.svg",
+          changes: [{ path: "/Users/me/proj/docs/header.svg", add: 12, del: 0, kind: "create" }],
+        }),
+        item(id, "assistant_message", {
+          text: "Done: the header now uses the mockup's spacing and type. The new screenshot is at `/tmp/melon/after.png`, and the diagram in `docs/header.svg`.",
+        }),
+      ];
+      return { v2: true, run: run(), snapshot: { kind: "snapshot", seq: 20, thread: thread(), turns: [t], items } };
+    }
     case "working":
     case "thinking": {
       const b = workingTurn(2, { thinking: name === "thinking" });

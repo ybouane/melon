@@ -3357,6 +3357,11 @@ const CSS = `
 .ag-step__images{padding:4px 0 6px 26px}
 .ag-step__images .ag-img{max-width:min(100%,420px)}
 .ag-step__images .ag-img img{max-height:240px}
+.ag-work__images{padding:2px 0 8px 26px}
+.ag-work__images .ag-img img{max-height:120px;min-width:72px}
+.ag-say__images{margin-top:8px}
+.ag-say__images .ag-img{max-width:min(100%,300px)}
+.ag-say__images .ag-img img{max-height:160px}
 .ag-attach img{cursor:zoom-in}
 .ag-attach__progress{position:absolute;left:5px;right:5px;bottom:5px;height:4px;border-radius:2px;background:rgba(0,0,0,.35);overflow:hidden}
 .ag-attach__progress>span{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .2s var(--ease)}

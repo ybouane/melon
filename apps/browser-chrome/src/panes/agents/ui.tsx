@@ -153,6 +153,8 @@ export function UserMessage({
 export function ImageStrip(props: {
   sources: Array<{ label: string; title?: string; load: () => Promise<string | null> }>;
   className: string;
+  /** Images only guessed at (paths named in a reply): one that can't be read is left out instead of shown as a chip. */
+  hideMissing?: boolean;
 }): ReactNode {
   const prose = useContext(ProseCtx);
   const [urls, setUrls] = useState<Array<string | null | undefined>>([]);
@@ -167,11 +169,13 @@ export function ImageStrip(props: {
     };
   }, [props.sources]);
   const loaded = urls.filter((u): u is string => !!u);
+  if (props.hideMissing && urls.length && urls.every((u) => u === null)) return null;
   return (
     <div className={`ag-imgs ${props.className}`}>
       {props.sources.map((src, i) => {
         const u = urls[i];
         if (u === undefined) return <span key={i} className="ag-img ag-img--wait" />;
+        if (u === null && props.hideMissing) return null;
         if (u === null)
           return (
             <span key={i} className="ag-img ag-img--missing" title={src.title}>
@@ -194,8 +198,31 @@ export function ImageStrip(props: {
   );
 }
 
+/** An image file, by its name. */
+export const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg)$/i;
+
+/** The image files a step looked at or made: an image it read, one it wrote or edited. */
+export function stepImagePath(it: { type: string; payload: { path?: string } }): string | undefined {
+  const path = it.payload.path;
+  return path && IMAGE_FILE.test(path) && (it.type === "file_read" || it.type === "file_change") ? path : undefined;
+}
+
+/** Image files a reply names (`/tmp/shot.png`, `~/Desktop/a.jpg`, `docs/diagram.svg`), not those it already shows as
+ *  images; each once, at most 8. */
+export function imagePathsIn(text: string): string[] {
+  const shown = new Set(Array.from(text.matchAll(/!\[[^\]]*\]\(([^)\s]+)/g), (m) => m[1]!));
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?:^|[\s`'"(\[])((?:~|\.{0,2})?\/?[\w@.+-]+(?:\/[\w@.+ -]*[\w@.+-])*\.(?:png|jpe?g|gif|webp|svg))(?=$|[\s`'"),.:;\]])/gim)) {
+    const p = m[1]!;
+    if (!p.includes("/") || /^https?:/i.test(p) || shown.has(p) || out.includes(p)) continue;
+    out.push(p);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 /** The images a tool step returned or looked at. */
-export function StepImages(props: { images?: AgentImage[]; path?: string }): ReactNode {
+export function StepImages(props: { images?: AgentImage[]; path?: string; className?: string }): ReactNode {
   const prose = useContext(ProseCtx);
   const sources = useMemo(() => {
     const out: Array<{ label: string; title?: string; load: () => Promise<string | null> }> = [];
@@ -217,7 +244,7 @@ export function StepImages(props: { images?: AgentImage[]; path?: string }): Rea
       });
     return out;
   }, [props.images, props.path, prose]);
-  return sources.length ? <ImageStrip sources={sources} className="ag-step__images" /> : null;
+  return sources.length ? <ImageStrip sources={sources} className={props.className ?? "ag-step__images"} /> : null;
 }
 
 /** Full-size images over the pane: ←/→ through a gallery, click to zoom to actual size, Esc or the backdrop closes. */

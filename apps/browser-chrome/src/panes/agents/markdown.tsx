@@ -11,7 +11,7 @@ import DOMPurify from "dompurify";
 // detectors ("No diagram type detected").
 import mermaidBundleUrl from "mermaid/dist/mermaid.min.js?url";
 import { baseName, splitMarkdownBlocks } from "../agentModel.js";
-import { CopyButton } from "./ui.js";
+import { CopyButton, ImageStrip, imagePathsIn } from "./ui.js";
 import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
 import { SHELL_LANGS, highlightShell, looksLikeShell } from "./shellHighlight.js";
@@ -230,9 +230,16 @@ export function AssistantText(props: {
   onOpen: (p: string, line?: number) => void;
   /** Whole-message copy button (off for reasoning). */
   copy?: boolean;
+  /** Thumbnails of the image files the text names (a reply: "saved the screenshot to /tmp/shot.png"). */
+  imageThumbs?: boolean;
 }): ReactNode {
   const prose = useContext(ProseCtx);
   const blocks = useMemo(() => splitMarkdownBlocks(props.text), [props.text]);
+  const named = useMemo(() => (props.imageThumbs && !props.streaming ? imagePathsIn(props.text) : []), [props.imageThumbs, props.streaming, props.text]);
+  const thumbs = useMemo(
+    () => named.map((p) => ({ label: p.split("/").pop() ?? p, title: p, load: () => prose.readImage?.(p) ?? Promise.resolve(null) })),
+    [named.join("\n"), prose], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const onClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
     const copyBtn = target.closest<HTMLButtonElement>(".ag-codecopy");
@@ -278,6 +285,7 @@ export function AssistantText(props: {
           <ProseBlock key={i} text={b} streaming={props.streaming && i === blocks.length - 1} />
         ))}
       </div>
+      {thumbs.length > 0 && <ImageStrip sources={thumbs} className="ag-say__images" hideMissing />}
       {props.streaming && <span className="ag-caret" aria-hidden />}
       {!props.streaming && props.copy !== false && <CopyButton text={props.text} className="ag-copy" />}
     </div>
