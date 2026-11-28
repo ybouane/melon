@@ -67,6 +67,11 @@ export function useThreadSubscription(
    *  dispatched again after it (the seq dedupe drops what the snapshot covers). */
   const recent = useRef<Array<Parameters<typeof reduceThread>[1]>>([]);
   const lastLive = useRef<{ action: Parameters<typeof reduceThread>[1]; at: number } | null>(null);
+  /** When the last event or live frame for this thread came in, and the highest seq routed so far (applied or queued). */
+  const lastHeard = useRef(performance.now());
+  const routedSeq = useRef(0);
+  /** A catch-up (replay from the seq we hold) is already on its way. */
+  const catchingUp = useRef(false);
   /** Numbers each subscribe, so an older one answering late can't roll the view back. */
   const subGen = useRef(0);
   const threadRef = useRef(threadId);
@@ -145,6 +150,7 @@ export function useThreadSubscription(
   // A new thread: start over.
   useEffect(() => {
     ready.current = false;
+    routedSeq.current = 0;
     buffer.current = [];
     recent.current = [];
     lastLive.current = null;
@@ -180,6 +186,28 @@ export function useThreadSubscription(
     };
   }, [threadId, subscribe, client, sub]);
 
+  /** Ask for everything after the seq the view holds (a replay; nothing new = a tiny answer). */
+  const catchUp = useCallback((): void => {
+    if (catchingUp.current || !ready.current || !threadRef.current) return;
+    catchingUp.current = true;
+    void subscribe(seqRef.current).finally(() => {
+      catchingUp.current = false;
+      lastHeard.current = performance.now();
+    });
+  }, [subscribe]);
+
+  // While a turn runs, silence is suspicious: a remote conversation whose events stopped reaching this view (MacBook
+  // showing "Working" while the server's turn had long finished) catches up on its own after 20 s without a word.
+  const runningTurn = state.thread?.activeTurnId ?? null;
+  useEffect(() => {
+    if (mode !== "v2" || !runningTurn) return;
+    lastHeard.current = performance.now();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible" && performance.now() - lastHeard.current > 20_000) catchUp();
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [mode, runningTurn, catchUp]);
+
   useEffect(() => {
     // Live events are applied at most every 33 ms, as one change (as on the phone): a burst of streamed text renders
     // once per frame instead of once per word. The first event after a quiet spell goes at once.
@@ -195,7 +223,13 @@ export function useThreadSubscription(
       else if (batch.length) dispatch({ kind: "batch", actions: batch });
     };
     const route = (action: Parameters<typeof reduceThread>[1]): void => {
+      lastHeard.current = performance.now();
       if (action.kind === "event") {
+        // A committed event past the next one: some were lost on the way (a dropped frame, a session that changed under
+        // a remote conversation). Catch up from what the view holds instead of going on with a hole in it.
+        const have = Math.max(seqRef.current, routedSeq.current);
+        if (ready.current && have > 0 && action.seq > have + 1) catchUp();
+        routedSeq.current = Math.max(routedSeq.current, action.seq);
         recent.current.push(action);
         if (recent.current.length > 512) recent.current.splice(0, recent.current.length - 512);
       } else if (action.kind === "live") {
@@ -238,7 +272,7 @@ export function useThreadSubscription(
       if (timer) clearTimeout(timer);
       flush();
     };
-  }, [client, subscribe]);
+  }, [client, subscribe, catchUp]);
 
   // Keep the view for next time: shortly after it settles, when the tab goes to the back, and when it switches thread.
   const stateRef = useRef(state);
