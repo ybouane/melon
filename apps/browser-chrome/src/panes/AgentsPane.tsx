@@ -1873,8 +1873,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
   // Only the plan windows are merged in, so detected model lists stay as they are.
   const planFetchedAt = useRef(0);
-  const refreshPlan = useCallback(() => {
-    if (Date.now() - planFetchedAt.current < 30_000) return;
+  const refreshPlan = useCallback((force = false) => {
+    if (!force && Date.now() - planFetchedAt.current < 30_000) return;
     planFetchedAt.current = Date.now();
     client
       .call("agents.platforms", spaceId ? { spaceId } : {})
@@ -2321,6 +2321,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 aria-haspopup="dialog"
                 onClick={(e) => {
                   e.stopPropagation();
+                  // Opening it asks for the latest usage any session reported (not only every 30 s).
+                  if (menuOpen !== "usage") refreshPlan(true);
                   setMenuOpen(menuOpen === "usage" ? null : "usage");
                 }}
               >
@@ -3041,6 +3043,13 @@ const resetIn = (at: number): string => {
   if (d < 86_400_000) return `Resets at ${new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
   return `Resets ${new Date(at).toLocaleDateString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
 };
+/** "Updated just now" / "Updated 12 min ago" / "Updated at 3:40 PM": when the plan's usage was last reported. */
+const reportedAgo = (at: number): string => {
+  const d = Date.now() - at;
+  if (d < 60_000) return "Updated just now";
+  if (d < 3_600_000) return `Updated ${Math.round(d / 60_000)} min ago`;
+  return `Updated ${new Date(at).toLocaleString([], d < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" })}`;
+};
 const SHORT_NAMES: Record<string, string> = { five_hour: "5h", primary: "5h", seven_day: "Week", secondary: "Week", monthly: "Month" };
 /**
  * The plan's 5-hour and weekly usage beside the context ring, as two small bars ("5h 42%", "Week 18%"). Only windows
@@ -3169,6 +3178,11 @@ function UsagePanel(props: {
               </div>
             );
           })}
+          {(() => {
+            // The provider reports these with each reply: say how fresh they are.
+            const at = Math.max(...props.plan.map((l) => l.at ?? 0));
+            return at > 0 ? <div className="ag-usagep__row ag-usagep__muted">{reportedAgo(at)}</div> : null;
+          })()}
         </>
       )}
       {props.canCompact && (
