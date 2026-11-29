@@ -45,6 +45,10 @@ struct MelonMobileApp: App {
             if let tid = ProcessInfo.processInfo.environment["MELON_DEMO_TAB"], let tab = model.directory.tab(id: tid) {
                 model.open(synced: tab)
             }
+            // `MELON_DEMO_URL=<address>` opens it in a new tab on This Phone (the browser's own screens: page options).
+            if let u = ProcessInfo.processInfo.environment["MELON_DEMO_URL"].flatMap(URL.init(string:)) {
+                model.newTab(url: u, in: AppModel.phoneSpaceId)
+            }
             return model
         }
         #endif
