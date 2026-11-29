@@ -47,6 +47,47 @@ if (clicks.length)
       b?.click();
     }
   }, 1200);
+// `?probe=composer`: at the end of the conversation, type three new lines in the composer, then delete them; the title
+// then says how far the end of the conversation is from the bottom of its list (0 = still at the end).
+if (q.get("probe") === "composer")
+  setTimeout(async () => {
+    const frames = async (n: number) => {
+      for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(() => r(null)));
+    };
+    const wait = async (ms: number) => {
+      await new Promise((r) => setTimeout(r, ms));
+      await frames(6);
+    };
+    const scroller = (): HTMLElement | null =>
+      [...document.querySelectorAll<HTMLElement>(".ag-log, .ag-log *")].find((e) => e.scrollHeight > e.clientHeight + 4 && getComputedStyle(e).overflowY !== "visible") ?? null;
+    const gap = (): number => {
+      const el = scroller();
+      return el ? Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) : -1;
+    };
+    const before = gap();
+    const pm = document.querySelector<HTMLElement>(".ProseMirror");
+    pm?.focus();
+    for (let i = 0; i < 3; i++) document.execCommand("insertParagraph");
+    await wait(400);
+    const grown = gap();
+    for (let i = 0; i < 3; i++) document.execCommand("delete");
+    await wait(600);
+    const after = gap();
+    // Then a reply comes in: still at the end, the view follows it.
+    const turn = (window as unknown as { __fixtureTurn?: string }).__fixtureTurn;
+    const mock = (window as unknown as { __melonMock: { emit: (e: string, p: unknown) => void } }).__melonMock;
+    mock.emit("agent.thread", {
+      threadId: RUN,
+      seq: 100_000,
+      event: {
+        type: "item.upserted",
+        item: { itemId: "probe-reply", turnId: turn, ordinal: 99_999, type: "assistant_message", status: "completed",
+          payload: { text: Array.from({ length: 12 }, (_, i) => `A new paragraph of the reply, number ${i + 1}.`).join("\n\n") } },
+      },
+    });
+    await wait(900);
+    document.title = JSON.stringify({ before, grown, after, reply: gap() });
+  }, 2500);
 // `?type=…`: put the caret after this text in the composer, so the markers under it show.
 const caretAfter = q.get("caret");
 if (caretAfter)
