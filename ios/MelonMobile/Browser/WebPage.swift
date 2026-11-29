@@ -50,6 +50,10 @@ final class WebPage: NSObject {
     /// scrolls back up, reaches the top, navigates or taps the bottom edge (`ToolbarGestures.Scroll`).
     var chrome: ToolbarGestures.ChromeState = .full
     var lastError: String?
+    /// The page's zoom (1 = 100%), remembered per site (`SiteSettings`).
+    private(set) var zoom: Double = 1
+    /// The page in view was asked for as the desktop site.
+    private(set) var desktopSite = false
     @ObservationIgnored private var recentCrashes: [Date] = []
 
     @ObservationIgnored weak var host: WebPageHost?
@@ -119,6 +123,25 @@ final class WebPage: NSObject {
         if webView.url == nil, let url { load(url) } else { webView.reload() }
     }
     func stop() { webView.stopLoading() }
+
+    // MARK: Page zoom and desktop site (Site Settings)
+
+    /// Zoom this page (and every page of its site from now on) to `z`.
+    func setZoom(_ z: Double) {
+        let v = min(3, max(0.5, z))
+        zoom = v
+        webView.pageZoom = v
+        SiteSettings.shared.setZoom(v, for: url)
+    }
+    func zoomIn() { setZoom(SiteSettings.zoomSteps.first { $0 > zoom + 0.001 } ?? zoom) }
+    func zoomOut() { setZoom(SiteSettings.zoomSteps.last { $0 < zoom - 0.001 } ?? zoom) }
+
+    /// Ask for this site as the desktop version (or back to the mobile one), and load the page again that way.
+    func setDesktopSite(_ on: Bool) {
+        SiteSettings.shared.setDesktop(on, for: url)
+        desktopSite = on
+        webView.reloadFromOrigin()
+    }
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
 
@@ -189,7 +212,16 @@ final class WebPage: NSObject {
 }
 
 extension WebPage: WKNavigationDelegate {
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+        // The site's choice of desktop or mobile version (Request Desktop Site), for the page's own navigations.
+        if navigationAction.targetFrame?.isMainFrame ?? true, let u = navigationAction.request.url {
+            preferences.preferredContentMode = SiteSettings.shared.desktop(for: u) ? .desktop : .mobile
+        }
+        return (await policy(for: navigationAction), preferences)
+    }
+
+    private func policy(for navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .allow }
         if blocksHostLocal, navigationAction.targetFrame?.isMainFrame ?? true, HostLocalURL.isHostLocal(url) {
             blockedHostLocalURL = url
@@ -231,6 +263,11 @@ extension WebPage: WKNavigationDelegate {
         blockedHostLocalURL = nil
         lastError = nil
         syncFromWebView()
+        // The site's zoom and version, as the person left them.
+        let z = SiteSettings.shared.zoom(for: webView.url)
+        if abs(webView.pageZoom - z) > 0.001 { webView.pageZoom = z }
+        zoom = z
+        desktopSite = SiteSettings.shared.desktop(for: webView.url)
         chrome = .full
         pageSwipe.pageNavigated()
         host?.pageDidCommit(self)

@@ -14,7 +14,7 @@ enum Route: Hashable {
 }
 
 enum AppSheet: Identifiable, Hashable {
-    case history, favorites, downloads, archive, settings, account, pair(String?), reader, syncKey, approveDevice
+    case history, favorites, downloads, archive, settings, account, pair(String?), reader, syncKey, approveDevice, pageOptions
     /// One synced Space's settings (by its id).
     case spaceSettings(String)
     var id: String {
@@ -27,6 +27,7 @@ enum AppSheet: Identifiable, Hashable {
         case .account: "account"
         case .pair(let s): "pair-\(s ?? "")"
         case .reader: "reader"
+        case .pageOptions: "page-options"
         case .syncKey: "sync-key"
         case .approveDevice: "approve-device"
         case .spaceSettings(let id): "space-settings-\(id)"

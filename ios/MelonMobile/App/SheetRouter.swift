@@ -30,6 +30,7 @@ private struct SheetRouter: ViewModifier {
                     }
                 case .pair(let link): PairView(initialLink: link)
                 case .reader: ReaderView()
+                case .pageOptions: PageOptionsSheet()
                 case .syncKey: SyncKeySheet()
                 case .approveDevice: DeviceApprovalSheet()
                 case .spaceSettings(let id): SpaceSettingsView(spaceId: id)
