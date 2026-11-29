@@ -363,6 +363,10 @@ export interface EnvironmentSummary {
   /** This server runs an older Melon Server than this Melon and couldn't be updated by itself: offer "Update…"
    *  (`remote.updateEnvironment`). `needsSignIn`: that update goes over SSH and will ask for the SSH password. */
   serverUpdate?: { from?: string; to: string; needsSignIn: boolean; reason?: string };
+  /** The Spaces on this device that live on this server (none: it isn't used, and isn't connected until something needs it). */
+  spaces?: { spaceId: string; name: string; icon?: string; accent?: string }[];
+  /** Not connected because no Space uses it (Connect, or a Space that needs it, connects it). */
+  idle?: boolean;
 }
 
 export interface ServiceStatus {

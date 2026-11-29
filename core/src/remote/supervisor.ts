@@ -138,6 +138,37 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
    * would start the whole SSH bootstrap again. A permanent failure waits for Connect; a transient one backs off.
    */
   private bootFailures = new Map<string, { error: RpcError; permanent: boolean; fails: number; next: number }>();
+  /** The Spaces on this device that live on each server (refreshed from the store: `refreshUse`). */
+  private usedBy = new Map<string, { spaceId: string; name: string; icon?: string; accent?: string }[]>();
+  /** Servers connected on request (Connect, a Space that needed one): kept up even while no Space uses them. */
+  private wantedNow = new Set<string>();
+
+  /** Which Spaces use which server, from the Spaces on this device. */
+  private async refreshUse(): Promise<void> {
+    const next = new Map<string, { spaceId: string; name: string; icon?: string; accent?: string }[]>();
+    for (const sp of await this.ctx.store.listSpaces()) {
+      const f = sp.folder;
+      if (!f?.ssh && !f?.environmentId) continue;
+      const envId = this.envIdOf(f.environmentId) ?? [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
+      if (!envId) continue;
+      const list = next.get(envId) ?? [];
+      list.push({ spaceId: sp.id, name: sp.name, ...(sp.icon ? { icon: sp.icon } : {}), ...(sp.accent ? { accent: sp.accent } : {}) });
+      next.set(envId, list);
+    }
+    this.usedBy = next;
+  }
+
+  /**
+   * Whether Melon keeps this server connected by itself: a Space uses it, it was added in the last day (its Space comes
+   * next), it has revocations to deliver, or the person connected it. Others stay idle until something needs them.
+   */
+  private wanted(envId: string): boolean {
+    const r = this.recs.get(envId);
+    if (!r) return false;
+    return (this.usedBy.get(envId)?.length ?? 0) > 0 || this.wantedNow.has(envId) || Date.now() - (r.createdAt ?? 0) < 86_400_000 ||
+      (r.pendingRevocations?.length ?? 0) > 0;
+  }
+
   /** Remote Spaces the user disconnected: no probing, no auto-connect until they connect again. */
   private manual = new Set<string>();
   /** Reachability of hosts served by plain SSH (no environment), probed in the background with backoff. */
@@ -149,7 +180,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private resolvers: DiscoveryProvider[] = [];
   setResolvers(r: DiscoveryProvider[]): void {
     this.resolvers = r;
-    for (const l of this.links.values()) if (l.state !== "connected") l.start();
+    for (const [id, l] of this.links) if (l.state !== "connected" && this.wanted(id)) l.start();
   }
 
   /** The app's Melon Cloud session (official builds), or null (signed out / sync off / self-built). */
@@ -305,7 +336,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     if ((next?.stamp ?? "") === (this.access?.stamp ?? "")) return;
     this.access = next;
     // A server that refused this device before may admit it now (new key, or account access just arrived).
-    for (const [id, l] of this.links) if (this.recs.get(id)?.account && l.state !== "connected") l.start({ manual: true });
+    for (const [id, l] of this.links) if (this.recs.get(id)?.account && l.state !== "connected" && this.wanted(id)) l.start({ manual: true });
     this.scheduleAccountAccess(0);
   }
 
@@ -705,7 +736,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
 
   /** Begin connecting every persisted environment in the background (called at Core start). */
   autoconnect(): void {
-    for (const id of this.recs.keys()) this.link(id).start();
+    // The servers a Space here uses (others wait until something needs them: Connect, a Space moved onto them).
+    void this.refreshUse().then(() => {
+      for (const id of this.recs.keys()) if (this.wanted(id)) this.link(id).start();
+    });
     // The status carries each connected Space's latency: send it again now and then while something is connected.
     if (!this.latencyTimer) {
       this.latencyTimer = setInterval(() => {
@@ -1244,6 +1278,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       ...(r.pendingRevocations?.length ? { pendingRevocations: r.pendingRevocations.length } : {}),
       ...(l?.serverUpdate ? { serverUpdate: l.serverUpdate } : {}),
       addressSource: r.routes.some((x) => x.source === "lease") ? "lease" : r.routes.some((x) => x.source === "manual") ? "manual" : r.routes.some((x) => x.source === "pairing") ? "pairing" : r.sshHost ? "ssh" : undefined,
+      spaces: this.usedBy.get(id) ?? [],
+      ...(!this.wanted(id) && (!l || l.state === "disconnected") ? { idle: true } : {}),
     };
   }
   list(): EnvironmentSummary[] {
@@ -1849,7 +1885,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   // ── RPC handlers ─────────────────────────────────────────────────────────────────────────────────
   get handlers(): Handlers {
     return {
-      "remote.environments": () => this.list(),
+      "remote.environments": async () => {
+        await this.refreshUse();
+        return this.list();
+      },
       "remote.accountServers": () => this.accountServers(),
       "remote.spaceStatus": () => this.spaceStatus(),
       "remote.connectSpace": ({ spaceId }) => this.connectSpace(spaceId),
@@ -1857,6 +1896,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
       "remote.pair": ({ url, name }) => this.pairUrl(url, name),
       "remote.connect": async ({ environmentId }) => {
+        this.wantedNow.add(environmentId);
         this.link(environmentId).start({ manual: true });
         await this.link(environmentId)
           .ready()
