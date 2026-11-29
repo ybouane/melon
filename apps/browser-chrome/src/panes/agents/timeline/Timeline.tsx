@@ -125,20 +125,51 @@ export function Timeline(props: {
   // list's own height), a picture or a streamed reply getting taller. Only scrolling decides whether it's stuck — a resize
   // fires no scroll, and the list's own "at end" flips as soon as its view gets shorter — so the reader scrolling up is
   // the one thing that lets go.
+  //
+  // Letting go is the reader's own scroll up (wheel, trackpad, keys, the scroll bar), however small: "near the end" used
+  // to count as the end, so a reader who had moved up a few lines was pulled back down by the next message. Taking hold
+  // again is reaching the very end (or the jump button, or sending).
   const stuck = useRef(true);
+  const [follow, setFollow] = useState(true);
+  const setStuck = useCallback((v: boolean) => {
+    stick.current = v;
+    if (stuck.current === v) return;
+    stuck.current = v;
+    setFollow(v);
+  }, []);
   useEffect(() => {
-    stuck.current = true;
-  }, [props.threadKey]);
+    setStuck(true);
+  }, [props.threadKey, setStuck]);
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
     const scroller = (): HTMLElement | null => (virtualize ? (listRef.current?.getScrollableNode?.() ?? null) : plainRef.current);
+    // When the reader last did something that scrolls (only their scrolls up let go; the list moving itself doesn't).
+    let intentAt = 0;
+    let lastTop = scroller()?.scrollTop ?? 0;
+    const intent = (): void => {
+      intentAt = performance.now();
+    };
+    const onWheel = (e: WheelEvent): void => {
+      intent();
+      if (e.deltaY < 0 && (scroller()?.scrollTop ?? 0) > 0) setStuck(false);
+    };
+    const onKey = (e: KeyboardEvent): void => {
+      if (["PageUp", "ArrowUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) intent();
+    };
     const onScroll = (e: Event): void => {
       const el = scroller();
       if (!el || e.target !== el) return;
-      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distance <= 2) setStuck(true);
+      else if (el.scrollTop < lastTop - 0.5 && performance.now() - intentAt < 800) setStuck(false);
+      lastTop = el.scrollTop;
     };
     wrap.addEventListener("scroll", onScroll, true);
+    wrap.addEventListener("wheel", onWheel, { passive: true, capture: true });
+    wrap.addEventListener("keydown", onKey, true);
+    wrap.addEventListener("pointerdown", intent, true);
+    wrap.addEventListener("touchmove", intent, { passive: true, capture: true });
     const repin = (): void => {
       if (!stuck.current) return;
       // Straight on the scroller, now and once the list has laid out again (its own scrollToEnd lags a resize).
@@ -158,9 +189,13 @@ export function Timeline(props: {
     if (el && ro) for (const child of Array.from(el.children)) ro.observe(child);
     return () => {
       wrap.removeEventListener("scroll", onScroll, true);
+      wrap.removeEventListener("wheel", onWheel, true);
+      wrap.removeEventListener("keydown", onKey, true);
+      wrap.removeEventListener("pointerdown", intent, true);
+      wrap.removeEventListener("touchmove", intent, true);
       ro?.disconnect();
     };
-  }, [virtualize, props.rows.length, props.threadKey]);
+  }, [virtualize, props.rows.length, props.threadKey, setStuck]);
 
   useEffect(() => {
     if (!virtualize) return;
@@ -172,7 +207,7 @@ export function Timeline(props: {
 
   const jump = (): void => {
     setUnseen(false);
-    stuck.current = true;
+    setStuck(true);
     if (virtualize) void listRef.current?.scrollToEnd({ animated: true });
     else {
       const el = plainRef.current;
@@ -327,7 +362,7 @@ export function Timeline(props: {
             renderItem={renderItem}
             estimatedItemSize={64}
             initialScrollAtEnd
-            maintainScrollAtEnd={SCROLL_AT_END}
+            maintainScrollAtEnd={follow ? SCROLL_AT_END : false}
             maintainScrollAtEndThreshold={0.1}
             maintainVisibleContentPosition={KEEP_POSITION}
             onStartReached={loadEarlier}
@@ -341,8 +376,7 @@ export function Timeline(props: {
             ref={plainRef}
             onScroll={(e) => {
               const el = e.currentTarget;
-              stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-              setAtEnd(stick.current);
+              setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
               if (el.scrollTop < START_PX) loadEarlier();
             }}
           >
