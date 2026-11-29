@@ -33,6 +33,8 @@ final class AgentCatalog {
         /// 0–1 of the window used.
         var used: Double
         var resetsAt: Date?
+        /// When the provider last reported it (with a reply in some session on that machine).
+        var at: Date?
     }
 
     /// The plan windows of the provider a conversation runs on (Claude first when unknown), unexpired.
@@ -43,9 +45,10 @@ final class AgentCatalog {
     }
 
     @ObservationIgnored private var planFetchedAt: Date?
-    /// The usage windows again (other sessions on the machine report them too), at most every 30 s.
-    func refreshPlan() async {
-        if let at = planFetchedAt, Date().timeIntervalSince(at) < 30 { return }
+    /// The usage windows again (other sessions on the machine report them too), at most every 30 s unless `force`
+    /// (the person tapped the meter).
+    func refreshPlan(force: Bool = false) async {
+        if !force, let at = planFetchedAt, Date().timeIntervalSince(at) < 30 { return }
         planFetchedAt = Date()
         guard let list = try? await session.call("agents.platforms", ["spaceId": .string(spaceId)]).array else { return }
         for j in list {
@@ -58,7 +61,8 @@ final class AgentCatalog {
     nonisolated private static func planLimits(_ j: JSON) -> [PlanLimit] {
         (j["planLimits"]?.array ?? []).compactMap { l in
             guard let w = l["window"]?.string, let used = l["used"]?.number, used.isFinite else { return nil }
-            return PlanLimit(window: w, used: max(0, used), resetsAt: l["resetsAt"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) })
+            return PlanLimit(window: w, used: max(0, used), resetsAt: l["resetsAt"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) },
+                             at: l["at"]?.number.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil })
         }
     }
 

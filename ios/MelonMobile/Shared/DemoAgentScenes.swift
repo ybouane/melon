@@ -107,7 +107,8 @@ nonisolated enum DemoAgentScenes {
         var o: [String: JSON] = ["threadId": "r-t1", "spaceId": "melon", "provider": "claude", "title": "Fix the tab strip", "cwd": "/Users/me/melon",
                                  "model": "claude-opus-4-8", "effort": "high", "permissionMode": "auto", "origin": "melon", "availability": availability,
                                  "lastSeq": 80, "createdAt": 0, "updatedAt": 0, "counts": ["turns": 2, "queued": 0, "pendingRequests": 0],
-                                 "context": ["tokens": 64_000, "window": 200_000]]
+                                 "context": ["tokens": 64_000, "window": 200_000, "categories": [["name": "System prompt", "tokens": 9_800], ["name": "Tools", "tokens": 12_400], ["name": "Messages", "tokens": 41_800]]],
+                                 "usage": ["inputTokens": 182_000, "outputTokens": 9_400, "cachedInputTokens": 151_000]]
         for (k, v) in extra { o[k] = v }
         return .object(o)
     }

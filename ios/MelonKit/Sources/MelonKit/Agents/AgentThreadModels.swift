@@ -108,6 +108,10 @@ public struct AgentThreadInfo: Hashable, Sendable {
     public var importProgress: AgentImportProgress?
     /// Work the agent started in the background that still runs after its turn ended (nil when there is none).
     public var background: AgentBackground?
+    /// What the conversation used (tokens in, from cache, out, reasoning; the cost on an API key).
+    public var usage: AgentThreadUsage?
+    /// What fills the context window, by part (Claude's categories, Codex's breakdown), when the provider reports it.
+    public var contextCategories: [AgentContextPart] = []
 
     public init(threadId: String, spaceId: String = "", provider: String = "", title: String = "", cwd: String = "",
                 model: String? = nil, effort: String? = nil, permissionMode: String? = nil, availability: AgentAvailability? = nil,
@@ -136,7 +140,36 @@ public struct AgentThreadInfo: Hashable, Sendable {
                   lastTurnStatus: j["lastTurnStatus"]?.string, turnStartedAt: j["turnStartedAt"]?.number,
                   contextTokens: j["context"]?["tokens"]?.int, contextWindow: j["context"]?["window"]?.int,
                   importProgress: AgentImportProgress(json: j["importProgress"]), background: AgentBackground(json: j["background"]))
+        usage = AgentThreadUsage(json: j["usage"])
+        contextCategories = (j["context"]?["categories"]?.array ?? []).compactMap { c in
+            guard let n = c["name"]?.string, let t = c["tokens"]?.int, t > 0 else { return nil }
+            return AgentContextPart(name: n, tokens: t)
+        }
     }
+}
+
+/// A conversation's token counts as its provider reported them.
+public struct AgentThreadUsage: Hashable, Sendable {
+    public var input: Int
+    public var output: Int
+    public var cached: Int?
+    public var reasoning: Int?
+    public var costUsd: Double?
+    init?(json j: JSON?) {
+        guard let j, let i = j["inputTokens"]?.int, let o = j["outputTokens"]?.int, i > 0 || o > 0 else { return nil }
+        input = i
+        output = o
+        cached = j["cachedInputTokens"]?.int
+        reasoning = j["reasoningTokens"]?.int
+        costUsd = j["costUsd"]?.number
+    }
+}
+
+/// One part of what fills the context window ("System prompt", "Messages", …).
+public struct AgentContextPart: Hashable, Sendable, Identifiable {
+    public var name: String
+    public var tokens: Int
+    public var id: String { name }
 }
 
 /// Background work an agent started (commands, subagents, monitors) that still runs after its turn ended: the agent comes

@@ -288,6 +288,12 @@ final class AgentConversationModel {
 
     func stopTask(_ itemId: String) async { await run { try await self.client.stopTask(itemId: itemId) } }
 
+    /// Summarise the conversation to free up its context (Claude's /compact, Codex's compaction).
+    func compact() async {
+        await run { _ = try await self.ctx.session.call("agents.compact", ["runId": .string(self.runId)]) }
+    }
+    var canCompact: Bool { (provider == "claude" || provider == "codex") && !isBusy }
+
     func decide(_ requestId: String, allow: Bool) async {
         await run { try await self.client.respond(requestId: requestId, decision: allow ? ["decision": "allow"] : ["decision": "deny"]) }
     }

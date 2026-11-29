@@ -362,7 +362,11 @@ private struct AgentConversationView: View {
                 if !catalog.planLimits(for: model.provider).isEmpty || model.thread?.contextTokens != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         AgentPlanMeter(limits: catalog.planLimits(for: model.provider),
-                                       contextTokens: model.thread?.contextTokens, contextWindow: model.thread?.contextWindow)
+                                       contextTokens: model.thread?.contextTokens, contextWindow: model.thread?.contextWindow,
+                                       usage: model.thread?.usage, categories: model.thread?.contextCategories ?? [],
+                                       provider: model.provider,
+                                       refresh: { await catalog.refreshPlan(force: true) },
+                                       compact: model.canCompact ? { Task { await model.compact() } } : nil)
                     }
                 }
                 ToolbarItem(placement: .secondaryAction) {
@@ -883,7 +887,14 @@ struct AgentPlanMeter: View {
     let limits: [AgentCatalog.PlanLimit]
     var contextTokens: Int? = nil
     var contextWindow: Int? = nil
+    var usage: AgentThreadUsage? = nil
+    var categories: [AgentContextPart] = []
+    var provider: String? = nil
+    /// Ask for the latest usage (opening the panel does).
+    var refresh: (() async -> Void)? = nil
+    var compact: (() -> Void)? = nil
     @State private var open = false
+    @State private var refreshing = false
 
     static let names: [String: String] = [
         "five_hour": "5-hour limit", "primary": "5-hour limit", "seven_day": "Weekly limit", "secondary": "Weekly limit",
@@ -910,7 +921,12 @@ struct AgentPlanMeter: View {
     var body: some View {
         // The ring: the plan's weekly share, else (no plan reported) the context window's.
         let shown = headline?.used ?? contextUsed ?? 0
-        Button { open = true } label: {
+        Button {
+            open = true
+            guard let refresh, !refreshing else { return }
+            refreshing = true
+            Task { await refresh(); refreshing = false }
+        } label: {
             ZStack {
                 Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 2.5)
                 Circle().trim(from: 0, to: max(0.02, min(1, shown)))
@@ -926,22 +942,88 @@ struct AgentPlanMeter: View {
         }
         .accessibilityLabel(headline.map { "\(Self.names[$0.window] ?? "Usage"): \(Self.pct($0.used)) percent used" } ?? "Context: \(Self.pct(shown)) percent used")
         .popover(isPresented: $open) {
-            VStack(alignment: .leading, spacing: 14) {
-                if let used = contextUsed, let t = contextTokens {
-                    row(title: "Context window", detail: "\(Self.k(t)) / \(Self.k(contextWindow ?? 200_000)) · \(Self.pct(used))%", used: used, foot: nil)
+            ScrollView {
+                panel.padding(16)
+            }
+            .frame(minWidth: 290, idealHeight: 460)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    /// The desktop's usage panel: the context window and what fills it, this session's tokens, the plan's windows and
+    /// when they were reported, and Compact.
+    @ViewBuilder private var panel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            section("Context window")
+            if let used = contextUsed, let t = contextTokens {
+                row(title: "\(Self.k(t)) / \(Self.k(contextWindow ?? 200_000))", detail: "\(Self.pct(used))% used", used: used, foot: nil)
+                if !categories.isEmpty {
+                    VStack(spacing: 4) {
+                        ForEach(categories) { c in
+                            HStack { Text(c.name); Spacer(); Text(Self.k(c.tokens)).monospacedDigit() }
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
-                if !limits.isEmpty {
-                    if contextUsed != nil { Divider() }
-                    Text("Plan usage").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-                    ForEach(limits.sorted { (Self.order.firstIndex(of: $0.window) ?? 99) < (Self.order.firstIndex(of: $1.window) ?? 99) }, id: \.window) { l in
-                        row(title: Self.names[l.window] ?? l.window, detail: "\(Self.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(Self.resets))
+            } else {
+                Text("Shows after the first reply.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let u = usage {
+                Divider()
+                section("This session")
+                VStack(spacing: 4) {
+                    pair("Input", Self.k(u.input))
+                    if let c = u.cached, c > 0 { pair("from cache", Self.k(c), dim: true) }
+                    pair("Output", Self.k(u.output))
+                    if let r = u.reasoning, r > 0 { pair("reasoning", Self.k(r), dim: true) }
+                    if let cost = u.costUsd, cost > 0 { pair("Cost", String(format: "$%.2f", cost)) }
+                }
+            }
+            if !limits.isEmpty {
+                Divider()
+                HStack {
+                    section(provider == "codex" ? "ChatGPT plan" : "Claude plan")
+                    Spacer()
+                    if refreshing { ProgressView().controlSize(.mini) }
+                }
+                ForEach(limits.sorted { (Self.order.firstIndex(of: $0.window) ?? 99) < (Self.order.firstIndex(of: $1.window) ?? 99) }, id: \.window) { l in
+                    row(title: Self.names[l.window] ?? l.window, detail: "\(Self.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(Self.resets))
+                }
+                if let at = limits.compactMap(\.at).max() {
+                    Text(Self.updated(at)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let compact {
+                Divider()
+                Button {
+                    open = false
+                    compact()
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Compact the conversation")
+                        Text("Summarise it to free up context").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(16)
-            .frame(minWidth: 270)
-            .presentationCompactAdaptation(.popover)
         }
+    }
+
+    private func section(_ t: String) -> some View {
+        Text(t).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+    }
+
+    private func pair(_ a: String, _ b: String, dim: Bool = false) -> some View {
+        HStack { Text(a); Spacer(); Text(b).monospacedDigit() }
+            .font(dim ? .caption : .subheadline).foregroundStyle(dim ? .secondary : .primary)
+    }
+
+    /// "Updated just now" / "Updated 12 min ago" / "Updated at 3:40 PM".
+    static func updated(_ at: Date) -> String {
+        let d = -at.timeIntervalSinceNow
+        if d < 60 { return "Updated just now" }
+        if d < 3600 { return "Updated \(Int(d / 60)) min ago" }
+        if d < 86_400 { return "Updated at \(at.formatted(date: .omitted, time: .shortened))" }
+        return "Updated \(at.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 
     private func row(title: String, detail: String, used: Double, foot: String?) -> some View {
