@@ -59,7 +59,20 @@ struct EnvironmentInfo: Codable, Identifiable, Hashable {
     var addressSource: String?
     /// An older Melon Server that couldn't be updated in the background: offered as "Update…" (may ask for the SSH password).
     var serverUpdate: ServerUpdateInfo?
+    /// The Spaces here that live on this server (empty: no Space uses it).
+    var spaces: [ServerSpaceInfo]?
+    /// Not connected because no Space uses it.
+    var idle: Bool?
     var id: String { environmentId }
+    var inUse: Bool { !(spaces ?? []).isEmpty }
+}
+
+struct ServerSpaceInfo: Codable, Hashable, Identifiable {
+    var spaceId: String
+    var name: String
+    var icon: String?
+    var accent: String?
+    var id: String { spaceId }
 }
 
 struct ServerUpdateInfo: Codable, Hashable {

@@ -67,13 +67,25 @@ struct ConnectionsView: View {
 
     // MARK: Remote servers
     private var environmentsSection: some View {
-        Group {
-            header("Remote servers", "server.rack", "Each server owns its files, terminals and agents. Routes are only how Melon reaches it.")
+        let used = m.environments.filter(\.inUse)
+        let unused = m.environments.filter { !$0.inUse }
+        return Group {
+            header("Servers", "server.rack", "The computers your Spaces run on. Each keeps its own files, terminals and agents; Melon reaches it the fastest way it can.")
             if m.environments.isEmpty {
-                Text("No remote servers yet. Add an SSH host below, or pair with a link from another device.").font(.callout).foregroundStyle(.secondary)
+                Text("No servers yet. Add one over SSH below, or pair with a link from another device.").font(.callout).foregroundStyle(.secondary)
             }
-            ForEach(m.environments) { env in
+            ForEach(used) { env in
                 EnvironmentCard(env: env, model: m, showLog: { showLog = env }, updateAddress: { addressFor = env })
+            }
+            if !unused.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Not used by any Space").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                    Text("Their Space was deleted or moved, or they were added for a Space that isn't here. Melon doesn't connect to them until something needs them; remove the ones you don't need.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }.padding(.top, 4)
+                ForEach(unused) { env in
+                    EnvironmentCard(env: env, model: m, showLog: { showLog = env }, updateAddress: { addressFor = env })
+                }
             }
         }
     }
@@ -463,83 +475,175 @@ private struct EnvironmentCard: View {
 
     private var dot: Color {
         if env.keyChanged != nil { return .red }
+        if env.idle == true { return .gray }
         switch env.state { case "connected": return .green; case "connecting", "reconnecting": return .orange; case "error": return .red; default: return .gray }
+    }
+
+    @State private var details = false
+    @State private var confirmRemove = false
+
+    /// The name to show: a server found through the account before its name was known says where it is instead.
+    private var title: String {
+        if env.name == "Melon Server", let h = env.active?.host ?? env.routes.compactMap({ $0.url.flatMap { URL(string: $0)?.host } }).first {
+            return "Melon Server at \(h.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+        }
+        return env.name
+    }
+
+    private var statusText: String {
+        if env.keyChanged != nil { return "Stopped: different identity" }
+        if env.idle == true { return "Not connected" }
+        switch env.state {
+        case "connected": return env.active.map(RouteKindLabel.describe) ?? "Connected"
+        case "connecting": return "Connecting…"
+        case "reconnecting": return "Reconnecting…"
+        case "error": return "Can't reach it"
+        default: return "Not connected"
+        }
+    }
+
+    /// How the server stays running, in plain words, and whether that needs attention.
+    private var lifetime: (symbol: String, text: String, warn: Bool)? {
+        switch env.managedBy {
+        case "service":
+            return ("bolt.fill", "Always on: installed as a background service, it keeps running after restarts.", false)
+        case "ephemeral" where env.sshHost != nil:
+            return ("clock", "Runs while in use: this Mac starts it over SSH and it stops after an hour unused. Melon starts it again when needed.", false)
+        case "ephemeral":
+            return ("exclamationmark.triangle.fill", "Started by another device: it stops after an hour unused, and this Mac can't start it again (no SSH access from here).", true)
+        case "foreground":
+            return ("macwindow", "Runs inside Melon on \(env.name): reachable while Melon is open there.", false)
+        default: return nil
+        }
     }
 
     var body: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle().fill(dot).frame(width: 9, height: 9)
-                    Text(env.name).font(.system(size: 13.5, weight: .semibold))
-                    Text(env.state == "connected" ? (env.active.map(RouteKindLabel.describe) ?? "connected · \(RouteKindLabel.name(env.activeRoute))") : env.state)
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    if let m = env.managedBy { Text(m == "service" ? "service" : (m == "ephemeral" ? "temporary" : m)).font(.system(size: 10)).padding(.horizontal, 6).padding(.vertical, 1).background(Color.primary.opacity(0.08)).cornerRadius(4) }
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(dot.opacity(0.15))
+                        Image(systemName: DeviceIcon.symbol(env.platform?.components(separatedBy: "/").first))
+                            .font(.system(size: 14, weight: .medium)).foregroundStyle(dot == .gray ? Color.secondary : dot)
+                    }.frame(width: 34, height: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        HStack(spacing: 5) {
+                            Circle().fill(dot).frame(width: 6, height: 6)
+                            Text(statusText).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
                     Spacer()
-                    Button("Log", action: showLog)
                     if env.state == "connected" || env.state == "connecting" || env.state == "reconnecting" {
                         Button("Disconnect") { Task { await model.disconnectEnv(env.id) } }
-                    } else { Button("Connect") { Task { await model.connectEnv(env.id) } }.disabled(env.keyChanged != nil) }
+                    } else {
+                        Button("Connect") { Task { await model.connectEnv(env.id) } }.disabled(env.keyChanged != nil)
+                    }
                     Menu {
-                        Button("Update server address…", action: updateAddress).disabled(env.serverId == nil)
+                        Button("Connection Log…", action: showLog)
+                        Button("Update Server Address…", action: updateAddress).disabled(env.serverId == nil)
                         Divider()
-                        Button("Remove server", role: .destructive) { Task { await model.removeEnv(env.id) } }
-                    } label: { Image(systemName: "ellipsis") }.menuStyle(.borderlessButton).fixedSize()
+                        Button("Remove Server…", role: .destructive) { confirmRemove = true }
+                    } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }
+                usedBy
+                if let l = lifetime {
+                    Label { Text(l.text).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: l.symbol).foregroundStyle(l.warn ? Color.orange : Color.secondary) }
+                        .font(.system(size: 11)).foregroundStyle(l.warn ? Color.primary : Color.secondary)
                 }
                 if let k = env.keyChanged { keyChangedWarning(k) }
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 10) {
-                        if let v = env.coreVersion { Text("Melon Server \(v)") }
-                        if let p = env.platform { Text(DeviceIcon.platformName(p)) }
-                        if let src = RouteKindLabel.source(env.addressSource) { Text("address from \(src)") }
-                        if let n = env.pendingRevocations, n > 0 {
-                            Text(n == 1 ? "1 revocation waiting" : "\(n) revocations waiting").foregroundStyle(.orange)
-                        }
-                    }
-                    if !env.fingerprint.isEmpty {
-                        HStack(spacing: 6) {
-                            Text("Identity")
-                            Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
-                        }
-                    }
-                }.font(.system(size: 10.5)).foregroundStyle(.secondary)
-                if let e = env.lastError, env.state != "connected", env.keyChanged == nil { Text(e).font(.system(size: 11)).foregroundStyle(.red).lineLimit(3) }
-                if let u = env.serverUpdate {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Update available for Melon Server on \(env.name): \(u.from.map { "\($0) → " } ?? "")\(u.to)").font(.system(size: 11))
-                            Text(u.reason ?? (u.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then."))
-                                .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer()
-                        Button("Update…") { Task { await model.updateEnv(env.id) } }.disabled(model.busy.contains("u:\(env.id)"))
-                    }
+                if let e = env.lastError, env.state != "connected", env.keyChanged == nil, env.idle != true {
+                    Label { Text(e).lineLimit(3) } icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red) }.font(.system(size: 11))
                 }
-                Divider()
-                Text("Routes — tried in this order; Melon returns to a preferred route when it recovers").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-                ForEach(Array(env.routes.enumerated()), id: \.element.id) { idx, r in
-                    RouteRow(route: r, isActive: Self.isActive(r, env),
-                             canUp: idx > 0, canDown: idx < env.routes.count - 1,
-                             move: { dir in var l = env.routes; l.swapAt(idx, idx + dir); Task { await model.setRoutes(env, l) } },
-                             toggle: { var l = env.routes; l[idx].enabled.toggle(); Task { await model.setRoutes(env, l) } })
+                if let n = env.pendingRevocations, n > 0 {
+                    Label(n == 1 ? "1 access removal waiting to reach this server" : "\(n) access removals waiting to reach this server", systemImage: "clock.badge.exclamationmark")
+                        .font(.system(size: 11)).foregroundStyle(.orange)
                 }
-                if let host = env.sshHost {
-                    Divider()
-                    HStack {
-                        Text("Background service on \(host)").font(.system(size: 11)).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Install") { Task { await model.service("install", environmentId: env.id) } }
-                        Button("Status") { Task { await model.service("status", environmentId: env.id) } }
-                    }
+                if let u = env.serverUpdate { updateRow(u) }
+                DisclosureGroup(isExpanded: $details) { detailsBody.padding(.top, 6) } label: {
+                    Text("Details").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 }
-            }.padding(6)
+            }.padding(8)
+        }
+        .confirmationDialog("Remove \(title)?", isPresented: $confirmRemove) {
+            Button("Remove Server", role: .destructive) { Task { await model.removeEnv(env.id) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(env.inUse ? "\((env.spaces ?? []).map(\.name).joined(separator: ", ")) won't reach it until you add it again. Nothing on the server is deleted." : "Melon forgets this server. Nothing on the server is deleted.")
         }
         .confirmationDialog("Trust the new identity of \(env.name)?", isPresented: $confirmTrust) {
             Button("Trust the New Identity", role: .destructive) { Task { await model.acceptIdentity(env) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Only continue if you checked, on the server itself, that its identity is now \(env.keyChanged?.presentedFingerprint ?? "the new one") (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.")
+        }
+    }
+
+    /// The Spaces on this server, as chips that open them; or that none uses it.
+    @ViewBuilder private var usedBy: some View {
+        let spaces = env.spaces ?? []
+        if spaces.isEmpty {
+            HStack(spacing: 6) {
+                Label("Not used by any Space", systemImage: "circle.dashed").font(.system(size: 11, weight: .medium))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .foregroundStyle(.secondary)
+                Button("Remove…") { confirmRemove = true }.buttonStyle(.link).font(.system(size: 11))
+            }
+        } else {
+            HStack(alignment: .top, spacing: 8) {
+                Text("Used by").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 4)
+                WrapChips(spacing: 6) {
+                    ForEach(spaces) { sp in SpaceChip(space: sp) }
+                }
+            }
+        }
+    }
+
+    private func updateRow(_ u: ServerUpdateInfo) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("An update is available: Melon Server \(u.from.map { "\($0) → " } ?? "")\(u.to)").font(.system(size: 11))
+                Text(u.reason ?? (u.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then."))
+                    .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Button("Update…") { Task { await model.updateEnv(env.id) } }.disabled(model.busy.contains("u:\(env.id)"))
+        }
+    }
+
+    /// The technical side: version, identity, where its address comes from, and the ways Melon can reach it.
+    @ViewBuilder private var detailsBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                if let v = env.coreVersion { GridRow { Text("Version").foregroundStyle(.secondary); Text("Melon Server \(v)") } }
+                if let p = env.platform { GridRow { Text("System").foregroundStyle(.secondary); Text(DeviceIcon.platformName(p.components(separatedBy: "/").first)) } }
+                if let h = env.sshHost { GridRow { Text("SSH host").foregroundStyle(.secondary); Text(h).font(.system(size: 11, design: .monospaced)) } }
+                if let src = RouteKindLabel.source(env.addressSource) { GridRow { Text("Address").foregroundStyle(.secondary); Text("from \(src)") } }
+                if !env.fingerprint.isEmpty {
+                    GridRow {
+                        Text("Identity").foregroundStyle(.secondary)
+                        Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
+                    }
+                }
+            }.font(.system(size: 11))
+            Text("Ways to reach it — tried in this order; Melon goes back to a better one when it recovers")
+                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            ForEach(Array(env.routes.enumerated()), id: \.element.id) { idx, r in
+                RouteRow(route: r, isActive: Self.isActive(r, env),
+                         canUp: idx > 0, canDown: idx < env.routes.count - 1,
+                         move: { dir in var l = env.routes; l.swapAt(idx, idx + dir); Task { await model.setRoutes(env, l) } },
+                         toggle: { var l = env.routes; l[idx].enabled.toggle(); Task { await model.setRoutes(env, l) } })
+            }
+            if let host = env.sshHost {
+                HStack {
+                    Text("Background service on \(host)").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Install") { Task { await model.service("install", environmentId: env.id) } }
+                    Button("Status") { Task { await model.service("status", environmentId: env.id) } }
+                }
+            }
         }
     }
 
@@ -715,7 +819,7 @@ struct SpaceConnectionStatus: View {
                 } else {
                     Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
                     Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? "Connected via \(RouteKindLabel.name(e.activeRoute))") : e.state.capitalized)
-                    if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· temporary server").foregroundStyle(.secondary) }
+                    if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· runs while in use").foregroundStyle(.secondary) }
                 }
                 Button("Connections…") { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
             } else {
@@ -731,5 +835,49 @@ struct SpaceConnectionStatus: View {
     private func load() async {
         guard !sshHost.isEmpty, let all = await client.tryCall("remote.environments", as: [EnvironmentInfo].self) else { return }
         env = all.first { $0.sshHost == sshHost }
+    }
+}
+
+/// Chips that wrap onto more lines.
+struct WrapChips: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { x = 0; y += row + spacing; row = 0 }
+            x += s.width + spacing; row = max(row, s.height); maxX = max(maxX, x - spacing)
+        }
+        return CGSize(width: maxX, height: y + row)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; row = max(row, s.height)
+        }
+    }
+}
+
+/// A Space a server is used by: its icon and name, tinted by its colour; a click opens it.
+private struct SpaceChip: View {
+    let space: ServerSpaceInfo
+    var body: some View {
+        let tint = Theme.accent(space.accent)
+        Button { MainWindowController.frontmost?.showSpace(space.spaceId) } label: {
+            HStack(spacing: 5) {
+                SpaceIconView(icon: space.icon, size: 11)
+                Text(space.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .background(Capsule().fill(tint.opacity(0.16)))
+            .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Open \(space.name)")
     }
 }

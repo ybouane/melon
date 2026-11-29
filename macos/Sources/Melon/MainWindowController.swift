@@ -31,6 +31,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var isPrivate: Bool { role == .privateBrowsing }
 
     /// The browser window in front, looking through child panels (command bar, peek) to their parent window.
+    /// Windows a dev hook opened (kept alive for the capture).
+    static var testWindows: [NSWindow] = []
+
     static var frontmost: MainWindowController? {
         func owner(_ w: NSWindow?) -> MainWindowController? {
             var cur = w
@@ -1316,6 +1319,38 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         }
                     }
                 }
+            }
+        }
+        // Dev: --melon-test-connections opens the Connections window filled with sample servers (one of each lifetime, a
+        // server no Space uses), for screenshots. Logs "connections-test: window <n>".
+        if role == .primary, CommandLine.arguments.contains("--melon-test-connections") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                let json = #"""
+                [{"environmentId":"a","name":"ns515520","fingerprint":"7iwi-dkxr-…","state":"connected","activeRoute":"tunnel",
+                  "active":{"kind":"tunnel","host":"quantitative-hewlett.trycloudflare.com","latencyMs":92},"routes":[
+                  {"id":"tunnel","kind":"tunnel","priority":20,"enabled":true,"url":"wss://quantitative-hewlett.trycloudflare.com","source":"lease","state":"healthy","latencyMs":92},
+                  {"id":"ssh","kind":"ssh","priority":30,"enabled":true,"sshHost":"SideProjectsB","state":"unknown"}],
+                  "coreVersion":"0.9.35","platform":"linux/x64","managedBy":"service","sshHost":"SideProjectsB","serverId":"ms2_x","addressSource":"lease",
+                  "spaces":[{"spaceId":"s1","name":"SideProjects-B","icon":"🛠️","accent":"#5B8DEF"},{"spaceId":"s2","name":"gammaJS","icon":"🎮","accent":"#E86A3A"}]},
+                 {"environmentId":"b","name":"sideprojects","fingerprint":"","state":"connected","activeRoute":"tunnel","active":{"kind":"tunnel","latencyMs":88},
+                  "routes":[],"coreVersion":"0.9.35","platform":"linux/x64","managedBy":"ephemeral","sshHost":"SideProjects","serverId":"ms2_y",
+                  "spaces":[{"spaceId":"s3","name":"SideProjects","icon":"🧪","accent":"#3FB27F"}]},
+                 {"environmentId":"c","name":"Ybouane-MacBook-Air.local","fingerprint":"","state":"connected","activeRoute":"direct",
+                  "active":{"kind":"direct","via":"lan","host":"192.168.0.17","latencyMs":4,"source":"bonjour"},"routes":[],"coreVersion":"0.9.35",
+                  "platform":"darwin/arm64","managedBy":"foreground","serverId":"ms2_z","spaces":[{"spaceId":"s4","name":"Macbook","icon":"💻"}]},
+                 {"environmentId":"d","name":"Melon Server","fingerprint":"","state":"disconnected","routes":[{"id":"direct-0","kind":"direct","priority":14,"enabled":true,"url":"ws://[2607:5300:60:1a9f::1]:43118","source":"lease","state":"unknown"}],
+                  "coreVersion":"0.9.35","platform":"linux/x64","managedBy":"ephemeral","serverId":"ms2_w","idle":true,"spaces":[]},
+                 {"environmentId":"e","name":"ip-172-31-15-57.us-east-2.compute.internal","fingerprint":"","state":"disconnected","routes":[],
+                  "coreVersion":"156.0.8078.47-ak","platform":"linux/x64","managedBy":"service","serverId":"ms2_v","idle":true,"spaces":[]}]
+                """#
+                let m = ConnectionsModel()
+                m.environments = (try? JSONDecoder().decode([EnvironmentInfo].self, from: Data(json.utf8))) ?? []
+                let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 900), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+                win.title = "Connections"
+                win.contentView = NSHostingView(rootView: ConnectionsView(model: m))
+                win.center(); win.makeKeyAndOrderFront(nil)
+                Self.testWindows.append(win)
+                NSLog("%@", "[Melon] connections-test: window \(win.windowNumber) servers=\(m.environments.count)")
             }
         }
         // Dev: --melon-test-settings-spaces opens Settings ▸ Spaces, then (as a click on a row does) a Space's editor over it.
@@ -2976,6 +3011,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         struct Warm: Decodable { let warming: Bool }
         let client = model.client
         Task { _ = await client.tryCall("pty.prewarm", params: ["spaceId": id], as: Warm.self) }
+    }
+
+    /// Bring this window forward on a Space (Connections' "Used by" chips).
+    func showSpace(_ id: String) {
+        switchToSpace(id)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func switchToSpace(_ id: String) {
