@@ -1321,6 +1321,41 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-leave-site: a page that asks before leaving (clicked once, as a person would), then another tab in
+        // front, then the pages are asked as on quit; while "Leave site?" is up, logs which tab is in front and closes the
+        // dialog with Stay. Logs "leave-site-test: …".
+        if role == .primary, CommandLine.arguments.contains("--melon-test-leave-site") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self else { return }
+                let page = "data:text/html,%3Ctitle%3EUnsaved%3C%2Ftitle%3E%3Cbody%20style%3D%22height%3A100vh%22%3E%3Cscript%3Eonbeforeunload%3De%3D%3E%7Be.preventDefault()%3Be.returnValue%3D''%7D%3C%2Fscript%3Edraft%3C%2Fbody%3E"
+                let a = self.browser.newTab(url: URL(string: page))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                    // A click in the page: beforeunload only asks once the person has used the page.
+                    if let v = self.browser.host(for: a)?.view, let w = v.window {
+                        let at = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        let b = self.browser.newTab(url: URL(string: "about:blank"))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                            NSLog("%@", "[Melon] leave-site-test: before active=\(self.browser.activeTabId == b ? "other tab" : "page")")
+                            // While the dialog is up (a modal run loop), look at what's in front, then answer Stay.
+                            let t = Timer(timeInterval: 1.2, repeats: false) { _ in
+                                MainActor.assumeIsolated {
+                                    NSLog("%@", "[Melon] leave-site-test: during dialog active=\(self.browser.activeTabId == a ? "page" : "other tab") modal=\(NSApp.modalWindow != nil)")
+                                    NSApp.abortModal()
+                                }
+                            }
+                            RunLoop.main.add(t, forMode: .common)
+                            PageCloser.ask(self.browser.loadedPages) { ok in NSLog("%@", "[Melon] leave-site-test: answer \(ok ? "leave" : "stay")") }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-connections opens the Connections window filled with sample servers (one of each lifetime, a
         // server no Space uses), for screenshots. Logs "connections-test: window <n>".
         if role == .primary, CommandLine.arguments.contains("--melon-test-connections") {
