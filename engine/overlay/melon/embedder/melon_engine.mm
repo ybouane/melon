@@ -4185,6 +4185,9 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
       std::move(callback).Run(true, std::u16string());
       return;
     }
+    // The page asking comes forward first (its Space, tab and window), so "Leave site?" is asked over it: on quit, a
+    // page in another Space or behind other tabs otherwise asked about something the person couldn't see.
+    if (!is_reload && web_contents && melon::g_activateContentsHandler) melon::g_activateContentsHandler(web_contents);
     @autoreleasepool {
       NSAlert* alert = [[NSAlert alloc] init];
       alert.alertStyle = NSAlertStyleWarning;
