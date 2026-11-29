@@ -38,7 +38,9 @@ public struct AgentScrollFollow: Equatable, Sendable {
     /// content arrived while the finger held it.
     public mutating func userEnded(distance: Double) -> Action {
         userScrolling = false
-        if distance <= nearEnd { following = true }
+        // Only the very end takes hold here: a reader who moved a few lines up and let go stays there (being "near" the
+        // end used to pull them back down).
+        if distance <= 1 { following = true }
         return following && distance > 1 ? .scrollToEnd : .none
     }
 
@@ -46,10 +48,10 @@ public struct AgentScrollFollow: Equatable, Sendable {
     public mutating func geometry(offset: Double, distance: Double, now: Double = ProcessInfo.processInfo.systemUptime) -> Action {
         defer { lastOffset = offset }
         if userScrolling {
-            // Moving up lets go; reaching the end takes hold. Anything else (content growing under a still finger) keeps
-            // the current mode.
-            if distance <= nearEnd { following = true }
-            else if let last = lastOffset, offset < last - 0.5 { following = false }
+            // Moving up lets go, however little; moving down to (near) the end takes hold. Anything else (content growing
+            // under a still finger) keeps the current mode.
+            if let last = lastOffset, offset < last - 0.5 { following = false }
+            else if distance <= nearEnd, lastOffset.map({ offset > $0 + 0.5 }) ?? true || distance <= 1 { following = true }
             return .none
         }
         if following { return distance > 1 ? jump(now) : .none }

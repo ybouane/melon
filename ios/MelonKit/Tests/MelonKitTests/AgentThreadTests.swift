@@ -568,6 +568,16 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(f.userEnded(distance: 400) == .scrollToEnd)
 }
 
+@Test func aSmallScrollUpFromTheEndStaysWhereTheReaderLeftIt() {
+    var f = AgentScrollFollow()
+    _ = f.geometry(offset: 1000, distance: 0)
+    f.userBegan()
+    _ = f.geometry(offset: 985, distance: 15)
+    #expect(!f.following, "any scroll up lets go, even within reach of the end")
+    #expect(f.userEnded(distance: 15) == .none, "not pulled back down on release")
+    #expect(f.geometry(offset: 985, distance: 200) == .none, "a new message below doesn't move the view")
+}
+
 @Test func scrollingBackToTheEndTakesHoldAgain() {
     var f = AgentScrollFollow()
     _ = f.geometry(offset: 1000, distance: 0)
