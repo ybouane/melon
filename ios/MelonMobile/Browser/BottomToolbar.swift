@@ -99,12 +99,9 @@ struct BottomToolbar: View {
     private var tabsButton: some View {
         // One tap: the Spaces drawer. Two: a new tab on This Phone, address field open (tap gestures, not a Button:
         // a Button takes the second tap as another press).
-        let n = model.tabCount(spaceId: model.spaceId(of: page.ref))
-        return Text(n > 99 ? "∞" : "\(n)")
-            .font(.system(.footnote, design: .rounded).weight(.bold))
-            .monospacedDigit()
-            .frame(width: 22, height: 22)
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary, lineWidth: 1.6))
+        // Spaces and tabs, without a count (the drawer shows them).
+        Image(systemName: "square.on.square")
+            .font(.body.weight(.semibold))
             .frame(width: 50, height: 50)
             .contentShape(.circle)
             .onTapGesture(count: 2) { model.quickPhoneTab() }
@@ -175,16 +172,17 @@ struct BottomToolbar: View {
     }
 
     private var menuButton: some View {
-        Menu {
-            pageMenu
+        // The page's options as a sheet (Arc's): zoom, desktop site and site settings need more than a menu holds.
+        Button {
+            model.sheet = .pageOptions
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .frame(width: 50, height: 50)
                 .contentShape(.circle)
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
+        .contextMenu { pageMenu }
         .glassEffect(.regular.tint(tint).interactive(), in: .circle)
         .glassEffectID("menu", in: glass)
         .accessibilityLabel("Page options")
