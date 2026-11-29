@@ -121,6 +121,47 @@ export function Timeline(props: {
     if (el) anchor.current = { fromBottom: el.scrollHeight - el.scrollTop, first: firstKey };
   }, [history?.loading, virtualize]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Stuck at the end, the end stays in view whatever changes size: the composer growing a line and shrinking back (the
+  // list's own height), a picture or a streamed reply getting taller. Only scrolling decides whether it's stuck — a resize
+  // fires no scroll, and the list's own "at end" flips as soon as its view gets shorter — so the reader scrolling up is
+  // the one thing that lets go.
+  const stuck = useRef(true);
+  useEffect(() => {
+    stuck.current = true;
+  }, [props.threadKey]);
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const scroller = (): HTMLElement | null => (virtualize ? (listRef.current?.getScrollableNode?.() ?? null) : plainRef.current);
+    const onScroll = (e: Event): void => {
+      const el = scroller();
+      if (!el || e.target !== el) return;
+      stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    };
+    wrap.addEventListener("scroll", onScroll, true);
+    const repin = (): void => {
+      if (!stuck.current) return;
+      // Straight on the scroller, now and once the list has laid out again (its own scrollToEnd lags a resize).
+      const pin = (): void => {
+        const el = scroller();
+        if (el) el.scrollTop = el.scrollHeight;
+      };
+      pin();
+      requestAnimationFrame(pin);
+      // The virtualized list keeps what it shows in place as its view changes size: pin again once that has run.
+      for (const ms of [60, 180]) setTimeout(() => stuck.current && pin(), ms);
+    };
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(repin);
+    ro?.observe(wrap);
+    // The plain list's rows too (the virtualized list follows its own item layouts).
+    const el = !virtualize ? plainRef.current : null;
+    if (el && ro) for (const child of Array.from(el.children)) ro.observe(child);
+    return () => {
+      wrap.removeEventListener("scroll", onScroll, true);
+      ro?.disconnect();
+    };
+  }, [virtualize, props.rows.length, props.threadKey]);
+
   useEffect(() => {
     if (!virtualize) return;
     const st = listRef.current?.getState?.();
@@ -131,6 +172,7 @@ export function Timeline(props: {
 
   const jump = (): void => {
     setUnseen(false);
+    stuck.current = true;
     if (virtualize) void listRef.current?.scrollToEnd({ animated: true });
     else {
       const el = plainRef.current;
