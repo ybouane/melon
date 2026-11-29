@@ -88,6 +88,54 @@ if (q.get("probe") === "composer")
     await wait(900);
     document.title = JSON.stringify({ before, grown, after, reply: gap() });
   }, 2500);
+// `?probe=scrollup`: at the end, scroll up a little (a wheel), then a reply comes in; the title says whether the view
+// stayed where the reader put it (`moved` 0) or was pulled back to the end.
+if (q.get("probe") === "scrollup")
+  setTimeout(async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const el = [...document.querySelectorAll<HTMLElement>(".ag-log, .ag-log *")].find((e) => e.scrollHeight > e.clientHeight + 4 && getComputedStyle(e).overflowY !== "visible");
+    if (!el) return void (document.title = "no scroller");
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
+    el.scrollTop -= 30;
+    await wait(300);
+    const top = el.scrollTop;
+    const turn = (window as unknown as { __fixtureTurn?: string }).__fixtureTurn;
+    (window as unknown as { __melonMock: { emit: (e: string, p: unknown) => void } }).__melonMock.emit("agent.thread", {
+      threadId: RUN,
+      seq: 100_001,
+      event: { type: "item.upserted", item: { itemId: "probe-reply-2", turnId: turn, ordinal: 99_998, type: "assistant_message", status: "completed",
+        payload: { text: "A reply that arrives while the reader looks a few lines up." } } },
+    });
+    await wait(900);
+    document.title = JSON.stringify({ moved: Math.round(el.scrollTop - top), gap: Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) });
+  }, 2500);
+// `?probe=older`: scroll up near the top so older messages page in; the title says how far the row that was on screen
+// moved (0 = the view stayed on it).
+if (q.get("probe") === "older")
+  setTimeout(async () => {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const el = [...document.querySelectorAll<HTMLElement>(".ag-log, .ag-log *")].find((e) => e.scrollHeight > e.clientHeight + 4 && getComputedStyle(e).overflowY !== "visible");
+    if (!el) return void (document.title = "no scroller");
+    const rowAt = (): { key: string; y: number } | null => {
+      const top = el.getBoundingClientRect().top;
+      for (const r of el.querySelectorAll<HTMLElement>("[data-row-key]")) {
+        const b = r.getBoundingClientRect();
+        if (b.bottom > top + 40) return { key: r.dataset.rowKey!, y: Math.round(b.top - top) };
+      }
+      return null;
+    };
+    const rows0 = el.querySelectorAll("[data-row-key]").length;
+    for (let i = 0; i < 12; i++) {
+      el.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+      el.scrollTop = Math.max(0, el.scrollTop - 400);
+      await wait(120);
+    }
+    const before = rowAt();
+    await wait(2500);
+    const after = before ? [...el.querySelectorAll<HTMLElement>("[data-row-key]")].find((r) => r.dataset.rowKey === before.key) : null;
+    const y = after ? Math.round(after.getBoundingClientRect().top - el.getBoundingClientRect().top) : null;
+    document.title = JSON.stringify({ row: before?.key, y0: before?.y, y1: y, moved: y == null || !before ? null : y - before.y, rows0, rows1: el.querySelectorAll("[data-row-key]").length });
+  }, 2500);
 // `?type=…`: put the caret after this text in the composer, so the markers under it show.
 const caretAfter = q.get("caret");
 if (caretAfter)
