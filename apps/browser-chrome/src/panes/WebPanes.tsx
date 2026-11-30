@@ -1,5 +1,5 @@
 /**
- * Web-surface panes (PLAN.md §4, §17): Browser, Preview, Logs, Docs.
+ * Web-surface panes: Browser, Preview, Logs, Docs.
  *
  * In production these are real Chromium tabs/views provided by the embedded engine. In the
  * dev host we stand them in with an <iframe> (many sites set X-Frame-Options and won't frame —

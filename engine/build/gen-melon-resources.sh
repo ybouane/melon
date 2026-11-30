@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generate the grit resource bundle (melon_resources.grd) that chrome://melon serves, from the
-# built web app (apps/browser-chrome/dist). Run by 20-apply when MELON_INTEGRATE=1 (PLAN.md §10).
+# built web app (apps/browser-chrome/dist). Run by 20-apply when MELON_INTEGRATE=1.
 # Produces the .grd next to the overlay's BUILD.gn inside the Chromium tree.
 set -euo pipefail
 cd "$(dirname "$0")/.."

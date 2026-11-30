@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepare the tree: prune + ungoogled patches + domain substitution (PLAN.md §15).
+# Prepare the tree: prune + ungoogled patches + domain substitution.
 # Mirrors ungoogled-chromium-macos/build.sh (the toolchain `-p` fetch + gn happen in 25-configure,
 # matching upstream order). Then optionally applies the Melon layer (MELON_INTEGRATE=1).
 #

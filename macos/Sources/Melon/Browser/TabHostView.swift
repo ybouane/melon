@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The content area (PLAN.md §11): shows 1…N panes along a horizontal (columns) or vertical (rows)
+/// The content area: shows 1…N panes along a horizontal (columns) or vertical (rows)
 /// axis, with draggable dividers (resizable splits). Each pane is a `PaneView` with its OWN integrated
 /// header/address bar bound to that pane's tab, plus a focus ring — click a pane to focus it. Dropping
 /// a sidebar tab onto the content adds it as a new pane (Arc drag-to-split).
@@ -616,7 +616,7 @@ final class DividerView: NSView {
 
 /// One content pane: an integrated header (address bar) bound to THIS pane's tab on top, a rounded web
 /// card below, and a focus ring when split. The header tint matches the space frame so it reads as
-/// chrome, not a separate widget (PLAN.md §4 / §11).
+/// chrome, not a separate widget.
 @MainActor
 final class PaneView: NSView {
     let tabId: UUID

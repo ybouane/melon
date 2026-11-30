@@ -1,5 +1,5 @@
 /**
- * Search pane (PLAN.md §9.5) — VS Code-style project search powered by ripgrep in the Core
+ * Search pane — VS Code-style project search powered by ripgrep in the Core
  * (search.query). Results group by file; clicking a hit opens it in the editor at its line. Toggle
  * regex / case-sensitivity like VS Code. The field keeps focus: arrows move through hits, Return opens.
  */

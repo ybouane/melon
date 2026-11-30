@@ -1,5 +1,5 @@
 /**
- * The state-sync/intents bridge (PLAN.md §2.3). Carries three traffic classes between Core and the
+ * The state-sync/intents bridge. Carries three traffic classes between Core and the
  * views: typed request/response (intents), Core→view events (state patches), and raw streams
  * (terminal bytes).
  *
@@ -442,7 +442,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
           return;
         }
         const { method: rpcMethod, params } = parsed as { method: keyof RpcMethods; params: never };
-        // Capability gating (PLAN.md §10): restrict each workspace tool to the methods it needs, derived
+        // Capability gating: restrict each workspace tool to the methods it needs, derived
         // from the engine-relayed `x-melon-origin` (the requesting page's UNFORGEABLE origin — e.g.
         // melon://terminal). Falls back to the forgeable Referer for the dev/TCP transport, which has no
         // engine relay. Trusted callers (native shell / full chrome UI, no tool identity) are unrestricted.

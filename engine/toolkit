@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 🍉 Melon Toolkit — fetch, patch, build, package and update the ungoogled-chromium-based Melon
-# browser, A → Z (PLAN.md §15, §16).
+# browser, A → Z.
 #
 #   ./toolkit            # friendly interactive menu (with a build chart + progress)
 #   ./toolkit <command>  # e.g. ./toolkit all  ·  ./toolkit build  ·  ./toolkit map

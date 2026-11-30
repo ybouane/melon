@@ -1,5 +1,5 @@
 /**
- * Notes / knowledge (PLAN.md §9.5). Markdown files on disk, Obsidian-compatible,
+ * Notes / knowledge. Markdown files on disk, Obsidian-compatible,
  * [[wikilinks]] + backlinks resolved by the Core. Files are the source of truth.
  */
 import type { NoteId } from "./ids.js";

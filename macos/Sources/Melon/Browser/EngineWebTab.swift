@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 import SwiftUI
 
-/// A tab rendered by the Chromium engine framework (PLAN.md §2.1) — full `//extensions` MV3.
+/// A tab rendered by the Chromium engine framework — full `//extensions` MV3.
 /// Selected by `TabFactory` only when `EngineBridge.shared.isAvailable`. It drives the engine's
 /// `WebContents` view through `MelonEngineProtocol` and translates its chrome-state callbacks into
 /// the same `TabInfo` snapshots `WKWebTab` produces, so the UI is engine-agnostic.

@@ -4,7 +4,7 @@ import Combine
 import PDFKit
 import MelonVault
 
-/// The main window (PLAN.md §1.3, §16). AppKit-cored NSSplitViewController: native SwiftUI sidebar
+/// The main window. AppKit-cored NSSplitViewController: native SwiftUI sidebar
 /// (Arc tabs + spaces) | AppKit tab-host content area (web views) | native SwiftUI right rail.
 /// The two chrome items are the fixed elements (§1.3); the center hosts the active tab(s).
 @MainActor
@@ -2826,7 +2826,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) {
                 cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", kind: .command, run: run))
             }
-            // Quick-launch the workspace tools as native tabs (PLAN.md §1.3) — these are the omnibar's
+            // Quick-launch the workspace tools as native tabs — these are the omnibar's
             // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
             // so the modifier-Enter routing works for native web-app tabs too — not just web pages.
             // Tools and Spaces belong to a project, which a private window deliberately doesn't have.

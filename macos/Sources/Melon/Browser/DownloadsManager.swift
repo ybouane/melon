@@ -38,7 +38,7 @@ struct DownloadItem: Identifiable {
     var displayExtension: String { (filename as NSString).pathExtension }
 }
 
-/// Handles WKWebView downloads (PLAN.md full-browser): routes to ~/Downloads, tracks progress, and
+/// Handles WKWebView downloads: routes to ~/Downloads, tracks progress, and
 /// backs the downloads tray in the top bar. Shared singleton; each tab attaches its WKDownloads.
 @MainActor
 final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {

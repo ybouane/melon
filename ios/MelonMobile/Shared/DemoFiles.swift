@@ -161,7 +161,6 @@ nonisolated enum DemoFiles {
     npm run build
     ```
 
-    See [the plan](PLAN.md).
 
     """
 }

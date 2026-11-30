@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The Core — a privileged host for independent per-app modules (PLAN.md §2.2). NOT a daemon
+ * The Core — a privileged host for independent per-app modules. NOT a daemon
  * or orchestrator; it exists because renderers can't touch the OS. Boots the modules and the
  * state-sync bridge, then waits.
  */

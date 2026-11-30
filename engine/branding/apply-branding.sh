@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebrand the built engine app to "Melon" (PLAN.md §16). Run after ./build/30-build.sh (or pass an
+# Rebrand the built engine app to "Melon". Run after ./build/30-build.sh (or pass an
 # .app path). ungoogled produces "Chromium.app"; this copies it to Melon.app, sets the visible
 # name, and ad-hoc-signs it so it launches locally. Deep rebrand (bundle id, icons, Sparkle feed,
 # in-product strings via Chromium's name-substitution) is follow-on.

@@ -1,5 +1,5 @@
 /**
- * Activity module — the read-only cross-Space status surface (PLAN.md §13.1). Not an
+ * Activity module — the read-only cross-Space status surface. Not an
  * orchestration console; it just reports what's running/waiting/done across every Space and
  * rolls per-Space ambient status up for the sidebar badges (§13.3).
  */

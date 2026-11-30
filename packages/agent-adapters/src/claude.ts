@@ -1,5 +1,5 @@
 /**
- * Claude adapter — the Claude Code harness via the official @anthropic-ai/claude-agent-sdk (PLAN.md §7.1).
+ * Claude adapter — the Claude Code harness via the official @anthropic-ai/claude-agent-sdk.
  *
  * A session is ONE long-lived `query()` whose prompt is an AsyncIterable<SDKUserMessage> we feed
  * turn-by-turn (`send`). Control is live: `setModel`, `setPermissionMode`, `interrupt`, and a

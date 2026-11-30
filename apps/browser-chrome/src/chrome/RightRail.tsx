@@ -1,5 +1,5 @@
 /**
- * Right widget rail (PLAN.md §13) — the second fixed chrome element. Thin status tiles
+ * Right widget rail — the second fixed chrome element. Thin status tiles
  * (Agents · Git · Tasks · Notifications) that reflect cross-Space activity and expand into the
  * Activity view. Native SwiftUI in production; dev-host stand-in here.
  */

@@ -1,6 +1,6 @@
 import AppKit
 
-/// App lifecycle (PLAN.md §2.1) + the full browser menu bar. The Core is launched as a child so a
+/// App lifecycle + the full browser menu bar. The Core is launched as a child so a
 /// running agent/PTY shares the app lifecycle.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {

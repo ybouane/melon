@@ -43,7 +43,7 @@ struct CommandCandidate: Identifiable {
     }
 }
 
-/// Live, debounced results that arrive after the bar opens: project files (PLAN.md §5 multi-modal search) and the
+/// Live, debounced results that arrive after the bar opens: project files and the
 /// search engine's suggestions. The host wires `provider` to the Core's `search.files` (candidates whose `run` opens
 /// the file in an editor tab) and `suggest` to the engine's suggestion endpoint.
 @MainActor
@@ -254,7 +254,7 @@ enum SearchSuggestions {
     }
 }
 
-/// The command bar (PLAN.md §6B): ⌘T to go somewhere, ⌘L to edit the current URL. A floating panel
+/// The command bar: ⌘T to go somewhere, ⌘L to edit the current URL. A floating panel
 /// centered over the window. Arc-grade: matches your open tabs + history as you type, plus smart
 /// URL/search routing.
 @MainActor

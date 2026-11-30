@@ -1,5 +1,5 @@
 /**
- * Git module — the real `git` binary, scoped to the Space's folder (PLAN.md §9.4, §12). The folder
+ * Git module — the real `git` binary, scoped to the Space's folder. The folder
  * IS the repo; no picker. Every op flows through `gitRaw`, which dispatches LOCAL (run `git` with
  * cwd = the folder) vs REMOTE (run `ssh <host> 'cd <root> && git …'`) on the same `space.folder?.ssh`
  * seam the fs module uses — so the whole Git app, worktrees, and the explorer's git decorations work
@@ -460,7 +460,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         await emitStatus(space, repo);
       },
 
-      // ── Worktrees (PLAN.md §12 — isolation for parallel agents; local + remote) ────────────
+      // ── Worktrees ────────────
       "git.worktrees": async ({ spaceId, repo  }) => {
         const space = await at(spaceId, repo);
         return parseWorktreePorcelain(await gitRaw(space, ["worktree", "list", "--porcelain"]));

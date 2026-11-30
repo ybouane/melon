@@ -1,5 +1,5 @@
 /**
- * Agents pane (PLAN.md §7, §13): a coding-agent conversation in the spirit of T3 Code. The tab IS the session.
+ * Agents pane: a coding-agent conversation in the spirit of T3 Code. The tab IS the session.
  *
  * - A new session opens on a centered composer that asks what to build, with recent sessions underneath. The provider,
  *   model, effort, permission mode and branch sit on the composer, so starting is one step.
@@ -883,7 +883,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     refreshGit();
   }, [loadPlatforms, refreshRuns, refreshGit]);
 
-  // Dynamic model detection (PLAN.md §7): once a platform is authenticated, ask the Core for the models the user
+  // Dynamic model detection: once a platform is authenticated, ask the Core for the models the user
   // actually has. The ref guards against re-running on platform-state churn; `force` re-detects after a key change.
   const detectedRef = useRef<Set<string>>(new Set());
   const detectFor = useCallback(
@@ -3206,7 +3206,7 @@ function UsagePanel(props: {
 }
 
 /**
- * Stores an API key in the encrypted secret store (macOS Keychain-backed master key, PLAN.md §7.4) under
+ * Stores an API key in the encrypted secret store (macOS Keychain-backed master key) under
  * its env-var name — the agent layer injects it into the agent process (local + remote). Values are write-
  * only here: we only learn whether one is SAVED (via secrets.list), never read it back into the field.
  */

@@ -1,5 +1,5 @@
 /**
- * Git domain (PLAN.md §9.4, §12). The Git app and widgets assume the Space's bound
+ * Git domain. The Git app and widgets assume the Space's bound
  * folder *is* the repo — no repo picker in the common case.
  */
 
@@ -61,8 +61,7 @@ export interface GitDiffLine {
 }
 
 /**
- * A git worktree (PLAN.md §12 — isolated checkouts that share one object store; the backbone for
- * safe parallel agent work). Parsed from `git worktree list --porcelain`. The first entry is `main`.
+ * A git worktree. Parsed from `git worktree list --porcelain`. The first entry is `main`.
  */
 export interface GitWorktree {
   /** Absolute path of the worktree's working directory. */
@@ -82,7 +81,7 @@ export interface GitWorktree {
   main: boolean;
 }
 
-/** A GitHub pull request (via Octokit/`gh`, PLAN.md §12). */
+/** A GitHub pull request (via Octokit/`gh`). */
 export interface GitPullRequest {
   number: number;
   title: string;

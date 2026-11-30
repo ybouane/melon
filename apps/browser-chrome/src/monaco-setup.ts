@@ -1,5 +1,5 @@
 /**
- * Local Monaco setup (PLAN.md §9.1). Bundles Monaco + its workers via Vite so the editor works
+ * Local Monaco setup. Bundles Monaco + its workers via Vite so the editor works
  * offline inside the embedded engine (no CDN). Imported once from main.tsx.
  */
 import { loader } from "@monaco-editor/react";

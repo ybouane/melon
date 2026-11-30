@@ -1,5 +1,5 @@
 /**
- * Secrets module — RPC surface over the secret store (PLAN.md §2.5, §7.4). Values are encrypted at rest
+ * Secrets module — RPC surface over the secret store. Values are encrypted at rest
  * (AES-256-GCM, master key in the macOS Keychain via the shell — see secrets-store.ts). `secrets.list`
  * returns NAMES only, never values; the agent layer reads the decrypted values directly from the store to
  * inject them as env into agent processes (local + remote).

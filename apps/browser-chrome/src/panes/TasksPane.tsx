@@ -1,5 +1,5 @@
 /**
- * Tasks pane (PLAN.md §13). Lightweight per-Space task list backed by tasks.json: quick-add at the top, then
+ * Tasks pane. Lightweight per-Space task list backed by tasks.json: quick-add at the top, then
  * In progress, To do and a collapsible Done group. Fully keyboard-driven (arrows, Space, Return, Escape, S).
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";

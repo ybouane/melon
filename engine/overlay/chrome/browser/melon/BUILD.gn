@@ -1,4 +1,4 @@
-# Melon WebUI host (PLAN.md §2.1, §10). Compiled into chrome when the overlay is applied
+# Melon WebUI host. Compiled into chrome when the overlay is applied
 # (MELON_INTEGRATE=1) and referenced from chrome/browser/BUILD.gn's deps via
 # engine/patches/0002-melon-build-deps.patch.
 #

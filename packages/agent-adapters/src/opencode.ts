@@ -1,5 +1,5 @@
 /**
- * OpenCode adapter — provider-agnostic, lowest ToS risk (PLAN.md §7.1, §7.4), a good
+ * OpenCode adapter — provider-agnostic, lowest ToS risk, a good
  * default. Here we drive the CLI in machine-readable mode; the richer path is
  * `opencode serve` + @opencode-ai/sdk (HTTP), which can replace this without changing
  * the normalized AgentEvent stream.

@@ -1,5 +1,5 @@
 /**
- * Git pane: a full Source Control app (PLAN.md §9.4, §12). The Space folder IS the repo (local OR remote-SSH: everything
+ * Git pane: a full Source Control app. The Space folder IS the repo (local OR remote-SSH: everything
  * routes through the Core's remote-aware git layer). The left column has the branch, sync, and either the change list
  * with the commit box or the history; the right column is the diff viewer. Worktrees and GitHub PRs live behind the
  * More button. Updates live from git.changed events.

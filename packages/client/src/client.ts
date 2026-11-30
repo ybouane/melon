@@ -1,5 +1,5 @@
 /**
- * MelonClient — the browser side of the state-sync/intents bridge (PLAN.md §2.3).
+ * MelonClient — the browser side of the state-sync/intents bridge.
  *
  * Transport: **fetch streaming** (no WebSocket), so it rides any origin including the portless
  * `melon://` custom scheme served by the engine, which cannot host a WebSocket:

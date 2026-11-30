@@ -1,5 +1,5 @@
 /**
- * DockLayout — the visual content area (PLAN.md §11). A thin wrapper over Dockview that gives
+ * DockLayout — the visual content area. A thin wrapper over Dockview that gives
  * drag-to-split / drag-to-dock by direct manipulation and serializes the arrangement to JSON.
  * No layout markup; users arrange by hand, and the JSON is an implementation detail.
  */
@@ -12,7 +12,7 @@ export type PaneComponents = Record<string, (props: IDockviewPanelProps) => Reac
 export function DockLayout(props: {
   components: PaneComponents;
   onReady: (api: DockviewApi) => void;
-  /** Dockview theme class (matches our tokens, PLAN.md §4). */
+  /** Dockview theme class (matches our tokens). */
   themeClass?: string;
 }): ReactNode {
   return (

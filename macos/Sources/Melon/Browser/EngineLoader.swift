@@ -2,7 +2,7 @@ import AppKit
 
 /// Loads the embedded Chromium engine framework (`Melon.framework`) into the process so the
 /// ObjC++ `MelonEngine` principal class registers with the ObjC runtime and `EngineBridge` can
-/// resolve it via `NSClassFromString` (PLAN.md §2.1, §15, §16).
+/// resolve it via `NSClassFromString`.
 ///
 /// The shell deliberately does NOT statically link the framework — it `dlopen`s it at launch. That
 /// keeps the Swift app buildable/runnable without the (multi-GB-to-build, 333 MB) engine present,

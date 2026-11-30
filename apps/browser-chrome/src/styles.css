@@ -1,4 +1,4 @@
-/* Layout glue for the browser-chrome host (PLAN.md §1.3). The native shell provides the real
+/* Layout glue for the browser-chrome host. The native shell provides the real
  * chrome in production; the .dev-chrome here is the dev-host stand-in for previewing in a
  * browser. */
 

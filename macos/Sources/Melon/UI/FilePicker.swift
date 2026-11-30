@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The omnibar FILE PICKER (PLAN.md §5/§6B): an integrated, floating file browser — NOT a tab. Type to
+/// The omnibar FILE PICKER: an integrated, floating file browser — NOT a tab. Type to
 /// filter the current folder, arrow-navigate into directories, ⏎ to open a file in an editor tab. Works
 /// for LOCAL and REMOTE (ssh) spaces (everything goes through the Core's remote-aware `fs.*`). Supports
 /// rename / delete / move / new-folder, and an "open as full tab" affordance. Presented like the command

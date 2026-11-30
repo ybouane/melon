@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetch the toolchain + fork sources AND verify build dependencies (PLAN.md §15).
+# Fetch the toolchain + fork sources AND verify build dependencies.
 # ungoogled-chromium-macos's build.sh / retrieve / sign scripts all begin with `greadlink -f "$0"` and use
 # wget/gnu-sed/ninja + Python libs + the Metal toolchain — so a missing dep fails the multi-hour
 # build immediately. We check them here (and can install via Homebrew with --install).

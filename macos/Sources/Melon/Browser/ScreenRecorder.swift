@@ -3,7 +3,7 @@ import AVFoundation
 import ScreenCaptureKit
 import Combine
 
-/// Native, hardware-accelerated screen recording (PLAN.md screenshot/recording feature) built on
+/// Native, hardware-accelerated screen recording built on
 /// ScreenCaptureKit + AVAssetWriter — the same pipeline macOS's own screen recorder uses, so it is
 /// clean and performant (GPU-composited frames, H.264 hardware encode, no per-frame CPU readback).
 ///

@@ -1,5 +1,5 @@
 /**
- * LSP module — Monaco language intelligence (PLAN.md §9.1). The Core hosts the actual LSP client: it
+ * LSP module — Monaco language intelligence. The Core hosts the actual LSP client: it
  * spawns a language server per language (TS, Python, Rust, Go, JSON/CSS/HTML, YAML, Bash, C/C++) and
  * speaks LSP JSON-RPC to it over stdio. The Monaco editor is a thin presentation layer that forwards
  * document sync (lsp.open/change/close) and feature requests (lsp.request) over the existing RPC bus.

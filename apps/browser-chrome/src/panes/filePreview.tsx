@@ -1,5 +1,5 @@
 /**
- * File classification + preview renderers for the editor pane (PLAN.md §9.1). Images / PDFs / audio /
+ * File classification + preview renderers for the editor pane. Images / PDFs / audio /
  * video / unknown-binary open in a non-editable PREVIEW (never Monaco — feeding binary bytes to Monaco
  * triggers the "unusual line terminators" warning and corrupts the file). Markdown / SVG / HTML are text,
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.

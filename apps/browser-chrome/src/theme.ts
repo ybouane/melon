@@ -1,4 +1,4 @@
-/** Theming (PLAN.md §4) — CSS-variable themes (Obsidian-/VS Code-compatible), persisted. */
+/** Theming — CSS-variable themes (Obsidian-/VS Code-compatible), persisted. */
 export type Theme = "dark" | "light";
 const KEY = "melon.theme";
 

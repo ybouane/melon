@@ -1,5 +1,5 @@
 /**
- * A Space *is* a project (PLAN.md §1.1). The common case: one bound folder (the
+ * A Space *is* a project. The common case: one bound folder (the
  * project root) that every app operates on — git, terminal, agents, file tree. A
  * folder-less Space is a lightweight "browse space" (e.g. YouTube). The Space is a
  * Melon-level workspace that references its folder by path; its metadata lives
@@ -94,13 +94,13 @@ export interface Space {
    * Space (just tabs). Multi-root is a possible later extension; the model assumes one.
    */
   folder?: FolderBinding;
-  /** The web identity this Space's tabs render under (PLAN.md §1.2). */
+  /** The web identity this Space's tabs render under. */
   profileId: ProfileId;
   /** Pinned tab references (URLs / file paths / tool ids), Arc-style. */
   pinned: string[];
-  /** Attached note folders (vault(s)); wikilinks resolve across all (PLAN.md §1.1 Tier 3). */
+  /** Attached note folders (vault(s)); wikilinks resolve across all. */
   noteFolders: string[];
-  /** The saved visual arrangement of the content area (PLAN.md §11). */
+  /** The saved visual arrangement of the content area. */
   layout?: SavedLayout;
   /** Sort rank in the Space switcher (drag-reorder). Absent → fall back to createdAt order. */
   order?: number;
@@ -114,7 +114,7 @@ export interface Space {
 /**
  * A profile is an isolated web identity — its own cookies/cache/localStorage/extensions
  * (a Chromium profile / storage partition). A Space binds to a profile; a profile can be
- * dedicated to one Space or shared by several (PLAN.md §1.2).
+ * dedicated to one Space or shared by several.
  */
 export interface Profile {
   id: ProfileId;

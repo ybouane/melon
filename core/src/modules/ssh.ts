@@ -1,5 +1,5 @@
 /**
- * SSH module — how a Space finds and reaches a remote host (PLAN.md §1.1, after Codex and T3 Code). Melon relies on
+ * SSH module — how a Space finds and reaches a remote host. Melon relies on
  * the user's own OpenSSH setup and never stores SSH credentials:
  *
  * - hosts: the concrete aliases in ~/.ssh/config (following Include), plus machines from ~/.ssh/known_hosts that no

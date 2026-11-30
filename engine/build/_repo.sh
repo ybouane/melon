@@ -1,4 +1,4 @@
-# Shared: resolve + checkout the ungoogled-chromium-macos ref (PLAN.md §15).
+# Shared: resolve + checkout the ungoogled-chromium-macos ref.
 # Source AFTER config.env, from the engine/ directory. Handles the fact that the repo's default
 # branch is `master` (not `main`) and supports the `latest` (auto-update) / `default` policies.
 

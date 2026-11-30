@@ -1,5 +1,5 @@
 /**
- * Long-lived resources — independent of tabs (PLAN.md §1.3). Agents, terminals, and the
+ * Long-lived resources — independent of tabs. Agents, terminals, and the
  * repo are Core-owned and Space-scoped; a tab merely references/displays them. Closing a
  * tab detaches the view — it never kills the resource.
  */
@@ -9,7 +9,7 @@ import type { TerminalSession } from "./terminal.js";
 
 export type ResourceKind = "agent" | "terminal" | "repo";
 
-/** Ambient status that drives Space-icon badges and the Activity view (PLAN.md §13.3). */
+/** Ambient status that drives Space-icon badges and the Activity view. */
 export type AmbientStatus =
   | "idle"
   | "running" // spinner
@@ -25,7 +25,7 @@ export interface ResourceRef {
   status: AmbientStatus;
 }
 
-/** Snapshot of everything running across all Spaces — the Activity surface (PLAN.md §13.1). */
+/** Snapshot of everything running across all Spaces — the Activity surface. */
 export interface ActivitySnapshot {
   agents: AgentRun[];
   terminals: TerminalSession[];

@@ -1,7 +1,7 @@
 // Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
 // See melon_ui.h. chrome://melon serves the bundled browser-chrome web app as a privileged page
-// (PLAN.md §2.1, §10). It uses the standard Chromium WebUI bundling pattern: a grit-packed
+//. It uses the standard Chromium WebUI bundling pattern: a grit-packed
 // resource map (kMelonResources, generated from apps/browser-chrome/dist) added in bulk to a
 // WebUIDataSource. The capability-scoped bridge to the Core is injected per-frame.
 //

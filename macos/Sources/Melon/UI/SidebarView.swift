@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What the command bar should open as (PLAN.md §6B).
+/// What the command bar should open as.
 enum CommandBarMode { case newTab, editURL }
 
 /// The id of the tab currently being dragged, set synchronously in `.onDrag`. Drops read this DIRECTLY
@@ -107,7 +107,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The sidebar — NATIVE SwiftUI (PLAN.md §4, §5), styled to match Arc exactly. Top: traffic-light
+/// The sidebar — NATIVE SwiftUI, styled to match Arc exactly. Top: traffic-light
 /// inset + pinned favicon tiles. Middle: the space header + the vertical tab list (soft translucent
 /// active pill, no accent bar). Bottom: the Space switcher (the project switcher, §1.1).
 struct SidebarView: View {
@@ -136,7 +136,7 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        // The sidebar is three vertical zones (PLAN.md §5): PINNED tabs (always-loaded app grid, capped
+        // The sidebar is three vertical zones: PINNED tabs (always-loaded app grid, capped
         // at half the sidebar so the regular list always has room) · BOOKMARKS/favorites · the REGULAR
         // tab list. GeometryReader gives us the total height to cap the pinned zone at 50%.
         GeometryReader { geo in
@@ -204,7 +204,7 @@ struct SidebarView: View {
         .frame(minWidth: 230)
     }
 
-    /// The zones (PLAN.md §5), as in Arc: the Favorites grid (capped so the list always has room), then the Space's
+    /// The zones, as in Arc: the Favorites grid (capped so the list always has room), then the Space's
     /// Pinned section (tabs and folders) and its Today tabs.
     private func spaceContents(pinnedMax: CGFloat) -> some View {
         VStack(spacing: 0) {

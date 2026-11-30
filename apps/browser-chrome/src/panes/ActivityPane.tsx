@@ -1,5 +1,5 @@
 /**
- * Activity pane (PLAN.md §13.1) — the read-only cross-Space status surface. What needs you and what is running sit
+ * Activity pane — the read-only cross-Space status surface. What needs you and what is running sit
  * on top, then a timeline of finished runs by day, fed by activity.snapshot + live agent.updated events. Click a row
  * to jump to that Space's Agents pane. Not an orchestration console — you *see* and jump in.
  */

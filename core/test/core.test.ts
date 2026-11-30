@@ -1,6 +1,6 @@
 /**
  * End-to-end Core test: boot the Core, drive it over the real WebSocket bridge, and exercise
- * spaces → git → fs → agents (mock) → activity. This is the headless harness from PLAN.md §20
+ * spaces → git → fs → agents (mock) → activity. This is the headless harness
  * (drive the Core without the GUI), and doubles as CI coverage.
  */
 import assert from "node:assert/strict";

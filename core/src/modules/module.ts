@@ -1,6 +1,5 @@
 /**
- * The shape every app module exposes. Modules are INDEPENDENT (no orchestrator, PLAN.md
- * §2.2) — each owns its app's logic + domain state and contributes RPC handlers. The router
+ * The shape every app module exposes. Modules are INDEPENDENT (no orchestrator) — each owns its app's logic + domain state and contributes RPC handlers. The router
  * merges them; the sync server dispatches.
  */
 import type { RpcMethodName, RpcMethods } from "@melon/rpc-protocol";

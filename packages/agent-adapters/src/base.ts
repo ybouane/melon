@@ -1,6 +1,6 @@
 /**
  * Base class factoring out the AgentAdapter plumbing shared by the CLI-backed adapters
- * (PLAN.md §7.1). Subclasses implement `command()` and `parseLine()`.
+ *. Subclasses implement `command()` and `parseLine()`.
  */
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue, spawnLines, which, type SpawnedProc } from "./util.js";
@@ -41,7 +41,7 @@ export abstract class BaseCliAdapter implements AgentAdapter {
 
     queue.push({ t: "status", state: "thinking" });
     // Merge injected secrets (req.extra.env, from the Core's secret store) on top of the adapter's own
-    // env — inheriting the Core's process.env when the adapter didn't set a full env (PLAN.md §7.4).
+    // env — inheriting the Core's process.env when the adapter didn't set a full env.
     const extraEnv = req.extra?.env as Record<string, string> | undefined;
     const base = { ...(spec.env ?? process.env), ...(extraEnv ?? {}) };
     // A GUI-launched Core has a minimal PATH: add where these CLIs usually install (detection already looks there).
@@ -79,7 +79,7 @@ export abstract class BaseCliAdapter implements AgentAdapter {
 
   respondToPermission(_id: string, _decision: PermissionDecision): void {
     // CLI adapters that support inline permissions override this. The integration-first
-    // stance (PLAN.md §7.2) means most tools own their own permission prompts.
+    // stance means most tools own their own permission prompts.
   }
 
   interrupt(): void {

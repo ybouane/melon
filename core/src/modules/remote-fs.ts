@@ -218,7 +218,7 @@ export const remoteUpload = (host: string, root: string, path: string, base64: s
     timeoutMs: 300_000,
   });
 
-/// Run `git <args>` in the remote repo root over SSH and return stdout (PLAN.md §9.4 remote parity).
+/// Run `git <args>` in the remote repo root over SSH and return stdout.
 /// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
 /// the same convention the rest of remote-fs uses. `input` (if given) is piped to the command's stdin.
 export const remoteGit = (host: string, root: string, args: string[], input?: string): Promise<string> =>

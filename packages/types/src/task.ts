@@ -1,5 +1,5 @@
 /**
- * Lightweight task list (PLAN.md §1.1, §13). Markdown- or tasks.json-backed, linkable
+ * Lightweight task list. Markdown- or tasks.json-backed, linkable
  * to agents/commits.
  */
 import type { AgentRunId, TaskId } from "./ids.js";

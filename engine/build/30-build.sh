@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile (PLAN.md §15). Mirrors build.sh: ninja -C out/Default chrome chromedriver. HOURS.
+# Compile. Mirrors build.sh: ninja -C out/Default chrome chromedriver. HOURS.
 # Resumable: ninja continues where it left off. If out/Default has no build.ninja, run
 # ./build/20-apply.sh first (gn gen).
 set -euxo pipefail

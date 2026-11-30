@@ -1,5 +1,5 @@
 /**
- * Secret store — Melon's secure secret storage (PLAN.md §2.5, §7.4), reproducing VS Code's `safeStorage`
+ * Secret store — Melon's secure secret storage, reproducing VS Code's `safeStorage`
  * envelope model: a single random MASTER KEY is held by the OS keychain, and the actual secrets live in an
  * AES-256-GCM-encrypted blob on disk. We are not Electron, so the master key is vended by the native Swift
  * shell (the only stably-signed process) which reads/creates it in the macOS Keychain and passes it to the

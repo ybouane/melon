@@ -1,5 +1,5 @@
 /**
- * CoreContext — the shared, privileged handle each app module receives (PLAN.md §2.2).
+ * CoreContext — the shared, privileged handle each app module receives.
  * Modules are independent (no orchestrator); this is just their common host: config, the
  * event bus, the Space store, an outbound stream channel, and Space/path helpers.
  */

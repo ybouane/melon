@@ -1,5 +1,5 @@
 /**
- * @melon/rpc-protocol — the typed contract for the Core ↔ view bridge (PLAN.md §2.3).
+ * @melon/rpc-protocol — the typed contract for the Core ↔ view bridge.
  * A typed schema defining events/intents; consumed by views (TS) and, via codegen, by the
  * Swift client in the shell.
  */

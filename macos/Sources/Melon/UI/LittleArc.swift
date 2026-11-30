@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Peek (PLAN.md §UX / Arc's Little Arc, Zen's Glance): a floating preview of a single URL, opened from the command bar
+/// Peek: a floating preview of a single URL, opened from the command bar
 /// or for target=_blank links, that you can dismiss with ⎋, keep as a tab, or move into a split. It hosts its own Chromium
 /// `WebContents` (via the same `TabFactory` as a tab), independent of the tab strip, so peeking never clutters the
 /// sidebar. Large enough to actually read, on a dimmed backdrop, with its actions in a rail beside the card.

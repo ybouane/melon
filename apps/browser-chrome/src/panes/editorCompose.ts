@@ -1,5 +1,5 @@
 /**
- * Shared composition pipeline for the Screenshot AND Video studios (PLAN.md §17). Both render the SAME
+ * Shared composition pipeline for the Screenshot AND Video studios. Both render the SAME
  * way: a base composition (gradient/grain background → wrapped title → the media → caption) with the
  * media drawn rounded+shadowed, then annotations on top. The ONLY difference is the media source — an
  * <img> (screenshot, with an optional source-crop) or a <video> frame. Keeping one renderer means text

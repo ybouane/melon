@@ -1,5 +1,5 @@
 /**
- * ContentArea (PLAN.md §1.3, §6, §11). The visual content area: tabs rendered as Dockview
+ * ContentArea. The visual content area: tabs rendered as Dockview
  * panes, split/arranged by direct manipulation. Reconciles the active Space's tabs into the
  * layout and persists arrangements to the Core (visual-only; no markup).
  */

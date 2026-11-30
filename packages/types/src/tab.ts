@@ -1,8 +1,8 @@
 /**
- * Browser-first UI model (PLAN.md §1.3, §17 — Concept A). Everything in the content
+ * Browser-first UI model. Everything in the content
  * area is a TAB, of one of three kinds: a web page, an open file (code editor), or a
  * programmer tool. Layout is the visual arrangement of panes; it is configured by
- * direct manipulation only (no markup/code — PLAN.md §11) and serialized to JSON.
+ * direct manipulation only (no markup/code) and serialized to JSON.
  */
 import type { ResourceId, TabId } from "./ids.js";
 
@@ -52,7 +52,7 @@ export type Tab = WebTab | FileTab | ToolTab;
 /**
  * A saved visual layout. `tree` is the opaque JSON node tree that the Dockview-based
  * layout engine serializes and restores — an implementation detail produced by direct
- * manipulation, never hand-authored (PLAN.md §11). Several named arrangements may be
+ * manipulation, never hand-authored. Several named arrangements may be
  * kept per Space and switched with one click.
  */
 export interface SavedLayout {

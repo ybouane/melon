@@ -1,7 +1,7 @@
 /**
  * Mock adapter — deterministic, no external binary. Emits a scripted normalized stream so
  * the Core, the apps, and CI can be exercised end-to-end without Claude/Codex/OpenCode
- * installed (and as the golden-transcript baseline, PLAN.md §20).
+ * installed (and as the golden-transcript baseline).
  */
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
 import { AsyncQueue } from "./util.js";

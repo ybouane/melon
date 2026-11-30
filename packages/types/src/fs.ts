@@ -1,5 +1,5 @@
 /**
- * File explorer domain (PLAN.md §9.3). Core-backed, virtualized, git- and agent-aware.
+ * File explorer domain. Core-backed, virtualized, git- and agent-aware.
  * Rooted at the Space's folder.
  */
 import type { GitFileState } from "./git.js";

@@ -127,7 +127,7 @@
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/find_in_page/find_types.h"
 #include "components/zoom/zoom_controller.h"
-// Per-Space permissions (PLAN.md §11): the PermissionRequestManager is chrome's one-per-tab broker
+// Per-Space permissions: the PermissionRequestManager is chrome's one-per-tab broker
 // for capability requests (clipboard / camera / mic / geolocation / …). We attach it to each bare
 // WebContents and install our OWN PermissionPrompt factory — the production PermissionPrompt::Create
 // needs a Browser/Views surface Mode B has no equivalent of, so its absence is why requests hung.
@@ -299,8 +299,7 @@
 
 // The chrome layer (Profile/ProfileManager) is what gives us the full //extensions MV3 stack
 // (ExtensionService/ExtensionRegistrar are KeyedServices on a Profile). Using the chrome layer
-// rather than content_shell's bare ShellBrowserContext is what satisfies PLAN.md §15's
-// "genuine Web Store MV3" requirement.
+// rather than content_shell's bare ShellBrowserContext is what gives us genuine Web Store MV3 extensions.
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "components/search_engines/template_url.h"
@@ -368,7 +367,7 @@
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/keep_alive_registry/keep_alive_registry.h"
-// Print-to-PDF (⌘P, PLAN.md §16): Melon hosts a bare WebContents with no print-preview UI, so we use
+// Print-to-PDF (⌘P): Melon hosts a bare WebContents with no print-preview UI, so we use
 // the same minimal print-to-PDF path headless Chrome + the DevTools `Page.printToPDF` command use:
 // HeadlessPrintManager (a WebContentsUserData that shortcuts everything except PrintToPdf) + the PDF
 // compositor client, then HeadlessPrintManager::PrintToPdf -> print_to_pdf::PdfPrintJob::StartJob,
@@ -513,7 +512,7 @@ static NSString* MelonCharForKeyCode(ui::KeyboardCode code) {
 
 namespace melon {
 
-// Tab lifecycle, following ungoogled-chromium: freeze hidden tabs beyond the few most recently used, and discard in place (the
+// Tab lifecycle, Chrome-style: freeze hidden tabs beyond the few most recently used, and discard in place (the
 // WebContents survives, which the shell's views rely on). Memory Saver itself is a pref, defaulted on below.
 constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
 // The one --disable-features switch (the last one on a command line wins). Cast (the media router) joins it when the
@@ -533,7 +532,7 @@ inline bool g_extensionUpdates = true;
 // How many tabs just taken off screen keep painting, for instant switching back (see -setVisible:forView:).
 constexpr size_t kWarmHiddenTabs = 2;
 
-// Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded), as ungoogled-chromium does. Only the DEFAULT
+// Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded). Only the DEFAULT
 // changes, so a person who turned it off keeps it off.
 void ApplyTabLifecycleDefaults() {
   PrefService* ls = g_browser_process ? g_browser_process->local_state() : nullptr;
@@ -2965,7 +2964,7 @@ MelonArgv& GetMelonArgv() {
     // in a second switch. CalculateNativeWinOcclusion drives the OS occlusion tracker that would
     // mark an off-Space/occluded window OCCLUDED and stop the WebContents painting.
     a->store.push_back(std::string("--disable-features=") + melon::DisabledFeatures());
-    // Tab lifecycle, as ungoogled-chromium ships it: hidden tabs beyond the few most recently used are FROZEN (no CPU; memory
+    // Tab lifecycle, Chrome-style: hidden tabs beyond the few most recently used are FROZEN (no CPU; memory
     // kept; woken briefly each minute), and a discarded tab keeps its WebContents (WebContentsDiscard), so the
     // shell's view stays valid and the page reloads in place when shown. Same single-switch rule as above.
     a->store.push_back(std::string("--enable-features=") + melon::kTabLifecycleFeatures);
@@ -2989,8 +2988,7 @@ MelonArgv& GetMelonArgv() {
     a->store.push_back("--no-startup-window");
     a->store.push_back("--silent-launch");
     // Keep the embedded WebContents PAINTING even when its host window is occluded or on a
-    // non-active macOS Space (PLAN.md §16: off-Space snapshots must capture the real page, not a
-    // blank/background frame). By default Chromium throttles/freezes rendering for occluded or
+    // non-active macOS Space. By default Chromium throttles/freezes rendering for occluded or
     // backgrounded windows, so CopyFromSurface returns nothing usable. These switches disable that:
     //   --disable-backgrounding-occluded-windows : don't mark occluded native windows as background.
     //   --disable-renderer-backgrounding         : never lower-priority/freeze a backgrounded renderer.
@@ -3713,7 +3711,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
     if (progress >= 0.0) {
       state[kMelonStateProgress] = @(progress);
     }
-    // Favicon (PLAN.md §16): a data:image/png;base64 URL of the decoded page favicon, refreshed on
+    // Favicon: a data:image/png;base64 URL of the decoded page favicon, refreshed on
     // OnFaviconUpdated and cleared on a new primary page. Included only once known so the shell can
     // show its generic globe until the real icon arrives.
     // After a new page (or a deleted icon) it is sent as "" until the next icon, so the shell drops the previous page's icon
@@ -4820,8 +4818,7 @@ struct MelonTab {
   std::unique_ptr<content::WebContents> web_contents;
   // Held while the tab is on screen (taken in -setVisible:YES, released in -setVisible:NO) to keep the renderer
   // producing compositor frames REGARDLESS of the
-  // host window's occlusion / off-Space state (PLAN.md §16: off-Space snapshots must capture the
-  // real page, not a blank frame). WebContents::IncrementCapturerCount disables Chromium's "hidden
+  // host window's occlusion / off-Space state. WebContents::IncrementCapturerCount disables Chromium's "hidden
   // rendering" optimizations exactly as screen/tab capture does — per its contract, "renderers will
   // be configured to produce compositor frames regardless of their backgrounded or on-screen
   // occlusion state". This is the robust counterpart to the occlusion command-line switches: even if
@@ -5656,7 +5653,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // out to _extObservers, so the shell list refreshes even for async loads (large extensions).
   std::unique_ptr<melon::MelonExtensionRegistryObserver> _registryObserver;
   BOOL _browserStarted;
-  // Per-Melon-profileId -> resolved Chromium Profile* (PLAN.md §1.2: Space -> web identity).
+  // Per-Melon-profileId -> resolved Chromium Profile*.
   // Created once per id by -profileForId: so each Space resolves to the SAME isolated Profile on
   // every WebContents-creation call. Profile* lifetimes are owned by the ProfileManager (regular)
   // or by their original profile (OTR), so we hold raw observing pointers and re-validate via
@@ -5916,8 +5913,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     static base::NoDestructor<std::vector<std::string>> arg_store;
     arg_store->clear();
     arg_store->push_back("melon");  // argv[0]
-    // A stable user-data dir for the engine. (PLAN.md §1.2 maps Spaces -> profiles; this is the
-    // root under which named profiles live.) MELON_USER_DATA_DIR overrides it so the render harness
+    // A stable user-data dir for the engine. MELON_USER_DATA_DIR overrides it so the render harness
     // gets an isolated profile and never collides (ProcessSingleton) with a running Melon.app.
     NSString* userData = [[NSProcessInfo processInfo] environment][@"MELON_USER_DATA_DIR"];
     if (!userData.length) {
@@ -6433,7 +6429,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
 #pragma mark - Profile resolution
 
-// Resolve a Chromium Profile for a Melon profileId (PLAN.md §1.2: Space -> profile). Each Melon
+// Resolve a Chromium Profile for a Melon profileId. Each Melon
 // profile maps to a Chromium profile directory under the user-data dir, which is exactly how
 // per-profile cookies/extensions isolation works. The id->dir mapping lives in
 // melon::MelonSanitizeProfileDirName (melon's anonymous namespace, above).
@@ -8405,7 +8401,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
                           base::Seconds(10));
 }
 
-#pragma mark - Print to PDF (⌘P, PLAN.md §16)
+#pragma mark - Print to PDF (⌘P)
 
 // Render the WebContents hosted by `view` to a PDF and hand the bytes to `handler` on the MAIN
 // thread (nil on failure). Melon embeds a bare WebContents with NO chrome print-preview UI, so
@@ -8537,7 +8533,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
 }
 
-#pragma mark - Extensions (MV3, PLAN.md §10/§15)
+#pragma mark - Extensions (MV3)
 
 // The Profile the //extensions stack is hosted on. We use the SAME profile the WebContents use
 // (last-used) so a loaded extension's content scripts/background/action run on the pages the shell

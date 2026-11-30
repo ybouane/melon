@@ -1,7 +1,6 @@
 import Foundation
 
-/// Launches and supervises the Core (PLAN.md §2.1: the shell "launches the app-backend
-/// process"). The Core is a Node/TS process; the shell parents it so it shares the app
+/// Launches and supervises the Core. The Core is a Node/TS process; the shell parents it so it shares the app
 /// lifecycle. In a packaged .app the Core is bundled and launched from Resources.
 /// Lifecycle of the supervised Core, surfaced to the UI as a non-blocking status banner.
 enum CoreStatus: Equatable {

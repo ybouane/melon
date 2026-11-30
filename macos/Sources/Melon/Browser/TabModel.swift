@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// A tab's kind (PLAN.md §1.3): everything is a tab — a web page, a file (code editor), or a
+/// A tab's kind: everything is a tab — a web page, a file (code editor), or a
 /// programmer tool. This first pass makes `.web` first-class (browser experience first); `.file`
 /// and `.tool` reuse the same hosting seam, loading the corresponding web-app surface.
 enum TabKind: String, Codable {
@@ -107,7 +107,7 @@ struct TabInfo: Identifiable, Equatable {
     }
 }
 
-/// The axis a split view is divided along (PLAN.md §11): side-by-side columns or stacked rows.
+/// The axis a split view is divided along: side-by-side columns or stacked rows.
 enum SplitAxis { case horizontal, vertical }
 
 /// A split group's saved layout — its orientation + relative pane sizes — keyed by `splitId` so it
@@ -123,7 +123,7 @@ struct SavedSplitLayout: Codable {
     var icon: String? = nil
 }
 
-/// One entry in a tab's back/forward session history (PLAN.md §6) — drives the long-press history menu.
+/// One entry in a tab's back/forward session history — drives the long-press history menu.
 /// `offset` is relative to the current entry: negative = back, 0 = current, positive = forward.
 struct HistoryNavEntry: Equatable {
     let title: String
@@ -143,7 +143,7 @@ struct TabFolder: Identifiable, Equatable {
 
 /// One rendered tab. Behind this protocol sit two backends, chosen at runtime by `TabFactory`:
 ///   • `EngineWebTab` — production: a Chromium `WebContents` from the Melon engine framework, with
-///     full Web-Store MV3 extensions (PLAN.md §2.1, §15). Selected when the framework is present.
+///     full Web-Store MV3 extensions. Selected when the framework is present.
 ///   • `WKWebTab`     — a WKWebView browsing surface used until the engine framework is built; it
 ///     renders real top-level pages (no iframe blocking), so the whole Arc chrome is exercised for
 ///     real. Same protocol → swapping in Chromium is a swap, not a rewrite (§18.2).
@@ -226,7 +226,7 @@ enum TabFactory {
     }
 }
 
-/// Owns the set of tabs and the navigation surface for the active Space (PLAN.md §6). The SwiftUI
+/// Owns the set of tabs and the navigation surface for the active Space. The SwiftUI
 /// chrome observes this; the AppKit `TabHostView` shows the active tab's view. Live rendering
 /// objects are kept in `hosts`; `tabs` holds value snapshots for SwiftUI.
 @MainActor
@@ -305,7 +305,7 @@ final class BrowserModel: ObservableObject {
         thumbCaptureWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
-    /// The tabs shown in the content area, in pane order (1…N — PLAN.md §11 split view). The focused
+    /// The tabs shown in the content area, in pane order (1…N). The focused
     /// pane is `activeTabId` (always one of these). Each pane has its OWN integrated header/address bar.
     @Published var paneOrder: [UUID] = []
     /// Which way the panes are split: horizontal = side-by-side columns, vertical = stacked rows (Arc
@@ -580,7 +580,7 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Open a workspace TOOL (terminal · agent · editor · files · screenshot · git · …) as a NATIVE tab
-    /// (PLAN.md §1.3: everything-is-a-tab, split-aware) — it loads the Core-served single-pane web app,
+    /// — it loads the Core-served single-pane web app,
     /// which connects back to the Core. `params` are passed through to the pane (path, command, …).
     @discardableResult
     func newToolTab(_ kind: String, params: [String: String] = [:], activate: Bool = true, id: UUID? = nil) -> UUID {
@@ -2143,7 +2143,7 @@ final class BrowserModel: ObservableObject {
 
     // MARK: - Navigation (acts on the active tab)
 
-    /// Route an omnibar entry: a URL navigates, anything else becomes a web search (PLAN.md §6B).
+    /// Route an omnibar entry: a URL navigates, anything else becomes a web search.
     func go(_ entry: String, newTab: Bool = false) {
         let url = Self.resolve(entry)
         if newTab || activeTabId == nil {
@@ -2517,7 +2517,7 @@ final class BrowserModel: ObservableObject {
             guard let u = URL(string: s.url) else { continue }
             // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
             // explicitly from the saved toolKind, parsing the URL's params (sid/path/dir/command/…).
-            // Everything comes back ASLEEP, as in ungoogled-chromium's lazy session restore: no page or tool loads until it's opened
+            // Everything comes back ASLEEP's lazy session restore: no page or tool loads until it's opened
             // (the one selected below), Favorites included. A Space can hold hundreds of tabs.
             let savedId = s.id.flatMap(UUID.init(uuidString:)).flatMap { sid in tabs.contains { $0.id == sid } ? nil : sid } ?? UUID()
             let id: UUID

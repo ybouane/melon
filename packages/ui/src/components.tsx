@@ -1,6 +1,6 @@
 /**
  * A small set of UI primitives shared by the web panes. The bigger native-feel controls live
- * in SwiftUI (PLAN.md §4); these are the in-pane web widgets.
+ * in SwiftUI; these are the in-pane web widgets.
  */
 import type { CSSProperties, ReactNode } from "react";
 

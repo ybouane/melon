@@ -1,5 +1,5 @@
 /**
- * Terminal pane: an xterm.js terminal bound to a Core PTY over raw streams (PLAN.md §9.2). The PTY is a Core-owned
+ * Terminal pane: an xterm.js terminal bound to a Core PTY over raw streams. The PTY is a Core-owned
  * resource, so closing the view detaches it but does NOT kill it (§1.3). WebGL renderer, clickable web links and
  * file:line links, find in scrollback, copy/paste/clear shortcuts, Unicode 11 widths, a token-built theme, and
  * designed connecting, exited and disconnected states over a quiet status footer.

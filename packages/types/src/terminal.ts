@@ -1,5 +1,5 @@
 /**
- * Terminal domain (PLAN.md §9.2). xterm.js in the web app ↔ node-pty in the Core.
+ * Terminal domain. xterm.js in the web app ↔ node-pty in the Core.
  * Persistent sessions survive window close (Core-owned resource).
  */
 import type { TerminalId } from "./ids.js";

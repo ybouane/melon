@@ -1,5 +1,5 @@
 /**
- * Core configuration & storage paths (PLAN.md §1.1, §2.5). Source of truth is files on
+ * Core configuration & storage paths. Source of truth is files on
  * disk; the external Space store lives under the OS app-support dir, keyed by Space id —
  * repos are referenced by path and never touched by default.
  */

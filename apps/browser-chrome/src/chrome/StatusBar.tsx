@@ -1,5 +1,5 @@
 /**
- * Status bar (PLAN.md §3.2, §13.2) — always-knowable invariants at a glance: current branch +
+ * Status bar — always-knowable invariants at a glance: current branch +
  * dirty state, running agents, and Core connection.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";

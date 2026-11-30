@@ -286,7 +286,7 @@ NS_ASSUME_NONNULL_BEGIN
 // PROFILE_DESTROYER_CHURN_OK marker this logs. Not part of MelonEngineProtocol.
 - (BOOL)churnProfilesForTest;
 
-// Create a Chromium WebContents bound to `profileId` (PLAN.md §1.2) and return its host
+// Create a Chromium WebContents bound to `profileId` and return its host
 // NSView. The returned view is owned by the engine; the shell adds it to its view hierarchy.
 // NOTE: the selector is `makeWebContentsViewWithProfileId:` to match Swift's @objc mapping of
 // `func makeWebContentsView(profileId:)` in MelonEngineProtocol.
@@ -305,7 +305,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Tab visibility/focus: on show, WasShown() (fires the page's visibilitychange) + Focus() (gives the
 // page keyboard focus so a terminal/agent input is ready to type without a click); on hide, WasHidden().
 - (void)setVisible:(BOOL)visible forView:(NSView*)view;
-// Memory Saver (Chrome's tab discarding, on by default in Melon as in ungoogled-chromium): tabs hidden for hours are unloaded in
+// Memory Saver (Chrome's tab discarding, on by default in Melon): tabs hidden for hours are unloaded in
 // place (the WebContents, its history and the shell's view are kept) and reload when shown again.
 - (BOOL)memorySaverEnabled;
 - (void)setMemorySaverEnabled:(BOOL)enabled;
@@ -343,7 +343,7 @@ NS_ASSUME_NONNULL_BEGIN
 // The dictionary keys are documented in melon_engine.mm (kMelonState* constants).
 - (void)observe:(NSView*)view onChange:(void (^)(NSDictionary<NSString*, id>*))onChange;
 
-#pragma mark - JavaScript evaluation (test automation, PLAN.md §16)
+#pragma mark - JavaScript evaluation (test automation)
 
 // Execute `js` in the WebContents hosted by `view` (the page's main frame, global world) and call
 // `handler` on the MAIN thread with the result stringified as JSON (e.g. `"\"hello\""` for a string,
@@ -354,7 +354,7 @@ NS_ASSUME_NONNULL_BEGIN
                inView:(NSView*)view
     completionHandler:(void (^)(NSString* _Nullable result))handler;
 
-#pragma mark - Print to PDF (⌘P, PLAN.md §16)
+#pragma mark - Print to PDF (⌘P)
 
 // Render the WebContents hosted by `view` to a PDF document and call `handler` on the MAIN thread
 // with the PDF bytes (nil on failure / empty page). Melon hosts a bare WebContents with no
@@ -367,7 +367,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)printToPDF:(NSView*)view
     completionHandler:(void (^)(NSData* _Nullable pdf))handler;
 
-#pragma mark - Web Store extensions (full MV3, PLAN.md §10, §15)
+#pragma mark - Web Store extensions (full MV3, §15)
 
 // Load an UNPACKED extension from a folder (its top directory, where manifest.json lives) into the
 // engine's Profile via extensions::UnpackedInstaller. The extension is granted its declared

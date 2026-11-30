@@ -1,5 +1,5 @@
 /**
- * The browser-chrome composition (PLAN.md §1.3, §17). Browser-first: a left sidebar (native
+ * The browser-chrome composition. Browser-first: a left sidebar (native
  * SwiftUI in production — here a dev-host stand-in), the content area (tabs, split visually),
  * and the right widget rail. Everything in the center is a tab.
  */

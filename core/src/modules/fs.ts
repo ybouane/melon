@@ -1,6 +1,5 @@
 /**
- * Files module — Core-backed file tree + read/write, rooted at the Space's folder (PLAN.md
- * §9.3). Virtualized (one level per request); a chokidar watcher per open Space emits
+ * Files module — Core-backed file tree + read/write, rooted at the Space's folder. Virtualized (one level per request); a chokidar watcher per open Space emits
  * incremental fs.changed events.
  */
 import { access, constants, cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";

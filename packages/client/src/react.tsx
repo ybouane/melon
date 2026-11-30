@@ -1,6 +1,6 @@
 /**
  * React bindings for the MelonClient — a context provider and hooks the panes use to
- * read Core state and emit intents (PLAN.md §2.3: views are mostly presentational).
+ * read Core state and emit intents.
  */
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { CoreEventName, CoreEventPayload } from "@melon/rpc-protocol";

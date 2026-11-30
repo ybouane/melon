@@ -1,6 +1,6 @@
 // Copyright 2026 The Melon Authors. Licensed under the Apache License, Version 2.0.
 //
-// Privileged WebUI host for Melon's browser-chrome app (PLAN.md §2.1, §10). Registers the
+// Privileged WebUI host for Melon's browser-chrome app. Registers the
 // trusted page that loads the web Workspace and injects the capability-scoped bridge to the
 // Core. This is a Chromium-tree source file (compiled inside the gn/ninja build); the overlay
 // copies it in and patches/0001 registers it with the WebUIControllerFactory.

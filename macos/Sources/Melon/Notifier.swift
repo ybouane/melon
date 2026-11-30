@@ -1,7 +1,7 @@
 import Foundation
 import UserNotifications
 
-/// Native macOS notifications for ambient agent status (PLAN.md §13.3): "needs you" / "finished",
+/// Native macOS notifications for ambient agent status: "needs you" / "finished",
 /// so you can leave a Space and get pinged. UNUserNotificationCenter needs a bundle identifier,
 /// so this no-ops gracefully for the unbundled `swift run` dev binary (logs instead) and works in
 /// the distributed .app.

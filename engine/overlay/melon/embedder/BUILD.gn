@@ -106,7 +106,7 @@ source_set("melon_embedder") {
     "//chrome:chrome_dll",
 
     # //extensions MV3: registry, registrar, manifest handlers, unpacked/crx installers,
-    # action manager (PLAN.md §10, §15).
+    # action manager.
     "//extensions/browser",
     "//extensions/common",
 

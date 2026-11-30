@@ -1,5 +1,5 @@
 /**
- * Omnibar (PLAN.md §6B) — one box for navigate / search / open-file / commands. Smart routing:
+ * Omnibar — one box for navigate / search / open-file / commands. Smart routing:
  * URL → web tab, `@` → fuzzy open file, `#`/`find:` → content search, `>` → command palette,
  * else web search. ⌘K/⌘T focus it.
  */

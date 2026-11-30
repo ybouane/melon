@@ -1,5 +1,5 @@
 /**
- * Language Server Protocol surface (PLAN.md §9.1). The Core hosts the actual LSP client (one server
+ * Language Server Protocol surface. The Core hosts the actual LSP client (one server
  * process per language, spawned locally or over SSH); the Monaco editor is a thin presentation layer
  * that asks the Core for features. These types are the Core↔view contract: a summary of what a server
  * supports (so Monaco only registers providers the server announced), plus the diagnostic shape pushed

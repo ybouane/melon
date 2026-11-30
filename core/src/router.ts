@@ -1,6 +1,6 @@
 /**
  * Router — assembles the independent app modules and dispatches RPC by method name. Modules
- * don't know about each other (no orchestrator, PLAN.md §2.2); the router is just the merge
+ * don't know about each other (no orchestrator); the router is just the merge
  * point the sync server calls.
  */
 import type { RpcMethodName, RpcMethods } from "@melon/rpc-protocol";

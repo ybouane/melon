@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A single pane's INTEGRATED header (PLAN.md §4, §8, §11): nav cluster + an address pill bound to THIS
+/// A single pane's INTEGRATED header: nav cluster + an address pill bound to THIS
 /// pane's tab, tinted with the active Space's frame color so it reads as window chrome (not a separate
 /// floating widget). Every pane has its own — so a 2-pane split shows two address bars. The focused
 /// pane also shows the action cluster (CWS add / downloads / extensions / split menu); a split pane also

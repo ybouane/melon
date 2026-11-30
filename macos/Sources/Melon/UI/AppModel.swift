@@ -37,7 +37,7 @@ struct AgentLogEntry: Identifiable, Equatable {
     var state: String?      // status
 }
 
-/// Observable state backing the native chrome (PLAN.md §4: chrome is SwiftUI). Reads Spaces and
+/// Observable state backing the native chrome. Reads Spaces and
 /// activity from the Core via MelonClient; the web content area renders the panes.
 @MainActor
 final class AppModel: ObservableObject {
@@ -83,7 +83,7 @@ final class AppModel: ObservableObject {
     @Published var agentRuns: [AgentRunInfo] = []
     @Published var terminalCount = 0
 
-    /// Agent console state (PLAN.md §7): selectable models + per-run live conversation logs, so you can
+    /// Agent console state: selectable models + per-run live conversation logs, so you can
     /// START an agent and watch it stream from inside the running app (not just see status).
     @Published var agentModels: [AgentModelOption] = []
     /// Each run's console log. Kept in its own store, not published here: it changes on every streamed agent event, and
@@ -235,7 +235,7 @@ final class AppModel: ObservableObject {
                 }
             }
         case "agent.event":
-            // The live, normalized agent stream (PLAN.md §7.1) — append it to the run's console log.
+            // The live, normalized agent stream — append it to the run's console log.
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let runId = obj["runId"] as? String,
                let event = obj["event"] as? [String: Any] {

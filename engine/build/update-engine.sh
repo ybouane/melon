@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Update Melon's engine base to a newer ungoogled-chromium release (PLAN.md §15).
+# Update Melon's engine base to a newer ungoogled-chromium release.
 #
 # Updates flow: a new Chromium ships → ungoogled-chromium rebases its patch series and tags a
 # release → we bump the pin here and re-apply. Because Melon's own surface is tiny/additive

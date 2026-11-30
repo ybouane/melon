@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// macOS Keychain helper (PLAN.md §2.5, §16). The native shell is the only stably-signed process, so it
+/// macOS Keychain helper. The native shell is the only stably-signed process, so it
 /// owns the keychain: it holds a single random MASTER KEY and hands it to the Core at spawn, which uses it
 /// to encrypt the on-disk secret blob (VS Code's `safeStorage` envelope model — see core/secrets-store.ts).
 /// We store one generic-password item; the value is a 32-byte key, base64-encoded. The stable self-signed

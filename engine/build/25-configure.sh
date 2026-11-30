@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toolchain + args.gn + gn gen (PLAN.md §15). Mirrors the back half of ungoogled-chromium-macos/
+# Toolchain + args.gn + gn gen. Mirrors the back half of ungoogled-chromium-macos/
 # build.sh: write args.gn, fetch platform resources (clang/rust/node) via `-p`, bootstrap gn,
 # build bindgen, then `gn gen`. Idempotent / re-runnable.
 set -euxo pipefail

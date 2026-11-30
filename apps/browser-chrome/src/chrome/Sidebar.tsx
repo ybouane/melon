@@ -1,5 +1,5 @@
 /**
- * Sidebar — navigation (PLAN.md §5). The Arc-style tab list + switchers + Space switcher at
+ * Sidebar — navigation. The Arc-style tab list + switchers + Space switcher at
  * the bottom (Space = project, so this is the project switcher). NATIVE SwiftUI in production
  * (§4); this web version is the dev-host stand-in so the content area can be driven in a
  * browser.

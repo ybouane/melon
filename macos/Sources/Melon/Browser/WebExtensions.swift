@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-/// Real Web Extension support (PLAN.md §10, §15) via Apple's `WKWebExtension` (macOS 15.4+).
+/// Real Web Extension support via Apple's `WKWebExtension` (macOS 15.4+).
 /// Loads and RUNS actual extensions — background pages, content scripts, popups, and the
 /// `browser.*`/`chrome.*` APIs — in the same WKWebView surface Melon already uses. No Chromium
 /// needed; this is the WebExtensions standard (broadly Chrome-MV3-compatible).

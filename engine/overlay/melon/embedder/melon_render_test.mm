@@ -411,7 +411,7 @@ int main(int argc, const char* argv[]) {
       [g_window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
 
-      // ── PER-SPACE PROFILE ISOLATION PROOF (PLAN.md §1.2) ────────────────────────────────────
+      // ── PER-SPACE PROFILE ISOLATION PROOF ────────────────────────────────────
       // Create WebContents in TWO different profileIds ("spaceA" vs "spaceB") and confirm they
       // resolve to DIFFERENT Chromium Profiles with DIFFERENT on-disk paths, that "default" still
       // resolves, and that an "incognito" id is off-the-record. We assert via the verification-only

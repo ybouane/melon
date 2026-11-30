@@ -1,5 +1,5 @@
 /**
- * Visual-layout model (PLAN.md §11). Layout is arranged by direct manipulation only; this
+ * Visual-layout model. Layout is arranged by direct manipulation only; this
  * module holds the *non-UI* pieces: the pane kinds, a spec for adding a pane, and the names
  * of the starter arrangements. The serialized JSON is produced by the UI (Dockview), never
  * hand-authored.

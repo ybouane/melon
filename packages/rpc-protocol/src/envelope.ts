@@ -1,5 +1,5 @@
 /**
- * Wire framing for the state-sync/intents bridge (PLAN.md §2.3). All frames are JSON.
+ * Wire framing for the state-sync/intents bridge. All frames are JSON.
  * Three traffic classes share one connection:
  *   1. request/response  — typed RPC methods (view → Core, with a reply)
  *   2. events            — Core → view push (incremental state patches)

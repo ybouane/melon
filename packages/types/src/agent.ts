@@ -1,5 +1,5 @@
 /**
- * Provider-agnostic agent integration (PLAN.md §7.1). Melon does NOT build or
+ * Provider-agnostic agent integration. Melon does NOT build or
  * orchestrate agents; it integrates existing tools (Claude Code, Codex, OpenCode) and
  * normalizes their status into one event stream so the badges/Activity work uniformly.
  */
@@ -9,7 +9,7 @@ import type { AgentRunId, SpaceId } from "./ids.js";
 export type AdapterId = "claude" | "codex" | "cursor" | "opencode" | "mock" | (string & {});
 
 /**
- * A selectable model (PLAN.md §7). The UI presents models; the Core routes each to the right
+ * A selectable model. The UI presents models; the Core routes each to the right
  * harness behind the scenes (Claude Code for Claude models, Codex for GPT models, …).
  */
 export interface ModelInfo {
@@ -49,7 +49,7 @@ export interface ProviderHealth {
 
 /**
  * A selectable PLATFORM (a harness) shown in the new-session picker, with its models. The platform
- * is chosen up front and fixed for the session; the model can change within it (PLAN.md §7).
+ * is chosen up front and fixed for the session; the model can change within it.
  */
 export interface PlatformInfo {
   id: AdapterId;
@@ -92,11 +92,11 @@ export interface PlanLimit {
   at: number;
 }
 
-/** Normalized lifecycle state, drives the ambient badges (PLAN.md §13.3). */
+/** Normalized lifecycle state, drives the ambient badges. */
 export type AgentState = "thinking" | "running" | "waiting" | "done" | "error";
 
 export interface AgentRequest {
-  /** Working directory — pre-set to the Space's folder (PLAN.md §7.2). */
+  /** Working directory — pre-set to the Space's folder. */
   cwd: string;
   /** The user prompt / task. */
   prompt: string;
@@ -162,7 +162,7 @@ export interface AgentFailure {
   detail?: string;
 }
 
-/** Normalized event stream every adapter emits (PLAN.md §7.1). `at` is when the Core received it (epoch ms). */
+/** Normalized event stream every adapter emits. `at` is when the Core received it (epoch ms). */
 export type AgentEvent = (
   /** A system message may carry `failure`: a turn that ended for a reason the user can fix, with what to do. */
   | { t: "message"; role: "user" | "assistant" | "system"; text: string; failure?: AgentFailure }
@@ -211,7 +211,7 @@ export interface AdapterCaps {
 }
 
 /**
- * The adapter interface implemented per provider (PLAN.md §7.1). Lives in
+ * The adapter interface implemented per provider. Lives in
  * @melon/agent-adapters; the Core's `agents` module owns instances.
  */
 export interface AgentAdapter {

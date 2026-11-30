@@ -1,5 +1,5 @@
 /**
- * Editor tool, the flagship editing surface (PLAN.md §9.1). The native shell owns the title bar (icon, name, zoom,
+ * Editor tool, the flagship editing surface. The native shell owns the title bar (icon, name, zoom,
  * Save), so this pane has only a slim breadcrumb on top and a status footer below the editing surface.
  *
  * It routes by file kind: images / PDF / audio / video / unknown-binary open in a read-only PREVIEW (Monaco never

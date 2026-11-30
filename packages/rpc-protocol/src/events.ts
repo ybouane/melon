@@ -1,5 +1,5 @@
 /**
- * Core → view push events (state patches/events — PLAN.md §2.3). The Core never re-pushes
+ * Core → view push events (state patches/events). The Core never re-pushes
  * whole-app state; it emits incremental events the view applies to its local store.
  */
 import type { DiscoveryStatusInfo, PairingRequest, PortMappingInfo, SignedServerEndpoint, SpaceConnection, TunnelStatusInfo } from "./remote.js";
@@ -121,7 +121,7 @@ export interface CoreEvents {
     app: "app" | "service";
     at: number;
   };
-  /** Generic toast/notification surfaced by the shell (PLAN.md §13.3). */
+  /** Generic toast/notification surfaced by the shell. */
   notify: { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
 }
 

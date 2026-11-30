@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The native Agent console (PLAN.md §7): start an agent for the active Space, watch its normalized
+/// The native Agent console: start an agent for the active Space, watch its normalized
 /// event stream live, and answer tool-permission prompts — all talking to the Core's `agents.*` RPCs.
 /// Complements the right-rail Activity panel (which only shows status) with a place to actually RUN one.
 struct AgentsPanel: View {

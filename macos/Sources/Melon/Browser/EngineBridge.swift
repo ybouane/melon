@@ -1,7 +1,7 @@
 import AppKit
 import ObjectiveC.runtime
 
-/// The seam to the Chromium engine (PLAN.md §2.1, §15, §16). The engine is built separately (see
+/// The seam to the Chromium engine. The engine is built separately (see
 /// `engine/`) into a `Melon.framework` that exposes a C/ObjC++ API for creating Chromium
 /// `WebContents` views with the full `//chrome` + `//extensions` MV3 stack. Until that framework
 /// is present and linked, `isAvailable` is false and the app uses `WKWebTab` (real browsing, no
@@ -92,7 +92,7 @@ final class EngineBridge {
     /// terminal/agent input is typeable immediately after switching, without a click); on hide, mark
     /// the page hidden. Optional (older frameworks may not export it).
     @objc optional func setVisible(_ visible: Bool, forView view: NSView)
-    /// Memory Saver (Chrome's tab discarding; on by default, as in ungoogled-chromium): tabs hidden for hours are unloaded in
+    /// Memory Saver (Chrome's tab discarding; on by default,): tabs hidden for hours are unloaded in
     /// place and reload when shown. Optional (older frameworks don't have it).
     @objc optional func memorySaverEnabled() -> Bool
     @objc optional func setMemorySaverEnabled(_ enabled: Bool)

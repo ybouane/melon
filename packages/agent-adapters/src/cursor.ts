@@ -1,5 +1,5 @@
 /**
- * Cursor adapter — cursor-agent CLI in headless stream-json mode (PLAN.md §7.1):
+ * Cursor adapter — cursor-agent CLI in headless stream-json mode:
  * `cursor-agent --print --output-format stream-json --model <m> "<prompt>"`. NDJSON events:
  * system/init · assistant · tool_call(started|completed) · result.
  */

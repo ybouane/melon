@@ -1,6 +1,6 @@
 /**
  * The typed RPC method contract (view → Core intents that return a result).
- * One source of truth shared by the Core server and the typed client (PLAN.md §2.3).
+ * One source of truth shared by the Core server and the typed client.
  *
  * Naming: "<module>.<method>". Each entry declares its params and result.
  */
@@ -135,7 +135,7 @@ export interface RpcMethods {
     result: { exists: boolean; kind?: "file" | "dir"; size?: number; mtime?: number; writable?: boolean };
   };
 
-  // ── git (assumes the Space's folder IS the repo — PLAN.md §9.4) ──────────────
+  // ── git (assumes the Space's folder IS the repo) ──────────────
   /** The repository a path is in: its top folder (absolute), or null when it isn't in one. */
   "git.repoOf": { params: { spaceId: SpaceId; path: string }; result: { root: string | null } };
   "git.status": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitStatus };
@@ -162,7 +162,7 @@ export interface RpcMethods {
   "git.log": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; limit?: number }; result: GitCommitInfo[] };
   "git.push": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: void };
   "git.pull": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: void };
-  // Worktrees (PLAN.md §12) — list/add/remove/prune; each mutation returns the fresh list.
+  // Worktrees — list/add/remove/prune; each mutation returns the fresh list.
   "git.worktrees": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitWorktree[] };
   "git.worktreeAdd": {
     params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; path?: string; branch?: string; commitish?: string; force?: boolean };
@@ -172,7 +172,7 @@ export interface RpcMethods {
   "git.worktreePrune": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitWorktree[] };
   /** Which of the given Space-relative paths are git-ignored (for explorer dimming). */
   "git.ignored": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; paths: string[] }; result: string[] };
-  // GitHub PRs via `gh` (PLAN.md §12)
+  // GitHub PRs via `gh`
   "git.prList": { params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string }; result: GitPullRequest[] };
   "git.prCreate": {
     params: { spaceId: SpaceId; /** Another repository than the Space folder's (a path in or outside it). */ repo?: string; title: string; body?: string; base?: string; draft?: boolean };
@@ -229,7 +229,7 @@ export interface RpcMethods {
     };
   };
 
-  // ── agents (integration + normalized status — PLAN.md §7) ────────────────────
+  // ── agents (integration + normalized status) ────────────────────
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.platforms": { /** `spaceId` routes to the environment that owns the Space: providers belong to the machine they run on. */
@@ -447,10 +447,10 @@ export interface RpcMethods {
   "agentMcp.answerPairing": { params: { pairingId: string; approve: boolean; access?: McpAccess }; result: { client?: McpClientInfo } };
   "agentMcp.connectInfo": { params: Record<string, never>; result: McpConnectInfo };
 
-  // ── activity (cross-Space status — PLAN.md §13) ──────────────────────────────
+  // ── activity (cross-Space status) ──────────────────────────────
   "activity.snapshot": { params: Record<string, never>; result: ActivitySnapshot };
 
-  // ── lsp (Monaco language intelligence; server in the Core, local or ssh — PLAN.md §9.1) ───────
+  // ── lsp (Monaco language intelligence; server in the Core, local or ssh) ───────
   /** Open a document: ensures a server for the language; returns its summarized capabilities (or ok:false). */
   "lsp.open": {
     params: { spaceId: SpaceId; path: string; languageId: string; text: string };
@@ -468,7 +468,7 @@ export interface RpcMethods {
     result: unknown;
   };
 
-  // ── secrets (encrypted store; master key in the macOS Keychain — PLAN.md §2.5, §7.4) ─────────
+  // ── secrets (encrypted store; master key in the macOS Keychain, §7.4) ─────────
   /** Stored secret NAMES only (never values). */
   "secrets.list": { params: Record<string, never>; result: { names: string[] } };
   "secrets.get": { params: { name: string }; result: { value: string | null } };

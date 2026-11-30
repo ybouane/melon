@@ -1,6 +1,6 @@
 import Foundation
 
-/// Native client for the Core bridge (PLAN.md §2.3). The native chrome (sidebar, rail) reads
+/// Native client for the Core bridge. The native chrome (sidebar, rail) reads
 /// Space/activity state through this, proving the architecture: chrome is SwiftUI, logic lives in
 /// the Core. PORTLESS: talks to the Core over its unix socket via the shared framing protocol
 /// (`POST /__melon/rpc` for calls, the `GET /__melon/events` downlink for Core→view events), so the

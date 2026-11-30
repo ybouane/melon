@@ -1,5 +1,5 @@
 /**
- * Screenshot Studio (PLAN.md "easy screenshotting" → premium, shareable). Opened in a Little-Melon
+ * Screenshot Studio. Opened in a Little-Melon
  * modal after a capture (the native shell stashes the PNG on the Core; we fetch /shot/<id>).
  *
  * Composition: the screenshot keeps its OWN aspect ratio; an optional PADDING + GRADIENT background

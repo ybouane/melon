@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the embeddable Melon.framework (PLAN.md §15, §16) — the Chromium engine the native
+# Build the embeddable Melon.framework — the Chromium engine the native
 # Swift/AppKit shell loads (macos/.../EngineBridge.swift looks up `MelonEngine` inside it, and
 # EngineContentView looks for engine/build/out/Melon.framework).
 #
@@ -277,7 +277,7 @@ if [ "$RENDER_TEST" = "1" ]; then
     echo "==> ACTION-CLICK TEST: ⚠️  onClicked was not dispatched — see performExtensionAction logs."
   fi
 
-  # ── PER-SPACE PROFILE ISOLATION (PLAN.md §1.2): two Spaces -> two distinct Chromium profiles ──
+  # ── PER-SPACE PROFILE ISOLATION: two Spaces -> two distinct Chromium profiles ──
   # The harness resolves "default", "spaceA", "spaceB" and "incognito" via -profileInfoForIdForTest:
   # and logs PROFILE_ISOLATION (the four paths + OTR flag) + PROFILE_ISOLATION_OK when spaceA/spaceB
   # are DISTINCT from each other and from default, default resolves, incognito is OTR, and re-resolving

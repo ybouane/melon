@@ -4,7 +4,7 @@ import SwiftUI
 /// The center region: a dark backing canvas holding the `TabHostView` (which renders 1…N panes, each
 /// with its OWN integrated header/address bar) plus the hovered-link preview pill. `BrowserModel.hostView`
 /// points at the embedded `TabHostView`. The address bar is no longer a separate top component — it's
-/// the per-pane header inside each pane (PLAN.md §4/§8), so in a split each pane shows its own.
+/// the per-pane header inside each pane, so in a split each pane shows its own.
 @MainActor
 final class ContentContainerView: NSView {
     let tabHost = TabHostView()

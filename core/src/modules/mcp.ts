@@ -1,5 +1,5 @@
 /**
- * MCP module (PLAN.md §2.1, §7). Reads the Space's mcp.json (external store, or in-repo if the
+ * MCP module. Reads the Space's mcp.json (external store, or in-repo if the
  * user opted in), lists configured servers, and actually **connects** to them via the official
  * MCP SDK (stdio or streamable-http transport), exposing their tool list to the agents/UI.
  */

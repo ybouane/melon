@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sign + package (PLAN.md §16). Delegates to ungoogled-chromium-macos/sign_and_package_app.sh — the
+# Sign + package. Delegates to ungoogled-chromium-macos/sign_and_package_app.sh — the
 # packaging pipeline we inherit. It produces an (optionally signed) app/.dmg.
 #
 # Unsigned local build: just run it (it skips codesign when MACOS_CERTIFICATE_NAME is unset).

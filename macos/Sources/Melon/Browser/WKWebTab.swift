@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 /// A real browsing surface backed by WKWebView. Used until the Chromium engine framework is built
-/// (PLAN.md §18.2 — the host-portable interim). Unlike the old iframe approach this renders real
+///. Unlike the old iframe approach this renders real
 /// top-level pages (no X-Frame-Options blocking), so the entire Arc chrome — tabs, navigation,
 /// favicons, loading state — is exercised against live sites. Swaps for `EngineWebTab` 1:1.
 @MainActor

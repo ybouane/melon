@@ -1,6 +1,6 @@
 /**
  * Notes module.
- *  - v1 (PLAN.md §9.5): Markdown files on disk, Obsidian-compatible, [[wikilinks]] and backlinks resolved across the
+ *  - v1: Markdown files on disk, Obsidian-compatible, [[wikilinks]] and backlinks resolved across the
  *    Space's attached note folders (`notes.list/backlinks/read/write`; the v2 tool imports them).
  *  - v2 (docs/NOTES.md §4): a per-Space tree of folders and Yjs notes in `<MELON_HOME>/notes.db`, synced end-to-end
  *    encrypted through Melon Cloud by this Core (notes/store.ts, notes/sync.ts). Keyed by Space id only: a note's Space

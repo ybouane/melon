@@ -1,5 +1,5 @@
 /**
- * Tasks module (PLAN.md §1.1, §13). Lightweight task list backed by tasks.json in the Space
+ * Tasks module. Lightweight task list backed by tasks.json in the Space
  * store, linkable to agents/commits.
  */
 import { readFile, writeFile } from "node:fs/promises";

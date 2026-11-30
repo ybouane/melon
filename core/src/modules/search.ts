@@ -1,5 +1,5 @@
 /**
- * Search module (PLAN.md §9.5) — implemented like VS Code: powered by **ripgrep**. VS Code
+ * Search module — implemented like VS Code: powered by **ripgrep**. VS Code
  * bundles `@vscode/ripgrep` and shells out to `rg` for both content search (the Search view) and
  * file search (Quick Open); it relies on ripgrep + .gitignore rather than maintaining its own
  * text index. We do the same:

@@ -1,5 +1,5 @@
 /**
- * Monaco ⟷ LSP bridge (PLAN.md §9.1). The Core hosts the real language server; this is the thin Monaco
+ * Monaco ⟷ LSP bridge. The Core hosts the real language server; this is the thin Monaco
  * presentation layer. `attachLsp` opens the document with the Core, registers only the Monaco providers
  * the server announced (completion/hover/definition/references/signatureHelp/formatting/rename), forwards
  * edits as document sync, and renders server-pushed diagnostics as Monaco markers. It returns a disposer.

@@ -1,5 +1,5 @@
 /**
- * Model registry + harness routing (PLAN.md §7). The UI presents *models*; the Core routes each
+ * Model registry + harness routing. The UI presents *models*; the Core routes each
  * to the right *harness* behind the scenes: Claude models → Claude Code (Agent SDK), GPT models →
  * Codex, Cursor models → cursor-agent, plus a mock for offline/CI. One agent UI, the correct SDK
  * underneath the selected model.
@@ -149,7 +149,7 @@ async function fetchJSON(url: string, headers: Record<string, string>, timeoutMs
 }
 
 /**
- * Dynamic model detection (PLAN.md §7): once a platform is AUTHENTICATED, return the models the user
+ * Dynamic model detection: once a platform is AUTHENTICATED, return the models the user
  * ACTUALLY has access to. The mechanism is per-platform — when an API key is present we query that
  * provider's REST model list (the real entitlement); otherwise (OAuth/subscription login, which has no
  * public model endpoint) we fall back to the curated default list. Never throws — always yields a usable

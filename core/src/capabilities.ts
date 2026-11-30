@@ -1,5 +1,5 @@
 /**
- * Capability gating for the RPC bridge (PLAN.md §10 "capability-scoped"). Each workspace tool runs as its
+ * Capability gating for the RPC bridge. Each workspace tool runs as its
  * own web origin (`melon://<kind>/` — terminal, editor, files, …). The engine relays that page's origin as
  * an UNFORGEABLE top-level field (surfaced to the Core as `x-melon-origin`; the renderer cannot spoof it —
  * `history.replaceState` cannot cross origins), so the Core can tell which tool made a call and restrict it

@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// The browser-chrome web UI (PLAN.md §4). In production it's served as a privileged page by
+// The browser-chrome web UI. In production it's served as a privileged page by
 // the embedded engine (ungoogled-chromium fork); in dev it runs here and connects to the Core over WebSocket.
 export default defineConfig({
   plugins: [react()],

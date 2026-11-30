@@ -3,7 +3,7 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-/// Shared visual language for the native chrome (PLAN.md §4) — tuned to match the Arc browser:
+/// Shared visual language for the native chrome — tuned to match the Arc browser:
 /// a neutral near-black sidebar, very low-contrast text, soft translucent active pills, and a
 /// floating rounded content card.
 enum Theme {
@@ -231,7 +231,7 @@ extension View {
     }
 }
 
-/// NSVisualEffectView wrapper for native vibrancy behind the chrome (PLAN.md §16 materials).
+/// NSVisualEffectView wrapper for native vibrancy behind the chrome.
 struct VisualEffect: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .sidebar
     var blending: NSVisualEffectView.BlendingMode = .behindWindow

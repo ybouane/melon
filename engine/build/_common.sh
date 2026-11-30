@@ -1,4 +1,4 @@
-# Shared setup for the engine build scripts (PLAN.md §15). Source AFTER `cd engine`.
+# Shared setup for the engine build scripts. Source AFTER `cd engine`.
 # Resolves paths and — critically — selects a Python >= 3.11.4. gclient (depot_tools) calls
 # tarfile.extractall(filter=...), which only exists in 3.11.4+/3.12+. A pyenv 3.11.3 (common
 # default) fails the sync with "unexpected keyword argument 'filter'". ungoogled-chromium uses

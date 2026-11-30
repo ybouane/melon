@@ -1,5 +1,5 @@
 /**
- * Terminal module — node-pty in the Core, xterm.js in the view (PLAN.md §9.2). I/O flows as
+ * Terminal module — node-pty in the Core, xterm.js in the view. I/O flows as
  * raw streams (streamId = terminal id) bypassing fine-grained sync. Sessions are Core-owned
  * resources that survive a view reload. node-pty is loaded lazily so the Core still boots if
  * the native addon isn't built.
@@ -64,7 +64,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   let loadError: string | null = null;
   let loadAttempted = false;
 
-  // ── Scrollback persistence (PLAN.md §9.2): the Core's PTY dies with the app, so we persist each
+  // ── Scrollback persistence: the Core's PTY dies with the app, so we persist each
   // terminal's output to disk keyed by its STABLE session id (`sid`, from the tab URL) and replay it on
   // reopen. Writing from the Core (Node fs) is reliable across an app quit — unlike the renderer's
   // localStorage, whose melon://app origin storage may not survive a restart. Works for remote ssh too.
@@ -217,7 +217,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     setImmediate(() => void warm(spaceId));
   };
 
-  // Expose live terminals to the activity module (PLAN.md §13).
+  // Expose live terminals to the activity module.
   ctx.runtime.listTerminals = () => [...terms.values()].map((t) => t.session);
 
   return {

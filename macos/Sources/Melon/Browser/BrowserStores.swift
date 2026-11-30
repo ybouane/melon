@@ -14,7 +14,7 @@ struct LinkEntry: Identifiable, Codable, Equatable {
     var folder: String? = nil
 }
 
-/// Melon's app-data dir (PLAN.md §1.1) — bookmarks/history live here, not in any repo.
+/// Melon's app-data dir — bookmarks/history live here, not in any repo.
 enum AppPaths {
     static var support: URL {
         // MELON_APP_SUPPORT redirects every per-user store (tests/smoke runs must never touch real user data).
@@ -97,7 +97,7 @@ struct SavedTab: Codable {
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
 
-/// Session restore (PLAN.md §6C "session restore"): remembers the open tabs + folders so relaunching
+/// Session restore: remembers the open tabs + folders so relaunching
 /// reopens exactly where you left off, like a real browser.
 @MainActor
 final class SessionStore: ObservableObject {

@@ -1,4 +1,4 @@
-# GN build args for Melon's engine (PLAN.md §15, §16). Copied into the GN out dir by
+# GN build args for Melon's engine. Copied into the GN out dir by
 # 30-build.sh before `gn gen`. Inherits ungoogled/ungoogled-chromium's args; these are the
 # Melon-specific overrides. TARGET_CPU is substituted by the build script.
 

@@ -1,5 +1,5 @@
 /**
- * Files tool: a full file explorer over the Space folder (PLAN.md §9.3), local OR remote (everything goes through
+ * Files tool: a full file explorer over the Space folder, local OR remote (everything goes through
  * the Core's remote-aware fs.*). Back/forward/up plus a breadcrumb, list view with sortable columns and in-place
  * tree disclosure, grid view with thumbnails, recursive fuzzy search, Quick Look, multi-select, type-ahead, inline
  * rename and create, drag to move, drag from Finder to upload, git decorations, and a native context menu.
@@ -394,7 +394,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }, 150);
   });
 
-  // ── Git decorations (PLAN.md §9.3): the status of the repository this folder is in (the Space folder's, one nested
+  // ── Git decorations: the status of the repository this folder is in (the Space folder's, one nested
   // in it, or one outside it), live; local + remote. Shared with the editor (gitShared.ts).
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const repoState = useRepoStatus(spaceId, dir, rootPath);

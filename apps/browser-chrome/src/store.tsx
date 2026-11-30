@@ -1,5 +1,5 @@
 /**
- * App UI state for the browser-first shell (PLAN.md §1.3, §17). Holds the Space list, the
+ * App UI state for the browser-first shell. Holds the Space list, the
  * active Space (= active project), and per-Space tabs. Domain data lives in the Core; this is
  * just view state. Everything is a tab: web page · file (editor) · tool.
  */

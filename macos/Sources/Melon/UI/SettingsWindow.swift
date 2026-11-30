@@ -8,7 +8,7 @@ extension Notification.Name {
     static let melonChromeLayoutChanged = Notification.Name("melonChromeLayoutChanged")
 }
 
-/// Lightweight preferences (PLAN.md §6B configurable). Persists to UserDefaults; read by the
+/// Lightweight preferences. Persists to UserDefaults; read by the
 /// command bar / new-tab routing. Minimal but real — not a placeholder.
 @MainActor
 final class Prefs: ObservableObject {

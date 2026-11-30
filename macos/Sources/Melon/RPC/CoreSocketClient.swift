@@ -1,6 +1,6 @@
 import Foundation
 
-/// Portless transport to the Core for NATIVE shell components (PLAN.md §2.3). Speaks the same
+/// Portless transport to the Core for NATIVE shell components. Speaks the same
 /// length-prefixed framing the engine's melon:// URLLoaderFactory and the Core's unix-socket server
 /// use (core/src/sync/server.ts), so the native side talks to the Core with NO TCP port:
 ///

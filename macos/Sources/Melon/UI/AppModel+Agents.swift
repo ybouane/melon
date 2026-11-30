@@ -1,6 +1,6 @@
 import Foundation
 
-/// Agent console actions (PLAN.md §7): drive the Core's `agents.*` RPCs and fold the live `agent.event`
+/// Agent console actions: drive the Core's `agents.*` RPCs and fold the live `agent.event`
 /// stream into per-run conversation logs. Kept in an extension so AppModel.swift stays focused on chrome
 /// state; the stored `@Published` properties live there.
 @MainActor

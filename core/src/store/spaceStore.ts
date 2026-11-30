@@ -1,5 +1,5 @@
 /**
- * Space + Profile persistence — the Tier-1 external store (PLAN.md §1.1). Everything lives
+ * Space + Profile persistence — the Tier-1 external store. Everything lives
  * under ~/Library/Application Support/Melon/, keyed by id; repos are referenced by path
  * and never touched. Layout is kept in its own layout.json next to space.json.
  */

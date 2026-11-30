@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Retrieve the Chromium source + general resources (PLAN.md §15). Mirrors the clone phase of
+# Retrieve the Chromium source + general resources. Mirrors the clone phase of
 # ungoogled-chromium-macos/build.sh: ./retrieve_and_unpack_resource.py -g <arch> (clone.py → gclient sync).
 # Large download (tens of GB). clone.py cannot clone into a non-empty build/src, so a partial
 # tree from a failed run must be removed first — pass CLEAN=1 to do that automatically.
