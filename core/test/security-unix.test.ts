@@ -141,3 +141,21 @@ test("a tool only sees the events and terminal streams its capabilities cover, a
   assert.ok(!n.some((x) => x.event?.startsWith("pty.")), "nor terminal events");
   assert.ok(ev(n, "space.updated") && ev(t, "space.updated"), "Space context goes to every tool");
 });
+
+test("a second Core never takes over a socket another live Core serves, and a removed socket file is served again", async () => {
+  const { unlinkSync, existsSync } = await import("node:fs");
+  // A copy started with the same MELON_SOCK (inherited from a terminal): refused, and the first keeps its socket.
+  process.env.MELON_SOCK = sock;
+  const home = process.env.MELON_HOME;
+  process.env.MELON_HOME = mkdtempSync(join(tmpdir(), "melon-usock-2nd-"));
+  await assert.rejects(boot(), /another Melon is serving/);
+  process.env.MELON_HOME = home;
+  delete process.env.MELON_SOCK;
+  assert.equal(JSON.parse((await call(undefined, "spaces.list")).body).ok, true, "the first Core still answers");
+  // Its socket file removed by something else: the Core listens again on its own.
+  unlinkSync(sock);
+  const t0 = Date.now();
+  while (!existsSync(sock) && Date.now() - t0 < 8000) await new Promise((r) => setTimeout(r, 200));
+  assert.ok(existsSync(sock), "listening again");
+  assert.equal(JSON.parse((await call(undefined, "spaces.list")).body).ok, true);
+});

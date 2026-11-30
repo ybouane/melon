@@ -34,6 +34,10 @@ export interface BootResult {
 }
 
 export async function boot(opts: BootOptions = {}): Promise<BootResult> {
+  // The socket this Core serves, taken out of the environment so nothing it starts inherits it: a terminal or an agent
+  // that launched another Melon passed it on, and that copy's Core took over this one's socket.
+  const socketPath = process.env.MELON_SOCK || undefined;
+  delete process.env.MELON_SOCK;
   const config = loadConfig();
   const bus = new EventBus();
   const store = new SpaceStore(config);
@@ -74,7 +78,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 
   const server = opts.noLocalListener
     ? { port: 0, close: async () => {} }
-    : await startSyncServer(ctx, router, config.port);
+    : await startSyncServer(ctx, router, config.port, socketPath);
 
   // Listen BEFORE init so /v1/health answers while modules start and /v1/ready flips only when they are done. A desktop
   // Core listens (loopback only) once remote access was turned on; a standalone server always does.
@@ -115,6 +119,7 @@ const isMain =
 if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   pinCloudBuildFromEnv(); // and the official build's cloud key
+  const socketPath = process.env.MELON_SOCK || undefined; // boot() takes it out of the env
   // One forgotten catch in any module must not take every terminal and agent down with the process.
   process.on("unhandledRejection", (reason) => {
     console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
@@ -128,7 +133,7 @@ if (isMain) {
           "melon-service": "ready",
           protocol: CORE_PROTOCOL,
           version: CORE_VERSION,
-          socket: process.env.MELON_SOCK ?? null,
+          socket: socketPath ?? null,
           port,
         }),
       );
@@ -142,7 +147,7 @@ if (isMain) {
         watchdog.unref();
       }
       startBlocklistUpdater();
-      if (process.env.MELON_SOCK) console.log(`[melon-service] ready (portless: unix socket ${process.env.MELON_SOCK})`);
+      if (socketPath) console.log(`[melon-service] ready (portless: unix socket ${socketPath})`);
       else console.log(`[melon-service] listening on http+ws://127.0.0.1:${port} (workspace + RPC)`);
     })
     .catch((err) => {

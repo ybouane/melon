@@ -15,7 +15,7 @@
  *      during the no-port transition.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
+import { createConnection, createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { extname, join, normalize, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -212,7 +212,26 @@ function resolveWebappDir(): string | null {
   return existsSync(join(candidate, "index.html")) ? candidate : null;
 }
 
-export function startSyncServer(ctx: CoreContext, router: Router, port: number): Promise<SyncServer> {
+/** Does a server answer on the unix socket `path`? (A stale file from a crashed run doesn't.) */
+function socketAnswers(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = createConnection(path);
+    const done = (v: boolean) => {
+      s.destroy();
+      resolve(v);
+    };
+    s.once("connect", () => done(true));
+    s.once("error", () => done(false));
+    setTimeout(() => done(false), 1000).unref?.();
+  });
+}
+
+export async function startSyncServer(
+  ctx: CoreContext,
+  router: Router,
+  port: number,
+  socketPath: string | undefined = process.env.MELON_SOCK || undefined,
+): Promise<SyncServer> {
   const webappDir = resolveWebappDir();
 
   // Transient capture stash: the native shell POSTs a captured PNG to /shot (or a recorded video to
@@ -682,9 +701,18 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   // Response: [u32 headLen][head JSON {status,headers}] then a sequence of [u32 len][bytes] body
   // chunks; a [u32 0] frame terminates the body (finite responses close the socket; the event
   // downlink streams chunks until the peer disconnects).
-  const socketPath = process.env.MELON_SOCK;
   let framingServer: NetServer | null = null;
-  if (socketPath) {
+  /** The socket file this Core made (its inode): only that one is ever removed or replaced by it. */
+  let ownInode: number | null = null;
+  // A socket another live Melon answers on is never taken over: a second copy (a test build started from a terminal
+  // that inherited MELON_SOCK) removed the running Melon's socket and every tool tab of it lost its Core for hours.
+  // (An old Core of the same app exiting during a relaunch gets a few seconds to go.)
+  for (let i = 0; socketPath && i < 10 && existsSync(socketPath) && (await socketAnswers(socketPath)); i++)
+    await new Promise((r) => setTimeout(r, 500));
+  if (socketPath && existsSync(socketPath) && (await socketAnswers(socketPath)))
+    throw new Error(`another Melon is serving ${socketPath}; not taking it over (start with its own MELON_SOCK)`);
+  const listenFraming = (): void => {
+    if (!socketPath) return;
     try {
       if (existsSync(socketPath)) unlinkSync(socketPath);
     } catch (e) {
@@ -697,22 +725,45 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     framingServer.listen(socketPath, () => {
       try {
         chmodSync(socketPath, 0o600); // owner-only: a local peer with no origin is the trusted native shell
+        ownInode = statSync(socketPath).ino;
       } catch (e) {
         logDebug("sync", "could not chmod socket", e);
       }
       ctx.runtime.mcp?.publishEndpoint(socketPath); // where melon-mcp bridges started outside Melon find this Core
     });
-  }
+  };
+  listenFraming();
+  // The socket file removed from under this Core (by anything): listen again, so the app's tabs reach it again.
+  const socketWatch = socketPath
+    ? setInterval(() => {
+        if (ownInode === null || !framingServer) return;
+        let ino: number | null = null;
+        try {
+          ino = statSync(socketPath).ino;
+        } catch {
+          ino = null;
+        }
+        if (ino === ownInode) return;
+        if (ino !== null) return; // another server's socket now: never removed by this Core
+        console.error("[melon-service] the socket file was removed; listening again");
+        ownInode = null;
+        framingServer.close();
+        listenFraming();
+      }, 5_000)
+    : null;
+  socketWatch?.unref?.();
 
   const close = (tcpUp: boolean) => (): Promise<void> =>
     new Promise<void>((res) => {
       for (const sink of eventSinks) sink.end();
       for (const ws of clients) ws.close();
-      framingServer?.close();
+      if (socketWatch) clearInterval(socketWatch);
+      (framingServer as NetServer | null)?.close();
       ctx.runtime.mcp?.clearEndpoint();
       if (socketPath) {
         try {
-          if (existsSync(socketPath)) unlinkSync(socketPath);
+          // Only its own socket file: one another Core put there since is that Core's.
+          if (existsSync(socketPath) && statSync(socketPath).ino === ownInode) unlinkSync(socketPath);
         } catch (e) {
           logDebug("sync", "could not remove socket on close", e);
         }
