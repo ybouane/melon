@@ -3167,7 +3167,17 @@ private struct SplitCardView: View {
     let tree: PaneNode
     let focused: UUID
     @ObservedObject var browser: BrowserModel
+    @ObservedObject private var badges = AgentBadges.shared
     @Environment(\.spaceAccentHex) private var accentHex
+
+    /// The split's agents combined (the mini-map's cells are too small to carry a dot each).
+    private var agentBadge: AgentBadge {
+        var b = AgentBadge()
+        for id in tree.readingOrder {
+            if let t = browser.info(id), let run = BrowserModel.agentRunId(for: t.url) { b.merge(badges.badge(run: run)) }
+        }
+        return b
+    }
 
     var body: some View {
         let others = tree.readingOrder.filter { $0 != focused }.compactMap { browser.info($0) }.map(paneTitle)
@@ -3188,6 +3198,12 @@ private struct SplitCardView: View {
                     .foregroundStyle(Theme.frameTextFaint(accentHex)).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
+            let badge = agentBadge
+            if !badge.isEmpty {
+                AgentBadgeView(badge: badge, size: 14)
+                    .accessibilityLabel(badge.label)
+                    .transition(.opacity)
+            }
         }
         .padding(.leading, 4).padding(.trailing, 8).frame(height: 44)
         .contentShape(Rectangle())
@@ -3209,7 +3225,7 @@ private struct SplitCardCell: View {
             .fill(Theme.framePill(accentHex, active: on || hover))
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .strokeBorder(Theme.frameTextFaint(accentHex), lineWidth: 1).opacity(on ? 1 : 0))
-            .overlay(Favicon(tab: tab, size: max(6, min(12, size.height - 4, size.width - 4))))
+            .overlay(Favicon(tab: tab, size: max(6, min(12, size.height - 4, size.width - 4)), showsAgentBadge: false))
             .frame(width: size.width, height: size.height)
             .contentShape(Rectangle())
             .modifier(PaneIconDrag(tab: tab))
@@ -3232,6 +3248,8 @@ private struct Favicon: View {
     /// The icon sits on a light surface (a light frame, or an active pinned tile's white card) — decides which
     /// single-colour glyphs need recolouring to stay visible.
     var onLight: Bool? = nil
+    /// False where the icon is too small to carry an agent's status dot (a split's mini-map cell): its row shows it.
+    var showsAgentBadge = true
     @Environment(\.spaceAccentHex) private var accentHex
     @ObservedObject private var store = FaviconStore.shared
     @ObservedObject private var pageIcons = PageIconImages.shared
@@ -3250,7 +3268,7 @@ private struct Favicon: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(alignment: .topTrailing) {
-            if let run = BrowserModel.agentRunId(for: tab.url) {
+            if showsAgentBadge, let run = BrowserModel.agentRunId(for: tab.url) {
                 AgentBadgeView(badge: badges.badge(run: run), size: max(8, size * 0.5))
                     .offset(x: size * 0.25, y: -size * 0.25)
             }
