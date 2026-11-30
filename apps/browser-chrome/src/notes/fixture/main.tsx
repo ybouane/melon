@@ -56,6 +56,9 @@ const ROADMAP = `Melon's notes are **pages**: write, link and organise them per 
 
 > Keep the document the source of truth; Markdown is derived for search and export.
 
+> [!TIP]
+> Type \`/\` for blocks: to-dos, toggles, callouts, code and more.
+
 Ship the editor first, then sync. See [the design doc](https://melon.surf/docs/notes) for the record format.
 
 \`\`\`ts

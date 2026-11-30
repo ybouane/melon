@@ -16,7 +16,13 @@ export interface MockOptions {
   latencyMs?: number;
 }
 
-export function installMockCore(opts: MockOptions): { emit(event: string, payload: unknown): void; log: unknown[] } {
+export function installMockCore(opts: MockOptions): {
+  emit(event: string, payload: unknown): void;
+  log: unknown[];
+  /** Each note's last pushed Markdown and its Yjs doc, for checks from a driver. */
+  markdown: Map<string, string>;
+  docs: Map<string, Y.Doc>;
+} {
   const enc = new TextEncoder();
   const downlinks = new Set<(line: string) => void>();
   const log: unknown[] = [];
@@ -182,5 +188,5 @@ export function installMockCore(opts: MockOptions): { emit(event: string, payloa
     if (url.includes("/__melon/stream")) return new Response("{}");
     return realFetch(input, init);
   };
-  return { emit, log };
+  return { emit, log, markdown, docs };
 }
