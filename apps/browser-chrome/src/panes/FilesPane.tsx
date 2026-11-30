@@ -23,7 +23,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import { paneParams } from "./util.js";
-import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
+import { keepInUrl, openToolPage, toolURL, urlParam, type OpenModifiers } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { PREVIEW_CSS } from "./filePreview.js";
@@ -311,6 +311,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     setRootError(null);
     void fetchDir(dir);
   }, [dir, fetchDir]);
+  // The folder (and the item picked in it) stay in the tab's URL: a restart reopens them.
+  useEffect(() => keepInUrl({ dir: dir === "." ? null : dir }), [dir]);
+  const restoredSel = useRef(urlParam("sel"));
+  useEffect(() => {
+    if (restoredSel.current) return; // not yet put back
+    keepInUrl({ sel: cursor && sel.size === 1 && sel.has(cursor) ? cursor : null });
+  }, [cursor, sel]);
   // A dev-host panel can be pointed at another folder after mount.
   const initialDirRef = useRef(initialDir);
   useEffect(() => {
@@ -329,6 +336,16 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     setCursor(path);
     anchorRef.current = path;
   }, []);
+
+  // The item picked before a restart is selected again once its folder is listed (gone: nothing is).
+  useEffect(() => {
+    const want = restoredSel.current;
+    const list = tree[dir];
+    if (!want || !list) return;
+    restoredSel.current = null;
+    if (list.some((e) => e.path === want)) selectOnly(want);
+    else keepInUrl({ sel: null });
+  }, [tree, dir, selectOnly]);
 
   /** Go to a folder. Moving up keeps the folder you came from selected, like Finder. */
   const goTo = useCallback(

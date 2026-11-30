@@ -107,6 +107,32 @@ export function toolURL(tool: string, params: Record<string, unknown> = {}): str
   return u.toString();
 }
 
+/**
+ * Keep what a tool page shows in its tab's URL (the folder Files is in, the file Git shows…), so a reload or a tab
+ * restored after a restart opens it again: the shell saves the URL with the tab. `null`/`""` removes a key. Never a
+ * new history entry (replaceState), and never the keys the shell supplies.
+ */
+export function keepInUrl(state: Record<string, string | number | null | undefined>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const u = new URL(window.location.href);
+    for (const [k, v] of Object.entries(state)) {
+      if (SHELL_KEYS.has(k)) continue;
+      if (v === null || v === undefined || v === "") u.searchParams.delete(k);
+      else u.searchParams.set(k, String(v));
+    }
+    if (u.href !== window.location.href) history.replaceState(history.state, "", u.href);
+  } catch {
+    /* not worth failing over */
+  }
+}
+
+/** A query value of this page's URL as it opened (a restored tab's saved state). */
+export function urlParam(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(key);
+}
+
 /** The tool kind this document is rendering, or null if it's the full dev-host chrome. */
 export function currentTool(): string | null {
   if (typeof window === "undefined") return null;

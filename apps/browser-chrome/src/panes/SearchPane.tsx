@@ -12,6 +12,7 @@ import type { SearchHit } from "@melon/types";
 import { nativeMenu } from "../nativeMenu.js";
 import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
+import { keepInUrl, urlParam } from "../toolUrl.js";
 import { errorText, LineIcon, PaneEmpty, PaneError, RowSkeleton, SMALL_PANE_CSS } from "./WebPanes.js";
 
 type Scope = "all" | SearchHit["kind"];
@@ -82,8 +83,8 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
   const initial =
     (props.params as { query?: string } | undefined)?.query ?? new URLSearchParams(window.location.search).get("query");
   const [query, setQuery] = useState(initial ?? "");
-  const [regex, setRegex] = useState(false);
-  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regex, setRegex] = useState(() => urlParam("regex") === "1");
+  const [caseSensitive, setCaseSensitive] = useState(() => urlParam("case") === "1");
   const [scope, setScope] = useState<Scope>("all");
   const [result, setResult] = useState<(Request & { hits: SearchHit[] }) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -95,6 +96,11 @@ export function SearchPane(props: IDockviewPanelProps): ReactNode {
   const latest = useRef(0);
 
   const request: Request = { query, regex, caseSensitive, scope };
+  // The search stays in the tab's URL (a restart searches it again).
+  useEffect(() => {
+    const t = setTimeout(() => keepInUrl({ query: query.trim() ? query : null, regex: regex ? 1 : null, case: caseSensitive ? 1 : null }), 300);
+    return () => clearTimeout(t);
+  }, [query, regex, caseSensitive]);
 
   const run = useCallback(
     async (r: Request) => {

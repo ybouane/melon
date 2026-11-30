@@ -10,7 +10,7 @@ import { useClient, useCoreEvent } from "@melon/client";
 import { PANE } from "@melon/layout";
 import type { GitBranch, GitCommitInfo, GitFileDiff, GitStatus, GitWorktree } from "@melon/types";
 import { useApp } from "../store.js";
-import { isSinglePane, toolURL } from "../toolUrl.js";
+import { isSinglePane, keepInUrl, toolURL, urlParam } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 import { paneParams } from "./util.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
@@ -73,7 +73,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [worktrees, setWorktrees] = useState<GitWorktree[] | null>(null);
   const [branches, setBranches] = useState<GitBranch[]>([]);
-  const [tab, setTab] = useState<"changes" | "history">("changes");
+  const [tab, setTab] = useState<"changes" | "history">(() => (urlParam("view") === "history" ? "history" : "changes"));
   const [selKey, setSelKey] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffData>({ kind: "idle" });
   const [diffNonce, setDiffNonce] = useState(0);
@@ -153,6 +153,26 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     const hit = rows.find((r) => r.path === want) ?? rows.find((r) => want.endsWith("/" + r.path) || r.path.endsWith("/" + want));
     if (hit) setSelKey(hit.key);
   }, [initialPath, status, rows]);
+
+  // What's shown stays in the tab's URL (the view, the file, the commit): a restart reopens it. The file is written once
+  // the opening one was looked for, the commit once the history listed it.
+  const restoredCommit = useRef(urlParam("commit"));
+  useEffect(() => keepInUrl({ view: tab === "history" ? "history" : null }), [tab]);
+  useEffect(() => {
+    if (initialPath && !preselected.current) return;
+    keepInUrl({ path: selRow?.path ?? null });
+  }, [selRow?.path, initialPath, status]);
+  useEffect(() => {
+    if (restoredCommit.current) {
+      if (!commits) return;
+      const hit = commits.find((c) => c.hash === restoredCommit.current);
+      restoredCommit.current = null;
+      if (hit) setSelCommit(hit);
+      else keepInUrl({ commit: null });
+      return;
+    }
+    if (tab === "history") keepInUrl({ commit: selCommit?.hash ?? null });
+  }, [selCommit, commits, tab]);
 
   // A selected file that moved (staged elsewhere, say) follows to its other list. One that's gone clears.
   useEffect(() => {

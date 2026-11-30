@@ -40,7 +40,7 @@ import {
   type FileKind,
   type LoadProgress,
 } from "./filePreview.js";
-import { openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
+import { keepInUrl, openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
 import { editorCrumbs, isNotFound, isPermission, selectionSummary } from "./editorModel.js";
 import { EditorStatus } from "./editorStatus.js";
@@ -149,6 +149,18 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const monacoRef = useRef<Monaco | null>(null);
   const [editorGen, setEditorGen] = useState(0); // bumps per Monaco mount; the LSP attaches to that instance
   const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  // The line the cursor is on stays in the tab's URL: a restart reopens the file there.
+  const cursorMoved = useRef(false);
+  useEffect(() => {
+    if (!path) return;
+    if (!cursorMoved.current) {
+      // The first position is the one the file opened at, not a move.
+      cursorMoved.current = true;
+      return;
+    }
+    const t = setTimeout(() => keepInUrl({ line: cursor.line > 1 ? cursor.line : null }), 600);
+    return () => clearTimeout(t);
+  }, [cursor.line, path]);
   const [selection, setSelection] = useState("");
   const [indent, setIndent] = useState({ insertSpaces: true, tabSize: 2 });
   const [eol, setEol] = useState<"LF" | "CRLF">("LF");

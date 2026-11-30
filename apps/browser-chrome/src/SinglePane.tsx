@@ -5,7 +5,7 @@
  * (the native shell passes spaceId + path/command/etc.); openTab actions from within route to new
  * native tabs (see store.openTab + toolURL).
  */
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import type { PaneKind } from "@melon/layout";
 import { PANE_COMPONENTS } from "./panes/index.js";
@@ -32,7 +32,9 @@ const TOOL_TITLE: Record<string, string> = {
 
 export function SinglePane(): ReactNode {
   const { activeSpaceId, spaces } = useApp();
-  const q = new URLSearchParams(window.location.search);
+  // The URL as the page opened: panes then keep their state in it (keepInUrl), which must not feed back as new params.
+  const [search] = useState(() => window.location.search);
+  const q = new URLSearchParams(search);
   // The tool kind is the URL HOST under a per-tool origin (melon://terminal/), or the ?tool= query in
   // the dev host. Params still ride the query string in both modes.
   const tool = (currentTool() ?? "") as PaneKind;
@@ -40,7 +42,6 @@ export function SinglePane(): ReactNode {
 
   // Name the tab after the tool (e.g. a file path for the editor) so it doesn't read "127.0.0.1".
   // Once per document: panes then own the title (the editor's "• " dirty prefix), so a re-render mustn't reset it.
-  const search = window.location.search;
   useEffect(() => {
     const path = new URLSearchParams(search).get("path");
     const base = TOOL_TITLE[tool] ?? "Melon";
