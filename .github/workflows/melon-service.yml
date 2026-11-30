@@ -35,16 +35,10 @@ jobs:
         if: ${{ matrix.bun != '' }}
         run: pnpm --filter @melon/core test:bun
         shell: bash
-      - name: Write release signing key
-        if: ${{ env.MELON_RELEASE_KEY_PEM != '' }}
-        env: { MELON_RELEASE_KEY_PEM: "${{ secrets.MELON_RELEASE_KEY_PEM }}" }
-        run: printf '%s' "$MELON_RELEASE_KEY_PEM" > "$RUNNER_TEMP/release.pem"
-        shell: bash
       - name: Package
         run: |
-          SIGN="${{ secrets.MELON_RELEASE_KEY_PEM && format('--sign-key {0}/release.pem', runner.temp) || '' }}"
-          for t in ${{ matrix.bun }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime bun --out dist/runtimes $SIGN; done
-          for t in ${{ matrix.node }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime node --out dist/runtimes $SIGN; done
+          for t in ${{ matrix.bun }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime bun --out dist/runtimes; done
+          for t in ${{ matrix.node }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime node --out dist/runtimes; done
         shell: bash
       - uses: actions/upload-artifact@v4
         with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }
