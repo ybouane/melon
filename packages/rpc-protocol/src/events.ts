@@ -77,7 +77,7 @@ export interface CoreEvents {
   /** Command output: only to `agents.commandOutput` subscribers of that item. */
   "agent.commandOutput": { threadId: string; chunk: CommandOutputChunk };
   /** A thread summary changed (the shell stream): only to `agents.subscribeSpace` subscribers of its Space. */
-  "agent.shell": { summary: ThreadSummary };
+  "agent.shell": { summary: ThreadSummary; movedFrom?: string };
   /** A thread's shared composer draft changed (`text: ""` = cleared): only to the thread's subscribers. */
   "agent.draft": { threadId: string; text: string; rev: number; deviceId: string; updatedAt: number };
   /** The new-thread defaults (last model/effort per provider) changed: the whole map. */

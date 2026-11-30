@@ -1198,7 +1198,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const sp = s ? map(s.spaceId) : undefined;
         if (s && sp) {
           this.runOwner.set(s.threadId, envId);
-          this.ctx.bus.emit("agent.shell", { summary: { ...s, spaceId: sp } });
+          const from = payload.movedFrom ? map(payload.movedFrom) : undefined;
+          this.ctx.bus.emit("agent.shell", { summary: { ...s, spaceId: sp }, ...(from && from !== sp ? { movedFrom: from } : {}) });
         }
         return;
       }

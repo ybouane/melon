@@ -82,7 +82,9 @@ export function decide(tx: Tx, cmd: AgentCommand, caller: Caller): Decision {
       // Carried on in another Space (its old one was deleted, or the person moved it): the conversation stays the same.
       const t = requireThread(tx, cmd.threadId);
       if (t.spaceId === cmd.spaceId) return { threadId: t.threadId, outcome: "noop" };
-      if (activeTurn(tx, t)) throw new RpcError("busy", "It's working right now: wait for it to finish, then move it.");
+      // Its tab moved to another Space on the same computer: the conversation goes with it, working or not (a turn
+      // doesn't depend on its Space). Carrying on a session elsewhere waits for its turn to end.
+      if (!cmd.whileBusy && activeTurn(tx, t)) throw new RpcError("busy", "It's working right now: wait for it to finish, then move it.");
       t.spaceId = cmd.spaceId as never;
       tx.putThread(t);
       return { threadId: t.threadId, outcome: "moved" };

@@ -842,6 +842,7 @@ test("subscriptions: thread frames reach only the subscribed downlinks; shell su
   assert.equal(s.wants(undefined, "agent.event", {}), true, "other events are not filtered");
   assert.equal(s.wants("tab2", "agent.shell", { summary: { spaceId: "sp1" } }), true);
   assert.equal(s.wants("tab2", "agent.shell", { summary: { spaceId: "sp2" } }), false);
+  assert.equal(s.wants("tab2", "agent.shell", { summary: { spaceId: "sp2" }, movedFrom: "sp1" }), true, "the Space a thread left hears it left");
   assert.equal(s.wants("tab3", "agent.commandOutput", { threadId: "th1", chunk: { itemId: "it1" } }), true);
   assert.equal(s.wants("tab3", "agent.commandOutput", { threadId: "th1", chunk: { itemId: "it2" } }), false);
   assert.equal(s.wanted("th1", "tab1"), false);

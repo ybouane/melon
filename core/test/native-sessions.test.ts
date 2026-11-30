@@ -202,6 +202,23 @@ test("agents: sessions from other folders are found, searched, and picked up in 
     await router.dispatch("spaces.delete", { id: second.id });
     assert.equal(((await router.dispatch("agents.searchSessions", { spaceId: space.id, scope: "all" })) as NativeSessionPage).sessions.find((s) => s.sessionId === there)?.openIn, undefined);
     assert.equal((await router.dispatch("agents.importSession", { spaceId: space.id, provider: "claude", sessionId: there, scope: "all" })).runId, runId);
+    // Its tab moved to another Space: the conversation goes too (its badge, lists and activity follow it), and back.
+    const third = await router.dispatch("spaces.create", { name: "Third", folder: { path: other } });
+    const seen: string[] = [];
+    const left: string[] = [];
+    ctx.bus.subscribe((e, p: any) => {
+      if (e === "agent.updated" && p.run?.id === runId) seen.push(p.run.spaceId);
+      if (e === "agent.shell" && p.summary?.threadId === runId && p.movedFrom) left.push(`${p.movedFrom}>${p.summary.spaceId}`);
+    });
+    assert.equal((await router.dispatch("agents.move", { threadId: runId, spaceId: third.id, commandId: "move-1" } as never)).outcome, "moved");
+    assert.ok(((await router.dispatch("agents.list", { spaceId: third.id })) as AgentRun[]).some((r) => r.id === runId));
+    assert.ok(!((await router.dispatch("agents.list", { spaceId: space.id })) as AgentRun[]).some((r) => r.id === runId));
+    assert.equal(ctx.runtime.agentRuns.get(runId)?.spaceId, third.id);
+    await until(() => seen.includes(third.id), 5000, "agent.updated in the new Space");
+    await until(() => left.includes(`${space.id}>${third.id}`), 5000, "the shell summary telling the old Space");
+    await rejects(router.dispatch("agents.move", { threadId: runId, spaceId: "nope", commandId: "move-2" } as never), "not_found");
+    assert.equal((await router.dispatch("agents.move", { threadId: runId, spaceId: space.id, commandId: "move-3" } as never)).outcome, "moved");
+    assert.equal(ctx.runtime.agentRuns.get(runId)?.spaceId, space.id);
     // Not in this folder's scope without asking for all of them.
     await rejects(router.dispatch("agents.importSession", { spaceId: space.id, provider: "claude", sessionId: lost }), "not_found");
 

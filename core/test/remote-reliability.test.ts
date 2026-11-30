@@ -348,6 +348,10 @@ test("a Space-restricted device may read the signed endpoint; an unknown termina
   // sessions from any folder (owner, 2026-11-23).
   assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.searchSessions", { spaceId: "sp1", scope: "all" }), "sp1");
   assert.equal(await authorizeSpaceCall(ctx, ["sp1"], "agents.importSession", { spaceId: "sp1", scope: "all" }), "sp1");
+  // Moving a conversation: from one of its Spaces only to another of them.
+  const runs = { runtime: { ptySpaces: new Map(), agentRuns: new Map([["r1", { spaceId: "sp1" }]]), runSpaces: new Map() }, getDb: () => null } as never;
+  assert.equal(await authorizeSpaceCall(runs, ["sp1", "sp2"], "agents.move", { threadId: "r1", spaceId: "sp2" }), "sp1");
+  await assert.rejects(authorizeSpaceCall(runs, ["sp1"], "agents.move", { threadId: "r1", spaceId: "sp9" }), (e: RpcError) => e.code === "permission_denied");
 });
 
 void coreDir;

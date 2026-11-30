@@ -59,10 +59,10 @@ export class AgentSubscriptions {
   wants(sub: string | null | undefined, event: string, payload: unknown): boolean {
     if (!THREAD_EVENTS.has(event)) return true;
     if (!sub) return false;
-    const p = payload as { threadId?: string; chunk?: { itemId?: string }; summary?: { spaceId?: string } };
+    const p = payload as { threadId?: string; chunk?: { itemId?: string }; summary?: { spaceId?: string }; movedFrom?: string };
     if (event === "agent.shell") {
       const s = this.spaces.get(sub);
-      return !!s && (s.has("*") || (!!p.summary?.spaceId && s.has(p.summary.spaceId)));
+      return !!s && (s.has("*") || (!!p.summary?.spaceId && s.has(p.summary.spaceId)) || (!!p.movedFrom && s.has(p.movedFrom)));
     }
     if (event === "agent.commandOutput") return !!p.threadId && !!this.outputs.get(sub)?.has(`${p.threadId}\0${p.chunk?.itemId ?? ""}`);
     return !!p.threadId && !!this.threads.get(sub)?.has(p.threadId);

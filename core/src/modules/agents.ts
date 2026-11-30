@@ -1074,6 +1074,14 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         // Committing refreshes the sessions list (agent.updated), which the pane's tab title follows.
         return service.orch.execute({ type: "thread.rename", commandId: commandIdOf(params, true), threadId, title: params.title }, callerOf(params));
       },
+      "agents.move": async (params) => {
+        // Its tab moved to another Space (on the same computer): the Space's badge and lists follow the conversation.
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        if (typeof params.spaceId !== "string" || !params.spaceId) throw new RpcError("invalid_params", "spaceId is required.");
+        if (!(await ctx.store.getSpace(params.spaceId as never))) throw new RpcError("not_found", `space not found: ${params.spaceId}`);
+        return service.orch.execute({ type: "thread.move", commandId: commandIdOf(params, true), threadId, spaceId: params.spaceId, whileBusy: true }, callerOf(params));
+      },
       "agents.configure": (params) => {
         const threadId = threadIdOf(params);
         const t = requireThread(threadId);

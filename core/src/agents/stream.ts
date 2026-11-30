@@ -66,6 +66,9 @@ export class ThreadStreamHub {
    * Committed events → `agent.thread` frames (and shell summaries for thread changes). `quiet`: only thread upserts go
    * out (an import writing older history below what clients show); `resync`: the same, then subscribers start over.
    */
+  /** The Space each thread's last shell summary named (to tell the Space a thread left). */
+  private shellSpace = new Map<string, string>();
+
   publish(events: ThreadEvent[], mode: "none" | "quiet" | "resync" = "none"): void {
     const summaries = new Set<string>();
     const threads = new Set<string>();
@@ -78,7 +81,12 @@ export class ThreadStreamHub {
     if (mode === "resync") for (const id of threads) this.bus.emit("agent.resync", { threadId: id, reason: "resync_required" });
     for (const id of summaries) {
       const t = this.store.getThread(id);
-      if (t) this.bus.emit("agent.shell", { summary: this.summary(t) });
+      if (!t) continue;
+      // A thread moved to another Space: the Space it left hears so too (its list and badge drop it).
+      const before = this.shellSpace.get(id);
+      this.shellSpace.set(id, t.spaceId);
+      const movedFrom = before && before !== t.spaceId ? before : undefined;
+      this.bus.emit("agent.shell", { summary: this.summary(t), ...(movedFrom ? { movedFrom } : {}) });
     }
   }
 

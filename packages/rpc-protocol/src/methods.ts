@@ -342,6 +342,8 @@ export interface RpcMethods {
   "agents.respond": { params: { commandId: string; threadId: ThreadId; requestId: string; decision: PermissionDecision }; result: CommandResult };
   /** Name the conversation (its tab was renamed): a title the provider generates later doesn't replace it. */
   "agents.rename": { params: { commandId: string; threadId: ThreadId; title: string }; result: CommandResult };
+  /** The conversation goes to another Space on its computer (its tab was moved there), working or not. */
+  "agents.move": { params: { commandId: string; threadId: ThreadId; spaceId: SpaceId }; result: CommandResult };
   /** Model / effort / permission mode: live when the runtime supports it, else from the next start. */
   "agents.configure": {
     params: { commandId: string; threadId: ThreadId; model?: string; effort?: string; permissionMode?: string };

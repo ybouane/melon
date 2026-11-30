@@ -199,6 +199,8 @@ export async function authorizeSpaceCall(
     if (!patch || typeof patch !== "object") throw new RpcError("invalid_params", "patch required");
     for (const k of Object.keys(patch)) if (!SPACE_PATCH_ALLOW.has(k)) throw denied(method, `cannot change ${k}`);
   }
+  // Moving a conversation: the Space it goes to must be this device's too.
+  if (method === "agents.move" && !allowed.includes(String(params?.spaceId ?? ""))) throw denied(method, "Space not shared with this device");
   if (method === "agents.start") {
     const fork = params?.request?.extra?.forkFromRunId;
     if (fork !== undefined && (typeof fork !== "string" || !allowed.includes(runSpace(ctx, fork) ?? "")))
