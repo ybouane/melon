@@ -426,14 +426,15 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   }
 
   /** Native session id → the Melon thread linked to it (picked up, or started in Melon) and its Space. */
-  function linkedSessions(): Map<string, { runId: string; spaceId: AgentRun["spaceId"] }> {
-    const linked = new Map<string, { runId: string; spaceId: AgentRun["spaceId"] }>();
+  function linkedSessions(): Map<string, { runId: string; spaceId: AgentRun["spaceId"]; title?: string }> {
+    const linked = new Map<string, { runId: string; spaceId: AgentRun["spaceId"]; title?: string }>();
     const threads = new Map(service.store.listThreads().map((t) => [t.threadId as string, t]));
+    const entry = (t: Thread) => ({ runId: t.threadId, spaceId: t.spaceId, ...(t.title ? { title: t.title } : {}) });
     for (const ref of service.store.listRefs()) {
       const t = threads.get(ref.threadId);
-      if (t) linked.set(ref.nativeId, { runId: t.threadId, spaceId: t.spaceId });
+      if (t) linked.set(ref.nativeId, entry(t));
     }
-    for (const t of threads.values()) if (t.imported) linked.set(t.imported.sessionId, { runId: t.threadId, spaceId: t.spaceId });
+    for (const t of threads.values()) if (t.imported) linked.set(t.imported.sessionId, entry(t));
     return linked;
   }
 
@@ -441,7 +442,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
 
   /** A listed session as the agent tool shows it: where it ran (short), whether that's this Space's folder, whether the
    *  folder still exists (this machine only), and the other Space it's already open in. */
-  async function sessionInfo(s: NativeSession, sc: SessionScope, spaceId: string, linked: Map<string, { runId: string; spaceId: AgentRun["spaceId"] }>, spaceNames: () => Promise<Map<string, string>>): Promise<NativeSessionInfo> {
+  async function sessionInfo(s: NativeSession, sc: SessionScope, spaceId: string, linked: Map<string, { runId: string; spaceId: AgentRun["spaceId"]; title?: string }>, spaceNames: () => Promise<Map<string, string>>): Promise<NativeSessionInfo> {
     const { path: _path, source, ...rest } = s;
     const link = linked.get(s.sessionId);
     const inSpace = sc.roots.length > 0 && inRoots(s.cwd, sc.roots, sc.exact);
@@ -451,7 +452,10 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       folder: shortenHome(s.cwd, sc.home),
       inSpace,
       ...(!sc.remote && !(await isDir(s.cwd)) ? { missing: true } : {}),
-      ...(link && link.spaceId !== spaceId ? { openIn: (await spaceNames()).get(link.spaceId) ?? "another Space" } : {}),
+      // Open in a Space that still exists: named. One whose Space was deleted opens here (it moves).
+      ...(link && link.spaceId !== spaceId && (await spaceNames()).has(link.spaceId) ? { openIn: (await spaceNames()).get(link.spaceId)! } : {}),
+      // The name it was given in Melon (a rename from before Melon wrote names into the session file too).
+      ...(link?.title ? { title: link.title } : {}),
       ...(link && link.spaceId === spaceId ? { runId: asAgentRunId(link.runId) } : {}),
     };
   }
@@ -615,8 +619,13 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const link = linkedSessions().get(sessionId);
         if (link?.spaceId === space.id) return { runId: asAgentRunId(link.runId) };
         if (link) {
-          const other = (await ctx.store.getSpace(link.spaceId))?.name ?? "another Space";
-          throw new RpcError("conflict", `That session is already open in ${other}. Carry it on there.`);
+          // Its Space was deleted (nowhere to carry it on), or the person asked to bring it here: it moves to this Space.
+          const other = await ctx.store.getSpace(link.spaceId);
+          if (!other || params.moveHere === true) {
+            await service.orch.execute({ type: "thread.move", commandId: randomUUID(), threadId: link.runId, spaceId: space.id }, callerOf(params));
+            return { runId: asAgentRunId(link.runId) };
+          }
+          throw new RpcError("conflict", `That session is already open in ${other.name}. Carry it on there, or move it here.`, { openIn: other.name, canMove: true });
         }
         const sc = await sessionScope(space, scope === "all");
         // Found by id in Melon's own listing of the provider's folders: nothing in the request names a file.

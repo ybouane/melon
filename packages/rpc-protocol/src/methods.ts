@@ -252,7 +252,7 @@ export interface RpcMethods {
   // `scope: "all"` finds it in any folder (it then runs in its own folder). `inSpaceFolder`: its folder is gone, carry on
   // in the Space's folder instead — only where the provider can (Codex; Claude Code resumes only in the folder it ran in).
   "agents.importSession": {
-    params: { spaceId: SpaceId; provider: "claude" | "codex"; sessionId: string; scope?: "space" | "all"; inSpaceFolder?: boolean };
+    params: { spaceId: SpaceId; provider: "claude" | "codex"; sessionId: string; scope?: "space" | "all"; inSpaceFolder?: boolean; /** Open in another Space: bring it to this one. */ moveHere?: boolean };
     result: { runId: AgentRunId };
   };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };

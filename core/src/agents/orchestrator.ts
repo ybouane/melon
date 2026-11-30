@@ -23,6 +23,7 @@ const CLIENT_COMMANDS: ReadonlySet<AgentCommand["type"]> = new Set([
   "request.respond",
   "thread.configure",
   "thread.rename",
+  "thread.move",
   "thread.release",
   "thread.takeOver",
   "thread.compact",

@@ -74,7 +74,18 @@ export function decide(tx: Tx, cmd: AgentCommand, caller: Caller): Decision {
       if (t.title === title) return { threadId: t.threadId, outcome: "noop" };
       t.title = title;
       tx.putThread(t);
+      // Claude Code shows the name too (its /resume list, Melon's earlier sessions): written into its session file.
+      if (t.provider === "claude") tx.addEffect(t.threadId, "native.rename", { title });
       return { threadId: t.threadId, outcome: "renamed" };
+    }
+    case "thread.move": {
+      // Carried on in another Space (its old one was deleted, or the person moved it): the conversation stays the same.
+      const t = requireThread(tx, cmd.threadId);
+      if (t.spaceId === cmd.spaceId) return { threadId: t.threadId, outcome: "noop" };
+      if (activeTurn(tx, t)) throw new RpcError("busy", "It's working right now: wait for it to finish, then move it.");
+      t.spaceId = cmd.spaceId as never;
+      tx.putThread(t);
+      return { threadId: t.threadId, outcome: "moved" };
     }
     case "thread.release":
       return release(tx, cmd);

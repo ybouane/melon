@@ -1,6 +1,6 @@
 /** Sessions started outside Melon (claude / codex in a terminal) listed per Space and picked up into Melon. */
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +78,16 @@ test("agents: a terminal Claude session is listed for its Space, picked up once,
     ctx.getDb()?.close();
   }
 });
+
+async function until(cond: () => boolean, ms = 5000, what = "condition"): Promise<void> {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error(`timeout waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+const fromSecondTitle = (page: NativeSessionPage): string | undefined => page.sessions.find((s) => s.sessionId === "2b2b2b2b-1111-4222-8333-444444444444")?.title;
 
 test("agents: sessions from other folders are found, searched, and picked up in their own folder", async () => {
   const home = await mkdtemp(join(tmpdir(), "melon-nat2-"));
@@ -177,6 +187,21 @@ test("agents: sessions from other folders are found, searched, and picked up in 
     const fromSecond = (await router.dispatch("agents.searchSessions", { spaceId: second.id, scope: "all" })) as NativeSessionPage;
     assert.equal(fromSecond.sessions.find((s) => s.sessionId === there)?.openIn, "Nat2");
     await rejects(router.dispatch("agents.importSession", { spaceId: second.id, provider: "claude", sessionId: there, scope: "all" }), "conflict", /Nat2/);
+    // Renamed in Melon: Claude Code's session file says so too (its /resume list), and the listing shows the name.
+    await router.dispatch("agents.rename", { threadId: runId, title: "Cache work", commandId: "rename-1" } as never);
+    const file = join(claude, "projects", other.replace(/[^a-zA-Z0-9]/g, "-"), `${there}.jsonl`);
+    await until(() => readFileSync(file, "utf8").includes('"custom-title"'), 5000, "the custom-title line");
+    const titled = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)).find((r) => r.type === "custom-title");
+    assert.deepEqual(titled, { type: "custom-title", customTitle: "Cache work", sessionId: there });
+    assert.equal(fromSecondTitle(await router.dispatch("agents.searchSessions", { spaceId: second.id, scope: "all" })), "Cache work");
+    // Open in another Space: brought here on purpose, it moves (the same conversation).
+    const movedHere = await router.dispatch("agents.importSession", { spaceId: second.id, provider: "claude", sessionId: there, scope: "all", moveHere: true });
+    assert.equal(movedHere.runId, runId);
+    assert.ok(((await router.dispatch("agents.list", { spaceId: second.id })) as AgentRun[]).some((r) => r.id === runId));
+    // Its Space deleted: nowhere to carry it on, so opening it anywhere brings it there.
+    await router.dispatch("spaces.delete", { id: second.id });
+    assert.equal(((await router.dispatch("agents.searchSessions", { spaceId: space.id, scope: "all" })) as NativeSessionPage).sessions.find((s) => s.sessionId === there)?.openIn, undefined);
+    assert.equal((await router.dispatch("agents.importSession", { spaceId: space.id, provider: "claude", sessionId: there, scope: "all" })).runId, runId);
     // Not in this folder's scope without asking for all of them.
     await rejects(router.dispatch("agents.importSession", { spaceId: space.id, provider: "claude", sessionId: lost }), "not_found");
 

@@ -5,6 +5,8 @@
  * replay-safe ones (checkpoint capture, the native fence) retry with backoff.
  */
 import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync } from "node:fs";
+import { basename } from "node:path";
 import { RpcError } from "@melon/rpc-protocol";
 import type { Holder, PermissionDecision } from "@melon/types";
 import { logDebug, logWarn } from "../log.js";
@@ -244,6 +246,15 @@ export class EffectWorker {
         }
         store.putCheckpoint({ turnId: p.turnId as string, threadId: e.threadId, tree, files, added, removed });
         this.run({ type: "checkpoint.captured", commandId: "", threadId: e.threadId, turnId: p.turnId as string, diff, tree, files, added, removed });
+        return;
+      }
+      case "native.rename": {
+        // The same line Claude Code's /rename writes: its session list (and anything reading the file) shows the name.
+        const path = this.c.nativePath(e.threadId);
+        if (!path || !this.c.isLocal(e.threadId) || !existsSync(path)) return;
+        const sessionId = basename(path).replace(/\.jsonl$/, "");
+        // (Read back, it only renames the thread to what it already is: a custom-title line is metadata, never a turn.)
+        appendFileSync(path, JSON.stringify({ type: "custom-title", customTitle: String(p.title ?? ""), sessionId }) + "\n");
         return;
       }
       case "native.fence": {

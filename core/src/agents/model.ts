@@ -116,6 +116,7 @@ export type AgentCommand =
   | { type: "request.respond"; commandId: string; threadId: string; requestId: string; decision: PermissionDecision }
   | { type: "thread.configure"; commandId: string; threadId: string; model?: string; effort?: string; permissionMode?: string; runtimeModel?: string }
   | { type: "thread.rename"; commandId: string; threadId: string; title: string }
+  | { type: "thread.move"; commandId: string; threadId: string; spaceId: string }
   | { type: "thread.release"; commandId: string; threadId: string; interrupt?: boolean }
   | { type: "thread.takeOver"; commandId: string; threadId: string; arm: boolean }
   | { type: "thread.compact"; commandId: string; threadId: string }
@@ -183,7 +184,8 @@ export type EffectType =
   | "runtime.compact"
   | "runtime.stopTask"
   | "checkpoint.capture"
-  | "native.fence";
+  | "native.fence"
+  | "native.rename";
 
 export const PROCESS_BOUND: ReadonlySet<EffectType> = new Set([
   "provider-turn.start",
