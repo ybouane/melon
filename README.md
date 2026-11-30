@@ -18,7 +18,19 @@ Real Chromium · Manifest V3 extensions · Claude & Codex · Your own servers ·
 Melon is a Chromium browser built around **Spaces**. A Space is a project: its tabs, terminal, editor, git and AI
 agents live together, opened in the right folder. Switch projects from the sidebar and everything switches with you.
 
-![Melon with a three-pane split view: an article, a shop and a pull request side by side](assets/readme/split-view.jpg)
+![A Space for the atlas repo: the editor on src/upload.ts split with a terminal running npm test, the project's pages and tools in the sidebar](assets/readme/workspace.jpg)
+
+## Why
+
+A normal day on one project is a browser window for localhost and the docs, an editor, a terminal or three, an agent,
+and a git client. Three projects later it's nine windows across seven apps, and every switch starts with finding the
+right ones. Melon keeps each project's windows in one place:
+
+| Before: nine windows, seven apps | After: three Spaces |
+|---|---|
+| Chrome (localhost:5173), VS Code, Terminal, Claude Code | 🍉 **atlas**: the local preview, `limits.ts`, a terminal and a Claude agent, in the repo folder |
+| Terminal (`ssh deploy@eu-1`), Chrome (Grafana), Codex | 🛰️ **api · eu-1**: a Space on the server itself, with its terminal, dashboards and a Codex agent |
+| Safari (flights, the loft), Notes | ✈️ **Lisbon trip**: the tabs and a note, with their own logins |
 
 ## A Space is a project, not a pile of tabs
 
@@ -50,6 +62,11 @@ docs, or the editor beside your local preview.
 | **Notes** | Markdown with backlinks, next to the work it is about. |
 | **Search** | Ripgrep and fuzzy find across the whole project. |
 | **Capture** | Regions, full pages and screen recordings, annotated. |
+
+Tool tabs keep their place across restarts (the folder you were in, the file and diff you had open), and they follow
+the Space: on a remote Space the same tabs run against the server.
+
+![The Git tool showing an unstaged change to src/limits.ts as a word-level diff, with the commit box below](assets/readme/git.jpg)
 
 ## Claude and Codex, already in the right folder
 
@@ -97,6 +114,8 @@ Melon Mobile, an iPhone companion that opens the same Spaces and attaches to the
 [`ios/`](ios).
 
 ## A real browser
+
+![Three panes side by side in one window: an article, a shop and a pull request](assets/readme/split-view.jpg)
 
 Melon embeds genuine Chromium, built from [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium),
 so the whole web platform works: Manifest V3 extensions from the Chrome Web Store, DevTools, `chrome://` pages, the
