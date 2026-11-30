@@ -192,8 +192,6 @@ final class EngineBridge {
     @objc optional func setUnhandledKeyObserver(_ handler: @escaping (NSEvent) -> Bool)
     /// A page asked to come forward (window.focus(), client.focus() after a notification click).
     @objc optional func setActivateContentsObserver(_ handler: @escaping (NSView) -> Void)
-    /// Where a page's file dialog (upload, save) starts: the page's Space folder, or nil for the system's default.
-    @objc optional func setFileDialogDirectoryProvider(_ provider: @escaping (NSView) -> String?)
     /// An extension asked for its side panel (chrome.sidePanel.open(), or a toolbar click with openPanelOnActionClick).
     @objc optional func setExtensionSidePanelOpenObserver(_ handler: @escaping (String) -> Void)
     /// Ad and tracker blocking in every profile: a hosts-style domain list, and the hosts where nothing is blocked.
