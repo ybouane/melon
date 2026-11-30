@@ -97,7 +97,7 @@ This is a quick compile check. To get something you can run, use `tooling/build-
 ## 3. Engine
 
 All engine scripts are run from `engine/`. They source `engine/config.env`, where `UC_MACOS_REF` pins the
-ungoogled-chromium-macos release (currently `156.0.8078.47-1.1`).
+ungoogled-chromium-macos release.
 
 ```bash
 cd engine
@@ -105,7 +105,7 @@ cd engine
 ./build/10-sync.sh                        # fetch the Chromium source (large). CLEAN=1 wipes a partial tree first
 MELON_INTEGRATE=1 ./build/20-apply.sh     # prune + ungoogled patches + domain substitution, then Melon overlay + patches
 ./build/25-configure.sh                   # write args.gn, fetch clang/rust/node, bootstrap gn, gn gen
-./build/30-build.sh                       # ninja chrome chromedriver (many hours; ~44k steps at M156)
+./build/30-build.sh                       # ninja chrome chromedriver (many hours)
 ./build/35-build-framework.sh --check     # compile only the Melon overlay objects (fast)
 ./build/35-build-framework.sh             # link Melon.framework + helper apps, stage to engine/build/out/
 ```
