@@ -153,6 +153,10 @@ NS_ASSUME_NONNULL_BEGIN
     NS_SWIFT_NAME(setRendererHangObserver(_:));
 - (void)waitForUnresponsiveView:(NSView*)view;
 - (void)terminateRendererForView:(NSView*)view;
+// Where a page's file dialog (an upload, a save) starts: the shell answers with the page's Space folder, or nil for the
+// system's default. Pass nil to clear.
+- (void)setFileDialogDirectoryProvider:(nullable NSString* _Nullable (^)(NSView* view))provider
+    NS_SWIFT_NAME(setFileDialogDirectoryProvider(_:));
 // A key the page didn't use (no preventDefault) is offered to the shell; return YES when it ran a shortcut.
 - (void)setUnhandledKeyObserver:(nullable BOOL (^)(NSEvent* event))handler
     NS_SWIFT_NAME(setUnhandledKeyObserver(_:));

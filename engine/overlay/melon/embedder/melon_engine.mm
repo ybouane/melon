@@ -724,6 +724,8 @@ inline void (^g_rendererHangHandler)(content::WebContents* wc, bool hung, base::
 inline BOOL (^g_unhandledKeyObserver)(NSEvent* event) = nil;
 // A page asked to be brought forward (window.focus(), a service worker's client.focus() after a notification click).
 inline void (^g_activateContentsHandler)(content::WebContents* wc) = nil;
+// Where a page's file dialog (upload, save) starts: the shell's answer for the page (its Space's folder), or nil.
+inline NSString* (^g_fileDialogDirectory)(content::WebContents* wc) = nil;
 // An extension asked for its side panel (chrome.sidePanel.open(), or an action click with openPanelOnActionClick).
 inline void (^g_sidePanelOpenObserver)(NSString* extId) = nil;
 
@@ -4292,8 +4294,18 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       std::vector<blink::mojom::FileChooserFileInfoPtr> files;
       base::FilePath base_dir;
 
+      // The page's Space folder, when it has one on this Mac: uploads and saves start there.
+      NSURL* startDir = nil;
+      if (melon::g_fileDialogDirectory && render_frame_host) {
+        NSString* dir = melon::g_fileDialogDirectory(content::WebContents::FromRenderFrameHost(render_frame_host));
+        BOOL isDir = NO;
+        if (dir.length && [[NSFileManager defaultManager] fileExistsAtPath:dir isDirectory:&isDir] && isDir) {
+          startDir = [NSURL fileURLWithPath:dir isDirectory:YES];
+        }
+      }
       if (params.mode == Mode::kSave) {
         NSSavePanel* save = [NSSavePanel savePanel];
+        if (startDir) save.directoryURL = startDir;
         if (!params.default_file_name.empty()) {
           save.nameFieldStringValue = base::SysUTF8ToNSString(params.default_file_name.BaseName().value());
         }
@@ -4313,6 +4325,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       panel.canChooseDirectories = wantDir;
       panel.allowsMultipleSelection = (params.mode == Mode::kOpenMultiple);
       panel.resolvesAliases = YES;
+      if (startDir) panel.directoryURL = startDir;
       if (!params.title.empty()) {
         panel.message = base::SysUTF16ToNSString(params.title);
       }
@@ -7744,6 +7757,19 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     if (NSView* v = [weakSelf viewForContents:wc]) {
       h(v);
     }
+  };
+}
+
+- (void)setFileDialogDirectoryProvider:(NSString* (^)(NSView* view))provider {
+  __weak MelonEngine* weakSelf = self;
+  NSString* (^p)(NSView*) = [provider copy];
+  if (!p) {
+    melon::g_fileDialogDirectory = nil;
+    return;
+  }
+  melon::g_fileDialogDirectory = ^NSString*(content::WebContents* wc) {
+    NSView* v = wc ? [weakSelf viewForContents:wc] : nil;
+    return v ? p(v) : nil;
   };
 }
 
