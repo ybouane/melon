@@ -2910,26 +2910,34 @@ extension BrowserModel {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
-        tabs[j].pinned = pinned
-        tabs[j].folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
-        tabs[j].listPinned = listPinned && tabs[j].folderId == nil && !pinned
+        // Worked on a copy and written back only when something differs: every write publishes the tab list (a
+        // sidebar redraw in every window) and saves the session, and records arrive every few seconds.
+        var t = tabs[j]
+        t.pinned = pinned
+        t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
+        t.listPinned = listPinned && t.folderId == nil && !pinned
         // A rename on another device (else this Mac's next push would put the old name back).
-        tabs[j].customTitle = customTitle
+        t.customTitle = customTitle
         // Another device's pinned URL (Edit Pinned Page there). A record without one (an older Melon) keeps this Mac's.
-        if let pinnedURL, !pinnedURL.isEmpty, pinnedURL != tabs[j].pinnedURL {
-            tabs[j].pinnedURL = pinnedURL; tabs[j].pinnedTitle = pinnedTitle; tabs[j].pinnedLanding = nil
+        if let pinnedURL, !pinnedURL.isEmpty, pinnedURL != t.pinnedURL {
+            t.pinnedURL = pinnedURL; t.pinnedTitle = pinnedTitle; t.pinnedLanding = nil
+        } else if let pinnedURL, pinnedURL == t.pinnedURL, let pinnedTitle, !pinnedTitle.isEmpty {
+            // The same pinned page under its newer title (else the two Macs swapped titles back and forth).
+            t.pinnedTitle = pinnedTitle
         }
-        if tabs[j].url != url, URL(string: url) != nil {
+        if t.url != url, URL(string: url) != nil {
             if hosts[id] != nil {
                 // Loaded but not on screen: remembered, loaded when the tab is opened (see `syncedURL`). On screen: the
                 // page someone is looking at isn't swapped under them.
-                if !paneOrder.contains(id) { tabs[j].syncedURL = url }
+                if !paneOrder.contains(id) { t.syncedURL = url }
             } else {
-                tabs[j].url = url; tabs[j].title = title
+                t.url = url; t.title = title
             }
-        } else if tabs[j].url == url {
-            tabs[j].syncedURL = nil
+        } else if t.url == url {
+            t.syncedURL = nil
         }
+        guard t != tabs[j] else { return }
+        tabs[j] = t
         persistSession()
     }
 
