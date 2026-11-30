@@ -2,7 +2,7 @@
   "name": "melon",
   "version": "0.0.1",
   "private": true,
-  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine + Node/TS Core). See PLAN.md.",
+  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine + Node/TS Core).",
   "license": "Apache-2.0",
   "packageManager": "pnpm@9.15.9",
   "engines": {
@@ -18,7 +18,6 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "clean": "pnpm -r exec rm -rf dist .turbo *.tsbuildinfo && rm -rf node_modules/.cache",
-    "audit:deps": "bash tooling/audit-deps.sh",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"{core,apps,packages}/**/*.{ts,tsx,js,css}\" eslint.config.js",

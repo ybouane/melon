@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the native Melon shell into a real, launchable Melon.app bundle (PLAN.md §16).
+# Build the native Melon shell into a real, launchable Melon.app bundle.
 #
 # This is the ACTUAL Melon application — the native AppKit/SwiftUI browser shell. When the Chromium
 # engine has been built (engine/build/out/Melon.framework exists), this script EMBEDS it into
@@ -12,9 +12,8 @@
 #   ./tooling/build-app.sh --debug     # faster debug build
 #   MELON_NO_ENGINE=1 ./tooling/...    # force the WKWebView fallback even if the framework exists
 #
-# Self-build (the default) vs OFFICIAL build: Melon Cloud (account, sync, announcements, the Connect relay) is only in
-# an official build, made by the maintainers with MELON_OFFICIAL=1 and the cloud parameters below (MELON_CLOUD_URL,
-# MELON_CLOUD_PUBKEY, MELON_CLOUD_BUILD_KEY). They only ever land in the built app's Info.plist (dist/, untracked).
+# Self-build (the default) vs official build: the hosted-service features (account, sync, announcements) are only in
+# an official build, which the maintainers make separately. A self-build has none of them configured.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -331,10 +330,8 @@ fi
 # access etc. ONCE). Falls back to ad-hoc ("-") if not set up.
 #
 # RELEASE: set MELON_RELEASE_IDENTITY="Developer ID Application: <You> (TEAMID)" to sign with the hardened
-# runtime + the browser entitlements (tooling/melon.entitlements). That + notarization is what makes
-# iCloud Passwords' helper accept Melon (it only talks to a real, signed web browser — Arc/Chrome work for
-# exactly this reason). The web-browser entitlement is MANAGED: request "WebBrowserPublicKeyCredential"
-# for your App ID and sign with a provisioning profile that grants it. After building: notarize + staple.
+# runtime + the browser entitlements (tooling/melon.entitlements). The web-browser entitlement is MANAGED and
+# needs a provisioning profile that grants it (see docs/PASSKEYS.md).
 #
 # The Mach-port rendezvous between the browser process and its renderer/GPU/utility children is gated on
 # code signing; sign inside-out (helpers, dylibs, framework, then the app) with one identity.

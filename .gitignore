@@ -62,3 +62,10 @@ docs/audit/design/
 docs/audit/polish/
 docs/audit/fullscreen/
 tooling/audit-site/sample.bin
+
+# Local-only notes (kept out of the public repo)
+/PLAN.md
+/docs/STATUS.md
+/docs/audit/
+*.db-shm
+*.db-wal

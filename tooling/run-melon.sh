@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build + launch the REAL Melon — the native AppKit/SwiftUI browser shell (PLAN.md §2.1, §16).
+# Build + launch the REAL Melon — the native AppKit/SwiftUI browser shell.
 #
 # This replaces the old "web app inside app-mode Chromium" preview (which could never be a real
 # browser — iframes are X-Frame-Options-blocked). Melon.app IS the browser now: native Arc chrome
