@@ -2100,6 +2100,7 @@ final class BrowserModel: ObservableObject {
             tabs[i].spaceId = spaceId
             tabs[i].folderId = nil
         }
+        for id in members { carryToSpace(id, spaceId, announce: true) }
         if wasShown {
             paneOrder.removeAll(where: members.contains)
             if let next = visibleTabs.first(where: { !members.contains($0.id) }) { select(next.id) }
@@ -2602,6 +2603,30 @@ final class BrowserModel: ObservableObject {
         return spaceMachine(t.spaceId ?? "") == spaceMachine(spaceId)
     }
 
+    /// Tells the conversation of an agent tab that moved (`announce`: this device moved it; one another device moved
+    /// was already moved there), so its Space's badge and lists follow it.
+    var onMoveAgent: ((_ threadId: String, _ spaceId: String) -> Void)?
+
+    /// What goes with a tab that moved to another Space: a tool works in its tab's Space, so it opens again in the new
+    /// one, and an agent's conversation moves there too.
+    private func carryToSpace(_ id: UUID, _ spaceId: String, announce: Bool) {
+        guard let t = info(id) else { return }
+        if let h = hosts[id] {
+            h.setPageSpace(spaceId)
+            if t.kind == .tool { h.reload() }
+        }
+        if announce, t.kind == .tool, let thread = Self.agentRunId(for: t.url) { onMoveAgent?(thread, spaceId) }
+    }
+
+    /// Agent tabs moved before their conversations went along: the conversation goes to its tab's Space. `runSpace` is
+    /// the Space each conversation is in as far as this Mac has heard (nil: not heard of yet).
+    func pushAgentTabSpaces(runSpace: (String) -> String?) {
+        for t in tabs where t.kind == .tool {
+            guard let thread = Self.agentRunId(for: t.url), let sid = t.spaceId, let now = runSpace(thread), now != sid else { continue }
+            onMoveAgent?(thread, sid)
+        }
+    }
+
     /// Move a tab to another Space (Arc's "Move to Space"). It leaves any folder or split it was in; if it was in
     /// front, focus moves to another tab of this Space. A tool only goes to a Space on its computer (`canMove`) unless
     /// `force` (another device already moved it).
@@ -2612,11 +2637,7 @@ final class BrowserModel: ObservableObject {
         tabs[i].spaceId = spaceId
         tabs[i].folderId = nil
         tabs[i].splitId = nil
-        // A tool works in its tab's Space: it opens again in the new one.
-        if let h = hosts[id] {
-            h.setPageSpace(spaceId)
-            if tabs[i].kind == .tool { h.reload() }
-        }
+        carryToSpace(id, spaceId, announce: !force)
         if wasShown {
             paneOrder.removeAll { $0 == id }
             if let next = visibleTabs.first(where: { $0.id != id }) { select(next.id) }

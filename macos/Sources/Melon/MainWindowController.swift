@@ -452,6 +452,39 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for (d, f) in steps { t += d; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
             }
         }
+        // Dev: --melon-test-agent-move <folder>: two Spaces on <folder>, a Claude session from CLAUDE_CONFIG_DIR picked up in
+        // the first and its tab moved to the second; the log says where the conversation and its badge went
+        // ("agent-move:" lines).
+        if let folder = Self.argValue("--melon-test-agent-move"), let sid = ProcessInfo.processInfo.environment["MELON_TEST_SESSION"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self else { return }
+                struct Sp: Decodable { let id: String }
+                struct Imp: Decodable { let runId: String }
+                struct Run: Decodable { let id: String; let spaceId: String? }
+                Task { @MainActor in
+                    let client = self.model.client
+                    guard let a = await client.tryCall("spaces.create", params: ["name": "Move A", "folder": ["path": folder]], as: Sp.self),
+                          let b = await client.tryCall("spaces.create", params: ["name": "Move B", "folder": ["path": folder]], as: Sp.self),
+                          let imp = await client.tryCall("agents.importSession", params: ["spaceId": a.id, "provider": "claude", "sessionId": sid, "scope": "all"], as: Imp.self)
+                    else { NSLog("[Melon] agent-move: setup failed"); return }
+                    await self.model.refresh()
+                    self.model.activeSpaceId = a.id; self.browser.currentSpaceId = a.id
+                    let tab = self.browser.newTab(url: BrowserModel.toolURL("agents", params: ["run": imp.runId]), kind: .tool)
+                    try? await Task.sleep(for: .seconds(4))
+                    let where_ = { (label: String) async in
+                        let inA = (await client.tryCall("agents.list", params: ["spaceId": a.id], as: [Run].self) ?? []).contains { $0.id == imp.runId }
+                        let inB = (await client.tryCall("agents.list", params: ["spaceId": b.id], as: [Run].self) ?? []).contains { $0.id == imp.runId }
+                        let badge = AgentBadges.shared.runStates[imp.runId]?.spaceId
+                        NSLog("[Melon] agent-move: %@ core=%@ badge=%@ tab=%@", label, inA ? "A" : inB ? "B" : "-",
+                              badge == a.id ? "A" : badge == b.id ? "B" : "-", self.browser.info(tab)?.spaceId == a.id ? "A" : "B")
+                    }
+                    await where_("before")
+                    self.browser.moveTab(tab, toSpace: b.id)
+                    try? await Task.sleep(for: .seconds(4))
+                    await where_("after")
+                }
+            }
+        }
         // Dev: --melon-test-cmdbar opens MELON_TEST_TABS (comma-separated URLs) and visits them in order, so the last one
         // is active and the first is the oldest in tab history, then opens the command bar once per query in
         // MELON_TEST_QUERIES ("|"-separated, an empty one included) for 4 s each. The log gets "cmdbar-test: SHOW <n>
@@ -1745,9 +1778,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 done(r?.outcome != nil)
             }
         }
-        // Agent tabs renamed before the rename reached their conversation: carry the names over once the Core is up.
+        browser.onMoveAgent = { [weak self] threadId, spaceId in
+            guard let client = self?.model.client else { return }
+            struct R: Decodable { let outcome: String? }
+            Task { @MainActor in
+                if await client.tryCall("agents.move", params: ["commandId": UUID().uuidString, "threadId": threadId, "spaceId": spaceId], as: R.self) == nil {
+                    NSLog("[Melon] agents: could not move %@ to Space %@", threadId, spaceId)
+                }
+            }
+        }
+        // Agent tabs renamed (or moved to another Space) before that reached their conversation: carry it over once the
+        // Core is up (and has heard where each conversation is).
         if role == .primary {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.browser.pushAgentTabNames() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                self?.browser.pushAgentTabNames()
+                self?.browser.pushAgentTabSpaces { AgentBadges.shared.runStates[$0]?.spaceId }
+            }
         }
         // Little Melon's ⌘⇧O: which Space keeps the page.
         littleArc.spaceChoices = { [weak self] in
