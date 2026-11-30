@@ -556,6 +556,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-readme <folder> <outdir>: a Space on <folder> with the editor and a terminal side by side, Git
+        // on the change, Files and a page; captures each (workspace.png, git.png, files.png, page.png) for the README.
+        if let i = CommandLine.arguments.firstIndex(of: "--melon-test-readme"), i + 2 < CommandLine.arguments.count {
+            let folder = CommandLine.arguments[i + 1], out = CommandLine.arguments[i + 2]
+            window.setContentSize(NSSize(width: 1560, height: 960)); window.center()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                self.model.createSpace(name: "atlas", folder: folder, icon: "🍉", accent: "9DD9C4", accent2: "A6CFE8",
+                                       background: ProcessInfo.processInfo.environment["MELON_TEST_BG"] ?? "flat dark noise=0.50 see=0.50") { sp in
+                    Task { @MainActor in
+                        self.model.activeSpaceId = sp.id; self.browser.currentSpaceId = sp.id
+                        try? await Task.sleep(for: .seconds(1))
+                        // Only this demo's tabs in the Space.
+                        for t in self.browser.tabs where t.spaceId == sp.id { self.browser.closeTab(t.id, force: true) }
+                        let page = self.browser.newTab(url: URL(string: "https://melon.surf/")!)
+                        let files = self.browser.newTab(url: BrowserModel.toolURL("files"), kind: .tool)
+                        let git = self.browser.newTab(url: BrowserModel.toolURL("git", params: ["path": "src/limits.ts"]), kind: .tool)
+                        let editor = self.browser.newTab(url: BrowserModel.toolURL("editor", params: ["path": "src/upload.ts"]), kind: .tool)
+                        let term = self.browser.newTab(url: BrowserModel.toolURL("terminal", params: ["command": "npm test"]), kind: .tool)
+                        self.browser.splitTabs(term, with: editor)
+                        let shot = { (name: String, id: UUID, wait: Double) async in
+                            self.browser.select(id)
+                            try? await Task.sleep(for: .seconds(wait))
+                            WindowCapture.capture(to: "\(out)/\(name).png")
+                            NSLog("[Melon] readme-shot: %@", name)
+                        }
+                        try? await Task.sleep(for: .seconds(4))
+                        await shot("workspace", editor, 8)
+                        await shot("git", git, 6)
+                        await shot("files", files, 5)
+                        await shot("page", page, 10)
+                        NSLog("[Melon] readme-shot: done")
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-agent-move <folder>: two Spaces on <folder>, a Claude session from CLAUDE_CONFIG_DIR picked up in
         // the first and its tab moved to the second; the log says where the conversation and its badge went
         // ("agent-move:" lines).
