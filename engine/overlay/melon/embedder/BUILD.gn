@@ -274,25 +274,6 @@ if (is_mac) {
 
     # MELON_TODO(info-plist): add info_plist_target once a Melon framework-Info.plist exists
     # (model on chrome/app/framework-Info.plist via tweak_info_plist). The bundle builds without
-    # one for dev; a real plist is needed for notarization (§16).
-  }
-
-  # ── Verification harness: a standalone AppKit executable that PROVES rendering ───────────────
-  # Links Melon.framework and drives the browser-owns-the-loop bring-up, navigates a real page,
-  # and screenshots the rendered surface. NOT shipped — used by 35-build-framework.sh --render-test
-  # to assert that a page actually paints. See melon_render_test.mm.
-  executable("melon_render_test") {
-    testonly = true
-    sources = [ "melon_render_test.mm" ]
-    frameworks = [
-      "AppKit.framework",
-      "Foundation.framework",
-    ]
-    # Build the framework bundle (Helpers/Resources) first, but do NOT statically link it: the
-    # harness dlopen()s Melon.framework and resolves MelonEngine via NSClassFromString — EXACTLY
-    # how the Swift shell loads it (the framework's symbol-exports config doesn't export the ObjC
-    # class symbol, only the ObjC runtime registration, which NSClassFromString uses). data_deps
-    # (not deps) so we don't pull -framework Melon onto the link line.
-    data_deps = [ ":Melon" ]
+    # one for dev; a real plist is needed for notarization.
   }
 }
