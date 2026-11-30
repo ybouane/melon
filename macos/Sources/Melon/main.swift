@@ -16,6 +16,11 @@ MainActor.assumeIsolated {
     // consumers agree — the engine's melon:// URLLoaderFactory (getenv in the browser process), the
     // Core child (inherits it via CoreProcess), and the native CoreSocket client. Setting it here also
     // tells the Core to skip the TCP port entirely (no loopback port). Respect an external override.
+    // An inherited path another live Melon serves is never shared: this copy was started from that Melon's terminal or
+    // agent, or relaunched by its updater while its Core was still up, and taking that socket cut the other Melon off.
+    if let inherited = getenv("MELON_SOCK").map({ String(cString: $0) }), unixSocketAnswers(inherited) {
+        unsetenv("MELON_SOCK")
+    }
     if getenv("MELON_SOCK") == nil {
         let sock = (NSTemporaryDirectory() as NSString).appendingPathComponent("melon-\(getpid()).sock")
         setenv("MELON_SOCK", sock, 1)
@@ -58,4 +63,24 @@ MainActor.assumeIsolated {
     let delegate = AppDelegate()
     app.delegate = delegate
     app.run()
+}
+
+
+/// Does a server accept connections on the unix socket at `path`? (A file left by a crashed run doesn't.)
+func unixSocketAnswers(_ path: String) -> Bool {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return false }
+    withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+        for (i, b) in bytes.enumerated() { buf[i] = b }
+        buf[bytes.count] = 0
+    }
+    let ok = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    return ok == 0
 }
