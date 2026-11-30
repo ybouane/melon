@@ -56,7 +56,7 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
         guard let m = current?.model else { return }
         m.comment = "I switched to another Space and back, and typing went to the other pane."
         if state == "sending" { m.sending = true; m.progress = 0.42 }
-        if state == "sent" { m.sentId = "" }
+        if state == "sent" { m.sentId = "R-0001" }
         if state == "send" {
             // Really sends (point MELON_CLOUD_URL at a local stand-in), logging the progress shown.
             m.send()
