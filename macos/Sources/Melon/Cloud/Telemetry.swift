@@ -12,8 +12,8 @@ enum AppDefaults {
 }
 
 /// Anonymous usage statistics, only when the person turned them on (first-run or Settings ▸ Privacy) and only in an
-/// official build. Events go to Melon Cloud (`POST /v1/telemetry`), which forwards them to Google Analytics; the app
-/// never holds the Analytics secret. An event names a feature and carries small enumerated values or counts: never a
+/// official build. Events go to Melon Cloud (`POST /v1/telemetry`), which keeps them as anonymous daily counts and
+/// sends them nowhere else. An event names a feature and carries small enumerated values or counts: never a
 /// URL, a title, a search, a file name or anything typed. The installation id is random, not the Melon account, and a
 /// new one is made each time statistics are turned back on.
 @MainActor

@@ -527,7 +527,7 @@ private struct PrivacyPane: View {
                     }
                 }
             }
-            DialogSection(title: "Google services", footer: "Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, reach Google Analytics through Melon Cloud.") {
+            DialogSection(title: "Google services", footer: "Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, stay with Melon Cloud as anonymous daily counts.") {
                 DialogCard {
                     DialogRow(icon: "character.bubble", title: "Translate pages with Google Translate",
                               detail: "A page's text goes to Google when you translate it.", reset: { prefs.googleTranslate = false }) {
