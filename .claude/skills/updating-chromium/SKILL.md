@@ -19,8 +19,8 @@ This is a long, mostly-mechanical process with two judgement-heavy spots: **patc
 - Disk: the Chromium source is tens of GB; the build output is large. Ensure space.
 - All scripts live in `engine/build/` and are run from the `engine/` dir. `config.env` holds the pinned
   ref (`UC_MACOS_REF`). The Melon patch layer is applied only when `MELON_INTEGRATE=1`.
-- The project owner usually runs the heavy compiles. Prefer to **print the command and the check** for
-  each long step rather than spawning multi-hour builds unprompted; resume verification once they finish.
+- Prefer to **print the command and the check** for each long step rather than spawning multi-hour builds
+  unprompted; resume verification once they finish.
 
 ## Automation (use this first)
 
@@ -105,9 +105,9 @@ the new Chromium headers. **This is where Chromium internal-API churn surfaces.*
     needing options, `extensions::mojom::ViewType`, `SiteInstance::CreateForURL`, …); match the new headers.
   - **Removed APIs** — find the upstream replacement (check how current Chrome calls it).
   - **`WebContents`/extension/devtools/autofill/password plumbing** — these are the most churn-prone
-    (see `memory/mode-b-input-and-capture-gotchas.md` and `engine-*` memories for the exact seams Melon
-    relies on: `MelonURLLoaderFactory`, the context menu, extension popup/options, DevTools front-end,
-    `WasShown`, `ChromeWebUIControllerFactory` registration).
+    (the seams Melon relies on: `MelonURLLoaderFactory`, the context menu, extension popup/options,
+    DevTools front-end, `WasShown`, `ChromeWebUIControllerFactory` registration; see
+    `engine/overlay/melon/embedder/` and `engine/patches/melon/README.md`).
 - Iterate `--check` until clean, **then** the full relink:
   ```bash
   ./build/35-build-framework.sh           # full framework link (incremental after --check)
@@ -119,14 +119,14 @@ the new Chromium headers. **This is where Chromium internal-API churn surfaces.*
 ./branding/apply-branding.sh             # if present — re-skins chrome:// / strings to Melon
 ./tooling/build-app.sh                    # swift build + embed framework + sign → dist/Melon.app
 ```
-- **Check:** app assembles + signs (stable "Melon Dev" identity). Re-skinning Chrome's WebUI is a
+- **Check:** app assembles and signs (a stable signing identity keeps Keychain approvals across rebuilds). Re-skinning Chrome's WebUI is a
   recurring cost — keep branding overrides thin (string/CSS), not page forks, so they survive bumps.
 
 ## Verify it actually works (do not skip)
 
 Launch with the engine and smoke-test. Capture screenshots to confirm rendering.
 ```bash
-pkill -f "Melon.app/Contents/MacOS/Melon"; rm -f /tmp/melon-shot.png
+rm -f /tmp/melon-shot.png   # and quit any Melon you started earlier
 MELON_FORCE_ENGINE=1 dist/Melon.app/Contents/MacOS/Melon --melon-shot /tmp/melon-shot.png &
 sleep 16; # then read /tmp/melon-shot.png   (or kill -USR1 <pid> with MELON_SHOT_PATH set)
 ```
@@ -147,11 +147,11 @@ If a check regresses, it's almost always an overlay seam that moved in Chromium 
 
 ## Commit
 
-Commit in logical chunks, one-line messages, never mention AI. Typical split: the pinned ref +
-patch refreshes; the overlay API reconciliation; any branding updates. Record any non-obvious new
-Chromium-API seam in the agent memory dir so the next bump is faster.
+Commit in logical chunks with one-line messages. Typical split: the pinned ref + patch refreshes; the
+overlay API reconciliation; any branding updates. Record any non-obvious new Chromium-API seam in the
+notes below so the next bump is faster.
 
-## Lessons from the 148 → 156 bump (2026-10)
+## Lessons from the 148 → 156 bump
 
 Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melon's scripts were adapted:
 - `retrieve_and_unpack_resource.sh` → **`.py`** (10-sync/25-configure updated). The tree is now a shallow `git clone`
@@ -182,7 +182,7 @@ Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melo
   Find breakage mechanically: compare the stub's `override`s against `virtual … = 0` in `browser_window.h`.
 - Expect the full build to take many hours (44k steps at M156).
 
-## Lessons from the 156 → 157 bump (2026-11)
+## Lessons from the 156 → 157 bump
 
 - All Melon patches (0003…0014) applied unchanged; `check-patches.sh` caught nothing. The cost was all tooling.
 - **Keep the old tree:** `mv build/src build/src-<old>` before `bump-chromium.sh` (instant; `CLEAN=1` won't remove a
@@ -196,7 +196,7 @@ Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melo
   breaks. `25-configure.sh` reuses a Metal toolchain already mounted under
   `/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*` via
   `angle_metal_toolchain_dir` (stable link `out/Default/metal-toolchain`; re-run configure if the mount name changes).
-  The proper fix is `xcodebuild -downloadComponent MetalToolchain` (owner's call).
+  The proper fix is `xcodebuild -downloadComponent MetalToolchain`.
 - **TypeScript leak:** Chromium's `third_party/node/node_modules/@typescript-eslint/*` lacks some `.d.ts`; the lookup
   walks up out of the tree into Melon's repo-root pnpm `node_modules` and `ts_library` fails with "Undeclared
   dependencies to definition files". `25-configure.sh` writes `export {}` stubs for the missing type entry points.
@@ -209,7 +209,7 @@ Upstream (ungoogled-chromium-macos) changed its tooling between these tags; Melo
   tab-scoped UnownedUserData (`From(tab)`), `TabStripModelChange` is a variant with `SelectionOnly`.
 - Background tasks are capped at 2 h: run the full build with `nohup … & disown` and poll the log.
 
-## Lessons from the 157 → 158 bump (2026-11, ahead of the macOS release)
+## Lessons from the 157 → 158 bump (ahead of the macOS release)
 
 ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos released it, so Melon ran **ahead of macOS**:
 - `config.env` keeps `UC_MACOS_REF` at the last macOS release and adds `UC_REF` (the ungoogled-chromium submodule
@@ -222,7 +222,7 @@ ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos releas
   `curl https://static.rust-lang.org/dist/<date>/channel-rust-nightly.toml` shows the commit), the matching
   `[rustc-dev]`, the `rustc_version` string in `fix-build-with-rust.patch` (`rustc -V | tr -dc '[:alnum:]'`), and
   `CRUBIT_REVISION` + its sha512 in `[crubit]`. Then refresh the macOS patches against the tree.
-- **Prepare off to the side** while someone else uses the tree: clone the macOS repo to a scratch dir, run
+- **Prepare off to the side** while the tree is in use: clone the macOS repo to a scratch dir, run
   `retrieve_and_unpack_resource.py -g` there (it clones into `<that repo>/build/src`; ~16 min), then `mv` the finished
   `src` into place (same volume = instant). Only `uc_staging/.gclient*` keeps the scratch path; nothing in the build does.
 - Don't trust a reverse `patch --dry-run` as "already applied" for pure-deletion hunks: BSD patch fuzzes the reverse
@@ -235,8 +235,8 @@ ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos releas
   `stdlib_files` (Chromium's own toolchain no longer needs them) but the nightly's prebuilt `libstd.rlib` does →
   `undefined symbol: gimli::…` at the first Rust-linking executable (`root_store_tool`). Fix: GN arg
   `added_rust_stdlib_libs = ["addr2line","adler2","gimli","miniz_oxide"]` (in the macOS diff's `flags.macos.gn`).
-- **Metal:** the MobileAsset mount 157 reused disappears (cryptexd unmounts it). The owner installed
-  `xcodebuild -downloadComponent MetalToolchain` (27B47), which `25-configure.sh` now finds through `xcrun metal` first.
+- **Metal:** the MobileAsset mount 157 reused disappears (cryptexd unmounts it). Install it with
+  `xcodebuild -downloadComponent MetalToolchain`; `25-configure.sh` finds it through `xcrun metal` first.
   Last resort without it: `build/metal-replay-toolchain.sh <old src>` replays an earlier build's ANGLE shader outputs,
   sha256-checked against the (unchanged) `mtl_internal_shaders_autogen.metal`.
 - Melon patches (0003…0014 + patches/0003…0007) all applied unchanged again.
@@ -249,7 +249,7 @@ ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos releas
 - Timings at 158: scratch clone 16 min, ungoogled+macOS patches + domain substitution ~3 min, configure (incl. bindgen
   + Crubit) ~10 min, full build 44.9k steps in 2 h 13 min (+ ~10k steps the earlier `--check` had built), framework
   relink/stage a few minutes. `tooling/melon-version.sh` takes the version from `UC_MACOS_DIFF`'s name when set.
-- Smoke recipe that never touches the owner's Melon: `MELON_APP_PATH=dist/test/Melon.app ./tooling/build-app.sh`, then
+- Smoke recipe that never touches your everyday Melon: `MELON_APP_PATH=dist/test/Melon.app ./tooling/build-app.sh`, then
   launch `dist/test/Melon.app/Contents/MacOS/Melon` with an isolated `MELON_USER_DATA_DIR`/`MELON_APP_SUPPORT`/
   `MELON_HOME` + `--melon-open`/`--melon-eval`, screenshots via `MELON_SHOT_PATH` + `kill -USR1 <pid>`; permission
   prompts via `--melon-test-perm <page>` (logs `requests=… shown=… panel=`); tool tabs via `--melon-test-tools a,b`;

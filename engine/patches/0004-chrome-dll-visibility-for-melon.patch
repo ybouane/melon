@@ -1,4 +1,4 @@
-# Widen chrome_dll's GN visibility so Melon.framework can link it (PLAN.md §15, §16).
+# Widen chrome_dll's GN visibility so Melon.framework can link it.
 #
 # On macOS, chrome/BUILD.gn's mac_framework_bundle("chrome_framework") links the `chrome_dll`
 # source_set, which (on a non-component build) bundles //chrome:dependencies + //content/public/app

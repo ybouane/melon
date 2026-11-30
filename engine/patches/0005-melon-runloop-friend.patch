@@ -1,6 +1,6 @@
 # Befriend Melon's external (host-driven) UI message pump in base::RunLoop so it can call the
 # private RunLoop::BeforeRun()/AfterRun() — exactly as the iOS MessagePumpUIApplication does
-# (PLAN.md §2.1, §15, §16; Mode B "external message pump" in engine/EMBEDDING_STATUS.md).
+#.
 #
 # Why: in Melon's embed the Swift shell owns `[NSApp run]` and the Chromium browser process is
 # brought up non-blocking (BrowserMainRunner::Initialize only — never the blocking Run()). The UI

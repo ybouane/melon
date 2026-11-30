@@ -111,8 +111,8 @@ Browser-wide preferences live in `Prefs` (`macos/Sources/Melon/UI/SettingsWindow
 3. If it affects the window look, copy it into `Theme.look` in `syncLook()` and read it where the chrome is drawn
    (`UI/Theme.swift`, `UI/ChromeLook.swift`). Add it to `resetAppearance()`.
 4. Add a control to `SettingsView` in the same file.
-5. Add a screenshot scenario if it changes visuals (see `tooling/audit-design.sh` for how options are set per run with
-   `UI="key=value"`).
+5. Check it visually with a screenshot (see [testing-and-debugging.md](testing-and-debugging.md)); `MELON_UI_<key>=value`
+   overrides an option for a test run.
 
 Other common shell entry points:
 

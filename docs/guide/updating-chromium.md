@@ -22,8 +22,8 @@ top. The pin is `UC_MACOS_REF` in `engine/config.env`. Rationale: [docs/adr/0001
      [engine/patches/melon/README.md](../../engine/patches/melon/README.md).
    - `engine/patches/*.patch`: embedder plumbing, such as registering the `//melon/embedder` targets in the root
      `BUILD.gn` (0003), `chrome/BUILD.gn` visibility (0004), a `base::RunLoop` friend (0005), relaxing the
-     `AppController` check (0006) and a DevTools target type (0007). `0001`/`0002` are old templates for
-     `chrome://melon` and are expected to be skipped.
+     `AppController` check (0006) and a DevTools target type (0007). `0001`/`0002` are unused templates for
+     `chrome://melon` and are skipped.
 3. **The overlay.** `engine/overlay/` is copied into the tree with `rsync`. It only adds files (paths mirror the
    Chromium tree); it never modifies upstream files. The important part is `engine/overlay/melon/embedder/`, which
    builds `Melon.framework`: `melon_engine.mm` (the ObjC `MelonEngine` class the shell talks to),
@@ -39,7 +39,7 @@ small and single-purpose so they survive bumps.
   holds against the new code.
 - **Overlay compile errors**: the overlay uses many internal Chromium APIs (`WebContents`, extensions, DevTools,
   autofill, `BrowserWindow`). Classes move, signatures change, virtuals are added or removed. The skill lists the
-  breaks seen in the 148 to 156 bump.
+  breaks seen in earlier bumps.
 - **gn args**: a new Chromium can rename or drop build flags.
 
 ## Tooling
@@ -64,8 +64,8 @@ Run from `engine/`:
 cd .. && ./tooling/build-app.sh
 ```
 
-`.github/workflows/engine-check.yml` runs the two read-only checks nightly on a self-hosted runner labelled
-`melon-engine`. GitHub-hosted runners cannot hold a Chromium tree.
+`.github/workflows/engine-check.yml` runs the two read-only checks on a self-hosted macOS runner labelled
+`melon-engine` (GitHub-hosted runners cannot hold a Chromium tree); it does nothing in forks without such a runner.
 
 ## After the bump
 

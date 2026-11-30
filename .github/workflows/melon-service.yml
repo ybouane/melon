@@ -3,7 +3,6 @@
 # cross-compile from one runner. For one release cycle each target also gets its Node build (`<arch>-node`, Node 22 LTS
 # + node-pty cross-compiled with Zig), the installer's fallback on hosts the binary can't run on; the darwin Node build
 # is also what the Mac app bundles. Windows still ships the Node build only. The Core's tests run under Node 22 and Bun.
-# Sign with the release key to enable verified updates.
 name: melon-service runtime
 on:
   workflow_dispatch:
@@ -15,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # darwin binaries are signed ad hoc here (hardened runtime + JIT); release.mjs signs them with the Developer ID.
+          # darwin binaries are signed ad hoc here (hardened runtime + JIT).
           - { os: macos-14, name: darwin-arm64, bun: "darwin:arm64", node: "darwin:arm64" }
           - { os: macos-13, name: darwin-x64, bun: "darwin:x64", node: "darwin:x64" }
           - { os: ubuntu-22.04, name: linux, bun: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl", node: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl" }

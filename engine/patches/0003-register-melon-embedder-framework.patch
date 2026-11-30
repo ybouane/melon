@@ -1,5 +1,5 @@
 # Registers the Melon embedding framework (//melon/embedder:Melon) in the root build graph so
-# `gn gen` + ninja can build it (PLAN.md §15, §16). The overlay (engine/overlay/melon/) supplies
+# `gn gen` + ninja can build it. The overlay (engine/overlay/melon/) supplies
 # melon/embedder/{melon_engine.h,melon_engine.mm,BUILD.gn,framework-Info.plist}; this patch adds
 # the two targets to the gn_all group's is_mac branch.
 #

@@ -42,7 +42,7 @@ macOS shell. The repo dir is historically named `commander`; the product is **Me
    framing server on the unix socket + the RPC dispatcher (`core/src/sync/server.ts`).
 4. **Web tools** — single‑pane React apps; one per `melon://<tool>` origin; connect back to the Core RPC.
 
-Design source of truth: `PLAN.md`. Engine status: `engine/EMBEDDING_STATUS.md`.
+Contributor guide: `AGENTS.md` and `docs/guide/`. Engine notes: `engine/EMBEDDING_STATUS.md`.
 
 ## Key conventions
 
@@ -70,7 +70,7 @@ engine/build/35-build-framework.sh --check     # fast compile-check (no link) �
 open dist/Melon.app                             # or: MELON_FORCE_ENGINE=1 dist/Melon.app/Contents/MacOS/Melon
 ```
 
-Updating the Chromium base: see the **`updating-chromium`** skill (`.claude/skills/updating-chromium/`).
+Updating the Chromium base: see `docs/guide/updating-chromium.md` and the **`updating-chromium`** skill (`.claude/skills/updating-chromium/`).
 
 ## Working agreements (from the project owner)
 
@@ -82,9 +82,3 @@ Updating the Chromium base: see the **`updating-chromium`** skill (`.claude/skil
   than auto‑running brew/pip/system‑Python installs. The framework relink is incremental after a `--check`.
 - **Review before claiming done**: grep *all* call sites + check edge transitions; verify with a smoke
   screenshot (`--melon-shot <path>` at launch, or `kill -USR1 <pid>` → `MELON_SHOT_PATH`).
-- Persistent agent memory lives in
-  `/Users/ybouane/.claude/projects/-Volumes-ExternalSSD-Projects-SideProjects-commander/memory/`.
-
-## Known follow‑ups
-
-- **Password/autofill engine reuse (implemented, awaiting first runtime verification):** `MelonPasswordManagerClient` (engine overlay) subclasses `ChromePasswordManagerClient`, routes the save/update prompt to the native banner, and `kCredentialsEnableService` is forced on per profile; legacy Keychain logins migrate into the login DB. Don't touch `BUILD.gn` before the planned Chromium rebuild (gn regen switches the SDK → full rebuild).

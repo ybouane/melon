@@ -1,5 +1,5 @@
 # Report a bare top-level Melon page as a DevTools "page" target so Inspect Element populates the
-# Elements DOM tree (PLAN.md §15, §16).
+# Elements DOM tree.
 #
 # Melon embeds a top-level content::WebContents WITHOUT a chrome Browser / TabStripModel, so it is
 # not a tabs::TabInterface, WebUI, Isolated Web App, extension, or views::WebView — every branch in

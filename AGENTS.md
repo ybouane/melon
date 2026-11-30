@@ -21,10 +21,8 @@ The repo directory may be named `commander` on some machines. The product is Mel
 | `core/` | The Core: Node/TypeScript backend launched by the shell. One module per feature (`core/src/modules/`), RPC server (`core/src/sync/server.ts`), capability gating (`core/src/capabilities.ts`). |
 | `apps/browser-chrome/` | The web tools (React + Vite). Each tool is one pane (`src/panes/*Pane.tsx`) served on its own `melon://<tool>/` origin. |
 | `packages/` | Shared TS packages: `types` (domain types), `rpc-protocol` (typed RPC methods + events), `client` (browser RPC client + React hooks), `layout` (pane kinds), `ui` (design tokens + CSS), `agent-adapters` (Claude/Codex/… agent drivers). |
-| `connect/` | Melon Connect worker (Cloudflare Workers). Optional; see `docs/MELON-REMOTE.md`. |
-| `tooling/` | App assembly + signing (`build-app.sh`), run/screenshot/smoke/audit scripts. |
-| `docs/` | Design and status docs. Contributor guide in `docs/guide/`. |
-| `PLAN.md` | Original product and technical design (long; some parts predate the current code). |
+| `tooling/` | App assembly + signing (`build-app.sh`), run/screenshot/smoke scripts. |
+| `docs/` | Design docs. Contributor guide in `docs/guide/`. |
 | `.claude/skills/updating-chromium/` | Step-by-step procedure for bumping the Chromium base. Useful to any agent, not only Claude. |
 
 ## Architecture in brief
@@ -123,6 +121,6 @@ These are technical rules that apply to every contributor:
 | Recipes: new tool, RPC method, setting, engine call | [docs/guide/extending.md](docs/guide/extending.md) |
 | Tests, screenshots, logs | [docs/guide/testing-and-debugging.md](docs/guide/testing-and-debugging.md) |
 | Bumping Chromium | [docs/guide/updating-chromium.md](docs/guide/updating-chromium.md) |
-| Current feature state and known gaps | [docs/FEATURES-AND-ARCHITECTURE.md](docs/FEATURES-AND-ARCHITECTURE.md), [docs/BROWSER-ANALYSIS.md](docs/BROWSER-ANALYSIS.md) |
-| Engine embedding history and status | [engine/EMBEDDING_STATUS.md](engine/EMBEDDING_STATUS.md) |
+| Current features and known limitations | [docs/FEATURES-AND-ARCHITECTURE.md](docs/FEATURES-AND-ARCHITECTURE.md) |
+| How the engine is embedded | [engine/EMBEDDING_STATUS.md](engine/EMBEDDING_STATUS.md) |
 | Security model of the RPC surface | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) |

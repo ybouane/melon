@@ -59,18 +59,7 @@ Melon dies (needs Accessibility permission for System Events).
 
 The in-app captures (`Capture.swift`) draw the main window's content view with `cacheDisplay` and composite each engine
 pane from a Chromium compositor read-back, so they need no Screen Recording permission. They don't include separate
-windows such as popovers or menus; use `screencapture -l` (as the audit harness does) for those.
-
-### UI audit
-
-`tooling/audit-shots.sh` runs scripted scenarios (`tooling/audit-scenarios.sh`) against isolated instances seeded with
-sample Spaces and a sample repo, and writes screenshots to `docs/audit/shots/` (gitignored). `tooling/audit-report/`
-builds an HTML report from them. Full instructions, permissions and capture caveats: [docs/audit/README.md](../audit/README.md).
-
-```bash
-tooling/audit-shots.sh          # all scenarios
-tooling/audit-shots.sh 50       # one group, by numeric prefix
-```
+windows such as popovers or menus; use `screencapture -l` for those.
 
 ## Driving a running app
 
@@ -103,4 +92,4 @@ Common failures:
 | A tool's call fails with `permission_denied` | The method isn't in that tool's `TOOL_CAPS` (`core/src/capabilities.ts`). |
 | Terminal or durable state silently missing | Core's native addons were built for a different Node ABI. Rebuild the Core with the Node that runs it (`core/dist/.node`, `MELON_NODE`). |
 
-Deeper, engine-specific history of crashes and fixes is in [engine/EMBEDDING_STATUS.md](../../engine/EMBEDDING_STATUS.md).
+Engine-specific notes (crash causes, how the embedding works) are in [engine/EMBEDDING_STATUS.md](../../engine/EMBEDDING_STATUS.md).

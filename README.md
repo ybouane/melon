@@ -11,7 +11,7 @@ Built by **[@ybouane](https://x.com/ybouane)** · see also [FlashRaw](https://fl
 Real Chromium · Manifest V3 extensions · Claude & Codex · Local or over SSH · Synced across devices · Open source
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Chromium 156](https://img.shields.io/badge/Chromium-156-4285F4.svg)](engine/README.md)
+[![Chromium 158](https://img.shields.io/badge/Chromium-158-4285F4.svg)](engine/README.md)
 [![macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](https://melon.surf)
 
 Melon is a Chromium browser built around **Spaces**. Each Space is a project: its tabs, terminal, editor, git and

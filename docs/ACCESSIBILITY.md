@@ -37,7 +37,7 @@ kill -USR2 <pid>                                         # dump on demand
 ```
 Lines tagged `<-- MISSING LABEL` are unlabeled buttons/images. Output prefix: `[ax]`.
 
-## Not done / known gaps
+## Known limitations
 
 - Dynamic Type: macOS has no system text-size setting; chrome uses fixed point sizes. Not addressed.
 - Hover-only close buttons are reachable by action, not by Tab.
@@ -45,7 +45,6 @@ Lines tagged `<-- MISSING LABEL` are unlabeled buttons/images. Output prefix: `[
 - Arrow-key list navigation covers the regular tab list, not pinned tiles or bookmarks.
 - Detached windows (ImportSheet, ConnectionsSettings, SpaceEditor, ScreenshotStudio, FilePicker) were only touched for
   motion; their label coverage is unaudited.
-- Not yet verified at runtime with VoiceOver (build-verified only).
 
 ## Manual VoiceOver checklist (⌘F5 to toggle VO)
 

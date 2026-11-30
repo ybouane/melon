@@ -1,4 +1,4 @@
-# TEMPLATE PATCH — regenerate context against the pinned Chromium before building (PLAN.md §15).
+# TEMPLATE PATCH — regenerate context against the pinned Chromium before building.
 # Registers melon::MelonUI (engine/overlay/chrome/browser/melon/) with the WebUI
 # factory so chrome://melon resolves to the privileged browser-chrome page. The exact file
 # path and surrounding lines drift between Chromium milestones; this shows the integration point.

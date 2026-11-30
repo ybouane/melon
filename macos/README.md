@@ -1,62 +1,42 @@
-# Melon — native macOS shell
+# Melon: native macOS shell
 
-Swift, AppKit-cored + SwiftUI islands (PLAN.md §2.1, §16). Owns the window, the **native
-SwiftUI sidebar + right rail**, launches the Core, and hosts the web content area — with a
-clean seam between the production Chromium (ungoogled-chromium) embedding and the dev-host WebView.
+Swift, AppKit at the core with SwiftUI views inside (SwiftPM package, `Sources/Melon`). The shell owns the window,
+sidebar, tab strip, command bar, Spaces and settings. It launches the Core, loads `Melon.framework` (the Chromium
+engine) at runtime and hosts web pages and tools as native views. No Electron.
 
-## What's here
+## Layout
 
 ```
 Sources/Melon/
-├── main.swift                 # NSApplication entry (AppKit-cored)
-├── AppDelegate.swift          # lifecycle: launch Core, open window, menu
-├── MainWindowController.swift  # NSSplitViewController: sidebar | web content | rail
-├── CoreProcess.swift          # spawns & supervises the Node/TS Core
-├── RPC/
-│   ├── Protocol.swift          # Codable mirror of @melon/rpc-protocol (Spaces…)
-│   └── MelonClient.swift   # URLSessionWebSocket client → the Core bridge (§2.3)
-├── UI/
-│   ├── AppModel.swift          # ObservableObject; native chrome state from the Core
-│   ├── SidebarView.swift       # NATIVE SwiftUI sidebar (§4, §5)
-│   └── RightRailView.swift     # NATIVE SwiftUI widget rail (§4, §13)
-└── Web/
-    ├── WebContent.swift        # WebContentHosting protocol + factory
-    ├── ContentWebView.swift    # dev-host WKWebView surface
-    └── EngineContentView.swift # production Chromium (ungoogled-chromium) embedding seam (§2.1, §15)
+├── main.swift, AppDelegate.swift   # entry, lifecycle, menu bar
+├── MainWindowController.swift      # one browser window
+├── CoreProcess.swift               # spawns and supervises the Node/TS Core
+├── Browser/                        # tabs, panes, engine bridge, passwords, downloads, extensions, melon:// pages
+├── UI/                             # sidebar, top bar, command bar, settings, theme
+├── RPC/                            # client for the Core over its unix socket, Codable mirrors of Core types
+├── Cloud/                          # optional account and sync client
+├── Diagnostics/, Update/, Support/ # crash reports, self-update, helpers
+Tests/MelonTests/                   # `swift test`
 ```
 
-## Build & run (dev)
+Details of each part: [docs/guide/architecture.md](../docs/guide/architecture.md).
+
+## Build and run
+
+The easy path is `./tooling/build-app.sh`, which builds the shell, embeds the engine if it has been built, and signs
+`dist/Melon.app` (see [docs/guide/building.md](../docs/guide/building.md)). For quick iteration on the shell only:
 
 ```bash
-# 1. Build the Core + web apps (once), then the Core will be auto-launched by the shell.
-(cd .. && pnpm build)
-
-# 2. Run the web apps dev server (so the content area has something to show) OR rely on the
-#    bundled static build the shell finds at apps/browser-chrome/dist/index.html.
-(cd .. && pnpm dev:host)        # optional; serves http://localhost:5173
-
-# 3. Build & run the shell.
-swift build
-MELON_WEB_URL=http://localhost:5173 swift run Melon
+(cd .. && pnpm install && pnpm build)   # Core + web tools, once
+swift build                             # compile check
+swift test
 ```
 
-Environment:
-- `MELON_WEB_URL` — where the content area loads the web apps (default: bundled dist, then
-  `http://localhost:5173`).
-- `MELON_CORE_ENTRY` — explicit path to `core/dist/index.js` (else auto-discovered).
-- `MELON_FORCE_ENGINE=1` — pretend the engine is present (for wiring the embedding path).
+Useful environment variables: `MELON_FORCE_ENGINE=1` (use the Chromium engine; always test with it),
+`MELON_CORE_ENTRY` (explicit path to `core/dist/index.js`). The full list is in
+[docs/guide/building.md](../docs/guide/building.md).
 
-## Content surface: dev host vs. engine
+## Content surface: engine vs. fallback
 
-`WebContentFactory.make()` returns the **EngineContentView** (embeds the ungoogled-chromium fork's
-`WebContents` as an `NSView`, full Web-Store MV3) when the built engine framework is present
-(`engine/build/out/Melon.framework`), otherwise the **DevWebContentView** (WKWebView). This
-is the §18.2 de-risking spine: the Workspace is host-portable, so swapping the dev view for the
-engine is a swap, not a rewrite. **No Electron** — the dev surface is just a preview WebView.
-
-## Packaging (distribution)
-
-A `swift build` executable is for fast iteration / CI compile-checks. The shipped app is a
-Developer ID-signed, **notarized** `.app` with Info.plist (ATS localhost exception for dev,
-none needed for the engine), entitlements Chromium requires, and Melon's own updater (docs/UPDATES.md) — produced
-by `tooling/` against the built engine (§16). The ungoogled-chromium-macos pipeline is inherited for this.
+When `Melon.framework` is present the shell embeds Chromium's `WebContents` as `NSView`s (`EngineWebTab`). Without it
+tabs fall back to WKWebView (`WKWebTab`), which exists only for UI development and is not the product.
