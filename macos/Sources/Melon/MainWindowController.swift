@@ -452,6 +452,48 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 for (d, f) in steps { t += d; DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
             }
         }
+        // Dev: --melon-test-tool-restore <folder> <1|2>: 1 opens Files in a Space on <folder>, goes into its "sub" folder,
+        // waits for the tab to be saved and quits; 2 (the next launch) opens the restored Files tab and says which folder
+        // it shows ("tool-restore:" lines).
+        if let i = CommandLine.arguments.firstIndex(of: "--melon-test-tool-restore"), i + 2 < CommandLine.arguments.count {
+            let folder = CommandLine.arguments[i + 1], phase = CommandLine.arguments[i + 2]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self else { return }
+                struct Sp: Decodable { let id: String }
+                let js = { (tab: UUID, code: String) async -> String? in
+                    guard let host = self.browser.host(for: tab) else { return nil }
+                    return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+                        MainActor.assumeIsolated { host.evaluateJS(code) { c.resume(returning: $0) } }
+                    }
+                }
+                Task { @MainActor in
+                    if phase == "1" {
+                        guard let sp = await self.model.client.tryCall("spaces.create", params: ["name": "Restore", "folder": ["path": folder]], as: Sp.self)
+                        else { NSLog("[Melon] tool-restore: no Space"); return }
+                        await self.model.refresh()
+                        self.model.activeSpaceId = sp.id; self.browser.currentSpaceId = sp.id
+                        let tab = self.browser.newTab(url: BrowserModel.toolURL("files"), kind: .tool)
+                        try? await Task.sleep(for: .seconds(5))
+                        let r = await js(tab, "(() => { const e = document.querySelector('[data-path=\"sub\"]'); if (!e) return {ok:false}; e.dispatchEvent(new MouseEvent('dblclick', {bubbles:true})); return {ok:true} })()")
+                        try? await Task.sleep(for: .seconds(3))
+                        let r2 = await js(tab, "(() => { const e = document.querySelector('[data-path=\"sub/inner.txt\"]'); if (e) e.dispatchEvent(new MouseEvent('click', {bubbles:true})); return {href: location.href} })()")
+                        try? await Task.sleep(for: .seconds(2))
+                        NSLog("[Melon] tool-restore: 1 dblclick=%@ page=%@ tab=%@", r ?? "nil", r2 ?? "nil", self.browser.info(tab)?.url ?? "nil")
+                        self.browser.persistSession()
+                        try? await Task.sleep(for: .seconds(1))
+                        NSApp.terminate(nil)
+                    } else {
+                        guard let t = self.browser.tabs.first(where: { $0.kind == .tool && ($0.toolKind ?? "") == "files" }) else { NSLog("[Melon] tool-restore: 2 no Files tab"); return }
+                        NSLog("[Melon] tool-restore: 2 saved=%@", t.url)
+                        if let sid = t.spaceId { self.model.activeSpaceId = sid; self.browser.currentSpaceId = sid }
+                        self.browser.select(t.id)
+                        try? await Task.sleep(for: .seconds(6))
+                        let r = await js(t.id, "({href: location.href, inner: !!document.querySelector('[data-path=\"sub/inner.txt\"]'), selected: !!document.querySelector('[data-path=\"sub/inner.txt\"][aria-selected=\"true\"]')})")
+                        NSLog("[Melon] tool-restore: 2 page=%@", r ?? "nil")
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-agent-move <folder>: two Spaces on <folder>, a Claude session from CLAUDE_CONFIG_DIR picked up in
         // the first and its tab moved to the second; the log says where the conversation and its badge went
         // ("agent-move:" lines).
