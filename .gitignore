@@ -69,3 +69,4 @@ tooling/audit-site/sample.bin
 /docs/audit/
 *.db-shm
 *.db-wal
+.melon/
