@@ -63,6 +63,7 @@ enum SyncMapper {
                               availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: remote,
                               hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])), serverName: SpacePlace.displayName(nonEmpty(d["serverName"])))
         out.folderPath = nonEmpty(d["folderPath"])
+        if out.icon?.hasPrefix("img:") == true { out.iconImage = nonEmpty(d["iconImage"]) }
         // A location someone chose (on any device) speaks for the Space over the older fields, which an older build may
         // have rewritten: the device whose server hosts it, or the SSH server.
         if let l = location(d) {

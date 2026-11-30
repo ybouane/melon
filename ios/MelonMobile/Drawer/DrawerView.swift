@@ -918,7 +918,7 @@ private struct SpaceSelector: View {
         case AppModel.privateSpaceId: Image(systemName: "eye.slash").font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
         default:
             let s = model.directory.space(id: id)
-            SpaceIcon(icon: s?.icon, name: s?.name ?? "", size: size)
+            SpaceIcon(icon: s?.icon, image: s?.iconImage, name: s?.name ?? "", size: size)
                 // The Space's agents, rolled up as on the Mac's switcher: needs you, then working, then has updates.
                 .overlay(alignment: .topTrailing) {
                     AgentStatusDot(badge: model.agentActivity.badge(for: id), size: 11).offset(x: 3, y: -3)

@@ -58,6 +58,8 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     public var id: String
     public var name: String
     public var icon: String?
+    /// An uploaded icon's picture (`icon` is then "img:<id>"): a small PNG, base64, from the Space's encrypted record.
+    public var iconImage: String?
     /// Hex `#rrggbb`.
     public var accent: String?
     public var accent2: String?

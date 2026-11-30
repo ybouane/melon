@@ -208,12 +208,30 @@ struct GrainOverlay: View {
 /// A Space's icon: an emoji as text, an SF Symbol name as a symbol, else the first letter.
 struct SpaceIcon: View {
     var icon: String?
+    var image: String? = nil
     var name: String
     var size: CGFloat = 18
 
+    /// Decoded uploaded icons, by icon id (an id's picture never changes).
+    @MainActor private static var decoded: [String: UIImage] = [:]
+    @MainActor private static func picture(_ icon: String?, _ data: String?) -> UIImage? {
+        guard let icon, icon.hasPrefix("img:") else { return nil }
+        if let c = decoded[icon] { return c }
+        guard let data, let img = Data(base64Encoded: data).flatMap(UIImage.init(data:)) else { return nil }
+        decoded[icon] = img
+        return img
+    }
+
     var body: some View {
         Group {
-            if let icon, !icon.isEmpty, icon.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || $0.value > 0x2000 }),
+            if let pic = Self.picture(icon, image) {
+                Image(uiImage: pic).resizable().interpolation(.high).scaledToFill()
+                    .frame(width: size * 1.2, height: size * 1.2)
+                    .clipShape(.rect(cornerRadius: size * 0.34, style: .continuous))
+            } else if icon?.hasPrefix("img:") == true {
+                Text(String(name.first ?? "•").uppercased())
+                    .font(.system(size: size * 0.8, weight: .bold, design: .rounded))
+            } else if let icon, !icon.isEmpty, icon.unicodeScalars.contains(where: { $0.properties.isEmojiPresentation || $0.value > 0x2000 }),
                !icon.contains(".") {
                 Text(icon).font(.system(size: size))
             } else if let icon, !icon.isEmpty, UIImage(systemName: icon) != nil {

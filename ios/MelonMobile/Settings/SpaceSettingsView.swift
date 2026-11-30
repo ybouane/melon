@@ -162,7 +162,7 @@ struct SpaceSettingsView: View {
         return Section {
             HStack(spacing: 14) {
                 // A swatch of the Space's own surface, with its ink, as its window looks on the Mac.
-                SpaceIcon(icon: space.icon, name: space.name, size: 24)
+                SpaceIcon(icon: space.icon, image: space.iconImage, name: space.name, size: 24)
                     .foregroundStyle(theme.inkIsDark ? Color.black.opacity(0.85) : .white)
                     .frame(width: 48, height: 48)
                     .background { SpaceBackgroundView.surface(theme) }
