@@ -529,6 +529,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
+        // Dev: --melon-test-csp <folder>: opens each mini app in a Space on <folder> and says whether it drew, has its
+        // page context, and whether a script injected into it ran ("csp-test:" lines; it must not).
+        if let folder = Self.argValue("--melon-test-csp") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                guard let self else { return }
+                struct Sp: Decodable { let id: String }
+                Task { @MainActor in
+                    guard let sp = await self.model.client.tryCall("spaces.create", params: ["name": "CSP", "folder": ["path": folder]], as: Sp.self) else { return }
+                    await self.model.refresh()
+                    self.model.activeSpaceId = sp.id; self.browser.currentSpaceId = sp.id
+                    let tools: [(String, [String: String])] = [("terminal", [:]), ("editor", ["path": "a.ts"]), ("files", [:]), ("git", [:]),
+                                                               ("agents", [:]), ("notes", [:]), ("tasks", [:]), ("search", ["query": "hello"])]
+                    let probe = "(() => { window.__x = 0; const s = document.createElement('script'); s.textContent = 'window.__x = 1'; document.head.appendChild(s); " +
+                        "return { text: (document.body.innerText || '').length, nodes: document.querySelectorAll('*').length, ctx: !!window.__melonContext, injected: window.__x, xterm: !!document.querySelector('.xterm-screen'), monaco: !!document.querySelector('.monaco-editor') } })()"
+                    for (kind, params) in tools {
+                        let tab = self.browser.newTab(url: BrowserModel.toolURL(kind, params: params), kind: .tool)
+                        try? await Task.sleep(for: .seconds(6))
+                        let r: String? = await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+                            guard let h = self.browser.lifecycleHost(tab) else { return c.resume(returning: nil) }
+                            h.evaluateJS(probe) { c.resume(returning: $0) }
+                        }
+                        NSLog("[Melon] csp-test: %@ %@", kind, r ?? "nil")
+                        if let p = ProcessInfo.processInfo.environment["MELON_SHOT_DIR"] { WindowCapture.capture(to: "\(p)/\(kind).png") }
+                    }
+                }
+            }
+        }
         // Dev: --melon-test-agent-move <folder>: two Spaces on <folder>, a Claude session from CLAUDE_CONFIG_DIR picked up in
         // the first and its tab moved to the second; the log says where the conversation and its badge went
         // ("agent-move:" lines).
@@ -1407,7 +1434,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         // Dev: --melon-test-synced-bg <urlA> <urlB> <urlX>: A loaded in the background, B in front; another device moves A
-        // to X (a synced record). A must not load X until it is opened ('s loop). Logs "synced-bg-test: …".
+        // to X (a synced record). A must not load X until it is opened (the loop). Logs "synced-bg-test: …".
         if role == .primary, let a = Self.argValue("--melon-test-synced-bg"),
            let i = CommandLine.arguments.firstIndex(of: "--melon-test-synced-bg"), CommandLine.arguments.count > i + 3,
            let ua = URL(string: a), let ub = URL(string: CommandLine.arguments[i + 2]) {
@@ -1759,7 +1786,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // this is what makes docked DevTools feel native (close/dock-right/etc. all work from within).
         // The engine holds ONE observer for the app, so it's installed once and routes each action to the window whose
         // DevTools sent it (a per-window closure was replaced by every new window and lost when that window closed, so
-        // the docked front-end never got its layout and stayed hidden behind the page:).
+        // the docked front-end never got its layout and stayed hidden behind the page).
         if !Self.devToolsObserverInstalled {
             Self.devToolsObserverInstalled = true
             EngineBridge.shared.engine?.setDevToolsDockObserver? { action in

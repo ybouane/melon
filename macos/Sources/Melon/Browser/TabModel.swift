@@ -68,7 +68,7 @@ struct TabInfo: Identifiable, Equatable {
     /// Where the pinned URL landed the last time it was opened (a site that redirects, `/` → `/inbox`): still home.
     var pinnedLanding: String?
     /// Another device moved this tab to this address while its page was loaded here but not on screen: it loads when the
-    /// tab is opened (loading it right away made sites that rewrite their own address push it back, a loop:).
+    /// tab is opened (loading it right away made sites that rewrite their own address push it back, a loop).
     var syncedURL: String?
 
     /// A Favorite or a Pinned-section web tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have.

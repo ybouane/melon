@@ -1021,7 +1021,7 @@ class MelonTrustedPrompt : public permissions::PermissionPrompt {
 };
 
 // File System Access requests (a site asking to read or edit files and folders it was given, e.g. "Reconnect" after a
-// restart). Chrome shows them in Views bubbles anchored to a BrowserView that Mode B doesn't have ( crashed),
+// restart). Chrome shows them in Views bubbles anchored to a BrowserView that Mode B doesn't have,
 // so FileSystemAccessPermissionRequestManager hands them here (patch 0014) and they use the same native card as the
 // other permissions: kinds "files-read" / "files-edit". The callback answers the manager (it's bound to a weak ptr, so a
 // closed tab makes it a no-op).
@@ -2971,9 +2971,6 @@ MelonArgv& GetMelonArgv() {
     if (getenv("MELON_MOCK_KEYCHAIN")) {  // unattended CI/smoke only; real Keychain otherwise
       a->store.push_back("--use-mock-keychain");
     }
-    if (getenv("MELON_TEST_IGNORE_CERT_ERRORS")) {  // local HTTPS test pages only (card-save needs a secure context)
-      a->store.push_back("--ignore-certificate-errors");
-    }
     // Suppress the standalone Chrome Browser window. Because Melon.framework links //chrome and
     // runs ChromeMainDelegate, chrome's normal startup (StartupBrowserCreator::ProcessCmdLineImpl,
     // invoked from ChromeBrowserMainParts after PreMainMessageLoopRun) would auto-create a regular
@@ -4245,7 +4242,7 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
   }
 
   // Reloading a page a form sent (POST): Chrome asks before sending the form again. Content's default does nothing,
-  // so without this every reload of such a page was silently dropped ("tabs don't load, even on reload":).
+  // so without this every reload of such a page was silently dropped ("tabs don't load, even on reload").
   void ShowRepostFormWarningDialog(content::WebContents* source) override {
     if (!source) return;
     base::WeakPtr<content::WebContents> weak = source->GetWeakPtr();
@@ -5934,9 +5931,6 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     if (getenv("MELON_MOCK_KEYCHAIN")) {
       arg_store->push_back("--use-mock-keychain");
     }
-    if (getenv("MELON_TEST_IGNORE_CERT_ERRORS")) {
-      arg_store->push_back("--ignore-certificate-errors");
-    }
     // Suppress the standalone Chrome Browser window (see GetMelonArgv() for the full rationale):
     // without this, chrome's StartupBrowserCreator opens a normal Browser window with the standard
     // Chrome UI alongside Melon's embedded WebContents. --no-startup-window makes
@@ -6140,7 +6134,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 
   // What the read-back hands back lives on the heap, owned by the callback too: one that arrives after we stopped
   // waiting (a menu or modal loop held Chromium's tasks back past the deadline) found this frame gone and wrote
-  // into whatever reused it (a crash in objc_release).
+  // into whatever reused it.
   struct SnapshotState : base::RefCounted<SnapshotState> {
     NSData* __strong png = nil;
     bool done = false;
