@@ -1321,34 +1321,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
-        // Dev: --melon-test-file-dialog <folder>: a Space on <folder>, a page with a file input in it, a click on the input;
-        // logs where the open panel starts ("file-dialog-test: …") and closes it.
-        if role == .primary, let folder = Self.argValue("--melon-test-file-dialog") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-                guard let self else { return }
-                self.model.createSpace(name: "Dialog test", folder: folder) { sp in
-                    self.switchToSpace(sp.id)
-                    let page = "data:text/html,%3Cinput%20type%3Dfile%20style%3D%22position%3Afixed%3Binset%3A0%3Bwidth%3A100vw%3Bheight%3A100vh%22%3E"
-                    let id = self.browser.newTab(url: URL(string: page))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        guard let v = self.browser.host(for: id)?.view, let w = v.window else { return }
-                        let t = Timer(timeInterval: 1.5, repeats: false) { _ in
-                            MainActor.assumeIsolated {
-                                let panel = NSApp.windows.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
-                                NSLog("%@", "[Melon] file-dialog-test: panel=\(panel != nil) dir=\(panel?.directoryURL?.path ?? "-")")
-                                panel?.cancel(nil)
-                            }
-                        }
-                        RunLoop.main.add(t, forMode: .common)
-                        let at = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
-                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                          windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
-                        }
-                    }
-                }
-            }
-        }
         // Dev: --melon-test-leave-site: a page that asks before leaving (clicked once, as a person would), then another tab in
         // front, then the pages are asked as on quit; while "Leave site?" is up, logs which tab is in front and closes the
         // dialog with Stay. Logs "leave-site-test: …".
@@ -1814,18 +1786,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     wc.window?.makeKeyAndOrderFront(nil)
                     return
                 }
-            }
-        }
-        // A page's file dialog (an upload, a save) starts in its Space's folder when that folder is on this Mac.
-        EngineBridge.shared.engine?.setFileDialogDirectoryProvider? { view in
-            MainActor.assumeIsolated {
-                for wc in Self.all {
-                    guard let id = wc.browser.tabId(hostingEngineView: view), let sid = wc.browser.info(id)?.spaceId,
-                          let space = wc.model.spaces.first(where: { $0.id == sid }), !space.isOnRemoteServer,
-                          let path = space.folder?.path, !path.isEmpty else { continue }
-                    return (path as NSString).expandingTildeInPath
-                }
-                return nil
             }
         }
         // An extension asked for its side panel.
