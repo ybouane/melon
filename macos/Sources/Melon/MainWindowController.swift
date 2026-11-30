@@ -586,6 +586,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self.browser.moveTab(tab, toSpace: b.id)
                     try? await Task.sleep(for: .seconds(4))
                     await where_("after")
+                    // The conversation left behind in the old Space (a tab moved before conversations went along): the
+                    // app notices the mismatch and moves it to its tab's Space by itself.
+                    struct R: Decodable { let outcome: String? }
+                    _ = await client.tryCall("agents.move", params: ["commandId": UUID().uuidString, "threadId": imp.runId, "spaceId": a.id], as: R.self)
+                    await where_("pushed back")
+                    try? await Task.sleep(for: .seconds(5))
+                    await where_("healed")
                 }
             }
         }
@@ -1886,19 +1893,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let client = self?.model.client else { return }
             struct R: Decodable { let outcome: String? }
             Task { @MainActor in
-                if await client.tryCall("agents.move", params: ["commandId": UUID().uuidString, "threadId": threadId, "spaceId": spaceId], as: R.self) == nil {
+                if let r = await client.tryCall("agents.move", params: ["commandId": UUID().uuidString, "threadId": threadId, "spaceId": spaceId], as: R.self) {
+                    if r.outcome == "moved" { NSLog("[Melon] agents: %@ moved to its tab's Space %@", threadId, spaceId) }
+                } else {
                     NSLog("[Melon] agents: could not move %@ to Space %@", threadId, spaceId)
                 }
             }
         }
         // Agent tabs renamed (or moved to another Space) before that reached their conversation: carry it over once the
-        // Core is up (and has heard where each conversation is).
+        // Core is up (again a minute later, in case it wasn't yet).
         if role == .primary {
             DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
                 self?.browser.pushAgentTabNames()
-                self?.browser.pushAgentTabSpaces { AgentBadges.shared.runStates[$0]?.spaceId }
             }
         }
+        for delay in [12.0, 60] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.browser.pushAgentTabSpaces(all: true) { AgentBadges.shared.runStates[$0]?.spaceId }
+            }
+        }
+        // A conversation reported in another Space than the tab showing it (its tab moved while this Mac's Core was
+        // out of reach, or another device moved the tab): it follows its tab.
+        AgentBadges.shared.$runStates
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] states in self?.browser.pushAgentTabSpaces { states[$0]?.spaceId } }
+            .store(in: &cancellables)
         // Little Melon's ⌘⇧O: which Space keeps the page.
         littleArc.spaceChoices = { [weak self] in
             guard let self, !self.isPrivate else { return [] }

@@ -2607,6 +2607,8 @@ final class BrowserModel: ObservableObject {
     /// Tells the conversation of an agent tab that moved (`announce`: this device moved it; one another device moved
     /// was already moved there), so its Space's badge and lists follow it.
     var onMoveAgent: ((_ threadId: String, _ spaceId: String) -> Void)?
+    /// The moves `pushAgentTabSpaces` last asked for, per conversation.
+    private var askedMoves: [String: (space: String, at: Date)] = [:]
 
     /// What goes with a tab that moved to another Space: a tool works in its tab's Space, so it opens again in the new
     /// one, and an agent's conversation moves there too.
@@ -2619,11 +2621,24 @@ final class BrowserModel: ObservableObject {
         if announce, t.kind == .tool, let thread = Self.agentRunId(for: t.url) { onMoveAgent?(thread, spaceId) }
     }
 
-    /// Agent tabs moved before their conversations went along: the conversation goes to its tab's Space. `runSpace` is
-    /// the Space each conversation is in as far as this Mac has heard (nil: not heard of yet).
-    func pushAgentTabSpaces(runSpace: (String) -> String?) {
+    /// Agent tabs whose conversation is in another Space (moved before conversations went along, or the move didn't
+    /// reach it): the conversation goes to its tab's Space, so that Space's badge and lists follow it. `runSpace` is the
+    /// Space each conversation is in as far as this Mac has heard (nil: not heard of yet). `all`: also ask for the ones
+    /// not heard of yet (the Core leaves one that's already there as it is) — an idle conversation isn't reported until
+    /// it runs, so a check that waited for it never moved it. A conversation shown by tabs in two Spaces is left alone.
+    func pushAgentTabSpaces(all: Bool = false, runSpace: (String) -> String?) {
+        var spaces: [String: Set<String>] = [:]
         for t in tabs where t.kind == .tool {
-            guard let thread = Self.agentRunId(for: t.url), let sid = t.spaceId, let now = runSpace(thread), now != sid else { continue }
+            if let thread = Self.agentRunId(for: t.url), let sid = t.spaceId { spaces[thread, default: []].insert(sid) }
+        }
+        let now = Date()
+        for (thread, sids) in spaces where sids.count == 1 {
+            let sid = sids.first!
+            let known = runSpace(thread)
+            guard known.map({ $0 != sid }) ?? all else { continue }
+            // Asked a moment ago: not again on every update (a move the Core refuses would be asked forever).
+            if let last = askedMoves[thread], last.space == sid, now.timeIntervalSince(last.at) < 60 { continue }
+            askedMoves[thread] = (sid, now)
             onMoveAgent?(thread, sid)
         }
     }
