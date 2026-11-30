@@ -2521,7 +2521,8 @@ final class BrowserModel: ObservableObject {
             // (the one selected below), Favorites included. A Space can hold hundreds of tabs.
             let savedId = s.id.flatMap(UUID.init(uuidString:)).flatMap { sid in tabs.contains { $0.id == sid } ? nil : sid } ?? UUID()
             let id: UUID
-            if let tk = s.toolKind, !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+            // The page the tab was on names its tool (Files that opened a file is the editor now), then the saved kind.
+            if let tk = s.toolKind.map({ Self.toolKind(for: s.url) ?? $0 }), !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
                 // A tool keeps its params (a terminal's session id revives its scrollback); its Space and theme come from its tab.
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
