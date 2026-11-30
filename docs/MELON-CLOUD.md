@@ -11,8 +11,8 @@ Account & Sync section in Settings, no sync, no announcements, no update checks,
 * **Account** (`macos/Sources/Melon/Cloud/CloudAccount.swift`, Settings ▸ Account & Sync): sign in with an email and a
   code. The session is kept in the macOS Keychain. The section lists the account's devices, signs one out, and deletes
   the account. Device names and platforms are sealed with the account key (see [SYNC-E2E.md](SYNC-E2E.md)).
-* **Sync** (`Cloud/CloudSync.swift`): Spaces, folders and web tabs (non-private windows; tool tabs stay local) follow
-  the account across devices.
+* **Sync** (`Cloud/CloudSync.swift`): Spaces, folders, web tabs (non-private windows), tool tabs and split layouts
+  follow the account across devices; browser settings don't.
   * Local changes are found by diffing the browser against the last agreed state and queued in an outbox
     (`<app support>/sync/state.json`), so offline edits survive a quit and are sent when the network returns.
   * Conflicts resolve per record with a hybrid logical clock; deletions propagate as tombstones.

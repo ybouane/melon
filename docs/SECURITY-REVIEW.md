@@ -10,7 +10,7 @@ planned fix) or **Accepted risk** (a deliberate trade-off). Regression tests liv
 `security-unix.test.ts`, `remote.test.ts`, `space-grants.test.ts`, `grants.test.ts`, `secure-session.test.ts`,
 `noise.test.ts`, `vault.test.ts`, `ssh.test.ts`, `secrets-key-guard.test.ts`).
 
-To report a vulnerability, please contact the maintainers privately rather than opening a public issue.
+To report a vulnerability, write to security@melon.surf rather than opening a public issue (see `SECURITY.md`).
 
 ## Threat model and trust boundaries
 
@@ -177,6 +177,6 @@ cross-user access only).
 - Grant remote devices the narrowest scopes and Spaces. `pty`, `agents`, `secrets`, `fs` without Space confinement,
   `ports` and `admin` are each equivalent to code execution or broad data access on the server.
 - Treat MCP tokens like credentials.
-- Run `pnpm audit:deps` before releases; remaining advisories at the last triage were in development-only tooling and
+- Run `pnpm audit` before releases; remaining advisories at the last triage were in development-only tooling and
   transitive packages of the agent SDKs, reached only through the agent adapters, and are handled by routine dependency
   updates.
