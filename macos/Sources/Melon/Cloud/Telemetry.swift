@@ -40,8 +40,6 @@ final class Telemetry: ObservableObject {
     private var queue: [[String: Any]] = []
     private var timer: Timer?
     private var sending = false
-    /// GA groups events into sessions by this id: one per launch.
-    private let sessionId = Int(Date().timeIntervalSince1970)
     private static let maxQueued = 200
 
     private init() {
@@ -58,7 +56,7 @@ final class Telemetry: ObservableObject {
     /// Queue an event. Names and keys are snake_case; values are short strings, numbers or booleans.
     func track(_ name: String, _ params: [String: Any] = [:]) {
         guard enabled, available else { return }
-        var p: [String: Any] = ["session_id": String(sessionId), "engagement_time_msec": 1]
+        var p: [String: Any] = [:]
         for (k, v) in params.prefix(18) {
             switch v {
             case let s as String: p[k] = String(s.prefix(100))
@@ -73,7 +71,7 @@ final class Telemetry: ObservableObject {
         if queue.count >= 20 { flush() } else { scheduleFlush() }
     }
 
-    /// The launch event, with the coarse facts GA reports group by.
+    /// The launch event, with the coarse facts the counts are grouped by.
     func trackLaunch() {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         track("app_open", ["os_version": "\(os.majorVersion).\(os.minorVersion)",
