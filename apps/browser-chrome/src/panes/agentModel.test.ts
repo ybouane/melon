@@ -293,8 +293,8 @@ describe("earlier sessions", () => {
     const claude = rowAction(row({ missing: true, folder: "~/old" }));
     expect(claude.kind).toBe("blocked");
     expect(claude.kind === "blocked" && claude.reason).toMatch(/only carry on a session in the folder it ran in/);
-    const open = rowAction(row({ openIn: "Work" }));
-    expect(open.kind === "blocked" && open.short).toBe("Open in Work");
+    // Open in another Space: not a dead end, it can be moved here.
+    expect(rowAction(row({ openIn: "Work" }))).toEqual({ kind: "openElsewhere", space: "Work" });
   });
 
   it("says when another program has the session open or is running it (and it can still be picked up)", () => {

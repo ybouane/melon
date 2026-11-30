@@ -515,13 +515,13 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
     };
   }, [active, load]);
 
-  const pick = (n: NativeSessionInfo, inSpaceFolder = false) => {
+  const pick = (n: NativeSessionInfo, inSpaceFolder = false, moveHere = false) => {
     if (!spaceId || picking) return;
     const key = sessionKey(n);
     setPicking(key);
     setRowError(null);
     client
-      .call("agents.importSession", { spaceId, provider: n.provider, sessionId: n.sessionId, ...(scope === "all" ? { scope } : {}), ...(inSpaceFolder ? { inSpaceFolder } : {}) })
+      .call("agents.importSession", { spaceId, provider: n.provider, sessionId: n.sessionId, ...(scope === "all" ? { scope } : {}), ...(inSpaceFolder ? { inSpaceFolder } : {}), ...(moveHere ? { moveHere } : {}) })
       .then(async ({ runId }) => {
         setConfirm(null);
         await props.onOpened(runId);
@@ -621,7 +621,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
           const act = rowAction(n);
           const folder = rowFolder(n);
           const meta =
-            act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? "Folder gone" : null;
+            act.kind === "blocked" ? act.short : act.kind === "moveToSpace" ? "Folder gone" : act.kind === "openElsewhere" ? `Open in ${act.space}` : null;
           const held = heldBadge(n);
           return (
             <div key={key} className="ag-native__item">
@@ -633,7 +633,7 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                 title={act.kind === "blocked" ? act.reason : `${n.sourceLabel ?? platformName(n.provider)} session in ${n.cwd}${n.firstPrompt && n.firstPrompt !== n.title ? `\n${n.firstPrompt}` : ""}`}
                 onClick={() => {
                   if (act.kind === "blocked") setRowError({ key, text: act.reason });
-                  else if (act.kind === "moveToSpace") setConfirm(confirm === key ? null : key);
+                  else if (act.kind === "moveToSpace" || act.kind === "openElsewhere") setConfirm(confirm === key ? null : key);
                   else pick(n);
                 }}
               >
@@ -642,18 +642,17 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                 </span>
                 <span className="ag-native__main">
                   <span className="ag-recent__title">{n.title}</span>
-                  {folder && (
-                    <span className={`ag-native__folder${n.missing ? " is-gone" : ""}`}>
-                      <LineIcon name="folder" size={11} />
-                      <span className="ag-native__path">{folder}</span>
-                    </span>
-                  )}
+                  {/* Its folder: always for one outside the Space's folder, on hover for the others. */}
+                  <span className={`ag-native__folder${n.missing ? " is-gone" : ""}${folder ? "" : " is-hover"}`} title={n.cwd}>
+                    <LineIcon name="folder" size={11} />
+                    <span className="ag-native__path">{folder ?? (n.folder || n.cwd)}</span>
+                  </span>
                 </span>
                 <span className="ag-recent__meta">
                   {picking === key ? (
                     <Spinner size={10} />
                   ) : meta ? (
-                    <span className={act.kind === "blocked" ? "ag-native__warn" : "ag-native__warn is-soft"}>{meta}</span>
+                    <span className={act.kind === "blocked" || act.kind === "openElsewhere" ? "ag-native__warn" : "ag-native__warn is-soft"}>{meta}</span>
                   ) : held ? (
                     <span className={`ag-native__held${held.running ? " is-running" : ""}`} title={held.title}>
                       {held.text}
@@ -673,6 +672,17 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
                   {relTime(n.updatedAt)}
                 </span>
               </button>
+              {confirm === key && act.kind === "openElsewhere" && (
+                <div className="ag-native__confirm" role="group" aria-label="Move this session to this Space">
+                  <span>Open in {act.space}. Carry it on there, or move it to this Space (it leaves {act.space}).</span>
+                  <button className="mln-btn mln-btn--primary ag-native__go" disabled={picking !== null} onClick={() => pick(n, false, true)}>
+                    Move here
+                  </button>
+                  <button className="mln-btn ag-native__go" onClick={() => setConfirm(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
               {confirm === key && act.kind === "moveToSpace" && (
                 <div className="ag-native__confirm" role="group" aria-label="Carry on in this Space's folder">
                   <span>{act.folder} no longer exists. Codex can carry this session on in this Space's folder instead.</span>
@@ -3634,6 +3644,8 @@ const CSS = `
 .ag-native__main{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px}
 .ag-native__main .ag-recent__title{flex:0 1 auto}
 .ag-native__folder{display:inline-flex;align-items:center;gap:4px;min-width:0;flex:0 1000 auto;color:var(--text-faint);font-size:12px}
+.ag-native__folder.is-hover{display:none}
+.ag-recent__row:hover .ag-native__folder.is-hover,.ag-recent__row:focus-visible .ag-native__folder.is-hover{display:inline-flex}
 .ag-native__folder svg{flex:none;align-self:center}
 .ag-native__folder.is-gone .ag-native__path{text-decoration:line-through}
 .ag-native__path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}

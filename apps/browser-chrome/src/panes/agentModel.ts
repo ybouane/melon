@@ -543,10 +543,12 @@ export function rowFolder(n: NativeSessionInfo): string | undefined {
 export type RowAction =
   | { kind: "pick" }
   | { kind: "moveToSpace"; folder: string }
+  | { kind: "openElsewhere"; space: string }
   | { kind: "blocked"; reason: string; short: string };
 
 export function rowAction(n: NativeSessionInfo): RowAction {
-  if (n.openIn) return { kind: "blocked", short: `Open in ${n.openIn}`, reason: `Already open in ${n.openIn}. Carry it on there.` };
+  // Open in another Space: carry it on there, or bring it to this one.
+  if (n.openIn) return { kind: "openElsewhere", space: n.openIn };
   if (n.missing) {
     const folder = n.folder || n.cwd;
     if (n.provider === "codex") return { kind: "moveToSpace", folder };
