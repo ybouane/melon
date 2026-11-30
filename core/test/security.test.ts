@@ -241,3 +241,21 @@ test("capabilities: an unknown tool origin gets only the common Space context", 
   assert.equal(isAllowed("editor", "fs.read"), true);
   assert.equal(isAllowed(null, "secrets.get"), true);
 });
+
+test("capabilities: a tool's downlink carries only the events its capabilities cover", async () => {
+  const { eventAllowed, streamAllowed } = await import("../src/capabilities.js");
+  assert.equal(eventAllowed(null, "pairing.request"), true, "the trusted shell sees everything");
+  assert.equal(eventAllowed("notes", "pty.status"), false);
+  assert.equal(eventAllowed("notes", "agent.thread"), false);
+  assert.equal(eventAllowed("notes", "notes.update"), true);
+  assert.equal(eventAllowed("notes", "space.updated"), true);
+  assert.equal(eventAllowed("terminal", "pty.exited"), true);
+  assert.equal(eventAllowed("agents", "agent.live"), true);
+  assert.equal(eventAllowed("agents", "remote.status"), true);
+  assert.equal(eventAllowed("editor", "lsp.diagnostics"), true);
+  assert.equal(eventAllowed("editor", "pairing.request"), false, "unlisted events stay with the shell");
+  assert.equal(eventAllowed("someNewTool", "fs.changed"), false);
+  assert.equal(streamAllowed("terminal"), true);
+  assert.equal(streamAllowed("notes"), false);
+  assert.equal(streamAllowed(null), true);
+});

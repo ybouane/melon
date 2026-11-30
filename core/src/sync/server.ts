@@ -17,9 +17,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { extname, join, normalize, resolve as resolvePath } from "node:path";
+import { extname, join, normalize, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   RpcError,
@@ -29,7 +29,7 @@ import {
   type RpcErrorCode,
   type ServerFrame,
 } from "@melon/rpc-protocol";
-import { toolFromOrigin } from "../capabilities.js";
+import { eventAllowed, streamAllowed, toolFromOrigin } from "../capabilities.js";
 import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
@@ -74,14 +74,25 @@ export function pageContext(raw: string | undefined): PageContext | null {
 }
 
 /** The page with its context set before its own scripts run (`window.__melonContext`, and the theme on <html>). */
-export function injectPageContext(html: string, ctx: PageContext): string {
+export function injectPageContext(html: string, ctx: PageContext, nonce?: string): string {
   const json = JSON.stringify(ctx).replace(/</g, "\\u003c");
   const theme = ctx.theme ? `document.documentElement.dataset.theme=${JSON.stringify(ctx.theme)};` : "";
-  const tag = `<script>window.__melonContext=Object.freeze(${json});${theme}</script>`;
+  const tag = `<script${nonce ? ` nonce="${nonce}"` : ""}>window.__melonContext=Object.freeze(${json});${theme}</script>`;
   const at = html.search(/<head[^>]*>/i);
   if (at < 0) return tag + html;
   const end = html.indexOf(">", at) + 1;
   return html.slice(0, end) + tag + html.slice(end);
+}
+
+/**
+ * The tool pages' Content-Security-Policy: scripts only from the page's own origin (its built bundle), Monaco's
+ * workers (blob:), WebAssembly, and the one inline script the Core writes (by nonce). An injection bug in a tool page
+ * then can't run script, load a plugin or re-point relative URLs. Styles, images and frames are left alone (tools
+ * show remote images, inline styles and sandboxed previews). `melon://` resources bypass a page's CSP in the engine,
+ * so this guards against inline and foreign script, which is what an injection would use.
+ */
+export function toolPageCsp(nonce?: string): string {
+  return [`script-src 'self' blob: 'wasm-unsafe-eval'${nonce ? ` 'nonce-${nonce}'` : ""}`, "object-src 'none'", "base-uri 'none'"].join("; ");
 }
 
 /// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
@@ -221,6 +232,9 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
   /** Downlink → the subscriber id it opened with (`GET /__melon/events?sub=<id>`): agent thread frames go only to the
    *  downlinks subscribed to that thread (docs/AGENT-SESSIONS.md §11.1). */
   const sinkSub = new Map<RespWriter, string>();
+  /** Downlink → the tool page that opened it (null: the trusted shell or chrome UI). What it may see is filtered by
+   *  that tool's capabilities (`eventAllowed`, `streamAllowed`). */
+  const sinkTool = new Map<RespWriter, string | null>();
   const subs = ctx.runtime.agentSubs;
 
   function broadcast(frame: ServerFrame): void {
@@ -237,6 +251,8 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
         continue;
       }
       if (scoped && !subs.wants(sinkSub.get(sink), frame.event, frame.payload)) continue;
+      const tool = sinkTool.get(sink) ?? null;
+      if (tool && (frame.t === "evt" ? !eventAllowed(tool, frame.event) : !streamAllowed(tool))) continue;
       try {
         sink.write(line);
       } catch {
@@ -328,7 +344,10 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
     }
     const rel = normalize(pathname).replace(/^(\.\.[/\\])+/, "");
     let filePath = join(webappDir, rel);
-    if (!resolvePath(filePath).startsWith(resolvePath(webappDir))) {
+    // Inside the web root itself: with a separator, so a sibling folder sharing its name's start ("dist-old") isn't.
+    const root = resolvePath(webappDir);
+    const target = resolvePath(filePath);
+    if (target !== root && !target.startsWith(root.endsWith(sep) ? root : root + sep)) {
       w.head(403, {});
       w.write(Buffer.from("Forbidden"));
       w.end();
@@ -351,15 +370,16 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       } catch {
         html = "";
       }
-      w.head(200, { "content-type": MIME[".html"]!, "cache-control": "no-store" });
-      w.write(Buffer.from(injectPageContext(html, context)));
+      const nonce = randomBytes(16).toString("base64");
+      w.head(200, { "content-type": MIME[".html"]!, "cache-control": "no-store", "content-security-policy": toolPageCsp(nonce) });
+      w.write(Buffer.from(injectPageContext(html, context, nonce)));
       w.end();
       return;
     }
     const type = MIME[extname(filePath).toLowerCase()] ?? "application/octet-stream";
     // Hashed build assets are immutable; index.html must never be cached so updates take effect.
     const cache = filePath.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable";
-    w.head(200, { "content-type": type, "cache-control": cache });
+    w.head(200, { "content-type": type, "cache-control": cache, ...(filePath.endsWith("index.html") ? { "content-security-policy": toolPageCsp() } : {}) });
     const stream = createReadStream(filePath);
     stream.on("data", (c) => w.write(Buffer.isBuffer(c) ? c : Buffer.from(c)));
     stream.on("end", () => w.end());
@@ -504,6 +524,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
         ...CORS,
       });
       w.write(Buffer.from("\n")); // flush headers / open the stream immediately
+      sinkTool.set(w, toolFromOrigin(headers["x-melon-origin"], headers["referer"] ?? headers["Referer"]));
       eventSinks.add(w);
       let sub: string | null = null;
       try {
@@ -525,6 +546,7 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
       w.onClose(() => {
         clearInterval(heartbeat);
         eventSinks.delete(w);
+        sinkTool.delete(w);
         const id = sinkSub.get(w);
         sinkSub.delete(w);
         // The tab went away: forget what it followed (unless another downlink reuses the id).
@@ -535,6 +557,9 @@ export function startSyncServer(ctx: CoreContext, router: Router, port: number):
 
     if (path === "/__melon/stream" && method === "POST") {
       try {
+        // Typing into a terminal: only a tool that may run terminals (any page of another tool is refused).
+        if (!streamAllowed(toolFromOrigin(headers["x-melon-origin"], headers["referer"] ?? headers["Referer"])))
+          return deny403(w, "not allowed for this tool");
         const msg = JSON.parse(body.toString("utf8") || "{}") as { streamId: string; data?: string; close?: boolean };
         if (msg.close) router.routeStreamClose(msg.streamId);
         else router.routeStreamData(msg.streamId, msg.data ?? "");

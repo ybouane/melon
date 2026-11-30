@@ -16,3 +16,14 @@ test("page context: set in the page before its own scripts", () => {
   assert.ok(tag > out.indexOf("<head>") && tag < out.indexOf('src="/a.js"'), out);
   assert.match(out, /dataset\.theme="light"/);
 });
+
+test("page context: the inline script carries the nonce the page's CSP allows, and nothing else inline runs", async () => {
+  const { toolPageCsp } = await import("../src/sync/server.js");
+  const out = injectPageContext("<html><head></head></html>", { spaceId: "s1" }, "abc123");
+  assert.match(out, /<script nonce="abc123">window\.__melonContext/);
+  const csp = toolPageCsp("abc123");
+  assert.match(csp, /script-src 'self' blob: 'wasm-unsafe-eval' 'nonce-abc123'/);
+  assert.doesNotMatch(csp, /unsafe-inline|[^-]'unsafe-eval'| 'unsafe-eval'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.match(csp, /base-uri 'none'/);
+});

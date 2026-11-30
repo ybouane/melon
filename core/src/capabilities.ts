@@ -87,6 +87,37 @@ export function isAllowed(tool: string | null, method: string): boolean {
   return caps ? caps.some((c) => match(c, method)) : false; // unknown tool → common context only
 }
 
+/**
+ * Which tools may see a Core event on their downlink (`GET /__melon/events`): the event goes to a tool that may call
+ * the methods it reports on (terminal output to a tool that may run terminals, agent frames to one that may use
+ * agents, file changes to one that may read files…). Space and activity context goes to every tool; anything not
+ * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell and chrome UI.
+ * Without this, a compromised page in any tool could watch terminals and agents.
+ */
+const EVENT_NEEDS: Array<[RegExp, RpcMethodName | null]> = [
+  [/^(space\.updated|space\.removed|activity\.updated|notify)$/, null],
+  [/^pty\./, "pty.create"],
+  [/^fs\./, "fs.read"],
+  [/^git\./, "git.status"],
+  [/^lsp\./, "lsp.open"],
+  [/^(agent|agentMcp)\./, "agents.list"],
+  [/^remote\.status$/, "agents.list"],
+  [/^task\./, "tasks.list"],
+  [/^notes\./, "notes.list"],
+];
+
+/** May `tool` receive the Core event `event`? (null tool = trusted → always.) */
+export function eventAllowed(tool: string | null, event: string): boolean {
+  if (!tool) return true;
+  for (const [re, need] of EVENT_NEEDS) if (re.test(event)) return need === null || isAllowed(tool, need);
+  return false;
+}
+
+/** May `tool` see terminal streams (output) and write to them (input)? Only a tool that may run terminals. */
+export function streamAllowed(tool: string | null): boolean {
+  return isAllowed(tool, "pty.create");
+}
+
 function match(c: Cap, method: string): boolean {
   return typeof c === "string" ? c === method : c.test(method);
 }

@@ -81,3 +81,63 @@ test("a tool origin stays confined to its capabilities and cannot be upgraded by
   assert.equal(r.ok, false);
   assert.equal(r.error.code, "permission_denied");
 });
+
+/** An open downlink (`GET /__melon/events`) as `origin` sees it; `close()` returns every frame it got. */
+function downlink(origin: string | undefined): { close: () => Array<{ t: string; event?: string }> } {
+  const s = connect(sock);
+  const h = Buffer.from(JSON.stringify({ method: "GET", url: "/__melon/events", origin, headers: {}, bodyLen: 0 }));
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(h.length, 0);
+  s.write(Buffer.concat([len, h]));
+  let acc = Buffer.alloc(0);
+  s.on("data", (d) => (acc = Buffer.concat([acc, d])));
+  s.on("error", () => {});
+  return {
+    close: () => {
+      s.destroy();
+      return acc
+        .toString("latin1")
+        .split("\n")
+        .map((l) => l.slice(l.indexOf("{")))
+        .filter((l) => l.startsWith("{\"t\""))
+        .map((l) => {
+          try {
+            return JSON.parse(l);
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+    },
+  };
+}
+const rpc = async (origin: string | undefined, method: string, params: unknown) =>
+  JSON.parse(
+    (await framed({ method: "POST", url: "/__melon/rpc", origin, headers: { "content-type": "application/json" } }, JSON.stringify({ method, params })))
+      .body,
+  );
+
+test("a tool only sees the events and terminal streams its capabilities cover, and only a terminal tool types into one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "melon-usock-space-"));
+  const space = (await rpc(undefined, "spaces.create", { name: "Caps", folder: { path: dir } })).result;
+  const notes = downlink("melon://notes");
+  const term = downlink("melon://terminal");
+  const shell = downlink(undefined);
+  await new Promise((r) => setTimeout(r, 150));
+  const pty = (await rpc(undefined, "pty.create", { spaceId: space.id, cols: 80, rows: 24 })).result;
+  await rpc(undefined, "spaces.update", { id: space.id, patch: { name: "Caps 2" } });
+  await new Promise((r) => setTimeout(r, 1200));
+  // Typing: refused from a notes page, taken from the terminal page.
+  const typed = (origin: string) =>
+    framed({ method: "POST", url: "/__melon/stream", origin, headers: { "content-type": "application/json" } }, JSON.stringify({ streamId: pty.id, data: "true\n" }));
+  assert.equal((await typed("melon://notes")).status, 403);
+  assert.equal((await typed("melon://terminal")).status, 204);
+  await rpc(undefined, "pty.kill", { id: pty.id });
+  const [n, t, s] = [notes.close(), term.close(), shell.close()];
+  const streams = (f: Array<{ t: string; event?: string }>) => f.filter((x) => x.t.startsWith("stream.")).length;
+  const ev = (f: Array<{ t: string; event?: string }>, name: string) => f.some((x) => x.event === name);
+  assert.ok(streams(t) > 0 && streams(s) > 0, "the terminal and the shell get the terminal's stream");
+  assert.equal(streams(n), 0, "a notes page never sees terminal output");
+  assert.ok(!n.some((x) => x.event?.startsWith("pty.")), "nor terminal events");
+  assert.ok(ev(n, "space.updated") && ev(t, "space.updated"), "Space context goes to every tool");
+});
