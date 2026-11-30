@@ -50,3 +50,14 @@ import Testing
     #expect(AgentBadge.of([AgentThreadSummary(threadId: "i", spaceId: "s")]).isEmpty)
     #expect(AgentBadge.of([working, done]).label == "Working, Finished")
 }
+
+@MainActor @Test func aSessionMovedToAnotherSpaceLeavesTheOldSpacesListAndBadge() {
+    let a = AgentActivity()
+    a.upsert(AgentThreadSummary(threadId: "x", spaceId: "A", activeTurnId: "t"))
+    #expect(a.badge(for: "A").running)
+    a.upsert(AgentThreadSummary(threadId: "x", spaceId: "B", activeTurnId: "t"))
+    #expect(!a.badge(for: "A").running && a.badge(for: "B").running)
+    #expect(a.bySpace["A"]?.isEmpty == true)
+    a.remove("x", from: "B")
+    #expect(a.bySpace["B"]?.isEmpty == true)
+}

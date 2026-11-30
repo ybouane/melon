@@ -164,8 +164,10 @@ public final class AgentActivity {
                 guard let self, !Task.isCancelled else { return }
                 switch e.name {
                 case "agent.shell":
-                    guard let s = try? e.payload["summary"]?.decode(AgentThreadSummary.self), s.spaceId == spaceId else { continue }
-                    self.upsert(s)
+                    guard let s = try? e.payload["summary"]?.decode(AgentThreadSummary.self) else { continue }
+                    if s.spaceId == spaceId { self.upsert(s) }
+                    // It moved to another Space: this one no longer lists it (nor counts it in its badge).
+                    else if e.payload["movedFrom"]?.string == spaceId { self.remove(s.threadId, from: spaceId) }
                 case "melon.resync", "melon.reconnected":
                     await self.load(spaceId: spaceId, session: session)
                 default:
@@ -204,7 +206,16 @@ public final class AgentActivity {
         bySpace[spaceId] = threads
     }
 
+    func remove(_ threadId: String, from spaceId: String) {
+        guard bySpace[spaceId]?.contains(where: { $0.threadId == threadId }) == true else { return }
+        bySpace[spaceId]?.removeAll { $0.threadId == threadId }
+    }
+
     func upsert(_ s: AgentThreadSummary) {
+        // A thread is in one Space: one that moved leaves the list of the Space it was in.
+        for (space, list) in bySpace where space != s.spaceId && list.contains(where: { $0.threadId == s.threadId }) {
+            bySpace[space] = list.filter { $0.threadId != s.threadId }
+        }
         var list = bySpace[s.spaceId] ?? []
         if let i = list.firstIndex(where: { $0.threadId == s.threadId }) { list[i] = s } else { list.append(s) }
         bySpace[s.spaceId] = list
