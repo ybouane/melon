@@ -1298,8 +1298,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     b.note("r4", state: "running", spaceId: ids[2]); b.note("r4", state: "error", spaceId: ids[2])
                     b.note("r5", state: "running", spaceId: ids[3])
                     self.switchToSpace(ids[0])
-                    _ = self.browser.newTab(url: URL(string: "melon://agents/?run=r1"), kind: .tool)
+                    let agent = self.browser.newTab(url: URL(string: "melon://agents/?run=r1"), kind: .tool)
                     _ = self.browser.newTab(url: URL(string: "melon://agents/?run=r2"), kind: .tool)
+                    // MELON_TEST_SPLIT=1: the working agent in a three-way split with two pages (the split row's badge).
+                    if ProcessInfo.processInfo.environment["MELON_TEST_SPLIT"] == "1" {
+                        let p1 = self.pageTab("<title>GitHub</title><h1>One</h1>"), p2 = self.pageTab("<title>Docs</title><h1>Two</h1>")
+                        self.browser.splitTabs(p1, with: agent)
+                        self.browser.splitWithTab(p2)
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                         WindowCapture.capture(to: ProcessInfo.processInfo.environment["MELON_SHOT_PATH"] ?? "/tmp/melon-badges.png")
                         NSLog("%@", "[Melon] badges-test: done")
