@@ -52,6 +52,9 @@
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/task/current_thread.h"
+#include "base/time/time.h"
 #include "base/message_loop/message_pump.h"
 #include "base/message_loop/message_pump_apple.h"
 #include "base/no_destructor.h"
@@ -4243,6 +4246,31 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     }
   }
 
+  // Reloading a page a form sent (POST): Chrome asks before sending the form again. Content's default does nothing,
+  // so without this every reload of such a page was silently dropped ("tabs don't load, even on reload":).
+  void ShowRepostFormWarningDialog(content::WebContents* source) override {
+    if (!source) return;
+    base::WeakPtr<content::WebContents> weak = source->GetWeakPtr();
+    NSView* view = source->GetNativeView().GetNativeNSView();
+    NSWindow* window = view.window ?: NSApp.keyWindow ?: NSApp.mainWindow;
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = @"Resubmit the form?";
+    alert.informativeText = @"This page was made from information you sent. Reloading sends it again, which repeats "
+                            @"what it did (a purchase or a post, for example).";
+    [alert addButtonWithTitle:@"Resubmit"];
+    [alert addButtonWithTitle:@"Cancel"];
+    void (^answer)(NSModalResponse) = ^(NSModalResponse r) {
+      if (!weak) return;
+      if (r == NSAlertFirstButtonReturn) weak->GetController().ContinuePendingReload();
+      else weak->GetController().CancelPendingReload();
+    };
+    if (window) {
+      [alert beginSheetModalForWindow:window completionHandler:answer];
+    } else {
+      answer([alert runModal]);
+    }
+  }
+
   // The answer to a beforeunload the shell dispatched. The shell closes the tab itself, so content
   // doesn't go on to ClosePage (that would come back through CloseContents a second time).
   void BeforeUnloadFired(content::WebContents* tab, bool proceed, bool* proceed_to_fire_unload) override {
@@ -6114,8 +6142,25 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
   }
 
-  __block NSData* result_png = nil;
-  __block bool done = false;
+  // What the read-back hands back lives on the heap, owned by the callback too: one that arrives after we stopped
+  // waiting (a menu or modal loop held Chromium's tasks back past the deadline) found this frame gone and wrote
+  // into whatever reused it (a crash in objc_release).
+  struct SnapshotState : base::RefCounted<SnapshotState> {
+    NSData* __strong png = nil;
+    bool done = false;
+    bool abandoned = false;
+   private:
+    friend class base::RefCounted<SnapshotState>;
+    ~SnapshotState() = default;
+  };
+  auto state = base::MakeRefCounted<SnapshotState>();
+
+  // Inside a menu's or modal's loop Chromium's tasks are held back, so the read-back can't arrive: waiting would only
+  // freeze the window for the whole deadline. The caller shows its fallback (a thumbnail draws the favicon card).
+  if (!base::CurrentThread::Get()->ApplicationTasksAllowedInNativeNestedLoop()) {
+    NSLog(@"[MelonEngine] snapshotPNGForView: skipped (inside a menu or modal loop, the read-back couldn't arrive)");
+    return nil;
+  }
 
   // IMPORTANT (Mode B fix): we must NOT block on base::RunLoop::Run() here. Under Mode B the UI
   // pump is the Melon external pump attached to the HOST's CFRunLoop; a nested base::RunLoop::Run()
@@ -6132,31 +6177,34 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       output_size,  // empty = full size
       base::Seconds(10),
       base::BindOnce(
-          [](NSData* __strong* out_png, bool* out_done,
-             const content::CopyFromSurfaceResult& result) {
+          [](scoped_refptr<SnapshotState> st, const content::CopyFromSurfaceResult& result) {
+            if (st->abandoned) return;  // no one waits for it any more
             if (result.has_value()) {
-              *out_png = melon::EncodeSkBitmapToPNG(result->bitmap);
+              st->png = melon::EncodeSkBitmapToPNG(result->bitmap);
             } else {
               NSLog(@"[MelonEngine] snapshotPNGForView: CopyFromSurface returned no bitmap");
             }
-            *out_done = true;
+            st->done = true;
           },
-          &result_png, &done));
+          state));
 
   // Drive the host CFRunLoop until the read-back completes (or we hit the wall-clock deadline). Each
   // CFRunLoopRunInMode pass runs the loop for up to 50ms (returning early when a source fires), which
   // pumps AppKit + Chromium's posted UI tasks + the compositor frame delivery. This is the canonical
   // "pump while waiting" pattern and is safe to call re-entrantly inside the host's [NSApp run].
-  const NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + 12.0;
-  while (!done && [NSDate timeIntervalSinceReferenceDate] < deadline) {
+  // A monotonic deadline: a Mac that sleeps while we wait doesn't end it early.
+  const base::TimeTicks deadline = base::TimeTicks::Now() + base::Seconds(12);
+  while (!state->done && base::TimeTicks::Now() < deadline) {
     @autoreleasepool {
       CFRunLoopRunInMode(kCFRunLoopDefaultMode, /*seconds=*/0.05, /*returnAfterSourceHandled=*/false);
     }
   }
-  if (!done) {
+  if (!state->done) {
+    state->abandoned = true;
     NSLog(@"[MelonEngine] snapshotPNGForView: timed out waiting for CopyFromSurface read-back");
   }
 
+  NSData* result_png = state->png;
   NSLog(@"[MelonEngine] snapshotPNGForView: %@ (%lu bytes)",
         result_png ? @"OK" : @"nil", (unsigned long)result_png.length);
   return result_png;
@@ -6216,25 +6264,32 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // Read the inspected page's DOM node count directly (a true, non-protocol DOM signal). Re-resolve
   // the live primary main frame; eval in the global world (same path -runJavaScript uses).
   content::RenderFrameHost::AllowInjectingJavaScript();
-  __block std::string node_count = "unknown";
-  __block bool node_done = false;
+  // Heap state shared with the callback (it may arrive after the wait below gave up).
+  struct NodeCount : base::RefCounted<NodeCount> {
+    std::string count = "unknown";
+    bool done = false;
+   private:
+    friend class base::RefCounted<NodeCount>;
+    ~NodeCount() = default;
+  };
+  auto nodes = base::MakeRefCounted<NodeCount>();
   content::RenderFrameHost* eval_frame = wc->GetPrimaryMainFrame();
   if (eval_frame && eval_frame->IsRenderFrameLive()) {
     eval_frame->ExecuteJavaScriptForTests(
         u"document.querySelectorAll('*').length",
         base::BindOnce(
-            [](std::string* out, bool* done, base::Value value) {
+            [](scoped_refptr<NodeCount> n, base::Value value) {
               if (value.is_int()) {
-                *out = base::NumberToString(value.GetInt());
+                n->count = base::NumberToString(value.GetInt());
               } else if (value.is_double()) {
-                *out = base::NumberToString(value.GetDouble());
+                n->count = base::NumberToString(value.GetDouble());
               }
-              *done = true;
+              n->done = true;
             },
-            &node_count, &node_done),
+            nodes),
         content::ISOLATED_WORLD_ID_GLOBAL);
     NSDate* ndl = [NSDate dateWithTimeIntervalSinceNow:4.0];
-    while (!node_done && [ndl timeIntervalSinceNow] > 0) {
+    while (!nodes->done && [ndl timeIntervalSinceNow] > 0) {
       @autoreleasepool {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
       }
@@ -6246,7 +6301,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   NSLog(@"[MelonEngine] DEVTOOLS_DOM inspected_url=%s page_host_type=%s tab_agent_attached=%@ "
         @"devtools_window=%@ inspected_node_count=%s",
         inspected_url.c_str(), page_host_type.c_str(), attached ? @"YES" : @"NO",
-        window_exists ? @"YES" : @"NO", node_count.c_str());
+        window_exists ? @"YES" : @"NO", nodes->count.c_str());
 }
 
 - (void)synthesizeKeyEquivalentsForTestInView:(NSView*)view
