@@ -995,7 +995,8 @@ struct SidebarView: View {
         Button { promptRenameSplit(gid, members: order) } label: { Label("Rename…", systemImage: "pencil") }
         Divider()
         Button { browser.duplicateSplitGroup(gid) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-        let others = model.spaces.filter { $0.id != members.first?.spaceId }
+        // Only the Spaces every tab of the split can go to (a tool stays with the computer it runs on).
+        let others = model.spaces.filter { sp in sp.id != members.first?.spaceId && members.allSatisfy { browser.canMove($0.id, toSpace: sp.id) } }
         if others.isEmpty {
             Button {} label: { Label("Move to", systemImage: "arrow.right.square") }.disabled(true)
         } else {
@@ -1123,7 +1124,7 @@ struct SidebarView: View {
                drop: inPinned ? pinnedDrop(tab.id, in: tab.folderId, depth: depth, isFolder: false, expanded: false) : todayDrop(tab.id),
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
-               otherSpaces: model.spaces.filter { $0.id != tab.spaceId }.map { (id: $0.id, name: $0.name) },
+               otherSpaces: model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }.map { (id: $0.id, name: $0.name) },
                moveToSpace: { browser.moveTab(tab.id, toSpace: $0) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
@@ -1187,7 +1188,7 @@ struct SidebarView: View {
                 }
             }
         }
-        let others = model.spaces.filter { $0.id != browser.currentSpaceId }
+        let others = model.spaces.filter { sp in sp.id != browser.currentSpaceId && ids.contains { browser.canMove($0, toSpace: sp.id) } }
         if !others.isEmpty {
             Menu("Move to Space") {
                 ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTabs(ids, toSpace: sp.id) } }
@@ -1240,7 +1241,7 @@ struct SidebarView: View {
         Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
         Button("Duplicate") { browser.duplicate(tab.id) }
         if browser.hasShareableLink(tab.id) { Button("Copy Link") { browser.copyLink(tab.id) } }
-        let others = model.spaces.filter { $0.id != tab.spaceId }
+        let others = model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
         if !others.isEmpty {
             Menu("Move to Space") {
                 ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id) } }

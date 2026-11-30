@@ -1517,6 +1517,10 @@ final class BrowserModel: ObservableObject {
 
     /// Move several tabs to another Space; a split whose tabs all go keeps being a split there.
     func moveTabs(_ ids: [UUID], toSpace spaceId: String) {
+        // The tools that can't go there stay (and the person is told); the rest move.
+        let refused = ids.filter { !canMove($0, toSpace: spaceId) }
+        if !refused.isEmpty { onMoveRefused?(refused, spaceId) }
+        let ids = ids.filter { canMove($0, toSpace: spaceId) }
         let set = Set(ids)
         var splitsMoved = Set<UUID>()
         performBatch {
@@ -2088,6 +2092,9 @@ final class BrowserModel: ObservableObject {
     func moveSplitGroup(_ gid: UUID, toSpace spaceId: String) {
         let members = splitGroupTabs(gid)
         guard !members.isEmpty, members.contains(where: { info($0)?.spaceId != spaceId }) else { return }
+        // A split moves whole or not at all: a tool in it can only go to a Space on its computer.
+        let refused = members.filter { !canMove($0, toSpace: spaceId) }
+        guard refused.isEmpty else { onMoveRefused?(refused, spaceId); return }
         let wasShown = members.contains { paneOrder.contains($0) || activeTabId == $0 }
         for i in tabs.indices where tabs[i].splitId == gid {
             tabs[i].spaceId = spaceId
@@ -2581,10 +2588,26 @@ final class BrowserModel: ObservableObject {
     /// Reload every live tab — used after an extension loads so content scripts inject.
     func reloadAllTabs() { for (_, host) in hosts { host.reload() } }
 
+    /// Which computer a Space's tools run on ("local", a Melon Server's id, an SSH host), set by the window.
+    var spaceMachine: (String) -> String = { _ in "local" }
+    /// A move a person asked for that can't be made (a tool to a Space on another computer), to say why.
+    var onMoveRefused: ((_ tabs: [UUID], _ spaceId: String) -> Void)?
+
+    /// Whether a tab may go to `spaceId`: a web page anywhere; a tool (an agent, a terminal, files, the editor, Git) only
+    /// to a Space on the same computer, since it runs there (an agent on server A can't become one on server B). Notes
+    /// live on this Mac whatever the Space.
+    func canMove(_ id: UUID, toSpace spaceId: String) -> Bool {
+        guard let t = info(id), t.kind == .tool else { return true }
+        if (t.toolKind ?? Self.toolKind(for: t.url)) == "notes" { return true }
+        return spaceMachine(t.spaceId ?? "") == spaceMachine(spaceId)
+    }
+
     /// Move a tab to another Space (Arc's "Move to Space"). It leaves any folder or split it was in; if it was in
-    /// front, focus moves to another tab of this Space.
-    func moveTab(_ id: UUID, toSpace spaceId: String) {
+    /// front, focus moves to another tab of this Space. A tool only goes to a Space on its computer (`canMove`) unless
+    /// `force` (another device already moved it).
+    func moveTab(_ id: UUID, toSpace spaceId: String, force: Bool = false) {
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].spaceId != spaceId else { return }
+        guard force || canMove(id, toSpace: spaceId) else { onMoveRefused?([id], spaceId); return }
         let wasShown = paneOrder.contains(id) || activeTabId == id
         tabs[i].spaceId = spaceId
         tabs[i].folderId = nil
@@ -2817,7 +2840,7 @@ extension BrowserModel {
     /// Another device's edit to a tool tab this Mac has too: where it sits (folder, Pinned section) and its name.
     func updateSyncedToolTab(id: UUID, spaceId: String?, folderId: UUID?, listPinned: Bool, customTitle: String?) {
         guard let i = tabs.firstIndex(where: { $0.id == id && $0.kind == .tool }) else { return }
-        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
+        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         let f = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         let lp = listPinned && f == nil && !tabs[j].pinned
@@ -2863,7 +2886,7 @@ extension BrowserModel {
     func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
                          listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
-        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid) }
+        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[j].pinned = pinned
         tabs[j].folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
