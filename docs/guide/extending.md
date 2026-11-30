@@ -156,8 +156,7 @@ Example: `printToPDF` (⌘P), which is wired exactly this way.
 5. **Build**: `engine/build/35-build-framework.sh --check`, then `engine/build/35-build-framework.sh`, then
    `./tooling/build-app.sh`. If the method returns data from page JavaScript, remember that `runJavaScript` already
    JSON-encodes results; return objects from injected scripts.
-6. **Verify** with `MELON_FORCE_ENGINE=1` and a screenshot. If it's testable headlessly, add a check to
-   `melon_render_test.mm` (run by `35-build-framework.sh --render-test`).
+6. **Verify** with `MELON_FORCE_ENGINE=1` and a screenshot.
 
 ## Recipe 5: add a Space option
 

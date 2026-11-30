@@ -12,7 +12,7 @@
 | Types | `pnpm typecheck` | `tsc --noEmit` in every package. |
 | Lint / format | `pnpm lint`, `pnpm format:check` (`pnpm lint:fix`, `pnpm format` to fix) | ESLint 9 + Prettier over `core`, `apps`, `packages`. |
 | Swift shell | `(cd macos && swift build)`, `(cd macos && swift test)` | Tests in `macos/Tests/MelonTests` (archive store, cloud, profile import). |
-| Engine overlay | `engine/build/35-build-framework.sh --check` | Compile check. `--render-test` also runs the headless engine harness. |
+| Engine overlay | `engine/build/35-build-framework.sh --check` | Compile check. |
 
 CI (`.github/workflows/`): `ci.yml` runs lint, format check, package + Core build, Core tests, web build and web tests on
 Ubuntu and macOS; `swift.yml` runs `swift build`; `engine-check.yml` runs the patch and header checks on a
