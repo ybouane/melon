@@ -11,7 +11,9 @@ import { uploadConfig } from "@milkdown/kit/plugin/upload";
 import { Selection } from "@milkdown/kit/prose/state";
 import { collab, collabServiceCtx } from "@milkdown/plugin-collab";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { noteBlocks } from "./blocks.js";
 import { NoteSession, type NoteHost, type SaveStatus } from "./session.js";
+import { openSlashAt, slashKey, slashMenu } from "./slash.js";
 import "./editor.css";
 
 // Task-list checkboxes (editor.css `.nte-check`): a rounded square, filled with the accent when done.
@@ -122,7 +124,12 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
           .config((ctx) => {
             // Dropped or pasted image files aren't uploaded either.
             ctx.update(uploadConfig.key, (prev) => ({ ...prev, uploader: async () => [] }));
+            // Crepe's slash menu is off (an empty plugin spec): ours (slash.ts) replaces it.
+            ctx.set<object, string>("CREPE_MENU_SLASH_SPEC", {});
           })
+          // After Crepe's own plugins, so the schema extensions (toggle, callout) replace the base nodes.
+          .use(noteBlocks)
+          .use(slashMenu)
           .use(collab);
         // Undo is Yjs' (only this editor's own changes); ProseMirror's history would also undo other people's.
         await crepe.editor.remove(history);
@@ -138,6 +145,14 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
           } catch {
             darkCodeTheme.current = null;
           }
+          // The block handle's + opens our menu.
+          ctx.set<{ show: (pos: number) => void; hide: () => void }, string>("menuAPICtx", {
+            show: (pos) => openSlashAt(ctx.get(editorViewCtx), pos),
+            hide: () => {
+              const view = ctx.get(editorViewCtx);
+              if (slashKey.getState(view.state)) view.dispatch(view.state.tr.setMeta(slashKey, { close: true }));
+            },
+          });
           const svc = ctx.get(collabServiceCtx);
           svc.bindDoc(session.doc);
           if (seed && session.isEmpty()) svc.applyTemplate(seed);

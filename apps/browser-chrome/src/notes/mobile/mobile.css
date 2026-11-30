@@ -20,7 +20,7 @@ body {
   min-height: 60vh;
 }
 /* Floating menus fit a phone. */
-.nm-page .nte-root .milkdown .milkdown-slash-menu {
+.nm-page .nte-root .nte-slash {
   max-width: calc(100vw - 24px);
 }
 .nm-page .nte-root .milkdown .milkdown-toolbar {
