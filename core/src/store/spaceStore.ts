@@ -148,7 +148,25 @@ export class SpaceStore {
     return space;
   }
 
-  async updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
+  /** Per-Space update chains: each update reads the Space after the previous one wrote it. */
+  private updates = new Map<string, Promise<unknown>>();
+
+  /**
+   * Patch a Space. Updates of one Space run one after another: two at once (a location's folder and its "Available on
+   * all my devices" switch, sent together) used to both read the Space before either wrote it, and the second write put
+   * back the old Space without the first one's change (a Space lost its folder that way).
+   */
+  updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
+    const prev = this.updates.get(id) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.applyUpdate(id, patch));
+    this.updates.set(id, run);
+    void run.finally(() => {
+      if (this.updates.get(id) === run) this.updates.delete(id);
+    }).catch(() => undefined);
+    return run;
+  }
+
+  private async applyUpdate(id: SpaceId, patch: Partial<Space>): Promise<Space> {
     const space = await this.getSpace(id);
     if (!space) throw new Error(`space not found: ${id}`);
     // "__own__" → this space's own (isolated) profile.
