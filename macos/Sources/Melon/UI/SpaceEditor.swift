@@ -28,6 +28,45 @@ enum SpaceIcons {
         guard let icon, icon.hasPrefix("img:") else { return nil }
         return NSImage(contentsOf: dir.appendingPathComponent("\(icon.dropFirst(4)).png"))
     }
+
+    /// The side of the copy that syncs: enough for the sidebar and the phone at 3x, a few KB.
+    static let syncSide: CGFloat = 96
+    private static var syncCache: [String: String] = [:]
+
+    /// An uploaded icon as it travels in the Space's (end-to-end encrypted) record: a 96px PNG, base64. Made once per
+    /// icon (an icon's file never changes: a new upload gets a new id).
+    static func syncData(for icon: String?) -> String? {
+        guard let icon, icon.hasPrefix("img:") else { return nil }
+        if let c = syncCache[icon] { return c }
+        guard let img = image(for: icon) else { return nil }
+        let px = Int(syncSide)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = NSSize(width: syncSide, height: syncSide)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        img.draw(in: NSRect(x: 0, y: 0, width: syncSide, height: syncSide), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        let b64 = png.base64EncodedString()
+        syncCache[icon] = b64
+        return b64
+    }
+
+    /// Keeps an icon that arrived with a Space's record (another device uploaded it). True when its file is new here.
+    @discardableResult
+    static func adopt(icon: String?, data: String?) -> Bool {
+        guard let icon, icon.hasPrefix("img:"), let data else { return false }
+        let id = icon.dropFirst(4)
+        // The id names a file: never let a record's id leave the icons folder.
+        guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) else { return false }
+        let url = dir.appendingPathComponent("\(id).png")
+        guard !FileManager.default.fileExists(atPath: url.path),
+              let bytes = Data(base64Encoded: data), bytes.count < 512 * 1024, NSImage(data: bytes) != nil else { return false }
+        do { try bytes.write(to: url, options: .atomic); syncCache[icon] = data; return true } catch { return false }
+    }
 }
 
 /// Renders a Space icon: an uploaded image or an emoji (default 🍉).

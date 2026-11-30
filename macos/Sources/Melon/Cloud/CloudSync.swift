@@ -424,6 +424,9 @@ final class CloudSync: ObservableObject {
                 if let v = s.folder?.ssh { d["ssh"] = v }
             }
             if let v = s.icon { d["icon"] = v }
+            // An uploaded icon travels with the record (encrypted like the rest of it), so every device can show it.
+            if let v = SpaceIcons.syncData(for: s.icon) { d["iconImage"] = v }
+            else if let v = prior?["iconImage"] as? String, (prior?["icon"] as? String) == s.icon { d["iconImage"] = v }
             if let v = s.accent { d["accent"] = v }
             if let v = s.accent2 { d["accent2"] = v }
             if let v = s.background { d["background"] = v }
@@ -790,7 +793,10 @@ final class CloudSync: ObservableObject {
         // Spaces first (tabs and folders point at them), then folders, then tabs, then the order of everything.
         for c in changed where c.col == "spaces" {
             if let d = c.data {
+                let adopted = SpaceIcons.adopt(icon: d["icon"] as? String, data: d["iconImage"] as? String)
                 if let s = model.spaces.first(where: { $0.id == c.id }) {
+                    // The same icon whose image only now arrived: redraw it.
+                    if adopted, (d["icon"] as? String) == s.icon { model.objectWillChange.send() }
                     var patch: [String: Any] = [:]
                     for k in ["name", "icon", "accent", "accent2", "background"] {
                         let v = d[k] as? String
