@@ -124,6 +124,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             browser.newTab()
         }
         browser.startAutoArchive()
+        MemoryRelief.shared.attach(browser)
         MediaController.shared.attach(browser)
         CloudMessages.shared.start()
         CloudSync.shared.attach(model: model, browser: browser)
@@ -490,6 +491,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         try? await Task.sleep(for: .seconds(6))
                         let r = await js(t.id, "({href: location.href, inner: !!document.querySelector('[data-path=\"sub/inner.txt\"]'), selected: !!document.querySelector('[data-path=\"sub/inner.txt\"][aria-selected=\"true\"]')})")
                         NSLog("[Melon] tool-restore: 2 page=%@", r ?? "nil")
+                    }
+                }
+            }
+        }
+        // Dev: --melon-test-memory-relief: opens eight pages, visits each, then acts on a memory warning and on critical
+        // ("memory-test:" lines say how many stayed loaded); MELON_TEST_POST=1 also checks a POST page's Reload prompt.
+        if CommandLine.arguments.contains("--melon-test-memory-relief") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self else { return }
+                var ids: [UUID] = []
+                for i in 1...8 { ids.append(self.pageTab("<title>Page \(i)</title><h1>Page \(i)</h1>")) }
+                for (i, id) in ids.enumerated() { DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 1.2) { self.browser.select(id) } }
+                let loaded = { self.browser.unloadableTabs().count }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 14) {
+                    NSLog("[Melon] memory-test: before %d hidden loaded", loaded())
+                    MemoryRelief.shared.relieve(critical: false, reason: "test warning")
+                    NSLog("[Melon] memory-test: after warning %d hidden loaded", loaded())
+                    MemoryRelief.shared.relieve(critical: true, reason: "test critical")
+                    NSLog("[Melon] memory-test: after critical %d hidden loaded, front tab still loaded=%@", loaded(),
+                          self.browser.activeTabId.flatMap { self.browser.lifecycleHost($0) } != nil ? "yes" : "no")
+                }
+                guard let post = ProcessInfo.processInfo.environment["MELON_TEST_POST_URL"], let u = URL(string: post) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 18) {
+                    let tab = self.browser.newTab(url: u)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        self.browser.lifecycleHost(tab)?.evaluateJS("document.forms[0].submit(); ({ok:true})") { _ in }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                            self.browser.lifecycleHost(tab)?.reload()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                                let sheet = self.window?.attachedSheet
+                                NSLog("[Melon] memory-test: post reload prompt=%@", sheet.map { _ in "shown" } ?? "none")
+                                if let sheet { self.window?.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+                            }
+                        }
                     }
                 }
             }
