@@ -2,10 +2,8 @@ import CryptoKit
 import Foundation
 import Security
 
-/// Where Melon Cloud lives, the key its announcements are signed with and this version's build key. An official build (`MELON_OFFICIAL=1 tooling/build-app.sh`) puts them in Info.plist
-/// (`MelonCloudURL`, `MelonCloudPublicKey`, `MelonCloudBuildKey`); `MELON_CLOUD_URL` / `MELON_CLOUD_PUBKEY` /
-/// `MELON_CLOUD_BUILD_KEY` override them for development. A self-build has none of them, and without a URL and a build
-/// key every cloud feature stays off: `baseURL` is nil, which every caller checks before touching the network.
+/// Where the optional hosted service lives and how this build is configured for it. A build without that configuration
+/// (every self-build) has every cloud feature off: `baseURL` is nil, which every caller checks before touching the network.
 enum CloudConfig {
     static var enabled: Bool { baseURL != nil }
 
@@ -26,8 +24,7 @@ enum CloudConfig {
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
     }
 
-    /// Proves requests come from an official build of `appVersion` (HMAC key, never sent). One per version; it isn't
-    /// secret from someone who unpacks the app, only absent from this repository.
+    /// Per-version key for the hosted service (never sent).
     static var buildKey: String? {
         let s = ProcessInfo.processInfo.environment["MELON_CLOUD_BUILD_KEY"]
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonCloudBuildKey") as? String

@@ -1,6 +1,6 @@
 /**
- * Melon Cloud as an OPTIONAL discovery service (docs/REMOTE-PROTOCOL.md §8). Official builds only (a build proof is
- * required); a self-built Melon never reaches this code. Melon Cloud never carries terminal, agent or file traffic and is
+ * Melon Cloud as an OPTIONAL discovery service (docs/REMOTE-PROTOCOL.md §8). Only builds configured for the
+ * hosted service use it; a self-built Melon never reaches this code. Melon Cloud never carries terminal, agent or file traffic and is
  * never asked whether a device may use a server — it stores signed endpoint leases and lets the account's devices find them.
  *
  *  - `CloudDiscovery` (client): GET the newest lease for a server registered to the account. The caller verifies it
@@ -16,13 +16,13 @@ import type { DiscoveryProvider, LeaseSink } from "./discovery.js";
 import { openSealedLease, sealLease, type SignedServerEndpoint } from "./endpoint.js";
 
 let buildOverride: { version: string; key: string } | null = null;
-/** The shell hands its build proof over RPC so it never lands in process.env (which every terminal and agent inherits). */
+/** The shell hands its cloud configuration over RPC so it never lands in process.env (which every terminal and agent inherits). */
 export function setCloudBuild(b: { version: string; key: string } | null): void {
   buildOverride = b && b.version && b.key && b.key.length >= 32 ? { version: b.version, key: b.key } : null;
 }
 
 /**
- * Move the shell-vended build proof out of `process.env` into memory, as the secret key is: every terminal, agent and
+ * Move the shell-vended cloud credential out of `process.env` into memory, as the secret key is: every terminal, agent and
  * language server the Core starts inherits its environment, and the key must not reach them (or what they run).
  */
 export function pinCloudBuildFromEnv(): void {
