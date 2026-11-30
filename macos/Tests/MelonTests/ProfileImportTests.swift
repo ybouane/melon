@@ -208,6 +208,10 @@ final class ProfileImportTests: XCTestCase {
         XCTAssertEqual(again.added, 0); XCTAssertEqual(again.updated, 1)
         XCTAssertEqual(h.items[0].date, 200); XCTAssertEqual(h.items[0].visitCount, 3)
         XCTAssertEqual(h.merge(a).updated, 0)
+        // Another Mac saw it later under another title: that title wins; an older one never does.
+        XCTAssertEqual(h.merge([LinkEntry(url: "https://a/", title: "A — long", faviconURL: nil, date: 300, visitCount: 1)]).updated, 1)
+        XCTAssertEqual(h.items[0].title, "A — long")
+        XCTAssertEqual(h.merge([LinkEntry(url: "https://a/", title: "A old", faviconURL: nil, date: 250, visitCount: 1)]).updated, 0)
     }
 
     // MARK: Firefox, extensions, Arc

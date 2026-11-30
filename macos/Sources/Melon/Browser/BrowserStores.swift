@@ -182,9 +182,10 @@ final class HistoryStore: ObservableObject {
         for e in incoming {
             if let i = index[e.url] {
                 var cur = list[i]
+                // The newer visit's title (else two Macs that saw a page under different titles traded them forever).
+                if e.title != e.url, !e.title.isEmpty, cur.title == cur.url || e.date >= cur.date { cur.title = e.title }
                 cur.date = max(cur.date, e.date)
                 cur.visitCount = max(cur.visitCount ?? 1, e.visitCount ?? 1)
-                if cur.title == cur.url, e.title != e.url { cur.title = e.title }
                 if cur != list[i] { list[i] = cur; updated += 1 }
             } else {
                 index[e.url] = list.count; list.append(e); added += 1

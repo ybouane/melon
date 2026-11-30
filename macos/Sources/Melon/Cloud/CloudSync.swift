@@ -38,6 +38,12 @@ final class CloudSync: ObservableObject {
     private var state = SyncState()
     private var bag: Set<AnyCancellable> = []
     private var scanWork: DispatchWorkItem?
+    /// What each record looked like here at the last scan (this Mac's own view of it, before sealing).
+    private var lastLocal: [String: String] = [:]
+    /// Records another device just changed, with what this Mac had then. While this Mac still has exactly that, the
+    /// difference from the record is a field it didn't take in (a page title, a tool tab's own view), not an edit:
+    /// pushing it back made two Macs overwrite each other forever, every couple of seconds.
+    private var keptAfterApply: [String: String] = [:]
     private var running = false
     private var again = false
     private var poll: Timer?
@@ -251,8 +257,9 @@ final class CloudSync: ObservableObject {
             let records = r["records"] as? [[String: Any]] ?? []
             for rec in records { if let c = rec["collection"] as? String, let i = rec["id"] as? String { seen.insert("\(c)/\(i)") } }
             apply(legacy ? records.filter { !Vault.isSealed(VaultLogic.json($0["data"] ?? NSNull()) ?? .null) } : opened(records))
-            state.cursor = r["cursor"] as? Int ?? state.cursor
-            save()
+            let cursor = r["cursor"] as? Int ?? state.cursor
+            // Nothing came and the cursor stayed: the state on disk (1–2 MB) needn't be written again.
+            if !records.isEmpty || cursor != state.cursor { state.cursor = cursor; save() }
             if r["more"] as? Bool != true { break }
         }
         if full {
@@ -313,6 +320,7 @@ final class CloudSync: ObservableObject {
     /// round pulls everything, merges it in, then uploads what this Mac has (sealed, under the new record ids).
     func vaultKeyringChanged(fresh: Bool) {
         if fresh {
+            lastLocal = [:]; keptAfterApply = [:]
             state.base = [:]
             state.outbox = [:]
             state.cursor = 0
@@ -351,7 +359,12 @@ final class CloudSync: ObservableObject {
         for (key, data) in snap {
             let col = Self.split(key).0
             let stored = VaultLogic.storedForm(keyring, collection: col, data: data)
-            guard state.base[key]?.data != stored else { continue }
+            lastLocal[key] = data
+            guard state.base[key]?.data != stored else { keptAfterApply[key] = nil; continue }
+            if let kept = keptAfterApply[key] {
+                if kept == data { continue }          // nothing changed here since the other device's change
+                keptAfterApply[key] = nil
+            }
             let hlc = tick()
             state.base[key] = Rec(data: stored, hlc: hlc)
             // A password is sealed right away: its plaintext never sits in the outbox on disk.
@@ -784,6 +797,7 @@ final class CloudSync: ObservableObject {
             }
             state.base[key] = Rec(data: VaultLogic.storedForm(keyring, collection: col, data: data.map(Self.canonical)), hlc: hlc)
             state.outbox[key] = nil
+            if let mine = lastLocal[key] { keptAfterApply[key] = mine }
             changed.append((col, id, data))
         }
         SyncExtras.shared.finishApply()
