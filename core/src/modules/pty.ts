@@ -4,6 +4,7 @@
  * resources that survive a view reload. node-pty is loaded lazily so the Core still boots if
  * the native addon isn't built.
  */
+import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { env as processEnv } from "node:process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -109,7 +110,9 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       loadAttempted = true;
       try {
         // Bun (the single-binary Melon Server) opens terminals itself; node-pty's addon doesn't work there.
-        nodePty = (process.versions.bun ? await import("./bun-pty.js") : await import("node-pty")) as unknown as NodePty;
+        // node-pty is CommonJS: `require` it. An ESM `import` can get an empty, never-run copy when the same file was
+        // already loaded through its real path (pnpm symlinks) — "lib.spawn is not a function".
+        nodePty = (process.versions.bun ? await import("./bun-pty.js") : createRequire(import.meta.url)("node-pty")) as unknown as NodePty;
       } catch (e) {
         nodePty = null;
         loadError = e instanceof Error ? e.message : String(e);
