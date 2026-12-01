@@ -14,7 +14,7 @@ import { baseName, splitMarkdownBlocks } from "../agentModel.js";
 import { CopyButton, ImageStrip, imagePathsIn } from "./ui.js";
 import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
-import { SHELL_LANGS, highlightShell, looksLikeShell } from "./shellHighlight.js";
+import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "../codeBlock.js";
 
 export { ProseCtx, getHljs, loadHljs };
 
@@ -30,28 +30,18 @@ export function useHljs(): boolean {
 }
 export const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-/** Languages an unlabeled fence is guessed among (the shell is detected first, on its own). */
-const AUTO_LANGS = ["typescript", "javascript", "json", "python", "swift", "css", "xml", "yaml", "sql", "go", "rust", "diff", "java", "cpp", "ruby", "php", "kotlin", "ini"];
 
 marked.use({
   renderer: {
-    code({ text, lang }) {
-      const l = (lang ?? "").trim().split(/\s+/)[0]!.toLowerCase();
+    code({ text, lang: lang0 }) {
+      const l = (lang0 ?? "").trim().split(/\s+/)[0]!.toLowerCase();
       // Diagrams are drawn after render (see AssistantText); the source stays as the fallback text.
       if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
+      // The label (or an alias), else a confident read of the content (codeBlock.ts); shell has its own highlighter.
       const hljs = getHljs();
-      const known = l && hljs?.getLanguage(l);
-      // Shell (the commonest by far) has its own highlighter; an unlabeled fence that reads as a command is shell too,
-      // any other unlabeled one is guessed among common languages when the guess is confident.
-      const shell = SHELL_LANGS.has(l) || (!l && looksLikeShell(text));
-      let body = escapeHtml(text);
-      if (shell) body = highlightShell(text);
-      else if (hljs && known) body = hljs.highlight(text, { language: l, ignoreIllegals: true }).value;
-      else if (hljs && !l && text.length < 20_000) {
-        const g = hljs.highlightAuto(text, AUTO_LANGS);
-        if (g.relevance >= 8) body = g.value;
-      }
-      return `<div class="ag-pre"><button type="button" class="ag-codecopy" aria-label="Copy code">Copy</button><pre><code class="hljs${l ? ` language-${escapeHtml(l)}` : ""}">${body}</code></pre></div>`;
+      const lang = codeLanguage(lang0, text, hljs);
+      const body = highlightCode(text, lang, hljs);
+      return `<div class="ag-pre">${copyButtonHtml("ag-codecopy")}<pre><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ""}">${body}</code></pre></div>`;
     },
   },
   hooks: {
@@ -244,11 +234,7 @@ export function AssistantText(props: {
     const target = e.target as HTMLElement;
     const copyBtn = target.closest<HTMLButtonElement>(".ag-codecopy");
     if (copyBtn) {
-      const code = copyBtn.parentElement?.querySelector("pre")?.textContent ?? "";
-      void navigator.clipboard.writeText(code).then(() => {
-        copyBtn.textContent = "Copied";
-        setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
-      });
+      copyCodeFrom(copyBtn);
       return;
     }
     // Images open full size, with every image in the message as one gallery.

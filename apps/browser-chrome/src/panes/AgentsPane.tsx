@@ -3425,7 +3425,7 @@ const CSS = `
 .ag-prose img{max-width:min(100%,30rem);max-height:30rem;border-radius:8px;cursor:zoom-in}
 .ag-prose .ag-img--missing{display:inline-flex}
 .ag-pre{position:relative}
-.ag-codecopy{position:absolute;top:6px;right:6px;padding:2px 8px;border:0;border-radius:6px;font:500 11px var(--font-ui,inherit);color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s;cursor:default}
+.ag-codecopy{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s,background-color .12s;cursor:default}.ag-codecopy:hover{color:var(--text)}.ag-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}
 .ag-pre:hover .ag-codecopy,.ag-codecopy:focus-visible{opacity:1}
 .ag-mermaid.is-drawn{display:flex;justify-content:center;padding:10px;border-radius:10px;background:var(--bg-sunken);overflow-x:auto}
 .ag-mermaid.is-drawn svg{max-width:100%;height:auto}

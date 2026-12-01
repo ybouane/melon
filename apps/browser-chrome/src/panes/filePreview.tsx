@@ -5,11 +5,26 @@
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
 import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { marked } from "marked";
+import { Marked } from "marked";
 import DOMPurify from "dompurify";
 import { FileTypeIcon } from "./filesIcons.js";
 import { formatBytes, kindLabel } from "./filesModel.js";
 import { toolURL } from "../toolUrl.js";
+import { getHljs, loadHljs } from "./agents/hljs.js";
+import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
+
+/** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
+ *  fences highlighted (once highlight.js has loaded) with a copy button. */
+const md = new Marked({ gfm: true });
+md.use({
+  renderer: {
+    code({ text, lang }) {
+      const hljs = getHljs();
+      const l = codeLanguage(lang, text, hljs);
+      return `<div class="ed-pre">${copyButtonHtml("ed-codecopy")}<pre><code class="hljs${l ? ` language-${l}` : ""}">${highlightCode(text, l, hljs)}</code></pre></div>`;
+    },
+  },
+});
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
 /** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
@@ -131,7 +146,7 @@ export function imageMimeFromBase64(b64: string): string | null {
 }
 
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+  return DOMPurify.sanitize(md.parse(text, { async: false }) as string);
 }
 export function sanitizeSvg(text: string): string {
   return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } });
@@ -212,11 +227,25 @@ export function TextPreview({
   spaceId?: string;
 }): ReactNode {
   const onLink = useMemo(() => previewLinkHandler(path, spaceId), [path, spaceId]);
+  // Highlighting loads on first use; the preview renders again once it's there.
+  const [hl, setHl] = useState(getHljs() != null);
+  useEffect(() => {
+    if (kind === "markdown" && !hl) void loadHljs().then(() => setHl(true));
+  }, [kind, hl]);
   const html = useMemo(() => {
     if (kind === "markdown") return renderMarkdown(text);
     if (kind === "svg") return sanitizeSvg(text);
     return "";
-  }, [kind, text]);
+  }, [kind, text, hl]);
+  const onClick = (e: ReactMouseEvent<HTMLElement>) => {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>(".ed-codecopy");
+    if (btn) {
+      e.preventDefault();
+      copyCodeFrom(btn);
+      return;
+    }
+    onLink(e);
+  };
   if (kind === "html") {
     return <iframe className="ed-preview-frame" sandbox="allow-same-origin" srcDoc={text} title="preview" />;
   }
@@ -227,7 +256,7 @@ export function TextPreview({
       </div>
     );
   }
-  return <div className="ed-preview ed-md" onClick={onLink} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div className="ed-preview ed-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. `actions` sit on the
@@ -366,6 +395,18 @@ export const PREVIEW_CSS = `
 .ed-md a:hover{text-decoration:underline}
 .ed-md code{font:.88em var(--font-mono);background:var(--bg-raised);padding:.15em .4em;border-radius:5px}
 .ed-md pre{background:var(--bg-sunken);border-radius:9px;padding:12px 14px;overflow:auto}
+.ed-md .ed-pre{position:relative}
+.ed-md .ed-codecopy{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s;cursor:default}
+.ed-md .ed-pre:hover .ed-codecopy,.ed-md .ed-codecopy:focus-visible{opacity:1}
+.ed-md .ed-codecopy:hover{color:var(--text)}
+.ed-md .ed-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}
+.ed-md .hljs-keyword,.ed-md .hljs-selector-tag,.ed-md .hljs-built_in,.ed-md .hljs-type,.ed-md .hljs-meta .hljs-keyword{color:var(--accent-text)}
+.ed-md .hljs-string,.ed-md .hljs-regexp,.ed-md .hljs-addition,.ed-md .hljs-attribute,.ed-md .hljs-template-tag{color:var(--diff-add-fg)}
+.ed-md .hljs-number,.ed-md .hljs-literal,.ed-md .hljs-symbol,.ed-md .hljs-bullet,.ed-md .hljs-variable,.ed-md .hljs-template-variable{color:var(--warning)}
+.ed-md .hljs-comment,.ed-md .hljs-quote,.ed-md .hljs-meta{color:var(--text-faint);font-style:italic}
+.ed-md .hljs-title,.ed-md .hljs-section,.ed-md .hljs-name{color:var(--status-running)}
+.ed-md .hljs-attr,.ed-md .hljs-property,.ed-md .hljs-params,.ed-md .hljs-selector-class{color:var(--text-muted)}
+.ed-md .hljs-deletion{color:var(--diff-del-fg)}
 .ed-md pre code{background:none;padding:0;font-size:12px}
 .ed-md blockquote{margin:.8em 0;padding:.1em 1em;border-left:2px solid var(--border-strong);color:var(--text-muted)}
 .ed-md table{border-collapse:collapse;margin:.8em 0}
