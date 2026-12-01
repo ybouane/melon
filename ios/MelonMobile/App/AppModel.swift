@@ -609,6 +609,9 @@ final class AppModel {
             isDrawerPresented = false
             sheet = .pair(url.absoluteString)
         } else if url.scheme == "http" || url.scheme == "https" {
+            // A link from another app (Melon as the default browser): show the page, over whatever was open.
+            isDrawerPresented = false
+            sheet = nil
             newTab(url: url, in: Self.phoneSpaceId)
         }
     }

@@ -2,30 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<false/>
-	<key>MelonCloudURL</key>
-	<string>$(MELON_CLOUD_URL)</string>
-	<key>MelonCloudVersion</key>
-	<string>$(MELON_CLOUD_VERSION)</string>
-	<key>MelonCloudBuildKey</key>
-	<string>$(MELON_CLOUD_BUILD_KEY)</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Melon uses Face ID before it shows or copies a saved password.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_melon-service._tcp</string>
-		<string>_melon._tcp</string>
-	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
-	<key>UIFileSharingEnabled</key>
-	<true/>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -37,6 +13,41 @@
 				<string>melon-pair</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>surf.melon.mobile.web</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+	<key>MelonCloudBuildKey</key>
+	<string>$(MELON_CLOUD_BUILD_KEY)</string>
+	<key>MelonCloudURL</key>
+	<string>$(MELON_CLOUD_URL)</string>
+	<key>MelonCloudVersion</key>
+	<string>$(MELON_CLOUD_VERSION)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_melon-service._tcp</string>
+		<string>_melon._tcp</string>
+	</array>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Melon uses Face ID before it shows or copies a saved password.</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
 </dict>
 </plist>
