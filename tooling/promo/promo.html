@@ -38,10 +38,10 @@ stage.style.height = H + "px"; document.body.style.height = H + "px";
 const WIN = {x:300, y:450, w:1500, h:600};
 const CFG = {
  1:{img:"c1",h:"Every project, its own <em>world.</em>",s:"A trip, a shop, a SaaS, a book. Each gets its own Space, with its own tabs, tools and logins."},
- 2:{img:"c2",h:"Glass that lets your <em>desktop</em> through.",s:"Flat or Glass, dark or light, and a colour for every Space."},
+ 2:{img:"c2",h:"Make it <em>yours.</em>",s:"Glass or Flat, light or dark, a colour and an icon for every Space, and tabs, sidebar and corners the way you like them.",chips:["Glass or Flat","Light or dark","See-through slider","A colour per Space"]},
  3:{img:"c3",h:"The apps you alt-tab to, <em>as tabs.</em>",s:"Editor, terminal and git side by side, already pointed at the project."},
  4:{img:"c4",h:"Claude and Codex, <em>already in the right folder.</em>",s:"Open an agent from a Space and it starts in that project. Approve every step."},
- 5:{img:"c5",win:{x:150,y:450,w:1500,h:600},h:"Your servers, <em>from anywhere.</em>",s:"Terminals and agents keep running on your own machine, reached through a private tunnel.",chips:["🔒 End-to-end encrypted","No VPN","No open ports"]},
+ 5:{img:"c5",cursor:{x:519,y:529},h:"Your servers, <em>from anywhere.</em>",s:"Terminals and agents keep running on your own machine, reached through a private tunnel.",chips:["🔒 End-to-end encrypted","No VPN","No open ports"]},
  6:{img:"c1",h:"Your Spaces, <em>on every device.</em>",s:"Encrypted sync: pick up the same Spaces, tabs and agent sessions on your iPhone.",phone:true},
  7:{img:"c7",h:"Read <em>every line.</em>",s:"Melon is open source under the Apache 2.0 license. Build it, change it, make it yours.",chips:["Apache 2.0","Swift · TypeScript · Chromium"]},
  8:{img:"c8",h:"Private by <em>design.</em>",s:"Sync and servers are end-to-end encrypted: only your devices hold the keys.",chips:["🔑 Keys stay on your devices","No tracking","Optional account"]},
@@ -50,15 +50,26 @@ const c = CFG[N], w = c.win || WIN;
 stage.innerHTML = `<div class="shot"></div><div class="scrim"></div>
 <div class="head"><h1>${c.h}</h1><div class="sub">${c.s}</div>${c.chips?`<div class="chips">${c.chips.map(x=>`<span class="chip">${x}</span>`).join("")}</div>`:""}</div>`;
 await document.fonts.ready;
+await new Promise(r=>{const i=new Image();i.onload=i.onerror=r;i.src=`captures/${c.img}.jpg`;});
 const headBottom = stage.querySelector(".head").getBoundingClientRect().bottom;
-const T = Math.max(H >= 1440 ? 480 : 440, Math.round(headBottom + 44));
+let T = Math.max(H >= 1440 ? 480 : 440, Math.round(headBottom + 44));
 let sc = Math.min(1.6, (H - T - 36) / w.h, 2400 / w.w);
-let left = (2560 - w.w * sc) / 2;
+T = Math.min(T, Math.round(w.y * sc));            // the capture must reach the top edge
+let left = Math.min((2560 - w.w * sc) / 2, w.x * sc);   // ...and the left edge
 if (c.phone) { sc = Math.min(1.25, (H - T - 36) / w.h); left = 70; }
 const shot = stage.querySelector(".shot");
 shot.style.backgroundImage = `url(captures/${c.img}.jpg)`;
 shot.style.backgroundSize = `${2560*sc}px ${1440*sc}px`;
-shot.style.backgroundPosition = `${left - w.x*sc}px ${T - w.y*sc}px`;
+let ox = left - w.x*sc, oy = T - w.y*sc;
+const oyMax = -30*sc, oyMin = H - 1440*sc;       // hide the menu-bar band on top; always cover the bottom edge
+oy = Math.min(Math.max(oy, oyMin), oyMax);
+ox = Math.min(0, Math.max(ox, 2560 - 2560*sc));
+shot.style.backgroundPosition = `${ox}px ${oy}px`;
+const dy = oy - (T - w.y*sc), dx = ox - (left - w.x*sc);
+if (c.cursor) {
+  const cx = left - w.x*sc + dx + c.cursor.x*sc, cy = T - w.y*sc + dy + c.cursor.y*sc, k = sc * 0.85;
+  stage.insertAdjacentHTML("beforeend", `<svg style="position:absolute;left:${cx-2}px;top:${cy-2}px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))" width="${24*k}" height="${34*k}" viewBox="0 0 24 34"><path d="M2 2 L2 27 L8.2 21.4 L12.6 31.5 L17 29.6 L12.7 19.7 L21 19.4 Z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>`);
+}
 if (c.phone) {
   const pw = 600, ph = 1500;
   const ptop = T - 10;

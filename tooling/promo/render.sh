@@ -9,7 +9,7 @@ NAMES=(x spaces glass tools agents servers sync opensource privacy)
 for n in "${NS[@]}"; do
   for h in 1440 1280; do
     "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 --window-size=2560,$h \
-      --virtual-time-budget=5000 --screenshot="$OUT/melon-${n}-${NAMES[$n]}-2560x${h}.png" "file://$DIR/promo.html#$n,$h" >/dev/null 2>&1
+      --virtual-time-budget=15000 --screenshot="$OUT/melon-${n}-${NAMES[$n]}-2560x${h}.png" "file://$DIR/promo.html#$n,$h" >/dev/null 2>&1
   done
 done
 ls -1 "$OUT"
