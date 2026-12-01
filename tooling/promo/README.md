@@ -37,3 +37,12 @@ scene's screenshot layer (4K, for the push-in) and headline layer (transparent);
 voice-over lines (`lines.txt`), crossfades them and mixes the voice over a ducked music bed. The voice and music were
 generated with fal.ai (ElevenLabs TTS "Brian", CassetteAI music); put your own key in `.falkey` next to the files, never
 in the repo.
+
+## Animated demo (v2, ~29 s, 1080p60)
+
+`video2/` is a frame-by-frame animation, not a slideshow: `anim.html` draws the whole film at any time `t` (Melon window
+mock with real backdrop-filter glass, real favicons, real site screenshots from `sites.mjs`, and the tool panes, server
+popover and phone cropped from real Melon/iOS captures). `render.mjs` drives headless Chrome over the DevTools protocol
+(`cdp.mjs`, no dependencies) to write 60 fps frames; `mix.py` lays the voice lines (`lines.txt`, ElevenLabs "Jessica" via
+fal.ai) on their cues, ducks a CassetteAI music bed under them, adds whoosh/pop/riser effects and normalizes to −14 LUFS.
+Assets (captures, screenshots, audio) live outside the repo under `/tmp/promo/v2/a`.
