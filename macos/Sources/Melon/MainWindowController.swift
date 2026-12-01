@@ -1487,14 +1487,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if role == .primary, let kind = Self.argValue("--melon-test-conn-tip") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 guard let self, let content = self.window?.contentView else { return }
-                let a = NSView(frame: NSRect(x: 190, y: content.bounds.height - 96, width: 20, height: 20))
+                let tipXY = (ProcessInfo.processInfo.environment["MELON_PROMO_TIP_XY"] ?? "190,96").split(separator: ",").compactMap { Double($0) }   // from the window's top-left
+                let a = NSView(frame: NSRect(x: tipXY.count == 2 ? tipXY[0] : 190, y: content.bounds.height - (tipXY.count == 2 ? tipXY[1] : 96), width: 20, height: 20))
                 content.addSubview(a)
                 let route: ActiveRouteInfo? = kind == "lan" ? ActiveRouteInfo(kind: "direct", via: "lan", host: "192.168.0.12:43118", latencyMs: 4, source: "bonjour")
-                    : kind == "tunnel" ? ActiveRouteInfo(kind: "tunnel", via: nil, host: "washer-his-vessels-crystal.trycloudflare.com", latencyMs: 92, source: "lease") : nil
-                let conn = RemoteConn(spaceId: "x", host: "Ybouanes-Mac-Studio.local", via: "environment", state: kind == "offline" ? .offline : .connected,
+                    : kind == "tunnel" ? ActiveRouteInfo(kind: "tunnel", via: nil, host: "example-tunnel.trycloudflare.com", latencyMs: 92, source: "lease") : nil
+                let conn = RemoteConn(spaceId: "x", host: "prod-eu-1", via: "environment", state: kind == "offline" ? .offline : .connected,
                                       detail: kind == "offline" ? "The server didn't answer on any of its addresses." : nil, since: 0,
                                       retryAt: kind == "offline" ? (Date().timeIntervalSince1970 + 12) * 1000 : nil, route: route)
-                HoverTip.shared.show(AnyView(ConnectionTipCard(conn: conn, host: "Ybouanes-Mac-Studio.local")), owner: UUID(), anchor: a, edge: .bottom)
+                HoverTip.shared.show(AnyView(ConnectionTipCard(conn: conn, host: "prod-eu-1")), owner: UUID(), anchor: a, edge: .bottom)
             }
         }
         // Dev: --melon-test-titlebar-dblclick "x,y;x,y": double-clicks at those points (window coordinates from its top-left),
