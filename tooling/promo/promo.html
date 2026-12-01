@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Melon promo banner</title>
+<!-- Banner template: a real Melon screenshot (captures/cN.jpg, taken over a wallpaper) + headline. Open as promo.html#<1-8>,<height>
+     (the width is always 2560). render.sh produces the PNGs. -->
+<style>
+@font-face{font-family:"Instrument Serif";font-style:normal;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Regular.woff2) format("woff2")}
+@font-face{font-family:"Instrument Serif";font-style:italic;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Italic.woff2) format("woff2")}
+@font-face{font-family:"Inter Variable";font-weight:100 900;src:url(../../assets/fonts/Inter-Variable.woff2) format("woff2-variations")}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:2560px;overflow:hidden;background:#000;font-family:"Inter Variable",Inter,-apple-system,sans-serif;color:#fff;-webkit-font-smoothing:antialiased}
+#stage{position:relative;width:2560px;overflow:hidden}
+.shot{position:absolute;inset:0;background-repeat:no-repeat}
+.scrim{position:absolute;left:0;right:0;top:0;height:760px;background:linear-gradient(180deg,rgba(5,8,14,.74),rgba(5,8,14,.52) 45%,rgba(5,8,14,0))}
+.head{position:absolute;left:0;right:0;top:92px;text-align:center;padding:0 160px}
+h1{text-wrap:balance;font-family:"Instrument Serif",serif;font-weight:400;font-size:150px;line-height:.98;letter-spacing:-1.5px;text-shadow:0 4px 40px rgba(0,0,0,.5)}
+h1 em{font-style:italic;color:#ffd9c7}
+.sub{text-wrap:balance;margin:28px auto 0;max-width:1700px;font-size:44px;line-height:1.32;font-weight:500;color:rgba(255,255,255,.95);text-shadow:0 2px 24px rgba(0,0,0,.6)}
+.chips{display:flex;gap:16px;justify-content:center;margin-top:30px}
+.chip{padding:12px 26px;border-radius:99px;font-size:30px;font-weight:600;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.32);backdrop-filter:blur(16px);text-shadow:0 1px 10px rgba(0,0,0,.4)}
+.phone{position:absolute;border-radius:120px;padding:26px;background:linear-gradient(160deg,#2c313a,#0d1014);box-shadow:0 70px 160px rgba(0,0,0,.55),inset 0 0 0 4px rgba(255,255,255,.14);overflow:hidden}
+.phone .screen{position:relative;width:100%;height:100%;border-radius:96px;overflow:hidden;background:#fff}
+.phone img{position:absolute;left:0;top:0;width:100%}
+.phone .island{position:absolute;left:50%;top:22px;width:210px;height:60px;border-radius:40px;background:#000;transform:translateX(-50%)}
+.glass{position:absolute;padding:26px 36px;border-radius:36px;background:linear-gradient(180deg,rgba(14,20,30,.58),rgba(14,20,30,.44));backdrop-filter:blur(28px) saturate(1.5);border:2px solid rgba(255,255,255,.3);box-shadow:0 30px 80px rgba(0,0,0,.4)}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script type="module">
+const [N, H] = location.hash.slice(1).split(",").map(Number);
+const stage = document.getElementById("stage");
+stage.style.height = H + "px"; document.body.style.height = H + "px";
+/* Each banner shows a real full-display capture (2560x1440 pt, taken at 2x) over the same wallpaper: the Melon window (wx, wy, ww, wh in
+   screen points) is scaled to fit under the headline, and the capture's own wallpaper fills the rest. */
+const WIN = {x:300, y:450, w:1500, h:600};
+const CFG = {
+ 1:{img:"c1",h:"Every project, its own <em>world.</em>",s:"A trip, a shop, a SaaS, a book. Each gets its own Space, with its own tabs, tools and logins."},
+ 2:{img:"c2",h:"Glass that lets your <em>desktop</em> through.",s:"Flat or Glass, dark or light, and a colour for every Space."},
+ 3:{img:"c3",h:"The apps you alt-tab to, <em>as tabs.</em>",s:"Editor, terminal and git side by side, already pointed at the project."},
+ 4:{img:"c4",h:"Claude and Codex, <em>already in the right folder.</em>",s:"Open an agent from a Space and it starts in that project. Approve every step."},
+ 5:{img:"c5",win:{x:150,y:450,w:1500,h:600},h:"Your servers, <em>from anywhere.</em>",s:"Terminals and agents keep running on your own machine, reached through a private tunnel.",chips:["🔒 End-to-end encrypted","No VPN","No open ports"]},
+ 6:{img:"c1",h:"Your Spaces, <em>on every device.</em>",s:"Encrypted sync: pick up the same Spaces, tabs and agent sessions on your iPhone.",phone:true},
+ 7:{img:"c7",h:"Read <em>every line.</em>",s:"Melon is open source under the Apache 2.0 license. Build it, change it, make it yours.",chips:["Apache 2.0","Swift · TypeScript · Chromium"]},
+ 8:{img:"c8",h:"Private by <em>design.</em>",s:"Sync and servers are end-to-end encrypted: only your devices hold the keys.",chips:["🔑 Keys stay on your devices","No tracking","Optional account"]},
+};
+const c = CFG[N], w = c.win || WIN;
+stage.innerHTML = `<div class="shot"></div><div class="scrim"></div>
+<div class="head"><h1>${c.h}</h1><div class="sub">${c.s}</div>${c.chips?`<div class="chips">${c.chips.map(x=>`<span class="chip">${x}</span>`).join("")}</div>`:""}</div>`;
+await document.fonts.ready;
+const headBottom = stage.querySelector(".head").getBoundingClientRect().bottom;
+const T = Math.max(H >= 1440 ? 480 : 440, Math.round(headBottom + 44));
+let sc = Math.min(1.6, (H - T - 36) / w.h, 2400 / w.w);
+let left = (2560 - w.w * sc) / 2;
+if (c.phone) { sc = Math.min(1.25, (H - T - 36) / w.h); left = 70; }
+const shot = stage.querySelector(".shot");
+shot.style.backgroundImage = `url(captures/${c.img}.jpg)`;
+shot.style.backgroundSize = `${2560*sc}px ${1440*sc}px`;
+shot.style.backgroundPosition = `${left - w.x*sc}px ${T - w.y*sc}px`;
+if (c.phone) {
+  const pw = 600, ph = 1500;
+  const ptop = T - 10;
+  stage.insertAdjacentHTML("beforeend", `<div class="phone" style="left:1800px;top:${ptop}px;width:${pw}px;height:${ph}px;border-radius:96px;padding:22px"><div class="screen" style="border-radius:76px;background:linear-gradient(180deg,#fdeaea 0%,#fff6f4 60%,#fff 100%)"><div style="position:absolute;left:0;top:0;width:100%;height:${Math.round((pw-44)*1708/1206)}px;overflow:hidden"><img src="captures/phone.png" style="position:static;width:100%;display:block"></div></div></div>
+  <div class="glass" style="left:1210px;top:${H-340}px;width:620px;z-index:3"><div style="font-size:36px;font-weight:700;margin-bottom:10px">🔒 Encrypted on your devices</div><div style="font-size:29px;line-height:1.38;opacity:.93">New devices join only when you approve them. The sync service can't read a thing.</div></div>`);
+}
+</script>
+</body>
+</html>

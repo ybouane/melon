@@ -1,0 +1,31 @@
+# Promo banners
+
+Eight 2560×1440 / 2560×1280 banners made from **real screenshots** of Melon (glass style) over a wallpaper, with a headline
+in the site's typography (Instrument Serif and Inter, from `assets/fonts`).
+
+```
+tooling/promo/render.sh          # captures/*.jpg + promo.html  ->  assets/promo/melon-<n>-<name>-2560x<h>.png
+tooling/promo/promo.html#<n>,<h> # the template (n = 1..8, h = 1440 or 1280)
+tooling/promo/capture/           # how the screenshots are taken (macOS, needs Screen Recording permission)
+```
+
+`captures/`, the wallpapers (`thumb-*.png`) and the rendered `assets/promo/*.png` are not committed: the wallpapers are
+other people's artwork and the images are large.
+
+## Taking the screenshots
+
+`capture/run_all.sh` drives an isolated Melon (own profile, `MELON_HOME`, mock Keychain) over a full-display wallpaper and
+captures only that instance's windows plus the wallpaper with ScreenCaptureKit (`fullshot.swift`), so none of your other
+apps can appear. The Spaces, tabs and tools come from dev-only environment variables:
+
+| Variable | Does |
+|---|---|
+| `MELON_WINDOW_FRAME=x,y,w,h` | places and sizes an isolated run's window |
+| `MELON_PROMO_TABS` | opens real pages as tabs (a leading `*` pins one) |
+| `MELON_PROMO_TOOLS` | opens tools side by side, e.g. `editor?path=a.ts;terminal?command=git status;git` |
+| `MELON_PROMO_AGENT=<session id>` | imports a Claude session (`CLAUDE_CONFIG_DIR`) and opens it in the Agents tool |
+| `MELON_UI_background="glass dark see=0.9"` | the glass look for this run |
+
+The scripts use paths under `/tmp/promo` (sample projects, wallpapers, a fake `ssh` for the remote-server shot); adjust them
+for your machine. Keep the Core and the app on an internal disk: macOS asks for permission on every external volume the app
+reads.

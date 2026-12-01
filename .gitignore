@@ -70,3 +70,8 @@ tooling/audit-site/sample.bin
 *.db-shm
 *.db-wal
 .melon/
+
+# Promo banners: wallpapers, captures and renders are local only
+tooling/promo/thumb-*.png
+tooling/promo/captures/
+assets/promo/
