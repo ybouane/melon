@@ -62,3 +62,11 @@ scene cues (`vo3/cues.json`) come from the word times, so the animation follows 
 connection popover are rebuilt as vector HTML (`panes.js`, matched to real captures with `compare.mjs`) and site
 screenshots are taken at 4× (`sites.mjs`), so nothing is a bitmap that gets upscaled by the camera. The audio is the
 voice plus a licensed music track at a low level, with no sound effects.
+
+### v5
+
+Chrome rasterizes an element under a `perspective()` 3D transform at roughly 1× its layout size and then scales that
+bitmap, so device-scale supersampling never reaches it and zoomed shots go pixelated. `anim5.html` lays the window and
+phone out at `zoom: 5` inside an unzoomed camera wrapper and folds `1/5` into the camera scale: same framing, 5× the
+raster detail. `render4k.mjs` also checks each frame that the tab is still on the film page (one worker once drifted
+to another page and captured it).

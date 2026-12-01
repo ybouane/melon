@@ -14,6 +14,7 @@ const t0 = Date.now();
 for (let f = f0; f < f1; f++) {
   const out = `f4k/f${String(f).padStart(5, "0")}.jpg`;
   if (fs.existsSync(out)) continue;
+  if (!String(await p.eval("location.href")).includes("anim-built.html")) { console.log(`w${w} page drifted at ${f}, reloading`); await p.goto("file:///tmp/promo/v2/anim-built.html", 2000); await p.eval("window.ready"); }
   const ins = [];
   for (let k = 0; k < SAMPLES; k++) {
     const t = Math.max(0, (f + SHUTTER * ((k + 0.5) / SAMPLES - 0.5)) / FPS);   // centred on the frame time
