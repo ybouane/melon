@@ -172,3 +172,36 @@ export function turnInto(kind: BlockKind): Cmd {
     return true;
   };
 }
+
+/** ⌘↩ on a to-do: check it or uncheck it (the innermost to-do around the caret). False when the caret isn't in one. */
+export function toggleTodo(): Cmd {
+  return (state, dispatch) => {
+    const $h = state.selection.$head;
+    for (let d = $h.depth; d > 0; d--) {
+      const node = $h.node(d);
+      if (node.type.name !== "list_item") continue;
+      if (node.attrs.checked == null) return false;
+      dispatch?.(state.tr.setNodeMarkup($h.before(d), undefined, { ...node.attrs, checked: !node.attrs.checked }));
+      return true;
+    }
+    return false;
+  };
+}
+
+/** What the caret's block is now, for the "Turn into" menu's check mark (null when it isn't one of the kinds). */
+export function currentBlockKind(state: EditorState): BlockKind | null {
+  const $h = state.selection.$head;
+  const block = $h.parent;
+  if (block.type.name === "heading") return (["h1", "h2", "h3"] as const)[Number(block.attrs.level) - 1] ?? null;
+  if (block.type.name === "code_block") return "code";
+  const item = itemOfSummary(state, $h.pos);
+  if (item) {
+    if (item.node.attrs.checked != null) return "todo";
+    if (item.node.attrs.toggle) return "toggle";
+    const list = state.doc.resolve(item.pos).parent;
+    return list.type.name === "ordered_list" ? "numbered" : "bullet";
+  }
+  const quote = quoteAround(state);
+  if (quote) return quote.node.attrs.callout ? "callout" : "quote";
+  return block.type.name === "paragraph" ? "text" : null;
+}

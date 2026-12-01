@@ -13,7 +13,7 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from "y-prosemirror";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { turnInto, type BlockKind } from "./blockCommands.js";
+import { currentBlockKind, toggleTodo, turnInto, type BlockKind } from "./blockCommands.js";
 import {
   enterInToggle,
   fenceOnEnter,
@@ -379,5 +379,40 @@ describe("sync with editors that don't know the blocks", () => {
     const xml = ydoc.getXmlFragment("prosemirror").toString();
     expect(xml).not.toContain("toggle");
     expect(xml).not.toContain("callout");
+  });
+});
+
+describe("turn into and to-dos", () => {
+  it("⌘↩ checks and unchecks the to-do around the caret, and does nothing elsewhere", async () => {
+    const k = await kit();
+    let st = stateAt(k.parse("- [ ] Buy milk\n\nplain\n"), "Buy milk");
+    st = run(st, toggleTodo());
+    expect(k.serialize(st.doc)).toContain("[x] Buy milk");
+    st = run(st, toggleTodo());
+    expect(k.serialize(st.doc)).toContain("[ ] Buy milk");
+    const plain = stateAt(st.doc, "plain");
+    expect(toggleTodo()(plain)).toBe(false);
+  });
+
+  it("knows what the caret's block is", async () => {
+    const k = await kit();
+    const doc = k.parse("## Title\n\n- [ ] task\n\n1. first\n\n- point\n\n> said\n\n> [!TIP]\n> hint\n\ntext\n");
+    const at = (t: string) => currentBlockKind(stateAt(doc, t));
+    expect(at("Title")).toBe("h2");
+    expect(at("task")).toBe("todo");
+    expect(at("first")).toBe("numbered");
+    expect(at("point")).toBe("bullet");
+    expect(at("said")).toBe("quote");
+    expect(at("hint")).toBe("callout");
+    expect(at("text")).toBe("text");
+  });
+
+  it("turns a heading into a to-do and back to text", async () => {
+    const k = await kit();
+    let st = stateAt(k.parse("## Ship it\n"), "Ship it");
+    st = turn(st, "todo");
+    expect(currentBlockKind(st)).toBe("todo");
+    st = turn(st, "text");
+    expect(k.serialize(st.doc).trim()).toBe("Ship it");
   });
 });

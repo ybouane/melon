@@ -13,7 +13,7 @@ import { collab, collabServiceCtx } from "@milkdown/plugin-collab";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { noteBlocks } from "./blocks.js";
 import { NoteSession, type NoteHost, type SaveStatus } from "./session.js";
-import { openSlashAt, slashKey, slashMenu } from "./slash.js";
+import { openSlashAt, openTurnInto, slashKey, slashMenu } from "./slash.js";
 import "./editor.css";
 
 // Task-list checkboxes (editor.css `.nte-check`): a rounded square, filled with the accent when done.
@@ -202,6 +202,24 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     else window.open(href, "_blank", "noopener");
   };
 
+  // A click (not a drag) on a block's grip opens "Turn into" for that block. The grip sits left of its block, level with
+  // its first line: the block is found from that height.
+  const onGripClick = (e: React.MouseEvent) => {
+    const grip = (e.target as HTMLElement).closest(".milkdown-block-handle .operation-item:last-child");
+    if (!grip || props.editable === false) return;
+    const crepe = crepeRef.current;
+    if (!crepe) return;
+    e.preventDefault();
+    e.stopPropagation();
+    crepe.editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const g = grip.getBoundingClientRect();
+      const box = view.dom.getBoundingClientRect();
+      const hit = view.posAtCoords({ left: box.left + Math.min(40, box.width / 2), top: g.top + g.height / 2 });
+      if (hit) openTurnInto(view, hit.pos);
+    });
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowUp" || !props.onExitTop || e.shiftKey || e.metaKey || e.altKey) return;
     const crepe = crepeRef.current;
@@ -222,7 +240,10 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     <div
       ref={rootEl}
       className={`nte-root${props.touch ? " is-touch" : ""}`}
-      onClick={onClick}
+      onClick={(e) => {
+        onGripClick(e);
+        if (!e.defaultPrevented) onClick(e);
+      }}
       onKeyDown={onKeyDown}
       data-ready={ready || undefined}
     />

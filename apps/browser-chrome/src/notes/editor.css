@@ -554,6 +554,14 @@
   color: var(--text-faint);
   font: 11px/1 var(--font-mono);
 }
+.nte-root .nte-slash__check {
+  flex: none;
+  display: grid;
+  color: var(--accent, currentColor);
+}
+.nte-root .milkdown .milkdown-block-handle .operation-item:last-child {
+  cursor: grab;
+}
 .nte-root .nte-slash__empty {
   padding: 10px 9px;
   color: var(--text-muted);

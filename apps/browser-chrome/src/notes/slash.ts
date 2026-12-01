@@ -9,11 +9,11 @@ import { imageBlockSchema } from "@milkdown/kit/component/image-block";
 import { commandsCtx } from "@milkdown/kit/core";
 import { addBlockTypeCommand, selectTextNearPosCommand } from "@milkdown/kit/preset/commonmark";
 import { createTable } from "@milkdown/kit/preset/gfm";
-import { Plugin, PluginKey, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
 import { ReplaceStep } from "@milkdown/kit/prose/transform";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
-import { turnInto, type BlockKind } from "./blockCommands.js";
+import { currentBlockKind, toggleTodo, turnInto, type BlockKind } from "./blockCommands.js";
 
 export interface SlashItem {
   id: BlockKind | "table" | "image";
@@ -151,6 +151,10 @@ export const SLASH_ITEMS: SlashItem[] = [
   },
 ];
 
+/** What a block can become from its handle ("Turn into"): the slash menu's kinds that convert the block in place. */
+const TURN_IDS = new Set<SlashItem["id"]>(["text", "h1", "h2", "h3", "todo", "bullet", "numbered", "toggle", "quote", "callout", "code"]);
+export const TURN_ITEMS: SlashItem[] = SLASH_ITEMS.filter((i) => TURN_IDS.has(i.id));
+
 const norm = (s: string) => s.toLowerCase().replace(/[\s\-_]+/g, "");
 
 /** Items for a query, best first (all of them, in menu order, for an empty query). */
@@ -179,6 +183,8 @@ export interface SlashState {
   /** Where the menu's text starts: the `/` (when `slash`) or the caret it was opened at. */
   from: number;
   slash: boolean;
+  /** "Turn into" from the block handle: the block's own kinds, no typed query; any edit closes it. */
+  turn?: boolean;
 }
 
 type SlashMeta = { open: SlashState } | { close: true };
@@ -189,6 +195,7 @@ export const slashKey = new PluginKey<SlashState | null>("melon-note-slash");
 export function slashQuery(state: EditorState): string | null {
   const s = slashKey.getState(state);
   if (!s) return null;
+  if (s.turn) return "";
   const start = s.from + (s.slash ? 1 : 0);
   return state.doc.textBetween(start, Math.max(start, state.selection.head), " ");
 }
@@ -219,6 +226,7 @@ function typedSlash(tr: Transaction, state: EditorState): number | null {
 
 function stillValid(s: SlashState, state: EditorState): boolean {
   const sel = state.selection;
+  if (s.turn) return sel.$head.parent.isTextblock && state.doc.resolve(s.from).parent === sel.$head.parent;
   if (!sel.empty) return false;
   const start = s.from + (s.slash ? 1 : 0);
   if (sel.head < start) return false;
@@ -274,6 +282,8 @@ class SlashMenuView {
   private active = 0;
   private query: string | null = null;
   private shownFrom = -1;
+  private turn = false;
+  private current: BlockKind | null = null;
 
   constructor(
     private view: EditorView,
@@ -316,8 +326,11 @@ class SlashMenuView {
     if (query !== this.query || s.from !== this.shownFrom) {
       this.query = query;
       this.shownFrom = s.from;
-      this.items = filterSlashItems(query);
-      this.active = 0;
+      this.turn = !!s.turn;
+      this.items = this.turn ? TURN_ITEMS : filterSlashItems(query);
+      const now = this.turn ? currentBlockKind(view.state) : null;
+      this.current = now;
+      this.active = Math.max(0, this.turn ? this.items.findIndex((i) => i.id === now) : 0);
       this.render();
     }
     this.el.hidden = false;
@@ -331,8 +344,9 @@ class SlashMenuView {
       parts.push(`<div class="nte-slash__empty">No blocks match “${escapeHtml(q)}”</div>`);
     } else {
       let group: string | null = null;
+      if (this.turn) parts.push(`<div class="nte-slash__group">Turn into</div>`);
       this.items.forEach((item, i) => {
-        if (!q.trim() && item.group !== group) {
+        if (!this.turn && !q.trim() && item.group !== group) {
           group = item.group;
           parts.push(`<div class="nte-slash__group">${GROUP_LABEL[item.group]}</div>`);
         }
@@ -341,7 +355,11 @@ class SlashMenuView {
             `<span class="nte-slash__icon">${svg(item.icon)}</span>` +
             `<span class="nte-slash__text"><span class="nte-slash__label">${escapeHtml(item.label)}</span>` +
             `<span class="nte-slash__desc">${escapeHtml(item.description)}</span></span>` +
-            (item.hint ? `<kbd class="nte-slash__hint">${escapeHtml(item.hint)}</kbd>` : "") +
+            (this.turn && item.id === this.current
+              ? `<span class="nte-slash__check">${svg("M3.5 8.5l3 3 6-7")}</span>`
+              : !this.turn && item.hint
+                ? `<kbd class="nte-slash__hint">${escapeHtml(item.hint)}</kbd>`
+                : "") +
             `</div>`,
         );
       });
@@ -423,6 +441,15 @@ function close(view: EditorView): void {
   view.dispatch(view.state.tr.setMeta(slashKey, { close: true } satisfies SlashMeta));
 }
 
+/** "Turn into" for the block at `pos` (the block handle's grip): the caret goes to that block's end, the menu opens. */
+export function openTurnInto(view: EditorView, pos: number): void {
+  const sel = TextSelection.near(view.state.doc.resolve(Math.max(0, Math.min(pos, view.state.doc.content.size))));
+  const end = TextSelection.create(view.state.doc, sel.$head.end());
+  if (!end.$head.parent.isTextblock) return;
+  view.dispatch(view.state.tr.setSelection(end).setMeta(slashKey, { open: { from: end.head, slash: false, turn: true } } satisfies SlashMeta));
+  view.focus();
+}
+
 /** Open the menu at `pos` without a `/` (the block handle's +). */
 export function openSlashAt(view: EditorView, pos: number): void {
   view.dispatch(view.state.tr.setMeta(slashKey, { open: { from: pos, slash: false } } satisfies SlashMeta));
@@ -443,6 +470,7 @@ export function slashPlugin(ctx: Ctx | null): Plugin<SlashState | null> {
         const meta = tr.getMeta(slashKey) as SlashMeta | undefined;
         if (meta && "close" in meta) return null;
         if (meta && "open" in meta) return meta.open;
+        if (prev?.turn && tr.docChanged) return null;
         let next = prev;
         if (next && tr.docChanged) next = { ...next, from: tr.mapping.map(next.from, -1) };
         if (!next && tr.docChanged) {
@@ -465,7 +493,14 @@ export function slashPlugin(ctx: Ctx | null): Plugin<SlashState | null> {
     props: {
       handleDOMEvents: {
         keydown(view, event) {
-          if (event.isComposing || view.composing || !menu?.isOpen) return false;
+          if (event.isComposing || view.composing) return false;
+          // ⌘↩ (Ctrl↩ elsewhere): check or uncheck the to-do the caret is in.
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && !menu?.isOpen) {
+            if (!toggleTodo()(view.state, view.dispatch)) return false;
+            event.preventDefault();
+            return true;
+          }
+          if (!menu?.isOpen) return false;
           if (!menu.key(event)) return false;
           event.preventDefault();
           return true;
