@@ -106,6 +106,9 @@ public final class MelonAccount {
     public func verify(code: String) async throws { try await requireImpl().verify(code: code, account: self) }
     public func cancelSignIn() { state = .signedOut }
     public func signOut() async { await impl?.signOut(account: self) }
+    /// Deletes the Melon account and everything synced with it (`confirmEmail` must be the account's email), then signs
+    /// this phone out. Other devices are signed out when they next reach Melon Cloud.
+    public func deleteAccount(confirmEmail: String) async throws { try await requireImpl().deleteAccount(confirmEmail: confirmEmail, account: self) }
 
     private func requireImpl() throws -> AccountImpl {
         guard let impl else { throw MelonKitError.cloudUnavailable }
@@ -117,6 +120,7 @@ public final class MelonAccount {
     func startSignIn(email: String, account: MelonAccount) async throws
     func verify(code: String, account: MelonAccount) async throws
     func signOut(account: MelonAccount) async
+    func deleteAccount(confirmEmail: String, account: MelonAccount) async throws
 }
 
 // MARK: - Synced Spaces

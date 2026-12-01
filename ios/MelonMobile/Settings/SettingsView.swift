@@ -57,6 +57,7 @@ struct SettingsView: View {
                     Text("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route.")
                 }
                 Section("Browsing") {
+                    DefaultBrowserRow()
                     Picker(selection: $phone.settings.searchEngine) {
                         ForEach(SearchEngine.allCases) { Text($0.title).tag($0) }
                     } label: {
@@ -138,6 +139,13 @@ struct AccountView: View {
                     Button("Sign Out", role: .destructive) {
                         Task { await model.services?.account.signOut() }
                     }
+                }
+                Section {
+                    NavigationLink { DeleteAccountView(email: email) } label: {
+                        Text("Delete Account…").foregroundStyle(.red)
+                    }
+                } footer: {
+                    Text("Deletes your Melon account and everything synced with it, on every device.")
                 }
             case .awaitingCode(let email):
                 Section {
@@ -226,6 +234,113 @@ struct AccountView: View {
                 code = ""
             }
             busy = false
+        }
+    }
+}
+
+
+/// Deletes the Melon account (App Store guideline 5.1.1(v)): what goes, what stays, then the email typed to confirm, as
+/// Melon Cloud requires (`DELETE /v1/account`).
+struct DeleteAccountView: View {
+    let email: String
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var confirming = false
+
+    private var matches: Bool { typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == email.lowercased() }
+
+    var body: some View {
+        Form {
+            Section {
+                Label("Your account and its sign-ins on every device", systemImage: "person.crop.circle.badge.xmark")
+                Label("Synced Spaces, tabs, history, notes and passwords", systemImage: "arrow.triangle.2.circlepath")
+                Label("Your servers' addresses and device approvals", systemImage: "server.rack")
+            } header: {
+                Text("What is deleted")
+            } footer: {
+                Text("This can't be undone. Tabs on This Phone, your servers themselves and files on your computers stay as they are.")
+            }
+            Section {
+                TextField(email, text: $typed)
+                    .keyboardType(.emailAddress)
+                    .textContentType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } header: {
+                Text("Type your email to confirm")
+            }
+            Section {
+                Button(role: .destructive) { confirming = true } label: {
+                    HStack {
+                        Text("Delete Account")
+                        if busy { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(!matches || busy)
+            }
+            if let error {
+                Section { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("Delete Account")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Delete your Melon account?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Delete Account", role: .destructive) { delete() }
+        } message: {
+            Text("Everything synced with \(email) is deleted on every device.")
+        }
+    }
+
+    private func delete() {
+        guard let account = model.services?.account, matches, !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            do {
+                try await account.deleteAccount(confirmEmail: typed)
+                dismiss()
+            } catch {
+                self.error = account.lastError ?? "Couldn't delete the account. Check your connection and try again."
+            }
+            busy = false
+        }
+    }
+}
+
+
+/// "Default Browser": whether links from other apps open in Melon, and a way to Settings to choose it. iOS rate-limits
+/// `isDefault`, so it's asked once per launch; when iOS won't say, the row only offers the way to Settings.
+struct DefaultBrowserRow: View {
+    @State private var isDefault: Bool? = Self.cached
+
+    @MainActor private static var cached: Bool?
+    @MainActor private static var asked = false
+
+    var body: some View {
+        Button {
+            if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        } label: {
+            LabeledContent {
+                switch isDefault {
+                case true?: Text("Melon").foregroundStyle(.secondary)
+                case false?: Text("Choose Melon").foregroundStyle(.tint)
+                case nil: Image(systemName: "arrow.up.forward.app").foregroundStyle(.tint)
+                }
+            } label: {
+                Label("Default Browser", systemImage: "safari")
+            }
+        }
+        .foregroundStyle(.primary)
+        .task {
+            guard !Self.asked else { return }
+            Self.asked = true
+            Self.cached = try? UIApplication.shared.isDefault(.webBrowser)
+            isDefault = Self.cached
         }
     }
 }

@@ -75,6 +75,23 @@ final class AccountService: AccountImpl {
         onChange?()
     }
 
+    func deleteAccount(confirmEmail: String, account: MelonAccount) async throws {
+        account.lastError = nil
+        do {
+            _ = try await api.request("DELETE", "/v1/account", body: [
+                "confirm": .string(confirmEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()),
+            ])
+        } catch let e as CloudError {
+            account.lastError = e.message
+            throw e.kitError
+        }
+        // The account is gone, so its tokens are too: forget them here without a logout call.
+        await api.clear()
+        challengeId = nil
+        account.state = .signedOut
+        onChange?()
+    }
+
     /// Registers this device's public keys with Melon Cloud (idempotent): the Ed25519 identity owners bind access to and
     /// the X25519 key access grants are sealed to. (Not its own id: Melon Cloud doesn't need it.)
     func registerDeviceKey() async {
