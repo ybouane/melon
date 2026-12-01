@@ -29,3 +29,11 @@ apps can appear. The Spaces, tabs and tools come from dev-only environment varia
 The scripts use paths under `/tmp/promo` (sample projects, wallpapers, a fake `ssh` for the remote-server shot); adjust them
 for your machine. Keep the Core and the app on an internal disk: macOS asks for permission on every external volume the app
 reads.
+
+## Demo video (~30 s)
+
+`video/` builds `assets/promo/melon-demo-30s-1080p.mp4` from the same captures: `video.html#<scene>,<bg|fg>` renders each
+scene's screenshot layer (4K, for the push-in) and headline layer (transparent); `build.py` times the scenes to the
+voice-over lines (`lines.txt`), crossfades them and mixes the voice over a ducked music bed. The voice and music were
+generated with fal.ai (ElevenLabs TTS "Brian", CassetteAI music); put your own key in `.falkey` next to the files, never
+in the repo.

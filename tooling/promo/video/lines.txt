@@ -1,0 +1,9 @@
+01|Meet Melon. The browser built around your projects.
+02|A trip, a shop, a startup. Each gets its own Space, with its own tabs, tools and logins.
+03|Your terminal, editor and git open right beside your docs.
+04|Claude and Codex start in the right folder, every time.
+05|Reach your own servers from anywhere, end-to-end encrypted.
+06|Your Spaces follow you to every device.
+07|Glass, colour, icons. Make it yours.
+08|Open source, and private by design.
+09|Melon. Less switching. More doing.

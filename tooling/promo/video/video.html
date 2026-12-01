@@ -1,0 +1,77 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<!-- Video scene layers. video.html#<scene>,<bg|fg>  (page is 1920x1080; bg is rendered at 2x for the push-in) -->
+<style>
+@font-face{font-family:"Instrument Serif";font-style:normal;src:url(fonts/InstrumentSerif-Regular.woff2) format("woff2")}
+@font-face{font-family:"Instrument Serif";font-style:italic;src:url(fonts/InstrumentSerif-Italic.woff2) format("woff2")}
+@font-face{font-family:"Inter Variable";font-weight:100 900;src:url(fonts/Inter-Variable.woff2) format("woff2-variations")}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1920px;height:1080px;overflow:hidden;background:transparent;font-family:"Inter Variable",sans-serif;color:#fff;-webkit-font-smoothing:antialiased}
+#s{position:absolute;inset:0;overflow:hidden}
+.shot{position:absolute;inset:0;background-repeat:no-repeat}
+.scrim{position:absolute;left:0;right:0;top:0;height:520px;background:linear-gradient(180deg,rgba(5,8,14,.72),rgba(5,8,14,.48) 50%,rgba(5,8,14,0))}
+.head{position:absolute;left:0;right:0;top:64px;text-align:center;padding:0 120px}
+h1{text-wrap:balance;font-family:"Instrument Serif",serif;font-weight:400;font-size:112px;line-height:1;letter-spacing:-1px;text-shadow:0 4px 30px rgba(0,0,0,.5)}
+h1 em{font-style:italic;color:#ffd9c7}
+.sub{text-wrap:balance;margin:18px auto 0;max-width:1300px;font-size:34px;line-height:1.3;font-weight:500;color:rgba(255,255,255,.95);text-shadow:0 2px 18px rgba(0,0,0,.6)}
+.chips{display:flex;gap:12px;justify-content:center;margin-top:22px}
+.chip{padding:9px 20px;border-radius:99px;font-size:24px;font-weight:600;background:rgba(255,255,255,.16);border:2px solid rgba(255,255,255,.32);text-shadow:0 1px 8px rgba(0,0,0,.4)}
+.center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.blurbg{position:absolute;inset:-60px;background-size:cover;background-position:center;filter:blur(26px) brightness(.62) saturate(1.2)}
+.phone{position:absolute;border-radius:84px;padding:18px;background:linear-gradient(160deg,#2c313a,#0d1014);box-shadow:0 50px 120px rgba(0,0,0,.55),inset 0 0 0 3px rgba(255,255,255,.14);overflow:hidden}
+.phone .screen{position:relative;width:100%;height:100%;border-radius:66px;overflow:hidden;background:linear-gradient(180deg,#fdeaea,#fff6f4 60%,#fff)}
+.glass{position:absolute;padding:20px 28px;border-radius:28px;background:linear-gradient(180deg,rgba(14,20,30,.6),rgba(14,20,30,.46));backdrop-filter:blur(24px);border:2px solid rgba(255,255,255,.3);box-shadow:0 24px 60px rgba(0,0,0,.4)}
+</style></head><body><div id="s"></div>
+<script type="module">
+const [N, L] = location.hash.slice(1).split(",");
+const S = document.getElementById("s");
+const WIN = {x:300, y:450, w:1500, h:600};
+const C = {
+ intro:{img:"cap1", kind:"title", h:"Meet <em>Melon.</em>", s:"The browser built around your projects."},
+ trip:{img:"cap1", h:"A <em>trip.</em>"},
+ shop:{img:"cap4", h:"A <em>shop.</em>"},
+ startup:{img:"cap3", h:"A <em>startup.</em>"},
+ spaces:{img:"cap1", h:"Every project, its own <em>world.</em>", s:"Each in its own Space, with its own tabs, tools and logins."},
+ tools:{img:"cap3", h:"The apps you alt-tab to, <em>as tabs.</em>", s:"Terminal, editor and git, right beside your docs."},
+ agents:{img:"cap4", h:"Claude and Codex, <em>in the right folder.</em>", s:"Approve every step. Review every change."},
+ servers:{img:"cap5", cursor:{x:519,y:529}, h:"Your servers, <em>from anywhere.</em>", chips:["🔒 End-to-end encrypted","No VPN","No open ports"]},
+ sync:{img:"cap1", phone:true, h:"Your Spaces, <em>on every device.</em>", s:"Encrypted sync. Only your devices hold the keys."},
+ custom:{img:"cap2a", h:"Make it <em>yours.</em>", chips:["Glass or Flat","Light or dark","A colour per Space"]},
+ open:{img:"cap7", h:"Open <em>source.</em>", chips:["Apache 2.0","Read every line"]},
+ private:{img:"cap8", h:"Private by <em>design.</em>", chips:["🔑 Keys stay on your devices","No tracking"]},
+ outro:{img:"cap2a", kind:"title", h:"Melon", s:"Less switching. More doing.", url:"melon.surf"},
+};
+const c = C[N];
+await document.fonts.ready;
+if (L === "fg") {
+  if (c.kind === "title") {
+    S.innerHTML = `<div class="center"><img src="logo.png" style="width:${N==="outro"?260:300}px;filter:drop-shadow(0 20px 40px rgba(0,0,0,.45))">
+      <h1 style="font-size:${N==="outro"?150:140}px;margin-top:18px">${c.h}</h1><div class="sub" style="font-size:40px">${c.s}</div>
+      ${c.url?`<div class="chip" style="margin-top:34px;font-size:30px;padding:12px 30px">${c.url}</div>`:""}</div>`;
+  } else {
+    S.innerHTML = `<div class="scrim"></div><div class="head"><h1>${c.h}</h1>${c.s?`<div class="sub">${c.s}</div>`:""}${c.chips?`<div class="chips">${c.chips.map(x=>`<span class="chip">${x}</span>`).join("")}</div>`:""}</div>`;
+  }
+} else {
+  await new Promise(r=>{const i=new Image();i.onload=i.onerror=r;i.src=`${c.img}.jpg`;});
+  if (c.kind === "title") {
+    S.innerHTML = `<div class="blurbg" style="background-image:url(${c.img}.jpg)"></div>`;
+  } else {
+    // Window under the headline area; capture is 2560x1440 pt.
+    const T = 330, H = 1080, w = WIN;
+    let sc = Math.min(1.25, (H - T - 24) / w.h, 1840 / w.w);
+    let left = c.phone ? 40 : (1920 - w.w*sc) / 2;
+    let ox = left - w.x*sc, oy = T - w.y*sc;
+    oy = Math.min(Math.max(oy, H - 1440*sc), -30*sc); ox = Math.min(0, Math.max(ox, 1920 - 2560*sc));
+    S.innerHTML = `<div class="shot" style="background-image:url(${c.img}.jpg);background-size:${2560*sc}px ${1440*sc}px;background-position:${ox}px ${oy}px"></div>`;
+    if (c.cursor) {
+      const k = sc*.85, cx = ox + c.cursor.x*sc, cy = oy + c.cursor.y*sc;
+      S.insertAdjacentHTML("beforeend", `<svg style="position:absolute;left:${cx-2}px;top:${cy-2}px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.45))" width="${24*k}" height="${34*k}" viewBox="0 0 24 34"><path d="M2 2 L2 27 L8.2 21.4 L12.6 31.5 L17 29.6 L12.7 19.7 L21 19.4 Z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>`);
+    }
+    if (c.phone) {
+      const pw = 420, ih = Math.round((pw-36)*1708/1206);
+      S.insertAdjacentHTML("beforeend", `<div class="phone" style="left:1440px;top:${T-14}px;width:${pw}px;height:1000px"><div class="screen"><div style="height:${ih}px;overflow:hidden"><img src="phone.png" style="width:100%;display:block"></div></div></div>
+        <div class="glass" style="left:1010px;top:840px;width:460px"><div style="font-size:26px;font-weight:700;margin-bottom:6px">🔒 Encrypted on your devices</div><div style="font-size:21px;line-height:1.38;opacity:.93">New devices join only when you approve them.</div></div>`);
+    }
+  }
+}
+</script></body></html>
