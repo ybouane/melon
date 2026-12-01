@@ -1516,7 +1516,7 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Move several tabs to another Space; a split whose tabs all go keeps being a split there.
-    func moveTabs(_ ids: [UUID], toSpace spaceId: String) {
+    func moveTabs(_ ids: [UUID], toSpace spaceId: String, follow: Bool = false) {
         // The tools that can't go there stay (and the person is told); the rest move.
         let refused = ids.filter { !canMove($0, toSpace: spaceId) }
         if !refused.isEmpty { onMoveRefused?(refused, spaceId) }
@@ -1527,9 +1527,9 @@ final class BrowserModel: ObservableObject {
             for id in ids {
                 guard let t = info(id) else { continue }
                 if let g = t.splitId, tabs.filter({ $0.splitId == g }).allSatisfy({ set.contains($0.id) }) {
-                    if splitsMoved.insert(g).inserted { moveSplitGroup(g, toSpace: spaceId) }
+                    if splitsMoved.insert(g).inserted { moveSplitGroup(g, toSpace: spaceId, follow: follow) }
                 } else {
-                    moveTab(id, toSpace: spaceId)
+                    moveTab(id, toSpace: spaceId, follow: follow)
                 }
             }
         }
@@ -2089,13 +2089,15 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Move to ▸ Space: the whole split moves, still a split. It leaves a folder for the other Space's Today, as a tab does.
-    func moveSplitGroup(_ gid: UUID, toSpace spaceId: String) {
+    func moveSplitGroup(_ gid: UUID, toSpace spaceId: String, follow: Bool = false) {
         let members = splitGroupTabs(gid)
         guard !members.isEmpty, members.contains(where: { info($0)?.spaceId != spaceId }) else { return }
         // A split moves whole or not at all: a tool in it can only go to a Space on its computer.
         let refused = members.filter { !canMove($0, toSpace: spaceId) }
         guard refused.isEmpty else { onMoveRefused?(refused, spaceId); return }
         let wasShown = members.contains { paneOrder.contains($0) || activeTabId == $0 }
+        let focused = activeTabId.flatMap { members.contains($0) ? $0 : nil }
+        let from = members.first.flatMap { info($0)?.spaceId }
         for i in tabs.indices where tabs[i].splitId == gid {
             tabs[i].spaceId = spaceId
             tabs[i].folderId = nil
@@ -2103,7 +2105,8 @@ final class BrowserModel: ObservableObject {
         for id in members { carryToSpace(id, spaceId, announce: true) }
         if wasShown {
             paneOrder.removeAll(where: members.contains)
-            if let next = visibleTabs.first(where: { !members.contains($0.id) }) { select(next.id) }
+            if follow, let focused { goWithMoved(focused, leaving: from, moved: members) }
+            else if let next = visibleTabs.first(where: { !members.contains($0.id) }) { select(next.id) }
             else { activeTabId = nil; paneOrder = []; refreshContent(); newTab() }
         }
         persistSession()
@@ -2644,22 +2647,37 @@ final class BrowserModel: ObservableObject {
     }
 
     /// Move a tab to another Space (Arc's "Move to Space"). It leaves any folder or split it was in; if it was in
-    /// front, focus moves to another tab of this Space. A tool only goes to a Space on its computer (`canMove`) unless
-    /// `force` (another device already moved it).
-    func moveTab(_ id: UUID, toSpace spaceId: String, force: Bool = false) {
+    /// front, focus moves to another tab of this Space, or, with `follow` (the person moved the tab they're on), the
+    /// window goes with it to the other Space. A tool only goes to a Space on its computer (`canMove`) unless `force`
+    /// (another device already moved it).
+    func moveTab(_ id: UUID, toSpace spaceId: String, force: Bool = false, follow: Bool = false) {
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].spaceId != spaceId else { return }
         guard force || canMove(id, toSpace: spaceId) else { onMoveRefused?([id], spaceId); return }
         let wasShown = paneOrder.contains(id) || activeTabId == id
+        let focused = activeTabId == id
+        let from = tabs[i].spaceId
         tabs[i].spaceId = spaceId
         tabs[i].folderId = nil
         tabs[i].splitId = nil
         carryToSpace(id, spaceId, announce: !force)
         if wasShown {
             paneOrder.removeAll { $0 == id }
-            if let next = visibleTabs.first(where: { $0.id != id }) { select(next.id) }
+            if follow && focused { goWithMoved(id, leaving: from, moved: [id]) }
+            else if let next = visibleTabs.first(where: { $0.id != id }) { select(next.id) }
             else { activeTabId = nil; paneOrder = []; refreshContent(); newTab() }
         }
         persistSession()
+    }
+
+    /// The window follows a tab the person moved to another Space: the Space it left opens later on one of its own
+    /// tabs, and `id` is shown in its new Space (select switches Space for a tab that lives elsewhere).
+    private func goWithMoved(_ id: UUID, leaving from: String?, moved: [UUID]) {
+        if let from {
+            if let stay = visibleTabs.first(where: { !moved.contains($0.id) && $0.spaceId == from }) { lastActiveTabBySpace[from] = stay.id }
+            else { lastActiveTabBySpace[from] = nil }
+        }
+        activeTabId = nil
+        select(id)
     }
 
     // MARK: - Archive (Arc: tabs you leave alone are put away, and can be reopened)
@@ -3045,6 +3063,19 @@ extension NSPasteboard {
         guard !s.isEmpty else { return }
         clearContents()
         setString(LinkCleaner.clean(s), forType: .string)
+    }
+
+    /// Several links, one per line, each cleaned as `copyURL` does.
+    func copyURLs(_ raws: [String]) {
+        let lines = raws.compactMap { raw -> String? in
+            let clean = raw.unicodeScalars.filter { !CharacterSet.newlines.contains($0) && $0 != "\t" }
+            let s = String(String.UnicodeScalarView(clean)).trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: " ", with: "%20")
+            return s.isEmpty ? nil : LinkCleaner.clean(s)
+        }
+        guard !lines.isEmpty else { return }
+        clearContents()
+        setString(lines.joined(separator: "\n"), forType: .string)
     }
 }
 

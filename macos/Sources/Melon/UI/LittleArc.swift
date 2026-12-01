@@ -182,7 +182,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     @objc private func closeTapped() { dismiss() }
 
     /// Arc's Little Arc keys, taken before the page (or the window behind) sees them: ⌘O keeps the page as a tab,
-    /// ⌘⇧O asks which Space to keep it in, ⌘W closes the peek (it used to close the tab behind it).
+    /// ⌘⇧O asks which Space to keep it in, ⌘W closes the peek (it used to close the tab behind it), ⌘⇧C copies its link.
     private func installKeys() {
         if let m = keyMonitor { NSEvent.removeMonitor(m) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
@@ -192,6 +192,11 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             case ("o", [.command]): self.promoteTapped(); return nil
             case ("o", [.command, .shift]): self.chooseSpace(); return nil
             case ("w", [.command]): self.dismiss(); return nil
+            // ⌘⇧C copies the peeked page's link (as in a tab; it used to copy the tab behind the peek). A tool has none.
+            case ("c", [.command, .shift]):
+                guard self.url.scheme != "melon" else { return e }
+                NSPasteboard.general.copyURL(self.url.absoluteString)
+                return nil
             default: return e
             }
         }

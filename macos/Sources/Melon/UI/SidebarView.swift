@@ -1002,7 +1002,7 @@ struct SidebarView: View {
         } else {
             Menu {
                 ForEach(others, id: \.id) { sp in
-                    Button(sp.name) { browser.moveSplitGroup(gid, toSpace: sp.id) }
+                    Button(sp.name) { browser.moveSplitGroup(gid, toSpace: sp.id, follow: true) }
                 }
             } label: { Label("Move to", systemImage: "arrow.right.square") }
         }
@@ -1125,7 +1125,7 @@ struct SidebarView: View {
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
                otherSpaces: model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }.map { (id: $0.id, name: $0.name) },
-               moveToSpace: { browser.moveTab(tab.id, toSpace: $0) },
+               moveToSpace: { browser.moveTab(tab.id, toSpace: $0, follow: true) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
                moveToFolder: { f in Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.moveToFolder(tab.id, f) } },
@@ -1191,10 +1191,15 @@ struct SidebarView: View {
         let others = model.spaces.filter { sp in sp.id != browser.currentSpaceId && ids.contains { browser.canMove($0, toSpace: sp.id) } }
         if !others.isEmpty {
             Menu("Move to Space") {
-                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTabs(ids, toSpace: sp.id) } }
+                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTabs(ids, toSpace: sp.id, follow: true) } }
             }
         }
         Button("Duplicate \(noun)") { browser.performBatch { for id in ids { browser.duplicate(id) } } }
+        // Every selected page's link, one per line (tools have none).
+        let links = tabs.filter { $0.kind == .web && !$0.url.isEmpty && !$0.url.hasPrefix("melon:") }.map(\.url)
+        if !links.isEmpty {
+            Button(links.count == 1 ? "Copy Link" : "Copy \(links.count) Links") { NSPasteboard.general.copyURLs(links) }
+        }
         Divider()
         if !archivable.isEmpty {
             Button(archivable.count == 1 ? "Archive Tab" : "Archive \(archivable.count) Tabs") {
@@ -1244,7 +1249,7 @@ struct SidebarView: View {
         let others = model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
         if !others.isEmpty {
             Menu("Move to Space") {
-                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id) } }
+                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id, follow: true) } }
             }
         }
         Divider()
