@@ -182,6 +182,7 @@ export function PathBar({
   dropProps,
   dropTarget,
   rootIcon = "folder",
+  onMenu,
 }: {
   crumbs: Crumb[];
   onSelect: (crumb: Crumb, ev: ReactMouseEvent) => void;
@@ -191,6 +192,8 @@ export function PathBar({
   /** The crumb path a drag is currently hovering, to highlight it. */
   dropTarget?: string | null;
   rootIcon?: string;
+  /** Right-click on a crumb (Copy Path and the like). */
+  onMenu?: (crumb: Crumb, ev: ReactMouseEvent) => void;
 }): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const [avail, setAvail] = useState(Number.POSITIVE_INFINITY);
@@ -222,6 +225,15 @@ export function PathBar({
           aria-current={i === lastIdx ? "location" : undefined}
           title={c.path === "." ? c.label : c.path}
           onClick={(e) => onSelect(c, e)}
+          onContextMenu={
+            onMenu
+              ? (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onMenu(c, e);
+                }
+              : undefined
+          }
           {...dropProps?.(c)}
         >
           {i === 0 && <Ico name={rootIcon} size={15} />}

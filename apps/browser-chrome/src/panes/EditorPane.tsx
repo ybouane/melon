@@ -47,7 +47,8 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { baseName, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { absolutePath, baseName, copyPaths, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, relativePath, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { nativeMenu } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { diffStats } from "./gitModel.js";
 import { Banner, PathBar, PopItem, Popover } from "./filesUi.js";
@@ -597,6 +598,19 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           crumbs={editorCrumbs(path, rootLabel, rootPath)}
           onSelect={onCrumb}
           onPeek={(c, el) => setPeek((p) => (p?.anchor === el ? null : { dir: c.path, anchor: el }))}
+          onMenu={(c, ev) =>
+            void nativeMenu(
+              [
+                { id: "copyPath", label: "Copy Path" },
+                { id: "copyRel", label: "Copy Relative Path" },
+              ],
+              ev.clientX,
+              ev.clientY,
+            ).then((picked) => {
+              if (picked === "copyPath") copyPaths([absolutePath(c.path, rootPath)]);
+              else if (picked === "copyRel") copyPaths([relativePath(c.path, rootPath)]);
+            })
+          }
           trailing={dirty ? <span className="ed-dirty" title="Unsaved changes" /> : undefined}
         />
         {showEditorChrome && previewable && (

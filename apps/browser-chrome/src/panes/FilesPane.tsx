@@ -39,7 +39,11 @@ import {
   aboveRoot,
   readFileBlob,
   saveBlob,
+  absolutePath,
+  copyPaths,
   crumbsFor,
+  filesTitle,
+  relativePath,
   toSpacePath,
   dirtyFolders,
   duplicateName,
@@ -235,6 +239,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const focusBody = () => bodyRef.current?.focus({ preventScroll: true });
 
   // ── Space ──
+  // The tab is named after the folder shown (the native tab reads document.title).
+  useEffect(() => {
+    document.title = filesTitle(dir, rootLabel);
+  }, [dir, rootLabel]);
   useEffect(() => {
     const t = setTimeout(() => setSpaceGrace(false), 800);
     return () => clearTimeout(t);
@@ -776,6 +784,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
       { id: "download", label: isFile ? "Download…" : "Download as Archive…" },
       { type: "separator" },
+      { id: "copyPath", label: multi ? `Copy ${sel.size} Paths` : "Copy Path" },
+      { id: "copyRel", label: multi ? `Copy ${sel.size} Relative Paths` : "Copy Relative Path" },
+      { type: "separator" },
       { id: "delete", label: multi ? `Delete ${sel.size} Items` : "Delete" },
     ];
     switch (await nativeMenu(items, x, y)) {
@@ -818,6 +829,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       case "reveal":
         reveal(e);
         break;
+      case "copyPath":
+        copyPaths((multi ? [...sel] : [e.path]).map((p) => absolutePath(p, rootPath)));
+        break;
+      case "copyRel":
+        copyPaths((multi ? [...sel] : [e.path]).map((p) => relativePath(p, rootPath)));
+        break;
       case "delete":
         askDelete(multi ? [...sel] : [e.path]);
         break;
@@ -834,8 +851,17 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
       { id: "download", label: "Download as Archive…" },
+      { type: "separator" },
+      { id: "copyPath", label: "Copy Path" },
+      { id: "copyRel", label: "Copy Relative Path" },
     ];
     switch (await nativeMenu(items, x, y)) {
+      case "copyPath":
+        copyPaths([absolutePath(dir, rootPath)]);
+        break;
+      case "copyRel":
+        copyPaths([relativePath(dir, rootPath)]);
+        break;
       case "newFile":
         beginCreate("file");
         break;
@@ -858,6 +884,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         void download(here);
         break;
     }
+  };
+  // A breadcrumb folder: its path, or show it in Finder.
+  const showCrumbMenu = async (p: string, x: number, y: number) => {
+    const items: MenuItem[] = [
+      { id: "copyPath", label: "Copy Path" },
+      { id: "copyRel", label: "Copy Relative Path" },
+      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+    ];
+    const picked = await nativeMenu(items, x, y);
+    if (picked === "copyPath") copyPaths([absolutePath(p, rootPath)]);
+    else if (picked === "copyRel") copyPaths([relativePath(p, rootPath)]);
+    else if (picked === "reveal") reveal({ path: p, name: baseName(p), kind: "dir" });
   };
   const pickUpload = (dest: string) => {
     uploadDest.current = dest;
@@ -1452,6 +1490,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           onSelect={(c) => (c.path === dir && !searching ? undefined : goTo(c.path))}
           dropProps={(c) => dropHandlers(c.path)}
           dropTarget={drop?.dir === dir ? null : drop?.dir}
+          onMenu={(c, ev) => void showCrumbMenu(c.path, ev.clientX, ev.clientY)}
         />
         <label className="fx-search">
           {searchBusy ? <span className="fx-spin" /> : <Ico name="search" size={15} />}

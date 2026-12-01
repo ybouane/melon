@@ -536,3 +536,33 @@ export function saveBlob(blob: Blob, name: string): void {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** A Files/Editor path ("." = the Space's folder, relative inside it, absolute outside) as a full path on its machine. */
+export function absolutePath(p: string, rootPath: string | null): string {
+  if (p === "." || p === "") return rootPath ?? ".";
+  if (p.startsWith("/") || p.startsWith("~")) return p;
+  return rootPath ? `${rootPath.replace(/\/+$/, "")}/${p}` : p;
+}
+/** The same path relative to the Space's folder ("." for the folder itself); a path outside it stays as it is. */
+export function relativePath(p: string, rootPath: string | null): string {
+  if (p === "" || p === ".") return ".";
+  if (!p.startsWith("/")) return p;
+  const root = rootPath?.replace(/\/+$/, "");
+  if (root && p === root) return ".";
+  if (root && p.startsWith(`${root}/`)) return p.slice(root.length + 1);
+  return p;
+}
+/** Copy paths, one per line. */
+export function copyPaths(paths: string[]): void {
+  void navigator.clipboard.writeText(paths.join("\n")).catch(() => {});
+}
+
+/** The Files tab's title for `dir`: the folder's path from the Space's folder (`atlas/src/components`), its last
+ *  folders only when that's long (`…/src/components`); outside the Space, its own path the same way. */
+export function filesTitle(dir: string, rootLabel: string): string {
+  const full = dir === "." || dir === "" ? rootLabel : dir.startsWith("/") || dir.startsWith("~") ? dir : `${rootLabel}/${dir}`;
+  if (full.length <= 32) return full;
+  const parts = full.split("/").filter(Boolean);
+  const tail = parts.slice(-2).join("/");
+  return tail.length <= 40 ? `…/${tail}` : `…/${parts[parts.length - 1]}`;
+}
