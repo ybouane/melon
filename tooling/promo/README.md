@@ -54,3 +54,11 @@ Assets (captures, screenshots, audio) live outside the repo under `/tmp/promo/v2
 under 3D (a pre-blurred wallpaper mapped through the inverse camera, since Chrome drops `backdrop-filter` inside 3D
 transforms). `render4k.mjs <worker> <workers>` renders each 4K60 frame from 8 temporal samples across a 180° shutter,
 each captured at 8K (2× supersampling), blended and Lanczos-downscaled; run 6 workers in parallel (~30 min).
+
+### v4
+
+One continuous voice take (ElevenLabs v3 "Brian" via fal.ai, with word timestamps). Long pauses are trimmed and the
+scene cues (`vo3/cues.json`) come from the word times, so the animation follows the read. Tool panes and the
+connection popover are rebuilt as vector HTML (`panes.js`, matched to real captures with `compare.mjs`) and site
+screenshots are taken at 4× (`sites.mjs`), so nothing is a bitmap that gets upscaled by the camera. The audio is the
+voice plus a licensed music track at a low level, with no sound effects.
