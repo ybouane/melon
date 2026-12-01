@@ -46,3 +46,11 @@ popover and phone cropped from real Melon/iOS captures). `render.mjs` drives hea
 (`cdp.mjs`, no dependencies) to write 60 fps frames; `mix.py` lays the voice lines (`lines.txt`, ElevenLabs "Jessica" via
 fal.ai) on their cues, ducks a CassetteAI music bed under them, adds whoosh/pop/riser effects and normalizes to −14 LUFS.
 Assets (captures, screenshots, audio) live outside the repo under `/tmp/promo/v2/a`.
+
+### v3 (4K60, motion-blurred)
+
+`anim3.html` adds a keyframed 3D camera (perspective + rotateX/Y + scale around a focus point), float-only
+`translate3d` animation on composited layers, Melon's real sidebar icons and split rows, and glass that stays frosted
+under 3D (a pre-blurred wallpaper mapped through the inverse camera, since Chrome drops `backdrop-filter` inside 3D
+transforms). `render4k.mjs <worker> <workers>` renders each 4K60 frame from 8 temporal samples across a 180° shutter,
+each captured at 8K (2× supersampling), blended and Lanczos-downscaled; run 6 workers in parallel (~30 min).

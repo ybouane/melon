@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 const CH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 export async function open({ width = 1920, height = 1080, scale = 1, port = 9333 } = {}) {
-  const proc = spawn(CH, ["--headless=new", `--remote-debugging-port=${port}`, "--hide-scrollbars", "--user-data-dir=/tmp/promo/v2/chrome-prof", `--window-size=${width},${height}`, "--force-color-profile=srgb", "about:blank"], { stdio: "ignore" });
+  const proc = spawn(CH, ["--headless=new", `--remote-debugging-port=${port}`, "--hide-scrollbars", `--user-data-dir=/tmp/promo/v2/chrome-prof-${port}`, `--window-size=${width},${height}`, "--force-color-profile=srgb", "--force-gpu-mem-available-mb=16384", "--enable-gpu-rasterization", "about:blank"], { stdio: "ignore" });
   let tabs; for (let i = 0; i < 50; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); if (tabs.length) break; } catch {} await sleep(200); }
   const ws = new WebSocket(tabs.find(t => t.type === "page").webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);

@@ -5,9 +5,9 @@ def add(f, at, vol, name):
     global n
     ins.extend(["-i", f]); ms=int(max(0,at)*1000)
     parts.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol},adelay={ms}|{ms}[{name}]"); n+=1
-for i in range(9): add(f"vof/{i+1:02d}.wav", S[i], 1.0, f"v{i}")
-sfx=[("sfx-whoosh.mp3",S[1]+.05,.55),("sfx-whoosh.mp3",S[2]-.25,.6),("sfx-pop.mp3",S[3]+.53,.35),("sfx-pop.mp3",S[3]+1.16,.35),("sfx-pop.mp3",S[3]+1.94,.35),
-     ("sfx-pop.mp3",S[3]+3.3,.45),("sfx-pop.mp3",S[6]+1.05,.35),("sfx-whoosh.mp3",S[6]+2.45,.5),("sfx-whoosh.mp3",S[7]-.1,.4),("sfx-rise.mp3",S[8]-.2,.55)]
+for i in range(9): add(f"vofm/{i+1:02d}.wav", S[i], 1.0, f"v{i}")
+sfx=[("sfx-whoosh.mp3",S[1]+.05,.5),("sfx-whoosh.mp3",S[2]-.25,.55),("sfx-pop.mp3",S[3]+.39,.3),("sfx-pop.mp3",S[3]+.72,.3),("sfx-pop.mp3",S[3]+1.32,.3),
+     ("sfx-pop.mp3",S[3]+2.38,.45),("sfx-pop.mp3",S[6]+.6,.32),("sfx-whoosh.mp3",S[6]+1.3,.45),("sfx-whoosh.mp3",S[7]-.1,.38),("sfx-rise.mp3",S[8]-.2,.5)]
 for k,(f,at,v) in enumerate(sfx): add(f, at, v, f"s{k}")
 add("music.wav", 0, 1.0, "m")
 fc=";".join(parts)
