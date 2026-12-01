@@ -4,7 +4,9 @@ import MelonVault
 
 /// Test-only control of the vault in an isolated test instance (`MELON_TEST_VAULT_CTL=<file>`), so an end-to-end run
 /// needs no clicks: the recovery key is taken as saved, key requests are approved, and commands appended to the control
-/// file run once each (`newtab <url>`, `signout <deviceId>`, `reopen`, `sync`). A status file (`MELON_TEST_VAULT_STATUS`)
+/// file run once each (`newtab <url>`, `signout <deviceId>`, `reopen`, `sync`, and for seeding an account:
+/// `signin <email> <code>`, `tab <spaceId> <url> [pin]`, `tool <spaceId> <kind> [query] [pin]`). The first device's
+/// recovery words go to `MELON_TEST_VAULT_RECOVERY_OUT` when it's set. A status file (`MELON_TEST_VAULT_STATUS`)
 /// reports the vault and what this Mac has (passwords only as a hash). Inert unless the variable is set.
 @MainActor
 enum VaultTestHook {
@@ -61,7 +63,48 @@ enum VaultTestHook {
         case "signout": if parts.count == 2 { CloudAccount.shared.signOutDevice(parts[1]) }
         case "reopen": CloudVault.shared.testReopenEnvelope()
         case "sync": CloudSync.shared.syncSoon()
+        case "signin":
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            guard a.count == 2 else { return }
+            CloudAccount.shared.sendCode(to: a[0])
+            Task { @MainActor in
+                for _ in 0..<100 {
+                    if case .awaitingCode = CloudAccount.shared.phase { CloudAccount.shared.verify(code: a[1]); return }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                NSLog("[Melon] vault test hook: signin got no challenge")
+            }
+        case "tab", "tool":
+            var a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            let pin = a.last == "pin"
+            if pin { a.removeLast() }
+            guard let b = SyncExtras.shared.browser, a.count >= 2 else { return }
+            SyncExtras.shared.model?.activeSpaceId = a[0]
+            b.currentSpaceId = a[0]
+            let id: UUID
+            if parts[0] == "tab" {
+                guard let u = URL(string: a[1]) else { return }
+                id = b.newTab(url: u)
+            } else {
+                var q: [String: String] = [:]
+                if a.count > 2 {
+                    for kv in a[2].split(separator: "&") {
+                        let p = kv.split(separator: "=", maxSplits: 1).map(String.init)
+                        if p.count == 2 { q[p[0]] = p[1].removingPercentEncoding ?? p[1] }
+                    }
+                }
+                id = b.newTab(url: BrowserModel.toolURL(a[1], params: q), kind: .tool)
+            }
+            if pin { b.setPinned(id, true) }
         default: break
         }
+    }
+
+    /// The first device's recovery words, for a seeding run that needs them later (`MELON_TEST_VAULT_RECOVERY_OUT`).
+    static func recordRecoveryKey(_ r: Data) {
+        guard enabled, let out = ProcessInfo.processInfo.environment["MELON_TEST_VAULT_RECOVERY_OUT"],
+              let words = Vault.recoveryWords(from: r) else { return }
+        FileManager.default.createFile(atPath: out, contents: Data((words.joined(separator: " ") + "\n").utf8),
+                                       attributes: [.posixPermissions: 0o600])
     }
 }

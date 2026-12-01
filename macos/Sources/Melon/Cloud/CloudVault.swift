@@ -679,6 +679,7 @@ final class CloudVault: ObservableObject {
         let r = setupKey ?? Vault.newRecoveryKey()
         setupKey = r
         if VaultTestHook.enabled {          // an isolated test run: the words count as saved
+            VaultTestHook.recordRecoveryKey(r)
             Task { try? await createVault(recoveryKey: r, confirmed: true, account: account) }
             return
         }
