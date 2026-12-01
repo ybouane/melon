@@ -854,6 +854,50 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.browser.newTab(url: URL(string: "https://en.wikipedia.org"))
             }
         }
+        // Dev: MELON_PROMO_TABS="*https://pinned\nhttps://tab\n…" opens those pages (a leading * pins one), for screenshots.
+        if let spec = ProcessInfo.processInfo.environment["MELON_PROMO_TABS"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                guard let self else { return }
+                let urls = spec.split(separator: "\n").map(String.init)
+                for (i, raw) in urls.enumerated() {
+                    let pinned = raw.hasPrefix("*")
+                    guard let url = URL(string: pinned ? String(raw.dropFirst()) : raw) else { continue }
+                    let id = self.browser.newTab(url: url, activate: i == urls.count - 1)
+                    if pinned { self.browser.setPinned(id, true) }
+                }
+            }
+        }
+        // Dev: MELON_PROMO_TOOLS="editor?path=a.ts;terminal?command=git status;git" opens those tools of the active Space side
+        // by side in one split (the first one in front), for screenshots.
+        if let spec = ProcessInfo.processInfo.environment["MELON_PROMO_TOOLS"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+                guard let self else { return }
+                let parts = spec.split(separator: ";").map(String.init)
+                var first = true
+                for part in parts {
+                    let halves = part.split(separator: "?", maxSplits: 1).map(String.init)
+                    var params: [String: String] = [:]
+                    if halves.count > 1 { for kv in halves[1].split(separator: "&") { let p = kv.split(separator: "=", maxSplits: 1).map(String.init); if p.count == 2 { params[p[0]] = p[1].removingPercentEncoding ?? p[1] } } }
+                    if first { _ = self.browser.newToolTab(halves[0], params: params); first = false }
+                    else { self.browser.splitWithTab(self.browser.newToolTab(halves[0], params: params, activate: false)) }
+                }
+            }
+        }
+        // Dev: MELON_PROMO_AGENT=<Claude session id> (with CLAUDE_CONFIG_DIR) imports that session into the active Space and
+        // opens it in the Agents tool, for screenshots.
+        if let sid = ProcessInfo.processInfo.environment["MELON_PROMO_AGENT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 9) { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    struct Imp: Decodable { let runId: String }
+                    guard let spaceId = self.model.activeSpaceId ?? self.model.spaces.first?.id,
+                          let imp = await self.model.client.tryCall("agents.importSession", params: ["spaceId": spaceId, "provider": "claude", "sessionId": sid, "scope": "all"], as: Imp.self)
+                    else { NSLog("[Melon] promo-agent: import failed"); return }
+                    await self.model.refresh()
+                    _ = self.browser.newTab(url: BrowserModel.toolURL("agents", params: ["run": imp.runId]), kind: .tool)
+                }
+            }
+        }
         // Dev: --melon-lab <hex> fills the window with realistic local content, for the design-review screenshots.
         if let hex = Self.argValue("--melon-lab") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) { [weak self] in
@@ -1160,6 +1204,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             } else {
                 // First launch, an isolated run, or a saved frame at the minimum size (written by the bug above).
                 window.setContentSize(NSSize(width: 1380, height: 900)); window.center()
+            }
+            // Dev: MELON_WINDOW_FRAME="x,y,w,h" (top-left origin, points) places an isolated run's window, for screenshots.
+            if isolated, let f = ProcessInfo.processInfo.environment["MELON_WINDOW_FRAME"]?.split(separator: ",").compactMap({ Double($0) }),
+               f.count == 4, let screen = NSScreen.main {
+                window.setFrame(NSRect(x: f[0], y: screen.frame.height - f[1] - f[3], width: f[2], height: f[3]), display: false)
             }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(appearanceChanged),
@@ -1547,22 +1596,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if role == .primary, CommandLine.arguments.contains("--melon-test-connections") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                 let json = #"""
-                [{"environmentId":"a","name":"ns515520","fingerprint":"7iwi-dkxr-…","state":"connected","activeRoute":"tunnel",
-                  "active":{"kind":"tunnel","host":"quantitative-hewlett.trycloudflare.com","latencyMs":92},"routes":[
-                  {"id":"tunnel","kind":"tunnel","priority":20,"enabled":true,"url":"wss://quantitative-hewlett.trycloudflare.com","source":"lease","state":"healthy","latencyMs":92},
-                  {"id":"ssh","kind":"ssh","priority":30,"enabled":true,"sshHost":"SideProjectsB","state":"unknown"}],
-                  "coreVersion":"0.9.35","platform":"linux/x64","managedBy":"service","sshHost":"SideProjectsB","serverId":"ms2_x","addressSource":"lease",
-                  "spaces":[{"spaceId":"s1","name":"SideProjects-B","icon":"🛠️","accent":"#5B8DEF"},{"spaceId":"s2","name":"gammaJS","icon":"🎮","accent":"#E86A3A"}]},
-                 {"environmentId":"b","name":"sideprojects","fingerprint":"","state":"connected","activeRoute":"tunnel","active":{"kind":"tunnel","latencyMs":88},
-                  "routes":[],"coreVersion":"0.9.35","platform":"linux/x64","managedBy":"ephemeral","sshHost":"SideProjects","serverId":"ms2_y",
-                  "spaces":[{"spaceId":"s3","name":"SideProjects","icon":"🧪","accent":"#3FB27F"}]},
-                 {"environmentId":"c","name":"Ybouane-MacBook-Air.local","fingerprint":"","state":"connected","activeRoute":"direct",
+                [{"environmentId":"a","name":"prod-eu-1","fingerprint":"7iwi-dkxr-…","state":"connected","activeRoute":"tunnel",
+                  "active":{"kind":"tunnel","host":"example-tunnel.trycloudflare.com","latencyMs":92},"routes":[
+                  {"id":"tunnel","kind":"tunnel","priority":20,"enabled":true,"url":"wss://example-tunnel.trycloudflare.com","source":"lease","state":"healthy","latencyMs":92},
+                  {"id":"ssh","kind":"ssh","priority":30,"enabled":true,"sshHost":"prod-eu-1","state":"unknown"}],
+                  "coreVersion":"0.9.35","platform":"linux/x64","managedBy":"service","sshHost":"prod-eu-1","serverId":"ms2_x","addressSource":"lease",
+                  "spaces":[{"spaceId":"s1","name":"Northwind API","icon":"🛒","accent":"#2F8F83"},{"spaceId":"s2","name":"Orchard Backend","icon":"🍎","accent":"#E86A3A"}]},
+                 {"environmentId":"b","name":"staging","fingerprint":"","state":"connected","activeRoute":"tunnel","active":{"kind":"tunnel","latencyMs":88},
+                  "routes":[],"coreVersion":"0.9.35","platform":"linux/x64","managedBy":"ephemeral","sshHost":"staging","serverId":"ms2_y",
+                  "spaces":[{"spaceId":"s3","name":"Blog Preview","icon":"📝","accent":"#E24C7C"}]},
+                 {"environmentId":"c","name":"Work MacBook","fingerprint":"","state":"connected","activeRoute":"direct",
                   "active":{"kind":"direct","via":"lan","host":"192.168.0.17","latencyMs":4,"source":"bonjour"},"routes":[],"coreVersion":"0.9.35",
-                  "platform":"darwin/arm64","managedBy":"foreground","serverId":"ms2_z","spaces":[{"spaceId":"s4","name":"Macbook","icon":"💻"}]},
-                 {"environmentId":"d","name":"Melon Server","fingerprint":"","state":"disconnected","routes":[{"id":"direct-0","kind":"direct","priority":14,"enabled":true,"url":"ws://[2607:5300:60:1a9f::1]:43118","source":"lease","state":"unknown"}],
+                  "platform":"darwin/arm64","managedBy":"foreground","serverId":"ms2_z","spaces":[{"spaceId":"s4","name":"Laptop","icon":"💻"}]},
+                 {"environmentId":"d","name":"Melon Server","fingerprint":"","state":"disconnected","routes":[{"id":"direct-0","kind":"direct","priority":14,"enabled":true,"url":"ws://[2001:db8::1]:43118","source":"lease"}],
                   "coreVersion":"0.9.35","platform":"linux/x64","managedBy":"ephemeral","serverId":"ms2_w","idle":true,"spaces":[]},
-                 {"environmentId":"e","name":"ip-172-31-15-57.us-east-2.compute.internal","fingerprint":"","state":"disconnected","routes":[],
-                  "coreVersion":"156.0.8078.47-ak","platform":"linux/x64","managedBy":"service","serverId":"ms2_v","idle":true,"spaces":[]}]
+                 {"environmentId":"e","name":"build-runner","fingerprint":"","state":"disconnected","routes":[],
+                  "coreVersion":"158.0.8127.36","platform":"linux/x64","managedBy":"service","serverId":"ms2_v","idle":true,"spaces":[]}]
                 """#
                 let m = ConnectionsModel()
                 m.environments = (try? JSONDecoder().decode([EnvironmentInfo].self, from: Data(json.utf8))) ?? []
