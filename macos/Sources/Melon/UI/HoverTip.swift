@@ -49,6 +49,9 @@ final class HoverTip {
         }
     }
 
+    /// Fit the tip to its content again (content that updates itself, while it shows).
+    func refit() { if owner != nil { place() } }
+
     /// New content for the card on show (same owner): resized and placed again.
     func update(_ content: AnyView, owner: UUID) {
         guard self.owner == owner, let host else { return }

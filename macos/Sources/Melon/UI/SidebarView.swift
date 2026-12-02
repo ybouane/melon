@@ -434,7 +434,8 @@ struct SidebarView: View {
             Spacer(minLength: 4)
             if let sp = activeSpace, sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
                 RemoteStatusPill(conn: model.remoteConn[sp.id], accentHex: spaceAccent,
-                                 connect: { model.connectSpace(sp.id) }, disconnect: { model.disconnectSpace(sp.id) })
+                                 connect: { model.connectSpace(sp.id) }, disconnect: { model.disconnectSpace(sp.id) },
+                                 live: (model, sp.id))
             }
         }
         // In line with the tab icons below it: the list's 8-point margin plus a row's inset. Arc gives the Space's name a
@@ -3857,6 +3858,8 @@ struct RemoteStatusPill: View {
     let accentHex: String?
     var connect: () -> Void
     var disconnect: () -> Void
+    /// The model and Space to follow while the hover card is up (nil: the card shows `conn` as given).
+    var live: (model: AppModel, spaceId: String)? = nil
     @State private var now = Date()
     @State var hover = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -3947,7 +3950,12 @@ struct RemoteStatusPill: View {
         .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.86)), value: conn?.state)
         .fixedSize(horizontal: false, vertical: true)
         .layoutPriority(1)
-        .hoverTip(id: TipKey(conn: conn, host: fullHost)) { ConnectionTipCard(conn: conn, host: fullHost) }
+        .hoverTip(id: TipKey(conn: conn, host: fullHost)) {
+            // The Space's connection as it changes while the card is up (Setting up Melon Server, Pairing, Connected…),
+            // not as it was when the pointer arrived.
+            if let live { LiveConnectionTip(model: live.model, spaceId: live.spaceId) }
+            else { ConnectionTipCard(conn: conn, host: fullHost) }
+        }
         // Right-click: the connection's own menu, not the sidebar's.
         .contextMenu {
             Button(conn?.state == .connected ? "Reconnect Now" : busyState ? "Retry Now" : "Connect", action: connect)
@@ -3963,6 +3971,17 @@ struct RemoteStatusPill: View {
 }
 
 private struct TipKey: Equatable { var conn: RemoteConn?; var host: String? }
+
+/// The connection card for a Space, following its status in the model.
+private struct LiveConnectionTip: View {
+    @ObservedObject var model: AppModel
+    let spaceId: String
+    var body: some View {
+        let conn = model.remoteConn[spaceId]
+        ConnectionTipCard(conn: conn, host: conn?.host.map(SSHHostNames.bare).flatMap { $0.isEmpty ? nil : $0 })
+            .onChange(of: conn) { _ in DispatchQueue.main.async { HoverTip.shared.refit() } }
+    }
+}
 
 /// What a Space's connection is, on hover: the server, its state, how it's reached right now (route, address, speed)
 /// and what Melon is doing about it when it isn't connected.
