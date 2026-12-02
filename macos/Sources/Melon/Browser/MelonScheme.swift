@@ -53,9 +53,41 @@ enum MelonScheme {
         return url
     }
 
+    /// The rows as JSON for the page, small enough to load. The page goes to the engine as a data: URL (percent-encoded,
+    /// so a byte outside ASCII takes three), and Chromium won't load a URL past 2 MB: a long history (big inline icons,
+    /// long addresses, titles in other scripts) came up as a blank page. Inline icons and very long text are left out,
+    /// and if it's still too big, the newest rows that fit are kept.
+    static func embeddedRows(_ rows: [LinkEntry], budget: Int = 1_500_000) -> String {
+        let trimmed = rows.map { r -> LinkEntry in
+            var r = r
+            if let f = r.faviconURL, f.hasPrefix("data:") || f.count > 512 { r.faviconURL = nil }
+            if r.title.count > 300 { r.title = String(r.title.prefix(300)) }
+            return r
+        }.filter { $0.url.count <= 4096 }
+        func encoded(_ list: ArraySlice<LinkEntry>) -> String {
+            (try? String(data: JSONEncoder().encode(Array(list)), encoding: .utf8)) ?? "[]"
+        }
+        func size(_ s: String) -> Int {
+            s.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)?.utf8.count ?? s.utf8.count * 3
+        }
+        var json = encoded(trimmed[...])
+        guard size(json) > budget else { return json }
+        // Halve until it fits, then grow back in steps: the newest rows that fit.
+        var n = trimmed.count / 2
+        while n > 50, size(encoded(trimmed.prefix(n))) > budget { n /= 2 }
+        var step = max(50, n / 4)
+        while step >= 25 {
+            let next = min(trimmed.count, n + step)
+            if next > n, size(encoded(trimmed.prefix(next))) <= budget { n = next } else { step /= 2 }
+        }
+        json = encoded(trimmed.prefix(n))
+        NSLog("[Melon] history page: showing the newest %d of %d entries (page size limit)", n, rows.count)
+        return json
+    }
+
     private static func listPage(_ title: String, kind: String, rows: [LinkEntry]) -> String {
         // Embed the rows as JSON; the page renders + searches + groups them client-side.
-        let json = (try? String(data: JSONEncoder().encode(rows), encoding: .utf8)) ?? "[]"
+        let json = embeddedRows(rows)
         let inner = """
         <div class='hd'>
           <h1>\(title)</h1>
