@@ -3141,12 +3141,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                           onSplit: { [weak self] u, h in
                               guard let self else { return }
                               if isTool, let kind = BrowserModel.toolKind(for: u.absoluteString) {
-                                  self.browser.splitWithTab(self.browser.newToolTab(kind, params: Self.queryParams(u), activate: false))
+                                  // The live tool page moves in (no reload); without one, a fresh tool tab.
+                                  if let h { self.browser.splitWithTab(self.browser.adoptToolHost(h, kind: kind, activate: false)) }
+                                  else { self.browser.splitWithTab(self.browser.newToolTab(kind, params: Self.queryParams(u), activate: false)) }
                               } else { self.keepPeek(h, u, split: true) }
                           }) { [weak self] u, h in
             guard let self else { return }
-            // A tool becomes a proper tool tab (its own header and wiring); a web page moves in live.
-            if isTool { self.openToolURL(u) } else { self.keepPeek(h, u, split: false) }
+            // A tool becomes a tool tab with its live page (its terminal, conversation or unsaved edit kept); a web page
+            // moves in live too.
+            if isTool, let kind = BrowserModel.toolKind(for: u.absoluteString) {
+                if let h { self.browser.adoptToolHost(h, kind: kind) } else { self.openToolURL(u) }
+            } else { self.keepPeek(h, u, split: false) }
         }
     }
 
