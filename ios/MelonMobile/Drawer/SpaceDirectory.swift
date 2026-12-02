@@ -84,11 +84,11 @@ final class DemoSpaceDirectory: SpaceDirectory {
 
     init() {
         spaces = [
-            SyncedSpace(id: "melon", name: "Melon", icon: "🍉", accent: "7AC74F", accent2: "3FA7A0", background: "flat dark noise=0.45 see=0.50",
+            SyncedSpace(id: "melon", name: "Melon", icon: "🍉", accent: "2FBF71", accent2: "3FA7A0", background: "glass dark noise=0.00 see=0.20",
                         order: 1, ownerDeviceId: "mac", environment: .local),
             SyncedSpace(id: "web", name: "Research", icon: "book.closed", accent: "6CBAD9", background: "glass light noise=0.00 see=0.20",
                         order: 2, ownerDeviceId: "mac", environment: .local),
-            SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "E0864A", background: "flat light noise=0.30 see=0.50",
+            SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "E0864A", background: "glass dark noise=0.00 see=0.50",
                         order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true,
                         serverId: "ms2_devbox", onRemoteServer: true),
             {

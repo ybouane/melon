@@ -52,6 +52,8 @@ final class ScriptedTour: XCTestCase {
             case "tap":
                 if let e = element(arg) {
                     if e.isHittable { e.tap() } else { e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                } else if case let b = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[arg], b.waitForExistence(timeout: 2) {
+                    b.tap()   // a system alert (notifications, location…) over the app
                 } else { log.append("  !! not found: \(arg)") }
             case "doubletap":
                 if let e = element(arg) { e.doubleTap() } else { log.append("  !! not found: \(arg)") }
