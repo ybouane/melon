@@ -3345,6 +3345,9 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
     }
   }
 
+  // Report the page's state now: for a page that was already loading or loaded before the shell started observing.
+  void EmitCurrent() { Emit(); }
+
   // A text field on a web page took focus: the shell checks whether it's a one-time-code field and, if so, offers
   // the macOS verification-code AutoFill on it. Reported from the engine's own focus tracking, so a page can't
   // fake it; the shell reads the field itself.
@@ -8301,6 +8304,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   }
   tab->observer = std::make_unique<melon::MelonWebContentsObserver>(
       tab->contents(), onChange);
+  // A page Chromium opened (target=_blank, window.open) starts loading before the shell observes it; a page that
+  // committed or finished in between would otherwise stay blank and untitled in its tab until it changed again.
+  content::WebContents* wc = tab->contents();
+  content::NavigationEntry* last = wc ? wc->GetController().GetLastCommittedEntry() : nullptr;
+  if (wc && (wc->IsLoading() || (last && !last->IsInitialEntry()))) {
+    tab->observer->EmitCurrent();
+  }
 }
 
 #pragma mark - JavaScript evaluation (test automation)
