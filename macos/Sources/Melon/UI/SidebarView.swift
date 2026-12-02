@@ -1010,6 +1010,9 @@ struct SidebarView: View {
         Button { browser.archiveSplitGroup(gid) } label: { Label("Archive Item", systemImage: "archivebox") }
         Button { browser.archiveTabs(belowSplit: gid) } label: { Label("Archive Tabs Below", systemImage: "arrow.down.to.line") }
             .disabled(inPinned || browser.todayTabs(belowSplit: gid).isEmpty)
+        Divider()
+        // Every tab of the split closes (pages are asked first); Separate All Tabs keeps them.
+        Button(role: .destructive) { browser.closeTabsFromSidebar(order.map(\.id)) } label: { Label("Close Split", systemImage: "xmark") }
     }
 
     /// One tab of a split, in its submenu of the split's menu.
@@ -3076,7 +3079,7 @@ private struct SplitMapView: View {
                 ForEach(tree.leafRects(in: CGRect(origin: .zero, size: geo.size), gap: 2), id: \.id) { cell in
                     if let tab = browser.info(cell.id) {
                         SplitPaneChip(tab: tab, active: cell.id == browser.activeTabId, height: cell.rect.height, compact: compact,
-                                      focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } }, closePane: { browser.closePane(cell.id) })
+                                      focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } }, closePane: { browser.closePaneTab(cell.id) })
                             .frame(width: cell.rect.width, height: cell.rect.height)
                             .offset(x: cell.rect.minX, y: cell.rect.minY)
                     }
@@ -3161,7 +3164,7 @@ private struct SplitRowsView: View {
             ForEach(order, id: \.self) { id in
                 if let tab = browser.info(id) {
                     SplitPaneRow(tab: tab, tree: tree, active: id == browser.activeTabId,
-                                 focus: { if !browser.sidebarClick(id) { browser.select(id) } }, closePane: { browser.closePane(id) })
+                                 focus: { if !browser.sidebarClick(id) { browser.select(id) } }, closePane: { browser.closePaneTab(id) })
                 }
             }
         }

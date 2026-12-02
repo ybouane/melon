@@ -313,7 +313,7 @@ struct PaneHeader: View {
             directionalSplits(for: tabId, browser: browser)
             Divider()
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closePane(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
+            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
             Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium))
                 .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
@@ -425,7 +425,7 @@ struct ToolHeader: View {
             directionalSplits(for: tabId, browser: browser)
             Divider()
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closePane(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
+            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
             Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                 .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
