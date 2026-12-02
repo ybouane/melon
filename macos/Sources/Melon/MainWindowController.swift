@@ -1231,8 +1231,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Called after the window is shown (frame restored), so the sidebar width isn't clobbered by
     /// the autosaved frame restore.
     func applyWindowLayout() {
-        splitVC.splitView.setPosition(240, ofDividerAt: 0)   // Arc's default sidebar width
+        // The width the sidebar was left at (Arc's 240 the first time), within what it allows.
+        let saved = AppDefaults.store.double(forKey: Self.sidebarWidthKey)
+        let width = saved > 0 ? min(max(saved, sidebarItem.minimumThickness), sidebarItem.maximumThickness) : 240
+        splitVC.splitView.setPosition(width, ofDividerAt: 0)
         placeTrafficLights()
+        rememberSidebarWidth()
+    }
+
+    static let sidebarWidthKey = "melon.sidebarWidth"
+    private var sidebarWidthObserver: NSObjectProtocol?
+    private var sidebarWidthSave: DispatchWorkItem?
+    /// Keep the sidebar's width for the next launch (and new windows) whenever it's resized by hand. Not while it's
+    /// collapsed, in HTML fullscreen or in a private window.
+    private func rememberSidebarWidth() {
+        guard sidebarWidthObserver == nil, !isPrivate else { return }
+        sidebarWidthObserver = NotificationCenter.default.addObserver(
+            forName: NSSplitView.didResizeSubviewsNotification, object: splitVC.splitView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.sidebarItem.isCollapsed, !self.htmlFullscreenActive else { return }
+                let w = self.sidebarItem.viewController.view.frame.width
+                guard w >= self.sidebarItem.minimumThickness, w <= self.sidebarItem.maximumThickness else { return }
+                self.sidebarWidthSave?.cancel()
+                let work = DispatchWorkItem { AppDefaults.store.set(Double(w), forKey: Self.sidebarWidthKey) }
+                self.sidebarWidthSave = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+            }
+        }
     }
 
     /// The engine hooks are process-wide, so they're installed once and act on whichever window is in front.
