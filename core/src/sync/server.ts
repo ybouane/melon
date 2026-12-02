@@ -17,6 +17,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createConnection, createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { open as openFile } from "node:fs/promises";
 import { extname, join, normalize, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -239,6 +240,9 @@ export async function startSyncServer(
   // which GETs /shot/<id> (or /clip/<id>). In-memory, capped (FIFO).
   const shots = new Map<string, Buffer>();
   const clips = new Map<string, Buffer>();
+  /** Recordings served from their file on this Mac (the shell names the file instead of sending it): a long screen
+   *  recording is hundreds of MB, and sending it over the socket into memory never finished. */
+  const clipFiles = new Map<string, { path: string; size: number }>();
   const STASH_CAP = 16;
   const STASH_BYTES_CAP = 1024 * 1024 * 1024; // total across both stashes (16 x 512MB would be 8GB of RAM)
 
@@ -299,6 +303,52 @@ export async function startSyncServer(
       store.delete(oldest);
     }
     return id;
+  }
+
+  /** A recording from its file, in pieces (ranges, as the media stack asks for them), never all in memory. */
+  async function serveClipFile(f: { path: string; size: number }, range: string | undefined, w: RespWriter): Promise<void> {
+    let start = 0,
+      end = f.size - 1;
+    if (range) {
+      const r = parseByteRange(range, f.size);
+      if (!r) {
+        w.head(416, { ...CORS, "content-range": `bytes */${f.size}` });
+        w.end();
+        return;
+      }
+      start = r.start;
+      end = r.end;
+    }
+    let fh;
+    try {
+      fh = await openFile(f.path, "r");
+    } catch {
+      w.head(404, {});
+      w.end();
+      return;
+    }
+    let gone = false;
+    w.onClose(() => (gone = true));
+    try {
+      w.head(range ? 206 : 200, {
+        ...CORS,
+        "content-type": f.path.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4",
+        "cache-control": "no-cache",
+        "accept-ranges": "bytes",
+        "content-length": String(end - start + 1),
+        ...(range ? { "content-range": `bytes ${start}-${end}/${f.size}` } : {}),
+      });
+      const chunk = Buffer.alloc(1 << 20);
+      for (let pos = start; pos <= end && !gone && !w.ended; ) {
+        const { bytesRead } = await fh.read(chunk, 0, Math.min(chunk.length, end - pos + 1), pos);
+        if (!bytesRead) break;
+        w.write(Buffer.from(chunk.subarray(0, bytesRead)));
+        pos += bytesRead;
+      }
+    } finally {
+      await fh.close().catch(() => {});
+      if (!w.ended) w.end();
+    }
   }
 
   function serveStash(
@@ -599,6 +649,34 @@ export async function startSyncServer(
     }
     if (path.startsWith("/shot/") && method === "GET")
       return serveStash(url, "/shot/", shots, "image/png", headers["range"], w);
+    if (path === "/clip" && method === "POST" && String(headers["content-type"] ?? "").startsWith("application/json")) {
+      // Only the shell names a file (a tool page could otherwise read any video on the Mac), and only a video.
+      if (headers["x-melon-origin"]) return deny403(w, "only the app can name a recording file");
+      let file = "";
+      try {
+        file = String((JSON.parse(body.toString("utf8")) as { path?: unknown }).path ?? "");
+      } catch {
+        /* not JSON */
+      }
+      const st = /\.(mp4|mov|m4v)$/i.test(file) && existsSync(file) ? statSync(file) : null;
+      if (!st?.isFile()) {
+        w.head(400, { "content-type": "application/json" });
+        w.write(Buffer.from(JSON.stringify({ error: "no such recording" })));
+        w.end();
+        return;
+      }
+      const id = randomUUID();
+      clipFiles.set(id, { path: file, size: st.size });
+      while (clipFiles.size > STASH_CAP) clipFiles.delete(clipFiles.keys().next().value!);
+      w.head(200, { "content-type": "application/json" });
+      w.write(Buffer.from(JSON.stringify({ id })));
+      w.end();
+      return;
+    }
+    if (path.startsWith("/clip/") && method === "GET" && clipFiles.has(url.slice(6).split("?")[0] ?? "")) {
+      void serveClipFile(clipFiles.get(url.slice(6).split("?")[0]!)!, headers["range"], w);
+      return;
+    }
     if (path === "/clip" && method === "POST") {
       w.head(200, { "content-type": "application/json" });
       w.write(Buffer.from(JSON.stringify({ id: stashBuf(body, clips, STASH_CAP) })));

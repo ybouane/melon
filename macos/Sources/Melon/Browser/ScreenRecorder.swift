@@ -194,7 +194,9 @@ final class RecordingSink: @unchecked Sendable {
     init(url: URL, width: Int, height: Int) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         var compression: [String: Any] = [
-            AVVideoAverageBitRateKey: max(2_000_000, width * height * 8),
+            // Screen content compresses well: about 2.5 bits a pixel a second (≈14 Mbit/s for a Retina laptop
+            // screen), at most 24 Mbit/s. It was 8, which made a minute of recording over 300 MB.
+            AVVideoAverageBitRateKey: min(24_000_000, max(2_000_000, width * height * 5 / 2)),
             AVVideoMaxKeyFrameIntervalKey: 60,
         ]
         if max(width, height) <= 4096 { compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
