@@ -490,7 +490,7 @@ export async function fsStat(client: MelonClient, spaceId: string, path: string)
 /** Bytes per `fs.readRange` call: under the Core's 4 MB cap, and far under what one message may carry. */
 export const READ_CHUNK = 4 * 1024 * 1024;
 
-const fromBase64 = (b64: string): Uint8Array<ArrayBuffer> => {
+export const fromBase64 = (b64: string): Uint8Array<ArrayBuffer> => {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
