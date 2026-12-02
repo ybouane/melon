@@ -785,11 +785,16 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       } else if (envId) {
         const l = this.links.get(envId);
         const raw = l?.state ?? "disconnected";
-        const state: SpaceConnection["state"] =
+        let state: SpaceConnection["state"] =
           raw === "connected" ? "connected" : raw === "reconnecting" ? "reconnecting" : raw === "connecting" ? "connecting" : raw === "error" ? "offline" : "connecting";
-        // While connecting, the step under way; otherwise why the last attempt failed.
+        // While connecting, the step under way; otherwise why the last attempt failed. A server being set up over SSH
+        // reports its steps on the setup link (by host), not this one: they win while it runs.
+        const boot = f.ssh ? this.bootSteps.get(f.ssh) : undefined;
+        if (boot && state !== "connected") state = "connecting";
         const detail =
-          state === "connected" ? undefined : (state === "connecting" || state === "reconnecting") && l?.step ? l.step : l?.lastError;
+          state === "connected"
+            ? undefined
+            : boot ?? ((state === "connecting" || state === "reconnecting") && l?.step ? l.step : l?.lastError);
         st = {
           spaceId: sp.id,
           // The name the person knows it by: the SSH host, else the server's own name ("Computer B" for another device).
