@@ -2024,20 +2024,36 @@ private struct TabDropDelegate: DropDelegate {
     var rowWidth: CGFloat = 0
     let targetId: UUID
     let drop: RowDrop
+    /// Shows this row's tab: a file, link, text or image dragged from elsewhere that rests on the row for a second
+    /// opens its tab (spring-loading), so it can be dropped into that page. Nil for rows that aren't one tab.
+    var springOpen: (() -> Void)? = nil
 
     static let types: [UTType] = [.melonTab, .melonSplitGroup, .melonFolder]
+    /// Drags from outside the sidebar that only spring-load (the row never takes them).
+    static let springTypes: [UTType] = [.fileURL, .url, .image, .plainText, .utf8PlainText]
+    static var allTypes: [UTType] { types + springTypes }
 
+    private func isOutside(_ info: DropInfo) -> Bool {
+        SidebarDragged.current(info) == nil && !info.hasItemsConforming(to: Self.types) && info.hasItemsConforming(to: Self.springTypes)
+    }
     func validateDrop(info: DropInfo) -> Bool {
         if let d = SidebarDragged.current(info) { return drop.accepts(d) }
-        return info.hasItemsConforming(to: [.melonTab])
+        return info.hasItemsConforming(to: [.melonTab]) || (springOpen != nil && isOutside(info))
     }
-    func dropEntered(info: DropInfo) { show(info) }
+    func dropEntered(info: DropInfo) {
+        if isOutside(info), let springOpen { SpringLoad.shared.arm(targetId, after: 1.0, run: springOpen); return }
+        show(info)
+    }
     func dropUpdated(info: DropInfo) -> DropProposal? {
+        if isOutside(info) { return DropProposal(operation: .forbidden) }
         show(info)
         guard let d = SidebarDragged.current(info), drop.accepts(d) else { return DropProposal(operation: .forbidden) }
         return DropProposal(operation: .move)
     }
-    func dropExited(info: DropInfo) { TabDropIndicator.shared.clear() }
+    func dropExited(info: DropInfo) {
+        SpringLoad.shared.cancel(targetId)
+        TabDropIndicator.shared.clear()
+    }
 
     private func zone(_ info: DropInfo, _ d: SidebarDragged) -> SidebarDropZone {
         // A row can't take itself in its middle (a tab can't split with itself, a folder can't go into itself).
@@ -2054,7 +2070,9 @@ private struct TabDropDelegate: DropDelegate {
     /// A split takes the side of the row the pointer is over.
     private func leading(_ info: DropInfo) -> Bool { rowWidth > 0 && info.location.x < rowWidth / 2 }
     func performDrop(info: DropInfo) -> Bool {
+        SpringLoad.shared.cancel(targetId)
         TabDropIndicator.shared.clear()
+        if isOutside(info) { return false }
         guard let d = SidebarDragged.current(info) else {
             // A tab from elsewhere whose id only its item provider knows.
             let target = targetId
@@ -2067,6 +2085,32 @@ private struct TabDropDelegate: DropDelegate {
         guard drop.accepts(d), !d.carries(targetId) else { return false }
         drop.perform(d, z, info.location.x, leading(info))
         return true
+    }
+}
+
+/// The pending "open this tab" of a drag resting on a sidebar row: one at a time, cancelled when the drag leaves.
+@MainActor final class SpringLoad {
+    static let shared = SpringLoad()
+    private var target: UUID?
+    private var work: DispatchWorkItem?
+    func arm(_ id: UUID, after delay: TimeInterval, run: @escaping () -> Void) {
+        guard target != id else { return }
+        cancel(nil)
+        target = id
+        let w = DispatchWorkItem { [weak self] in
+            guard self?.target == id else { return }
+            self?.target = nil
+            run()
+        }
+        work = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
+    /// Cancel the pending open (only `id`'s, unless nil).
+    func cancel(_ id: UUID?) {
+        guard id == nil || id == target else { return }
+        work?.cancel()
+        work = nil
+        target = nil
     }
 }
 
@@ -2499,7 +2543,7 @@ private struct TabRow: View {
         } preview: {
             TabEntryDragView(tab: tab, accentHex: accentHex, count: selected ? selectionCount : 0)
         }
-        .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop))
+        .onDrop(of: TabDropDelegate.allTypes, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop, springOpen: select))
         .contextMenu {
           if selected, let selectionMenu {
             selectionMenu()
