@@ -322,6 +322,12 @@ NS_ASSUME_NONNULL_BEGIN
 // Navigate `view` to a history entry `offset` steps from the current one (negative back / positive
 // forward), as returned by -historyEntriesIn:. No-op if the offset isn't reachable.
 - (void)goToHistoryOffset:(NSInteger)offset in:(NSView*)view;
+// Reopen a closed tab with its history: `urls`/`titles` (oldest→newest) become `view`'s session history with `index`
+// current, then that entry loads. Only before `view` has loaded anything; otherwise it just loads the current entry.
+- (BOOL)restoreHistoryURLs:(NSArray<NSString*>*)urls
+                    titles:(NSArray<NSString*>*)titles
+                     index:(NSInteger)index
+                        in:(NSView*)view;
 // Page security + SSL certificate details for `view`'s visible page (drives the Secure-button modal):
 // @{ "scheme", "host", "secure": NSNumber(BOOL), "hasCert": NSNumber(BOOL), and when hasCert:
 // "subject", "org", "issuer", "validFrom"/"validTo": NSNumber epoch-seconds }.

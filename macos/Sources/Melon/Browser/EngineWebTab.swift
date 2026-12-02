@@ -147,6 +147,12 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
     func goToHistoryOffset(_ offset: Int) { engine.goToHistoryOffset?(offset, in: contentsView) }
+    func restoreHistory(urls: [String], titles: [String], index: Int) -> Bool {
+        guard webUIView == nil, let restore = engine.restoreHistoryURLs else { return false }
+        let ok = restore(urls, titles, index, contentsView)
+        if ok, urls.indices.contains(index) { info.url = urls[index]; onChange?(info) }
+        return ok
+    }
 
     func setMuted(_ muted: Bool) { engine.setAudioMuted?(muted, forView: contentsView); info.muted = muted; onChange?(info) }
     var isMuted: Bool { engine.isAudioMuted?(forView: contentsView) ?? info.muted }

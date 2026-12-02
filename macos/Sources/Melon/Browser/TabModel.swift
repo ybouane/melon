@@ -178,6 +178,9 @@ protocol WebTabHosting: AnyObject {
     func historyEntries() -> [HistoryNavEntry]
     /// Navigate to a history entry `offset` steps from the current one (negative back / positive fwd).
     func goToHistoryOffset(_ offset: Int)
+    /// Before anything loads: make `urls` (oldest→newest) the session history with `index` current, and load that
+    /// entry. False when it can't (then the caller loads the page itself).
+    func restoreHistory(urls: [String], titles: [String], index: Int) -> Bool
     /// Mute/unmute this tab's audio + the page's security/SSL info (empty if unavailable).
     func setMuted(_ muted: Bool)
     var isMuted: Bool { get }
@@ -417,7 +420,12 @@ final class BrowserModel: ObservableObject {
     private var pendingCoreTabs: Set<UUID> = []
 
     /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
-    private var closed: [URL] = []
+    /// Closed tabs, newest last: the page and its back/forward history, for ⌘⇧T.
+    private var closed: [ClosedTab] = []
+    struct ClosedTab {
+        var url: URL
+        var history: [HistoryNavEntry]
+    }
     var canReopenClosedTab: Bool { !closed.isEmpty }
     private var recordedURL: [UUID: String] = [:]
     /// Tabs whose page is loading again after sleeping: their row keeps its saved title and icon until the page has its own.
@@ -633,7 +641,8 @@ final class BrowserModel: ObservableObject {
     }
 
     @discardableResult
-    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false, id preferredId: UUID? = nil) -> UUID {
+    func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false, id preferredId: UUID? = nil,
+                restoring history: (urls: [String], titles: [String], index: Int)? = nil) -> UUID {
         // A per-tool origin URL (`melon://terminal/…`) — or a legacy `melon://app/?tool=X` — is ALWAYS a
         // native web-view tool tab, no matter which path opened it (window.open, context menu, session
         // restore, a plain newTab call) — never a regular web tab.
@@ -654,7 +663,12 @@ final class BrowserModel: ObservableObject {
         } else {
             tabs.append(host.info)
         }
-        navigate(host, to: url ?? Self.startPage)
+        // A reopened tab gets its old history back (the engine loads its current entry); otherwise its page loads.
+        if let h = history, host.restoreHistory(urls: h.urls, titles: h.titles, index: h.index) {
+            if let i = tabs.firstIndex(where: { $0.id == id }), let u = url { tabs[i].url = u.absoluteString }
+        } else {
+            navigate(host, to: url ?? Self.startPage)
+        }
         extOpened(id)
         if activate { select(id); A11y.announce("New tab opened") }
         persistSession()
@@ -734,6 +748,19 @@ final class BrowserModel: ObservableObject {
         if let a = activeTabId, paneOrder.isEmpty { paneOrder = [a] }
         refreshContent()
         persistSession()
+    }
+
+    /// A tool page shown in Little Melon becoming a tool tab, live (no reload: the terminal, agent or editor keeps its
+    /// state).
+    @discardableResult
+    func adoptToolHost(_ host: WebTabHosting, kind: String, activate: Bool = true) -> UUID {
+        let id = adoptHost(host, id: host.info.id, activate: activate)
+        if let i = tabs.firstIndex(where: { $0.id == id }) {
+            tabs[i].kind = .tool
+            tabs[i].toolKind = kind
+        }
+        persistSession()
+        return id
     }
 
     /// Take a live page built outside the tab strip (a Quick Ask answer) into it as a regular tab — same WebContents,
@@ -937,6 +964,17 @@ final class BrowserModel: ObservableObject {
 
     /// The tab that takes over when the active one closes: the most recently used tab left among `pool` (Arc and
     /// Chrome go back to where you were), else the last one in the list.
+    /// The tab taking over from a closed one comes back as it was shown: in its split, if it's in one (A|B, then C,
+    /// then C closed → A|B again, not A alone). Only when nothing else is on screen.
+    private func showSplitOf(_ next: UUID) {
+        guard paneOrder.isEmpty || paneOrder == [next] else { return }
+        let members = splitGroupMembers(of: next)
+        guard members.count >= 2 else { return }
+        wakeSplitMembers(members)
+        paneOrder = members
+        restoreSplitLayout(for: next)
+    }
+
     private func successor(closing id: UUID, among pool: [TabInfo]) -> UUID? {
         let ids = Set(pool.map(\.id)).subtracting([id])
         return mru.first(where: ids.contains) ?? pool.last(where: { $0.id != id })?.id
@@ -962,6 +1000,7 @@ final class BrowserModel: ObservableObject {
                 if let next = paneOrder.first ?? successor(closing: id, among: pool) {
                     wakeIfNeeded(next)            // the tab taking over may be asleep (restored, not opened yet)
                     activeTabId = next
+                    showSplitOf(next)
                 } else {
                     paneOrder = []; activeTabId = nil; refreshContent(); persistSession(); return
                 }
@@ -980,7 +1019,10 @@ final class BrowserModel: ObservableObject {
             persistSession()
             return
         }
-        if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty { closed.append(u) }
+        if let u = URL(string: tabs[idx].url), !tabs[idx].url.isEmpty {
+            closed.append(ClosedTab(url: u, history: tabs[idx].kind == .web ? (hosts[id]?.historyEntries() ?? []) : []))
+            if closed.count > 25 { closed.removeFirst(closed.count - 25) }
+        }
         A11y.announce("Closed tab \(tabs[idx].displayTitle)")
         tabs.remove(at: idx)
         hosts[id] = nil
@@ -997,6 +1039,7 @@ final class BrowserModel: ObservableObject {
             if let next = paneOrder.first ?? successor(closing: id, among: pool) {
                 wakeIfNeeded(next)                // the tab taking over may be asleep (restored, not opened yet)
                 activeTabId = next
+                showSplitOf(next)
             } else {
                 paneOrder = []; activeTabId = nil; refreshContent(); persistSession()
                 if isPrivateWindow { onPrivateWindowEmptied?() }
@@ -1687,6 +1730,26 @@ final class BrowserModel: ObservableObject {
 
     /// Close one pane of a split (Arc: each pane has a close control). The pane's TAB stays open in the
     /// sidebar — only the split slot is removed. Collapses back to a single pane when one is left.
+    /// "Close Pane": close that pane's tab (asking the page first, as ⌘W does); the rest of the split stays. It used to
+    /// only take the tab out of the split, leaving it open in the sidebar.
+    func closePaneTab(_ id: UUID) {
+        let finish = { [weak self] in
+            guard let self else { return }
+            if self.paneOrder.contains(id) && self.paneOrder.count >= 2 { self.closePane(id) }
+            self.closeTab(id)
+        }
+        if let t = info(id), let h = hosts[id], t.kind != .tool {
+            PageCloser.ask([(h.view, t.displayTitle)]) { ok in if ok { finish() } }
+            return
+        }
+        if info(id)?.toolKind == "editor" {       // an editor with unsaved changes asks
+            if paneOrder.contains(id) && paneOrder.count >= 2 { closePane(id) }
+            requestCloseTab(id)
+            return
+        }
+        finish()
+    }
+
     func closePane(_ id: UUID) {
         guard let i = paneOrder.firstIndex(of: id), paneOrder.count >= 2 else { return }
         paneTree = effectivePaneTree()?.removing(id)   // collapse the grid around the removed pane
@@ -2725,9 +2788,12 @@ final class BrowserModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.archiveStaleTabs() }
     }
 
+    /// ⌘⇧T: the last closed tab, with its back/forward history when the engine kept one.
     func reopenClosedTab() {
-        guard let u = closed.popLast() else { return }
-        newTab(url: u)
+        guard let c = closed.popLast() else { return }
+        let back = c.history.filter { $0.offset < 0 }.count
+        guard c.history.count > 1, c.history.contains(where: { $0.offset == 0 }) else { newTab(url: c.url); return }
+        newTab(url: c.url, restoring: (c.history.map(\.url), c.history.map(\.title), back))
     }
 
     func selectNextTab() { cycle(+1) }

@@ -108,6 +108,8 @@ final class EngineBridge {
     /// Navigate `view` to a history entry `offset` steps from the current one (selector
     /// `goToHistoryOffset:in:`).
     @objc optional func goToHistoryOffset(_ offset: Int, in view: NSView)
+    /// Reopen a closed tab with its history (selector `restoreHistoryURLs:titles:index:in:`); false = load it yourself.
+    @objc optional func restoreHistoryURLs(_ urls: [String], titles: [String], index: Int, in view: NSView) -> Bool
     /// Page security + SSL certificate info for `view` (selector `securityInfoForView:`): keys
     /// scheme/host/secure/hasCert + subject/org/issuer/validFrom/validTo. Drives the Secure modal.
     @objc optional func securityInfo(forView view: NSView) -> [String: Any]

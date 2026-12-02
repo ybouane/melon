@@ -48,6 +48,7 @@ enum VaultTestHook {
             "spaces": (m?.spaces ?? []).map { ["id": $0.id, "name": $0.name] },
             "tabs": (b?.tabs ?? []).filter { $0.kind == .web }.map { ["url": $0.url, "spaceId": $0.spaceId ?? ""] },
             "history": (b?.history?.items ?? []).prefix(200).map(\.url),
+            "activeBackForward": (b?.activeTabId.map { b?.historyEntries($0).map { "\($0.offset) \($0.url)" } ?? [] } ?? []) as Any,
             "passwords": passwords,
         ]
         if let d = SafeJSON.data(status, options: [.prettyPrinted, .sortedKeys]) {
@@ -74,6 +75,14 @@ enum VaultTestHook {
                 }
                 NSLog("[Melon] vault test hook: signin got no challenge")
             }
+        case "go":            // navigate the active tab (builds history)
+            if parts.count == 2, let u = URL(string: parts[1]), let b = SyncExtras.shared.browser, let id = b.activeTabId {
+                b.host(for: id)?.load(u)
+            }
+        case "closeactive":   // ⌘W
+            if let b = SyncExtras.shared.browser, let id = b.activeTabId { b.closeTab(id) }
+        case "reopenclosed":  // ⌘⇧T
+            SyncExtras.shared.browser?.reopenClosedTab()
         case "tab", "tool":
             var a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
             let pin = a.last == "pin"

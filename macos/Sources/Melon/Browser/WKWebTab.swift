@@ -115,6 +115,8 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
         }
         return out
     }
+    /// WebKit has no way to set a page's history: the reopened tab just loads its page.
+    func restoreHistory(urls: [String], titles: [String], index: Int) -> Bool { false }
     func goToHistoryOffset(_ offset: Int) {
         let list = webView.backForwardList
         if let item = list.item(at: offset) { webView.go(to: item) }

@@ -70,6 +70,8 @@
 #include "base/path_service.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/cdm/common/cdm_manifest.h"
+#include "url/url_constants.h"
+#include "content/public/browser/restore_type.h"
 #include "content/public/browser/cdm_registry.h"
 #include "content/public/common/cdm_info.h"
 #include "media/base/cdm_capability.h"
@@ -7985,6 +7987,47 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }];
   }
   return out;
+}
+
+// Reopen a closed tab with its history: a fresh WebContents (nothing loaded yet) gets `urls`/`titles` as its session
+// history with `index` current, the way Chrome's own "reopen closed tab" restores it, then loads that entry. A view
+// that already navigated just loads the current entry (Restore needs an unused controller). Returns whether the history
+// was restored.
+- (BOOL)restoreHistoryURLs:(NSArray<NSString*>*)urls
+                    titles:(NSArray<NSString*>*)titles
+                     index:(NSInteger)index
+                        in:(NSView*)view {
+  content::WebContents* wc = [self contentsForView:view];
+  if (!wc || urls.count == 0) {
+    return NO;
+  }
+  const int count = static_cast<int>(urls.count);
+  const int selected = std::clamp(static_cast<int>(index), 0, count - 1);
+  content::NavigationController& nav = wc->GetController();
+  if (nav.GetEntryCount() != 0 || nav.GetPendingEntry()) {
+    GURL current(base::SysNSStringToUTF8(urls[selected]));
+    if (current.is_valid()) {
+      nav.LoadURL(current, content::Referrer(), ui::PAGE_TRANSITION_RELOAD, std::string());
+    }
+    return NO;
+  }
+  std::vector<std::unique_ptr<content::NavigationEntry>> entries;
+  for (int i = 0; i < count; ++i) {
+    GURL url(base::SysNSStringToUTF8(urls[i]));
+    if (!url.is_valid()) {
+      url = GURL(url::kAboutBlankURL);
+    }
+    std::unique_ptr<content::NavigationEntry> e = content::NavigationController::CreateNavigationEntry(
+        url, content::Referrer(), std::nullopt, std::nullopt, ui::PAGE_TRANSITION_RELOAD,
+        /*is_renderer_initiated=*/false, std::string(), wc->GetBrowserContext(), nullptr);
+    if (i < static_cast<int>(titles.count)) {
+      e->SetTitle(base::SysNSStringToUTF16(titles[i]));
+    }
+    entries.push_back(std::move(e));
+  }
+  nav.Restore(selected, content::RestoreType::kRestored, &entries);
+  nav.LoadIfNecessary();
+  return YES;
 }
 
 - (void)goToHistoryOffset:(NSInteger)offset in:(NSView*)view {
