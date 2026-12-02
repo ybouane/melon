@@ -73,7 +73,11 @@ final class ScreenshotCapture: NSObject {
                 Task { @MainActor in
                     // As it looks on screen: the glass shows what's behind the window (a capture of the window alone
                     // has nothing behind it, so its see-through parts came out flat), with clear rounded corners.
-                    if let cg = try? await OnScreenWindowCapture.image(of: window),
+                    // On a Glass background: a PNG that's see-through itself (its glass semi-transparent). Otherwise
+                    // the window as it looks on screen.
+                    var shot = await OnScreenWindowCapture.translucentImage(of: window)
+                    if shot == nil { shot = try? await OnScreenWindowCapture.image(of: window) }
+                    if let cg = shot,
                        let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
                         ScreenshotRelay.shared.open(pngData: png, browser: browser)
                         return

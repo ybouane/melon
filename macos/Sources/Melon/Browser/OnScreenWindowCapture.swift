@@ -63,6 +63,75 @@ enum OnScreenWindowCapture {
         return (0..<n).map { i in buf[(i * n + i) * 4 + 3] }
     }
 
+    /// A screenshot of a window on a see-through (Glass) background that IS see-through: the window's glass comes out
+    /// semi-transparent (its tint at its real strength), the rest (sidebar text and icons, the page) opaque, the corners
+    /// clear. Laid over anything, it shows through like the window does. nil when the window's background is opaque.
+    ///
+    /// macOS draws the glass from what's behind the window only on screen; a capture of the window alone has it flat
+    /// and opaque. So the background is hidden for the moment of the capture (behind a still of the window, so nothing
+    /// visibly changes) and the tint is laid back under it.
+    static func translucentImage(of window: NSWindow) async -> CGImage? {
+        guard let wc = window.windowController as? MainWindowController, let bg = wc.chromeBackground else { return nil }
+        guard let tint = bg.translucentTint else {
+            NSLog("[Melon] window screenshot: the background isn't see-through")
+            return nil
+        }
+        guard
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+              let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return nil }
+        NSLog("%@", "[Melon] window screenshot: see-through, tint \(tint)")
+        let scale = window.backingScaleFactor
+        let radius = await cornerRadius(of: window)
+        // A still of the window over it while its background is away.
+        let cover = NSPanel(contentRect: window.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        cover.isOpaque = false
+        cover.backgroundColor = .clear
+        cover.hasShadow = false
+        cover.ignoresMouseEvents = true
+        if let still = try? await image(of: window) {
+            let v = NSImageView(frame: NSRect(origin: .zero, size: window.frame.size))
+            v.image = NSImage(cgImage: still, size: window.frame.size)
+            v.imageScaling = .scaleAxesIndependently
+            cover.contentView = v
+            // Its own window just above (not a child: a window's capture includes its child windows).
+            cover.level = window.level
+            cover.order(.above, relativeTo: window.windowNumber)
+        }
+        let wasOpaque = window.isOpaque, wasColor = window.backgroundColor
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        bg.isHidden = true
+        defer {
+            bg.isHidden = false
+            window.isOpaque = wasOpaque
+            window.backgroundColor = wasColor
+            cover.orderOut(nil)
+        }
+        // Let the window server show the window without it before capturing.
+        try? await Task.sleep(for: .milliseconds(90))
+        let cfg = SCStreamConfiguration()
+        cfg.width = Int((scWindow.frame.width * scale).rounded())
+        cfg.height = Int((scWindow.frame.height * scale).rounded())
+        cfg.ignoreShadowsSingleWindow = true
+        cfg.backgroundColor = .clear
+        cfg.showsCursor = false
+        cfg.pixelFormat = kCVPixelFormatType_32BGRA
+        guard let fg = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: scWindow),
+                                                                   configuration: cfg) else { return nil }
+        let w = fg.width, h = fg.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let r = radius * scale
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil))
+        ctx.clip()
+        // The glass: its tint at the strength it covers what's behind with, then everything on it.
+        ctx.setFillColor(tint.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(fg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
+    }
+
     /// The window as it looks on screen (see-through glass and all), with transparent rounded corners.
     static func image(of window: NSWindow) async throws -> CGImage {
         let (filter, rect, scale) = try await onScreenFilter(for: window)

@@ -112,7 +112,10 @@ enum VaultTestHook {
             if parts.count == 2, let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
                 let path = parts[1]
                 Task { @MainActor in
-                    if #available(macOS 14.0, *), let cg = try? await OnScreenWindowCapture.image(of: w),
+                    guard #available(macOS 14.0, *) else { return }
+                    var shot = await OnScreenWindowCapture.translucentImage(of: w)
+                    if shot == nil { shot = try? await OnScreenWindowCapture.image(of: w) }
+                    if let cg = shot,
                        let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
                         try? png.write(to: URL(fileURLWithPath: path))
                     }

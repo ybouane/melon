@@ -472,6 +472,9 @@ final class ChromeBackgroundView: NSView {
     /// another app was in front. While inactive, the tint is laid on as a layer of its own (on macOS 26 the surface
     /// layer is otherwise empty in Glass), and taken off again when the window is active.
     private var glassTint: NSColor?
+    /// The glass's color and how much of it covers what's behind (nil: an opaque background), for a screenshot that
+    /// keeps the window see-through.
+    var translucentTint: NSColor? { isHidden ? nil : glassTint }
     private var inactiveTint: NSView?
     private var windowObservers: [NSObjectProtocol] = []
 

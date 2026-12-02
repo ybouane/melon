@@ -23,7 +23,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var container: ContentContainerView!
     private var sidebarItem: NSSplitViewItem!
     private var splitVC: NSSplitViewController!
-    private var chromeBackground: ChromeBackgroundView!
+    private(set) var chromeBackground: ChromeBackgroundView!
     private var cancellables: Set<AnyCancellable> = []
     /// The first window owns session restore; other windows start with one tab; private windows also record nothing.
     enum Role { case primary, secondary, privateBrowsing }
