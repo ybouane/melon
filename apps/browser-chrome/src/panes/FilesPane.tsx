@@ -43,6 +43,8 @@ import {
   copyPaths,
   crumbsFor,
   filesTitle,
+  fromBase64,
+  READ_CHUNK,
   sameNameFolders,
   relativePath,
   toSpacePath,
@@ -595,12 +597,23 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       setDownloading((s) => new Set(s).add(e.path));
       try {
         if (e.kind === "dir") {
-          const r = await client.call("fs.archiveBase64", { spaceId, path: e.path });
-          // The Core names the archive after the path, which is just "." at the root.
-          saveBase64(
-            r.dataBase64,
-            e.path === "." ? `${rootLabel}${r.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : r.filename,
-          );
+          // Archived into a file on its machine, then read in pieces: any size of folder (one message has a limit).
+          const a = await client.call("fs.archiveStart", { spaceId, path: e.path });
+          try {
+            const parts: Uint8Array<ArrayBuffer>[] = [];
+            for (let off = 0; off < a.size; ) {
+              const r = await client.call("fs.archiveRange", { spaceId, id: a.id, offset: off, length: READ_CHUNK });
+              const bytes = fromBase64(r.dataBase64);
+              if (!bytes.length) break;
+              parts.push(bytes);
+              off += bytes.length;
+            }
+            // The Core names the archive after the path, which is just "." at the root.
+            const name = e.path === "." ? `${rootLabel}${a.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : a.filename;
+            saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), name);
+          } finally {
+            void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
+          }
         } else {
           // In pieces: any size, from a Space on this Mac or on a server.
           const r = await readFileBlob(client, spaceId, e.path);
@@ -1819,7 +1832,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                 <div className="mln-empty__hint">{rootError}</div>
                 {folderSuggest && folderSuggest.length > 0 && (
                   <div className="fx-suggest">
-                    <div className="fx-suggest__title">Folders with the same name</div>
+                    <div className="fx-suggest__title">Did you mean</div>
                     {folderSuggest.map((p) => (
                       <button key={p} className="fx-suggest__row" title={p} onClick={() => goTo(p)}>
                         <Ico name="folder" size={15} />

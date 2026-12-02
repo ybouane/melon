@@ -11,6 +11,8 @@ import {
   remoteReadBase64,
   remoteReadRange,
   remoteArchiveBase64,
+  remoteArchiveRemove,
+  remoteArchiveToFile,
   remoteWrite,
   remoteMkdir,
   remoteRename,
@@ -19,12 +21,30 @@ import {
   remoteUpload,
   remoteStat,
 } from "./remote-fs.js";
-import { basename, dirname, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import chokidar, { type FSWatcher } from "chokidar";
 import type { FsEntry, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
+
+/** Folder archives made for a download (fs.archiveStart), by id, until fs.archiveDone or an hour has passed. */
+interface Archive { spaceId: string; ssh?: string; file: string; size: number; at: number }
+const archives = new Map<string, Archive>();
+const ARCHIVE_TTL_MS = 60 * 60 * 1000;
+async function removeArchive(a: Archive): Promise<void> {
+  if (a.ssh) await remoteArchiveRemove(a.ssh, a.file).catch(() => {});
+  else await rm(a.file, { force: true }).catch(() => {});
+}
+function sweepArchives(now = Date.now()): void {
+  for (const [id, a] of archives) {
+    if (now - a.at < ARCHIVE_TTL_MS) continue;
+    archives.delete(id);
+    void removeArchive(a);
+  }
+}
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
@@ -164,6 +184,56 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         } finally {
           await fh.close();
         }
+      },
+      // Archive a folder into a temp file and read it in pieces (fs.archiveRange): a folder of any size downloads, where
+      // fs.archiveBase64 hit the message size limit. The archive is known by an id; fs.archiveDone (or an hour) removes it.
+      "fs.archiveStart": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const name = basename(path) || "archive";
+        const id = randomUUID();
+        if (space.folder?.ssh) {
+          const file = await remoteArchiveToFile(space.folder.ssh, space.folder.path ?? "~", path);
+          const r = await remoteReadRange(space.folder.ssh, space.folder.path ?? "~", file, 0, 0);
+          archives.set(id, { spaceId, ssh: space.folder.ssh, file, size: r.size, at: Date.now() });
+          return { id, filename: `${name}.tar.gz`, size: r.size };
+        }
+        const abs = ctx.resolveInSpace(space, path);
+        const file = join(tmpdir(), `melon-download-${id}.zip`);
+        await new Promise<void>((done, fail) => {
+          const p = spawn("zip", ["-r", "-q", file, basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "ignore", "pipe"] });
+          let err = "";
+          p.stderr.setEncoding("utf8");
+          p.stderr.on("data", (d) => (err += d));
+          p.on("error", fail);
+          // 12 = "nothing to do" (an empty folder): an empty archive is still an answer.
+          p.on("close", (code) => (code === 0 || code === 12 ? done() : fail(new Error(err.trim() || `zip exit ${code}`))));
+        });
+        const size = await stat(file).then((st) => st.size).catch(() => 0);
+        archives.set(id, { spaceId, file, size, at: Date.now() });
+        sweepArchives();
+        return { id, filename: `${name}.zip`, size };
+      },
+      "fs.archiveRange": async ({ spaceId, id, offset, length }) => {
+        const a = archives.get(id);
+        if (!a || a.spaceId !== spaceId) throw new Error("This download has expired; start it again.");
+        const off = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+        const len = Number.isFinite(length) ? Math.min(Math.max(0, Math.floor(length)), 4 * 1024 * 1024) : 0;
+        if (a.ssh) return remoteReadRange(a.ssh, "~", a.file, off, len);
+        const fh = await open(a.file, "r");
+        try {
+          const buf = Buffer.alloc(Math.min(len, Math.max(0, a.size - off)));
+          const { bytesRead } = buf.length ? await fh.read(buf, 0, buf.length, off) : { bytesRead: 0 };
+          return { dataBase64: buf.subarray(0, bytesRead).toString("base64"), size: a.size };
+        } finally {
+          await fh.close();
+        }
+      },
+      "fs.archiveDone": async ({ spaceId, id }) => {
+        const a = archives.get(id);
+        if (!a || a.spaceId !== spaceId) return { ok: true };
+        archives.delete(id);
+        await removeArchive(a);
+        return { ok: true };
       },
       // Archive a whole folder for download. Remote → .tar.gz over ssh; local → .zip via the `zip` CLI
       // (ships with macOS) streamed to stdout (no temp file). Both return base64 + the suggested filename.

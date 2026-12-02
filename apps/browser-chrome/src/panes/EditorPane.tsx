@@ -760,7 +760,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-empty__hint">It may have been moved or deleted. You can create it again at {path}.</div>
             {suggest && suggest.length > 0 && (
               <div className="ed-suggest">
-                <div className="ed-suggest__title">Files with the same name</div>
+                <div className="ed-suggest__title">Did you mean</div>
                 {suggest.map((p) => (
                   <button key={p} className="ed-suggest__row" title={p} onClick={(e) => openFileInEditor(p, e)}>
                     <FileTypeIcon entry={{ name: baseName(p), kind: "file" }} size={16} />

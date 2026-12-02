@@ -193,6 +193,20 @@ export const remoteArchiveBase64 = (host: string, root: string, path: string): P
     { idempotent: true, timeoutMs: 300_000 },
   ).then((s) => s.replace(/\s+/g, ""));
 
+/** Archive `path` into a temp file on the host (a .tar.gz) and return that file's absolute path. */
+export const remoteArchiveToFile = (host: string, root: string, path: string): Promise<string> =>
+  sshExec(
+    host,
+    `cd ${rootArg(root)} && t=$(mktemp "\${TMPDIR:-/tmp}/melon-download-XXXXXX") && ` +
+      `tar -czf "$t" -C "$(dirname -- ${q(path)})" -- "$(basename -- ${q(path)})" && printf %s "$t"`,
+    undefined,
+    { idempotent: true, timeoutMs: 600_000 },
+  ).then((s) => s.trim());
+
+/** Remove an archive made by `remoteArchiveToFile` (only those: the name is checked). */
+export const remoteArchiveRemove = (host: string, file: string): Promise<unknown> =>
+  /\/melon-download-[A-Za-z0-9]+$/.test(file) ? sshExec(host, `rm -f -- ${q(file)}`, undefined, { idempotent: true }) : Promise.resolve();
+
 export const remoteWrite = (host: string, root: string, path: string, content: string): Promise<unknown> =>
   sshExec(host, `cd ${rootArg(root)} && cat > ${q(path)}`, content, { idempotent: true });
 

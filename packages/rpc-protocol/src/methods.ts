@@ -118,6 +118,10 @@ export interface RpcMethods {
   // Local spaces produce a .zip; remote (SSH) spaces produce a .tar.gz (universally available on the host).
   // `filename` carries the right extension so the caller just saves it.
   "fs.archiveBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string; filename: string } };
+  /** Archive a folder into a temp file for download; read it with fs.archiveRange, then fs.archiveDone. */
+  "fs.archiveStart": { params: { spaceId: SpaceId; path: string }; result: { id: string; filename: string; size: number } };
+  "fs.archiveRange": { params: { spaceId: SpaceId; id: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
+  "fs.archiveDone": { params: { spaceId: SpaceId; id: string }; result: { ok: boolean } };
   "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
   "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
