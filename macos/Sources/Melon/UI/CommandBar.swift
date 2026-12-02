@@ -27,6 +27,8 @@ struct CommandCandidate: Identifiable {
     /// History: visit count and the last visit (epoch seconds).
     var visits = 1
     var lastVisit: Double = 0
+    /// Commands: other words it's found by ("files" → File Explorer, "git" → Source Control).
+    var keywords: [String] = []
     var run: () -> Void
 
     enum Kind: String { case tab, history, command, file, other }

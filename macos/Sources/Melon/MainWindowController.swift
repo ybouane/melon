@@ -2961,40 +2961,40 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Arc-style command actions — surfaced when you type their name (e.g. "split", "space",
         // "private", "source", "print"). Only in ⌘T mode (not when editing the current URL).
         if mode == .newTab {
-            func action(_ icon: String, _ title: String, _ run: @escaping () -> Void) {
-                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", kind: .command, run: run))
+            func action(_ icon: String, _ title: String, _ keywords: [String] = [], _ run: @escaping () -> Void) {
+                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", kind: .command, keywords: keywords, run: run))
             }
             // Quick-launch the workspace tools as native tabs — these are the omnibar's
             // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
             // so the modifier-Enter routing works for native web-app tabs too — not just web pages.
             // Tools and Spaces belong to a project, which a private window deliberately doesn't have.
             if !isPrivate {
-                action("terminal", "New Terminal") { [weak self] in self?.openTool("terminal") }
-                action("sparkles", "New Agent") { [weak self] in self?.openTool("agents") }
-                action("arrow.triangle.branch", "Source Control (Git)") { [weak self] in self?.openTool("git") }
-                action("folder.fill", "File Explorer") { [weak self] in self?.openTool("files") }
-                action("note.text", "Notes") { [weak self] in self?.openTool("notes") }
-                action("checklist", "Tasks") { [weak self] in self?.openTool("tasks") }
-                action("folder", "Find File…") { [weak self] in
+                action("terminal", "New Terminal", ["shell", "console", "zsh", "bash", "cli", "command line"]) { [weak self] in self?.openTool("terminal") }
+                action("sparkles", "New Agent", ["claude", "codex", "ai", "assistant", "chat", "llm"]) { [weak self] in self?.openTool("agents") }
+                action("arrow.triangle.branch", "Source Control (Git)", ["git", "commit", "diff", "branch", "changes", "repository", "vcs"]) { [weak self] in self?.openTool("git") }
+                action("folder.fill", "File Explorer", ["files", "finder", "folders", "browse files", "explorer", "directory"]) { [weak self] in self?.openTool("files") }
+                action("note.text", "Notes", ["note", "notebook", "write", "markdown", "docs"]) { [weak self] in self?.openTool("notes") }
+                action("checklist", "Tasks", ["todo", "to-do", "todos", "checklist"]) { [weak self] in self?.openTool("tasks") }
+                action("folder", "Find File…", ["open file", "go to file", "quick open"]) { [weak self] in
                     guard let self, let window = self.window else { return }
                     FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
                 }
             }
-            action("camera.viewfinder", "Capture Screenshot") { [weak self] in self?.captureScreenshotToEditor() }
-            action("rectangle.split.2x1", "New Split View") { [weak self] in self?.browser.toggleSplit() }
+            action("camera.viewfinder", "Capture Screenshot", ["screenshot", "capture", "screen shot", "snap"]) { [weak self] in self?.captureScreenshotToEditor() }
+            action("rectangle.split.2x1", "New Split View", ["split", "side by side"]) { [weak self] in self?.browser.toggleSplit() }
             if !isPrivate {
                 action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
                 action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
             }
             action("macwindow", "New Window") { [weak self] in self?.newWindowCommand(nil) }
-            action("gauge.with.dots.needle.33percent", "Task Manager") { TaskManagerWindow.shared.show() }
-            action("eyeglasses", "New Private Window") { [weak self] in self?.newPrivateWindowCommand(nil) }
+            action("gauge.with.dots.needle.33percent", "Task Manager", ["activity", "memory", "cpu", "processes"]) { TaskManagerWindow.shared.show() }
+            action("eyeglasses", "New Private Window", ["incognito"]) { [weak self] in self?.newPrivateWindowCommand(nil) }
             action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
             action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }
             action("chevron.left.forwardslash.chevron.right", "View Source") { [weak self] in self?.viewSourceCommand(nil) }
             action("printer", "Print Page") { [weak self] in self?.printCommand(nil) }
-            action("clock.arrow.circlepath", "Show History") { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
-            action("gearshape", "Open Settings") { [weak self] in self?.showSettingsCommand(nil) }
+            action("clock.arrow.circlepath", "Show History", ["history", "visited"]) { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
+            action("gearshape", "Open Settings", ["preferences", "settings", "options"]) { [weak self] in self?.showSettingsCommand(nil) }
             action("magnifyingglass", "Manage Search Engines") { [weak self] in
                 self?.browser.newTab(url: URL(string: "chrome://settings/searchEngines"))
             }

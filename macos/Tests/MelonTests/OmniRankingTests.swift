@@ -57,6 +57,15 @@ final class OmniRankingTests: XCTestCase {
         rank(q, suggestions: suggestions, canAsk: canAsk).map(describe)
     }
 
+    func testCommandsAreFoundByTheirKeywords() {
+        var files = command("File Explorer"); files.keywords = ["files", "finder"]
+        var git = command("Source Control (Git)"); git.keywords = ["git", "commit"]
+        commands = [files, git, command("New Terminal")]
+        XCTAssertTrue(titles("files").contains("command:File Explorer"))
+        XCTAssertTrue(titles("commit").contains("command:Source Control (Git)"))
+        XCTAssertFalse(titles("files").contains("command:Source Control (Git)"))
+    }
+
     func testCommandBeatsATerminalTabInAnotherSpace() {
         var other = tab("Terminal", "melon://terminal/?sid=1&spaceId=old", mru: 1)
         other.spaceName = "Old Space"

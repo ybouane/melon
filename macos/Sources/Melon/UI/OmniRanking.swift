@@ -146,7 +146,12 @@ enum OmniRanking {
             return (t, (s - 1) * 100 + recency)
         }
         let rankedPages = pageHits.sorted { $0.1 > $1.1 }.map(\.0)
-        let commandHits = input.commands.filter { strength(pq, title: $0.title, url: nil) >= 2 }
+        // A command matches by its name or one of its keywords, best first.
+        let commandHits = input.commands
+            .map { c in (c, ([c.title] + c.keywords).map { strength(pq, title: $0, url: nil) }.max() ?? 0) }
+            .filter { $0.1 >= 2 }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
 
         // The top hit.
         var top: OmniRow
