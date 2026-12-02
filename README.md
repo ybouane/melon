@@ -18,6 +18,10 @@ Real Chromium · Manifest V3 extensions · Claude & Codex · Your own servers ·
 Melon is a Chromium browser built around **Spaces**. A Space is a project: its tabs, terminal, editor, git and AI
 agents live together, opened in the right folder. Switch projects from the sidebar and everything switches with you.
 
+[![Watch the 36-second tour of Melon](assets/readme/demo-poster.jpg)](assets/readme/melon-demo.mp4)
+
+<p align="center"><sub>▶ <a href="assets/readme/melon-demo.mp4">Watch the 36-second tour</a> (1080p, with sound)</sub></p>
+
 ![A Space for the atlas repo: the editor on src/upload.ts split with a terminal running npm test, the project's pages and tools in the sidebar](assets/readme/workspace.jpg)
 
 ## Why
@@ -34,6 +38,8 @@ right ones. Melon keeps each project's windows in one place:
 
 ## A Space is a project, not a pile of tabs
 
+![Every project, its own world: a Lisbon trip, a shop, a SaaS and a book, each in its own Space](assets/readme/banners/melon-1-spaces.jpg)
+
 Point a Space at a folder on this computer, another of your computers, or a server. Melon keeps that project together:
 its tabs, its tools, its logins.
 
@@ -46,6 +52,13 @@ its tabs, its tools, its logins.
   Layouts are saved.
 - **Every Space wears its own colour.** Flat or Glass, dark or light, then a colour. Glass lets the desktop show
   through.
+
+### Make it yours
+
+Glass or Flat, light or dark, a colour and an icon for every Space, a see-through slider, and the address bar, tab rows,
+page margin and corners the way you like them. Every look option stays customizable.
+
+![Make it yours: the Space editor with the Flat and Glass styles, dark and light, colours, the see-through slider and icons](assets/readme/banners/melon-2-glass.jpg)
 
 ## The apps you alt-tab to, as tabs
 
@@ -93,6 +106,8 @@ a port. Terminals and agents keep running on the server when you close the lapto
 - **No Melon relay.** Traffic never passes through a Melon-operated server. The optional cloud account only stores the
   server's address, encrypted, so your other devices can find it.
 
+![Your servers, from anywhere: a Space on prod-eu-1 with its terminal and files, and the connection card showing an end-to-end encrypted Cloudflare tunnel](assets/readme/banners/melon-5-servers.jpg)
+
 The design is in [docs/MELON-REMOTE.md](docs/MELON-REMOTE.md) and the byte-level protocol in
 [docs/REMOTE-PROTOCOL.md](docs/REMOTE-PROTOCOL.md).
 
@@ -113,6 +128,10 @@ end-to-end encrypted: the sync service stores your data but cannot read it.**
 Melon Mobile, an iPhone companion that opens the same Spaces and attaches to the same terminals and agents, lives in
 [`ios/`](ios).
 
+| | |
+|---|---|
+| ![Your Spaces, on every device: the Lisbon Space on the Mac and Melon Mobile on the iPhone](assets/readme/banners/melon-6-sync.jpg) | ![Private by design: Melon's Privacy settings](assets/readme/banners/melon-8-privacy.jpg) |
+
 ## A real browser
 
 ![Three panes side by side in one window: an article, a shop and a pull request](assets/readme/split-view.jpg)
@@ -128,6 +147,8 @@ Electron.
 **[Download Melon](https://melon.surf)** for macOS (Apple silicon). It updates itself. Free and open source.
 
 ## Build it yourself
+
+![Read every line: the Melon repository open in Melon, with the vault code, the file tree and git log](assets/readme/banners/melon-7-opensource.jpg)
 
 A self-build is the complete browser without the optional cloud features: no account, no sync, and no network
 traffic to Melon's services.
@@ -165,6 +186,12 @@ Working on one layer only? The loop is short:
 
 `pnpm typecheck`, `pnpm lint` and `pnpm test` run across the workspace. Everything is spelled out in
 [docs/guide/building.md](docs/guide/building.md), including environment variables and launch flags.
+
+## Gallery
+
+| | |
+|---|---|
+| ![The apps you alt-tab to, as tabs: editor, terminal and git side by side](assets/readme/banners/melon-3-tools.jpg) | ![Claude and Codex, already in the right folder](assets/readme/banners/melon-4-agents.jpg) |
 
 ## How it's built
 
