@@ -1631,7 +1631,8 @@ private struct SpaceSwitcher: View {
                     .onDrag { hideTip(); SpaceDragState.dragged = space.id; return Self.dragProvider(for: space.id) } preview: {
                         Color.clear.frame(width: 1, height: 1)
                     }
-                    .onDrop(of: [.melonSpace], delegate: SpaceDropDelegate(targetId: space.id, model: model))
+                    .onDrop(of: SpaceDropDelegate.types, delegate: SpaceDropDelegate(targetId: space.id, model: model,
+                                                                                     springOpen: { hideTip(); select(space.id) }))
             }
         }
         .animation(Motion.anim(.spring(response: 0.32, dampingFraction: 0.85)), value: model.spaces.map(\.id))
@@ -1759,8 +1760,19 @@ private struct SpaceDropDelegate: DropDelegate {
     /// The tile it's over; nil for the row itself, which only finishes the drop.
     let targetId: String?
     let model: AppModel
+    /// Anything else dragged (a tab, a file, a link, text, an image) held over a Space for a second switches to it, so
+    /// it can be dropped among that Space's tabs.
+    var springOpen: (() -> Void)?
+
+    static let types: [UTType] = [.melonSpace, .melonTab] + TabDropDelegate.springTypes
+
+    func dropExited(info: DropInfo) { if let targetId { SpaceSpring.cancel(targetId) } }
 
     func dropEntered(info: DropInfo) {
+        if SpaceDragState.dragged == nil {
+            if let targetId, let springOpen, targetId != model.activeSpaceId { SpaceSpring.arm(targetId, run: springOpen) }
+            return
+        }
         guard let targetId, let dragged = SpaceDragState.dragged, dragged != targetId else { return }
         var ids = model.spaces.map(\.id)
         guard let from = ids.firstIndex(of: dragged), let to = ids.firstIndex(of: targetId) else { return }
@@ -1774,8 +1786,33 @@ private struct SpaceDropDelegate: DropDelegate {
         model.reorderSpaces(model.spaces.map(\.id))   // persist the final order
         return true
     }
-    func validateDrop(info: DropInfo) -> Bool { SpaceDragState.dragged != nil }
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    func validateDrop(info: DropInfo) -> Bool { SpaceDragState.dragged != nil || (targetId != nil && springOpen != nil) }
+    // Only a Space can be dropped here; anything else just hovers (to switch Spaces).
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: SpaceDragState.dragged != nil ? .move : .forbidden)
+    }
+}
+
+/// The pending switch to a Space something is held over (one at a time).
+@MainActor enum SpaceSpring {
+    private static var target: String?
+    private static var work: DispatchWorkItem?
+    static func arm(_ id: String, run: @escaping () -> Void) {
+        guard target != id else { return }
+        work?.cancel()
+        target = id
+        let w = DispatchWorkItem {
+            guard target == id else { return }
+            target = nil
+            run()
+        }
+        work = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+    }
+    static func cancel(_ id: String) {
+        guard target == id else { return }
+        work?.cancel(); work = nil; target = nil
+    }
 }
 
 /// One Space in the switcher, with its status and remote badges. Its icon when it has one; without one, a small dot
