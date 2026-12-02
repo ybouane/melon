@@ -602,6 +602,9 @@ private struct FilesRow: View {
     var diff: String?
     var cwd: String?
     @State private var open = false
+    /// One diff line's height (DiffLines: 12pt monospaced caption plus 2pt padding), scaled with Dynamic Type.
+    @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16.5
+    private static let maxLines = 800
 
     var body: some View {
         let add = files.reduce(0) { $0 + ($1.add ?? 0) }, del = files.reduce(0) { $0 + ($1.del ?? 0) }
@@ -630,10 +633,22 @@ private struct FilesRow: View {
                     .font(.caption.monospacedDigit())
                 }
                 if let diff, !diff.isEmpty {
-                    ScrollView(.horizontal) {
-                        DiffLines(lines: DiffLines.parse(diff).filter { $0.kind != "meta" || $0.content.hasPrefix("+++") })
+                    // Its own box: as tall as the diff up to 360pt, scrolling both ways inside and clipped, so a long
+                    // diff never spills over the file list or the rest of the conversation. A very long one is cut.
+                    let all = DiffLines.parse(diff).filter { $0.kind != "meta" || $0.content.hasPrefix("+++") }
+                    let shown = Array(all.prefix(Self.maxLines))
+                    ScrollView([.horizontal, .vertical]) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            DiffLines(lines: shown)
+                            if all.count > shown.count {
+                                Text("\(all.count - shown.count) more lines")
+                                    .font(.caption).foregroundStyle(.secondary).padding(8)
+                            }
+                        }
                     }
-                    .frame(maxHeight: 360)
+                    .frame(height: min(360, CGFloat(shown.count + (all.count > shown.count ? 2 : 0)) * lineHeight + 4))
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .background(.background.opacity(0.4), in: .rect(cornerRadius: 8, style: .continuous))
                 }
             }
         }
