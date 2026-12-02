@@ -26,6 +26,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import type { Editor } from "@tiptap/core";
 import { Placeholder, UndoRedo } from "@tiptap/extensions";
 import { Slice, Fragment } from "@tiptap/pm/model";
+import { TextSelection } from "@tiptap/pm/state";
 import { baseName } from "../../agentModel.js";
 import { fileIconName, LineIcon } from "../../gitIcons.js";
 import { schemaExtensions } from "./schema.js";
@@ -279,8 +280,9 @@ const RichComposer = forwardRef<ComposerHandle, ComposerProps>(function RichComp
           propsRef.current.onPasteFiles?.(imgs);
           return true;
         }
-        const text = event.clipboardData?.getData("text/plain") ?? "";
-        if (!text) return false;
+        // Text only: the plain-text version, else the HTML's text (never its markup, styles, scripts or links).
+        const text = clipboardText(event.clipboardData);
+        if (!text) return true;
         if (pasteBecomesAttachment(text) && propsRef.current.onLargePaste) {
           propsRef.current.onLargePaste(text);
           return true;
@@ -296,15 +298,29 @@ const RichComposer = forwardRef<ComposerHandle, ComposerProps>(function RichComp
         view.dispatch(view.state.tr.replaceSelection(new Slice(frag, 1, 1)).scrollIntoView());
         return true;
       },
-      handleDrop: (_view, event) => {
-        const imgs = imageFiles((event as DragEvent).dataTransfer);
+      handleDrop: (view, event) => {
+        const dt = (event as DragEvent).dataTransfer;
+        const imgs = imageFiles(dt);
         if (imgs.length) {
           event.preventDefault();
           propsRef.current.onPasteFiles?.(imgs);
           return true;
         }
+        // Dropped text goes in as text at the drop point, like a paste (a dragged page selection carries HTML).
+        if (dt?.types.includes("text/html") || dt?.types.includes("text/plain")) {
+          const text = clipboardText(dt);
+          event.preventDefault();
+          if (!text) return true;
+          const at = view.posAtCoords({ left: (event as DragEvent).clientX, top: (event as DragEvent).clientY });
+          const tr = view.state.tr;
+          if (at) tr.setSelection(TextSelection.create(tr.doc, at.pos));
+          view.dispatch(tr.insertText(text.replace(/\r\n?/g, "\n")).scrollIntoView());
+          return true;
+        }
         return false;
       },
+      // Whatever HTML still reaches the editor keeps only the composer's own blocks, with no attributes.
+      transformPastedHTML: (html) => sanitizePastedHtml(html),
       handleKeyDown: (_view, e): boolean => {
         const ed = editorRef.current;
         if (!ed) return false;
@@ -599,3 +615,34 @@ export const COMPOSER_CSS = `
 .cmp-chip--command{font-family:var(--font-mono);font-size:12px}
 .cmp-chip.ProseMirror-selectednode{box-shadow:0 0 0 1.5px var(--accent)}
 `;
+
+/** The text of a paste or drop: its plain text, else its HTML's text, read in an inert document. */
+function clipboardText(dt: DataTransfer | null | undefined): string {
+  if (!dt) return "";
+  const plain = dt.getData("text/plain");
+  if (plain) return plain;
+  const html = dt.getData("text/html");
+  if (!html) return "";
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style,noscript,template,iframe,object,embed,svg,math").forEach((n) => n.remove());
+  doc.querySelectorAll("br").forEach((n) => n.replaceWith("\n"));
+  doc.querySelectorAll("p,div,li,h1,h2,h3,h4,h5,h6,pre,blockquote,tr").forEach((n) => n.append("\n"));
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const ALLOWED_TAGS = new Set(["P", "BR", "UL", "OL", "LI", "PRE", "CODE", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "HR"]);
+
+/** Pasted HTML reduced to the composer's blocks: other elements give up their text, every attribute goes. */
+export function sanitizePastedHtml(html: string): string {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,style,noscript,template,iframe,object,embed,svg,math,img,video,audio,link,meta").forEach((n) => n.remove());
+  const walk = (el: Element) => {
+    for (const child of [...el.children]) {
+      walk(child);
+      if (!ALLOWED_TAGS.has(child.tagName)) child.replaceWith(...child.childNodes);
+      else for (const a of [...child.attributes]) child.removeAttribute(a.name);
+    }
+  };
+  walk(doc.body);
+  return doc.body.innerHTML;
+}

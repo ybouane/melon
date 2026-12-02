@@ -216,3 +216,13 @@ describe("the composer component", () => {
     expect(onSubmit).toHaveBeenCalledWith("primary");
   });
 });
+
+import { sanitizePastedHtml } from "./Composer.js";
+describe("pasted HTML", () => {
+  it("keeps only the composer's blocks, without attributes, scripts or images", () => {
+    const out = sanitizePastedHtml(
+      '<div style="color:red"><p class="x" onclick="evil()">Hi <b>there</b> <a href="javascript:alert(1)">link</a></p><script>alert(1)</script><img src=x onerror=alert(1)><ul><li data-a="1">one</li></ul></div>',
+    );
+    expect(out).toBe("<p>Hi there link</p><ul><li>one</li></ul>");
+  });
+});
