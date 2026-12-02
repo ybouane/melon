@@ -94,7 +94,7 @@ interface RemoteTerm {
 const dimLine = (s: string): string => `\r\n\x1b[90m${s}\x1b[0m\r\n`;
 
 const deadlineFor = (m: string): number =>
-  /^(agents\.(start|wait)|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|upload))/.test(m)
+  /^(agents\.(start|wait)|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|archiveStart|upload))/.test(m)
     ? 180_000
     : /^(search\.|git\.)/.test(m)
       ? 90_000
