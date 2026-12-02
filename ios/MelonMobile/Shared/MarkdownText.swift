@@ -21,7 +21,20 @@ struct MarkdownText: View, Equatable {
                     .padding(.top, i == 0 ? 0 : Self.gap(blocks[i - 1], b))
             }
         }
-        .textSelection(.enabled)
+        // Selectable text swallows taps on links (iOS), even in the blocks next to them: a message with a link keeps its
+        // links tappable instead (its copy button still copies it all).
+        .modifier(SelectableUnlessLinked(linked: blocks.contains { Self.hasLink($0) }))
+    }
+
+    /// Whether a block has a link to tap (a Markdown link, or a bare web address made into one).
+    @MainActor static func hasLink(_ b: MarkdownBlock) -> Bool {
+        switch b {
+        case .heading(_, let s), .paragraph(let s), .listItem(_, _, let s):
+            return inline(s).runs.contains { $0.link != nil }
+        case .quote(let inner): return inner.contains { hasLink($0) }
+        case .table: return true
+        case .code, .rule: return false
+        }
     }
 
     /// Items of one list sit close together; other blocks get a paragraph's space.
@@ -270,5 +283,13 @@ private struct WrapAtWidth: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+
+private struct SelectableUnlessLinked: ViewModifier {
+    let linked: Bool
+    func body(content: Content) -> some View {
+        if linked { content } else { content.textSelection(.enabled) }
     }
 }

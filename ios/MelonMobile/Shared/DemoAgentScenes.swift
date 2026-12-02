@@ -51,7 +51,7 @@ nonisolated enum DemoAgentScenes {
     | `GET /health` | none | Done | Excluded on purpose (`a \| b` matcher) |
 
     ### What changed
-    1. Added `src/server/limit.ts` with a *sliding* window.
+    1. Added `src/server/limit.ts` with a *sliding* window (open [the limiter source](src/server/limit.ts:12)).
     2. Wired it into the login route:
        - before the body parser
        - after the session check
