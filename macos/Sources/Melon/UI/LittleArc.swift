@@ -73,18 +73,23 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         // A Melon tool's address isn't shown: its page names itself (its title), and the address means nothing outside it.
         let isTool = url.scheme == "melon"
         titleLabel.stringValue = isTool ? "" : (url.host ?? url.absoluteString)
+        // Copy Link follows the page: a page adopted before it had an address (a link opened in a new window, an
+        // extension's tab) starts on the start page and gets its real address a moment later.
+        let rail = PeekRailState(canCopy: Self.copyable(url))
         host.onChange = { [weak self] info in
             self?.url = URL(string: info.url) ?? (self?.url ?? url)
             self?.titleLabel.stringValue = info.title.isEmpty ? (info.url.hasPrefix("melon:") ? "" : info.url) : info.title
+            let can = Self.copyable(URL(string: info.url))
+            if rail.canCopy != can { rail.canCopy = can }
         }
 
         // Dimming backdrop behind the peek, inside the window so its corners stay round. Click it to dismiss.
         dim = WindowScrim.show(over: parent, alpha: 0.34) { [weak self] in self?.closeTapped() }
 
         // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
-        let rail = NSHostingView(rootView: PeekRail(
+        let railView = NSHostingView(rootView: PeekRail(
             canSplit: autoCloseOnBlur,
-            canCopy: !isTool,
+            state: rail,
             close: { [weak self] in self?.closeTapped() },
             promote: { [weak self] in self?.promoteTapped() },
             split: { [weak self] in self?.splitTapped() },
@@ -92,7 +97,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
                 guard let self else { return }
                 NSPasteboard.general.copyURL(self.url.absoluteString)
             }))
-        let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: rail, railWidth: railW)
+        let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: railView, railWidth: railW)
         container.frame = NSRect(origin: .zero, size: frame(over: parent).size)
         container.onOutsideClick = { [weak self] in self?.closeTapped() }
 
@@ -152,6 +157,12 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         return NSRect(x: x, y: y, width: w + railW, height: h)
     }
 
+    /// A page with a link worth copying (a web page; a Melon tool or the start page has none).
+    private static func copyable(_ u: URL?) -> Bool {
+        guard let s = u?.scheme?.lowercased() else { return false }
+        return s == "http" || s == "https" || s == "file"
+    }
+
     @objc private func saveTapped() { host?.evaluateJS("window.__melonSave&&window.__melonSave();true") { _ in } }
 
     private func makeToolbar() -> NSView {
@@ -194,7 +205,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             case ("w", [.command]): self.dismiss(); return nil
             // ⌘⇧C copies the peeked page's link (as in a tab; it used to copy the tab behind the peek). A tool has none.
             case ("c", [.command, .shift]):
-                guard self.url.scheme != "melon" else { return e }
+                guard Self.copyable(self.url) else { return e }
                 NSPasteboard.general.copyURL(self.url.absoluteString)
                 return nil
             default: return e
@@ -310,10 +321,16 @@ enum PeekEscape {
 }
 
 /// The actions beside a peek: close, keep as a tab, put in a split, copy the link.
+/// Whether the peek has a link to copy, kept current as its page navigates.
+private final class PeekRailState: ObservableObject {
+    @Published var canCopy: Bool
+    init(canCopy: Bool) { self.canCopy = canCopy }
+}
+
 private struct PeekRail: View {
     var canSplit: Bool
-    /// A Melon tool has no link to copy.
-    var canCopy = true
+    /// A Melon tool (or a page with no address yet) has no link to copy.
+    @ObservedObject var state: PeekRailState
     var close: () -> Void
     var promote: () -> Void
     var split: () -> Void
@@ -325,7 +342,7 @@ private struct PeekRail: View {
             PeekRailButton(icon: "xmark", label: "Close (Esc)", action: close)
             PeekRailButton(icon: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", action: promote)
             if canSplit { PeekRailButton(icon: "rectangle.split.2x1", label: "Open in Split View", action: split) }
-            if canCopy {
+            if state.canCopy {
                 PeekRailButton(icon: copied ? "checkmark" : "link", label: "Copy Link") {
                     copy()
                     copied = true
