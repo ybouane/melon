@@ -22,8 +22,6 @@ agents live together, opened in the right folder. Switch projects from the sideb
 
 <p align="center"><sub>▶ <a href="https://www.youtube.com/watch?v=NgGz8fZeH3g">Watch the 36-second tour on YouTube</a></sub></p>
 
-![A Space for the atlas repo: the editor on src/upload.ts split with a terminal running npm test, the project's pages and tools in the sidebar](assets/readme/workspace.jpg)
-
 ## Why
 
 A normal day on one project is a browser window for localhost and the docs, an editor, a terminal or three, an agent,
@@ -79,7 +77,7 @@ docs, or the editor beside your local preview.
 Tool tabs keep their place across restarts (the folder you were in, the file and diff you had open), and they follow
 the Space: on a remote Space the same tabs run against the server.
 
-![The Git tool showing an unstaged change to src/limits.ts as a word-level diff, with the commit box below](assets/readme/git.jpg)
+![The apps you alt-tab to, as tabs: editor, terminal and git side by side](assets/readme/banners/melon-3-tools.jpg)
 
 ## Claude and Codex, already in the right folder
 
@@ -88,7 +86,7 @@ touching. Approve tool calls inline, attach images, follow its reasoning, and re
 the official Claude Agent SDK and Codex with your own subscription, and Melon can pick up sessions you started in a
 terminal.
 
-![The Claude agent tab answering a question about a diagram, with a table, code and the image inline](assets/readme/agent.jpg)
+![Claude and Codex, already in the right folder: a Claude session in the Kiln & Co. Space](assets/readme/banners/melon-4-agents.jpg)
 
 ## Your servers, from anywhere
 
@@ -133,8 +131,6 @@ Melon Mobile, an iPhone companion that opens the same Spaces and attaches to the
 | ![Your Spaces, on every device: the Lisbon Space on the Mac and Melon Mobile on the iPhone](assets/readme/banners/melon-6-sync.jpg) | ![Private by design: Melon's Privacy settings](assets/readme/banners/melon-8-privacy.jpg) |
 
 ## A real browser
-
-![Three panes side by side in one window: an article, a shop and a pull request](assets/readme/split-view.jpg)
 
 Melon embeds genuine Chromium, built from [ungoogled-chromium](https://github.com/ungoogled-software/ungoogled-chromium),
 so the whole web platform works: Manifest V3 extensions from the Chrome Web Store, DevTools, `chrome://` pages, the
@@ -186,12 +182,6 @@ Working on one layer only? The loop is short:
 
 `pnpm typecheck`, `pnpm lint` and `pnpm test` run across the workspace. Everything is spelled out in
 [docs/guide/building.md](docs/guide/building.md), including environment variables and launch flags.
-
-## Gallery
-
-| | |
-|---|---|
-| ![The apps you alt-tab to, as tabs: editor, terminal and git side by side](assets/readme/banners/melon-3-tools.jpg) | ![Claude and Codex, already in the right folder](assets/readme/banners/melon-4-agents.jpg) |
 
 ## How it's built
 
