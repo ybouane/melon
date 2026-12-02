@@ -339,3 +339,12 @@ describe("readFileBlob", () => {
     expect(r.size).toBe(file.length);
   });
 });
+
+import { sameNameSuggestions } from "./filesModel.js";
+describe("same-name suggestions", () => {
+  it("offers the same file elsewhere first, then other extensions, never itself", () => {
+    const found = ["src/lib/limits.ts", "old/limits.ts", "src/limits.tsx", "src/limits.test.ts", "src/upload.ts", "limits"];
+    expect(sameNameSuggestions("src/limits.ts", found)).toEqual(["src/lib/limits.ts", "old/limits.ts", "src/limits.tsx", "src/limits.test.ts", "limits"]);
+    expect(sameNameSuggestions("src/lib/limits.ts", ["src/lib/limits.ts"])).toEqual([]);
+  });
+});

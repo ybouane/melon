@@ -59,4 +59,11 @@ button.ed-stat:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--acc
 .ed-root .monaco-editor .suggest-widget,.ed-root .monaco-hover{border-radius:9px;overflow:hidden}
 .ed-root .monaco-editor .find-widget{border-radius:0 0 9px 9px;box-shadow:var(--shadow-md)}
 .ed-root .monaco-editor .scrollbar .slider{border-radius:6px}
+
+.ed-suggest{display:flex;flex-direction:column;gap:2px;width:min(440px,90%);margin:4px 0 6px;text-align:left}
+.ed-suggest__title{font-size:11.5px;font-weight:600;color:var(--text-muted);padding:0 8px 4px}
+.ed-suggest__row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:default}
+.ed-suggest__row:hover{background:var(--bg-hover,rgba(127,127,127,.12))}
+.ed-suggest__name{font-weight:500;flex:none}
+.ed-suggest__dir{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text-faint);font-size:12px}
 `;

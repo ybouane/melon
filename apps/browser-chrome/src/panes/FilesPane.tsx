@@ -43,6 +43,7 @@ import {
   copyPaths,
   crumbsFor,
   filesTitle,
+  sameNameFolders,
   relativePath,
   toSpacePath,
   dirtyFolders,
@@ -239,6 +240,22 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const focusBody = () => bodyRef.current?.focus({ preventScroll: true });
 
   // ── Space ──
+  // A folder that isn't there (a stale link): folders with the same name elsewhere in the Space, to go to instead.
+  const [folderSuggest, setFolderSuggest] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!rootError || !/no such file|not found|enoent|does not exist/i.test(rootError) || !spaceId || dir === ".") {
+      setFolderSuggest(null);
+      return;
+    }
+    let live = true;
+    client
+      .call("search.files", { spaceId, query: baseName(dir), limit: 300 })
+      .then((r) => live && setFolderSuggest(sameNameFolders(dir, r as string[])))
+      .catch(() => live && setFolderSuggest([]));
+    return () => {
+      live = false;
+    };
+  }, [rootError, spaceId, dir, client]);
   // The tab is named after the folder shown (the native tab reads document.title).
   useEffect(() => {
     document.title = filesTitle(dir, rootLabel);
@@ -1736,6 +1753,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                 </div>
                 <div className="mln-empty__title">Couldn't open this folder</div>
                 <div className="mln-empty__hint">{rootError}</div>
+                {folderSuggest && folderSuggest.length > 0 && (
+                  <div className="fx-suggest">
+                    <div className="fx-suggest__title">Folders with the same name</div>
+                    {folderSuggest.map((p) => (
+                      <button key={p} className="fx-suggest__row" title={p} onClick={() => goTo(p)}>
+                        <Ico name="folder" size={15} />
+                        <span className="fx-suggest__name">{baseName(p)}</span>
+                        <span className="fx-suggest__dir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : rootLabel}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button className="mln-btn" onClick={() => void fetchDir(dir)}>
                   Try again
                 </button>

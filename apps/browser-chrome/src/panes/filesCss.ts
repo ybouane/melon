@@ -203,4 +203,11 @@ export const FILES_CSS = `
 .fx-ql-meta dd{margin:0;min-width:0;color:var(--text-muted);overflow-wrap:anywhere;user-select:text}
 .fx-ql-actions{flex:none;display:flex;gap:6px;padding:10px 14px 12px}
 .fx-ql-actions .mln-btn{flex:1;height:28px;padding:0 8px;min-width:0;border-radius:8px;font-size:12px;font-weight:500}
+
+.fx-suggest{display:flex;flex-direction:column;gap:2px;width:min(420px,90%);margin:4px 0 6px;text-align:left}
+.fx-suggest__title{font-size:11.5px;font-weight:600;color:var(--text-muted);padding:0 8px 4px}
+.fx-suggest__row{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border:0;border-radius:7px;background:none;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:default}
+.fx-suggest__row:hover{background:var(--bg-hover,rgba(127,127,127,.12))}
+.fx-suggest__name{font-weight:500;flex:none}
+.fx-suggest__dir{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text-faint);font-size:12px}
 `;

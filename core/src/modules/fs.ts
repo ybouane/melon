@@ -102,9 +102,12 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         try {
           entries = await readdir(abs, { withFileTypes: true });
         } catch (e) {
-          // Project directory missing/moved (ENOENT) → empty, not a hard error (the user can re-point it
-          // in the space editor).
-          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+          // The Space's own folder missing/moved (ENOENT) → empty, not a hard error (the user can re-point it in the
+          // space editor). A folder inside it that isn't there is an error: Files says so and offers same-named ones.
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+            if (abs === root) return [];
+            throw new Error(`No such folder: ${dir} (ENOENT)`);
+          }
           throw e;
         }
         const out: FsEntry[] = [];

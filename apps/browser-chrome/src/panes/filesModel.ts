@@ -566,3 +566,36 @@ export function filesTitle(dir: string, rootLabel: string): string {
   const tail = parts.slice(-2).join("/");
   return tail.length <= 40 ? `…/${tail}` : `…/${parts[parts.length - 1]}`;
 }
+
+/** Files to offer for a missing `path`: same name first (another folder), then the same name with another extension. */
+export function sameNameSuggestions(missing: string, found: string[], max = 8): string[] {
+  const name = baseName(missing).toLowerCase();
+  const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
+  const norm = (p: string) => p.replace(/^\.\//, "");
+  const self = norm(missing);
+  const exact: string[] = [];
+  const near: string[] = [];
+  for (const p of found) {
+    if (norm(p) === self) continue;
+    const b = baseName(p).toLowerCase();
+    if (b === name) exact.push(p);
+    else if (stem && (b.startsWith(`${stem}.`) || b === stem)) near.push(p);
+  }
+  return [...exact, ...near].slice(0, max);
+}
+
+/** Folders to offer for a missing folder `missing`: any folder of that name among `files`' parents (closest first). */
+export function sameNameFolders(missing: string, files: string[], max = 8): string[] {
+  const name = baseName(missing).toLowerCase();
+  const self = missing.replace(/^\.\//, "").replace(/\/+$/, "");
+  const out = new Set<string>();
+  for (const f of files) {
+    const parts = f.split("/");
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (parts[i]!.toLowerCase() !== name) continue;
+      const dir = parts.slice(0, i + 1).join("/");
+      if (dir !== self) out.add(dir);
+    }
+  }
+  return [...out].sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b)).slice(0, max);
+}

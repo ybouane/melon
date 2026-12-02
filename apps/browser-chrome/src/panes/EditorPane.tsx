@@ -47,7 +47,7 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { absolutePath, baseName, copyPaths, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, relativePath, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { absolutePath, baseName, copyPaths, sameNameSuggestions, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, relativePath, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
 import { nativeMenu } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { diffStats } from "./gitModel.js";
@@ -526,6 +526,24 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   // Files lives in this same tab: a folder opens here, as does a file from the peek; modified clicks as on a link (openTarget).
   const openFilesAt = (dir: string, ev?: OpenModifiers) =>
     openToolPage(toolURL("files", spaceId ? { spaceId, dir } : { dir }), ev);
+  // A file that isn't there (a stale link, a moved file): files with the same name elsewhere in the Space, to open instead.
+  const [suggest, setSuggest] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (status !== "missing" || !spaceId || !path) {
+      setSuggest(null);
+      return;
+    }
+    let live = true;
+    const name = baseName(path);
+    const stem = name.includes(".") ? name.slice(0, name.lastIndexOf(".")) : name;
+    client
+      .call("search.files", { spaceId, query: stem || name, limit: 300 })
+      .then((r) => live && setSuggest(sameNameSuggestions(path, r as string[])))
+      .catch(() => live && setSuggest([]));
+    return () => {
+      live = false;
+    };
+  }, [status, spaceId, path, client]);
   const openFileInEditor = (p: string, ev?: ReactMouseEvent) => {
     setPeek(null);
     openToolPage(toolURL("editor", spaceId ? { spaceId, path: p } : { path: p }), ev);
@@ -740,6 +758,18 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             </div>
             <div className="mln-empty__title">{filename} doesn't exist</div>
             <div className="mln-empty__hint">It may have been moved or deleted. You can create it again at {path}.</div>
+            {suggest && suggest.length > 0 && (
+              <div className="ed-suggest">
+                <div className="ed-suggest__title">Files with the same name</div>
+                {suggest.map((p) => (
+                  <button key={p} className="ed-suggest__row" title={p} onClick={(e) => openFileInEditor(p, e)}>
+                    <FileTypeIcon entry={{ name: baseName(p), kind: "file" }} size={16} />
+                    <span className="ed-suggest__name">{baseName(p)}</span>
+                    <span className="ed-suggest__dir">{p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "Space folder"}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <div style={{ display: "flex", gap: 6 }}>
               <button className="mln-btn mln-btn--primary" onClick={() => void createMissing()}>
                 Create file
