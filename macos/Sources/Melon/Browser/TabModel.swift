@@ -1216,6 +1216,7 @@ final class BrowserModel: ObservableObject {
     /// Move a whole split group in the sidebar (drag the pill): its tabs keep their order and land together just before
     /// `target`, or at the end when nil.
     func moveSplitGroup(_ gid: UUID, before target: UUID?) {
+        guard bringSplitIntoCurrentSpace(gid) else { return }
         let members = tabs.filter { $0.splitId == gid }
         guard !members.isEmpty, target.map({ t in !members.contains { $0.id == t } }) ?? true else { return }
         tabs.removeAll { $0.splitId == gid }
@@ -1347,6 +1348,7 @@ final class BrowserModel: ObservableObject {
     /// Put a tab or a folder into the Pinned section: inside `parent` (nil: the top level), just before `sibling`, or
     /// last when that's nil. A tab leaves Today, the Favorites and any split; a folder can't go inside itself.
     func placeInPinned(_ id: UUID, in parent: UUID?, before sibling: UUID?) {
+        guard bringIntoCurrentSpace([id]) else { return }
         if let fi = folders.firstIndex(where: { $0.id == id }) {
             guard !folder(parent, isInside: id) else { return }
             folders[fi].parentId = parent
@@ -1385,6 +1387,7 @@ final class BrowserModel: ObservableObject {
 
     /// Move to Folder from a menu: last in `folder`; nil (Remove from Folder) puts it just after the folder it was in.
     func moveToFolder(_ id: UUID, _ folder: UUID?) {
+        guard bringIntoCurrentSpace([id]) else { return }
         guard let t = info(id) else { return }
         if let folder {
             guard isFolder(folder), t.folderId != folder else { return }
@@ -1396,6 +1399,7 @@ final class BrowserModel: ObservableObject {
 
     /// Put a tab into Today just before `target`, or last when that's nil.
     func placeInToday(_ id: UUID, before target: UUID?) {
+        guard bringIntoCurrentSpace([id]) else { return }
         guard info(id) != nil else { return }
         setListPinned(id, false)
         pullPaneOut(id, before: target)
@@ -1496,6 +1500,7 @@ final class BrowserModel: ObservableObject {
     /// sends one round with the new places. A split whose tabs all move stays a split (except into the Favorites, which
     /// hold no splits); a tab that leaves its split's other tabs behind leaves the split.
     func moveTabs(_ ids: [UUID], to dest: SidebarDestination) {
+        guard bringIntoCurrentSpace(ids) else { return }
         var seen = Set<UUID>()
         let moving = ids.filter { info($0) != nil && seen.insert($0).inserted }
         guard !moving.isEmpty else { return }
@@ -1929,6 +1934,7 @@ final class BrowserModel: ObservableObject {
     /// joins on the target's left when `leading` (dropped on the row's left half), else on its right; both are woken
     /// if hibernated.
     func splitTabs(_ dragged: UUID, with target: UUID, leading: Bool = false) {
+        guard bringIntoCurrentSpace([dragged]) else { return }
         guard dragged != target, info(dragged) != nil, info(target) != nil else { return }
         wakeIfNeeded(target); wakeIfNeeded(dragged)
         paneOrder = leading ? [dragged, target] : [target, dragged]
@@ -1990,6 +1996,7 @@ final class BrowserModel: ObservableObject {
     /// Put a whole split into the Pinned section: inside `parent` (nil: its top level), just before `sibling`, or last.
     /// The split stays a split.
     func placeSplitGroupInPinned(_ gid: UUID, in parent: UUID?, before sibling: UUID?) {
+        guard bringSplitIntoCurrentSpace(gid) else { return }
         let members = splitGroupTabs(gid)
         guard members.count >= 2, sibling.map({ !members.contains($0) }) ?? true, parent.map(isFolder) ?? true else { return }
         for i in tabs.indices where tabs[i].splitId == gid {
@@ -2008,6 +2015,7 @@ final class BrowserModel: ObservableObject {
     }
     /// Put a whole split into Today just before `target`, or last when that's nil.
     func placeSplitGroupInToday(_ gid: UUID, before target: UUID?) {
+        guard bringSplitIntoCurrentSpace(gid) else { return }
         guard splitGroupTabs(gid).count >= 2 else { return }
         for i in tabs.indices where tabs[i].splitId == gid {
             tabs[i].pinned = false; tabs[i].listPinned = false; tabs[i].folderId = nil
@@ -2707,6 +2715,35 @@ final class BrowserModel: ObservableObject {
             askedMoves[thread] = (sid, now)
             onMoveAgent?(thread, sid)
         }
+    }
+
+    /// A tab dragged here from another Space (held over this Space's icon, the sidebar switched Spaces under the drag)
+    /// joins this Space before it's placed. False when one of them can't come (a tool on another computer): the person
+    /// is told why and nothing moves.
+    func bringIntoCurrentSpace(_ ids: [UUID]) -> Bool {
+        guard let sid = currentSpaceId else { return true }
+        let foreign = ids.filter { id in info(id).map { $0.spaceId != nil && $0.spaceId != sid } ?? false }
+        guard !foreign.isEmpty else { return true }
+        let refused = foreign.filter { !canMove($0, toSpace: sid) }
+        if !refused.isEmpty { onMoveRefused?(refused, sid); return false }
+        for id in foreign {
+            guard let i = tabs.firstIndex(where: { $0.id == id }) else { continue }
+            tabs[i].spaceId = sid
+            tabs[i].folderId = nil
+            if let g = tabs[i].splitId, !ids.contains(where: { o in o != id && info(o)?.splitId == g }) { tabs[i].splitId = nil }
+            carryToSpace(id, sid, announce: true)
+        }
+        return true
+    }
+    /// The same for a whole split dragged here from another Space: it comes as a split, or not at all.
+    func bringSplitIntoCurrentSpace(_ gid: UUID) -> Bool {
+        guard let sid = currentSpaceId else { return true }
+        let members = splitGroupTabs(gid)
+        guard members.contains(where: { info($0)?.spaceId.map { $0 != sid } ?? false }) else { return true }
+        let refused = members.filter { !canMove($0, toSpace: sid) }
+        if !refused.isEmpty { onMoveRefused?(refused, sid); return false }
+        moveSplitGroup(gid, toSpace: sid)
+        return true
     }
 
     /// Move a tab to another Space (Arc's "Move to Space"). It leaves any folder or split it was in; if it was in
