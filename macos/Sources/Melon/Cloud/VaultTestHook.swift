@@ -98,8 +98,9 @@ enum VaultTestHook {
                 }
             }
         case "space":         // `space <id> <folder>`: a local Space on a folder
-            let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
-            if a.count == 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1]) }
+            // `space <id> <folder> [background]` (background: "glass", "flat"…)
+            let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
+            if a.count >= 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1], background: a.count == 3 ? a[2] : nil) }
         case "record":        // `record tab|window|display`: record the active tab; `stoprecord` stops and opens the editor
             if let b = SyncExtras.shared.browser, let id = b.activeTabId {
                 let scope: ScreenRecorder.Scope = parts.count == 2 && parts[1] == "window" ? .window : parts.count == 2 && parts[1] == "display" ? .display : .tab
@@ -107,6 +108,16 @@ enum VaultTestHook {
             }
         case "stoprecord":
             Task { await RecordingController.shared.stopAndSave() }
+        case "shotwindow":    // `shotwindow <path>`: the front window as it looks on screen, as Screenshot ▸ Window takes it
+            if parts.count == 2, let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
+                let path = parts[1]
+                Task { @MainActor in
+                    if #available(macOS 14.0, *), let cg = try? await OnScreenWindowCapture.image(of: w),
+                       let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: path))
+                    }
+                }
+            }
         case "closestudio":   // close the screenshot / video editor
             ScreenshotStudio.shared.dismiss()
         case "select":        // select the tab at index N of the current Space
