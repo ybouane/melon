@@ -18,9 +18,9 @@ Real Chromium · Manifest V3 extensions · Claude & Codex · Your own servers ·
 Melon is a Chromium browser built around **Spaces**. A Space is a project: its tabs, terminal, editor, git and AI
 agents live together, opened in the right folder. Switch projects from the sidebar and everything switches with you.
 
-[![Watch the 36-second tour of Melon](assets/readme/demo-poster.jpg)](assets/readme/melon-demo.mp4)
+[![Watch the 36-second tour of Melon on YouTube](assets/readme/demo-poster.jpg)](https://www.youtube.com/watch?v=NgGz8fZeH3g)
 
-<p align="center"><sub>▶ <a href="assets/readme/melon-demo.mp4">Watch the 36-second tour</a> (1080p, with sound)</sub></p>
+<p align="center"><sub>▶ <a href="https://www.youtube.com/watch?v=NgGz8fZeH3g">Watch the 36-second tour on YouTube</a></sub></p>
 
 ![A Space for the atlas repo: the editor on src/upload.ts split with a terminal running npm test, the project's pages and tools in the sidebar](assets/readme/workspace.jpg)
 
