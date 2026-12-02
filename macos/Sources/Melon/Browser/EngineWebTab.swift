@@ -205,11 +205,15 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let c = s["capturingCamera"] as? Bool { info.capturingCamera = c }
         if let m = s["capturingMic"] as? Bool { info.capturingMic = m }
         if let d = s["capturingScreen"] as? Bool { info.capturingScreen = d }
-        let gone = s["rendererGone"] as? String
+        var gone = s["rendererGone"] as? String
+        // A page Melon unloaded (Memory Saver, memory pressure) ends its renderer normally: that's not a crash, and the
+        // tab reloads in place when opened, so it gets neither the reload screen nor an error report.
+        if gone == "exited", engine.isViewDiscarded?(contentsView) == true { gone = nil }
         if gone != info.rendererGone {
             info.rendererGone = gone
             showRendererGone(gone)
-            if let gone { Diagnostics.shared.record(.renderer, "Page renderer \(gone)", process: "Melon Helper (Renderer)") }
+            // A renderer that exited normally (its pages went away) isn't a fault worth reporting.
+            if let gone, gone != "exited" { Diagnostics.shared.record(.renderer, "Page renderer \(gone)", process: "Melon Helper (Renderer)") }
         }
         onChange?(info)
     }
