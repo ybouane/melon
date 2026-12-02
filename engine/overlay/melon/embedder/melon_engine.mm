@@ -173,6 +173,7 @@
 #include "base/containers/span.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/keyboard_event_processing_result.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/eye_dropper.h"
@@ -4600,6 +4601,17 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     MelonFireContextAction(@"exit-fullscreen", @"");
   }
   bool IsFullscreenForTabOrPending(const content::WebContents*) override { return fullscreen_; }
+  // Esc leaves page fullscreen (a video, a game…) before the page sees the key, as Chrome's
+  // ExclusiveAccessManager does: a page can't trap the user in fullscreen by swallowing Escape.
+  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(content::WebContents* source,
+                                                                const input::NativeWebKeyboardEvent& event) override {
+    if (fullscreen_ && source && event.windows_key_code == ui::VKEY_ESCAPE &&
+        event.GetType() == blink::WebInputEvent::Type::kRawKeyDown) {
+      source->ExitFullscreen(/*will_cause_resize=*/true);
+      return content::KeyboardEventProcessingResult::HANDLED;
+    }
+    return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  }
 
   // Hovered-link status ("where does this link go?"): the shell shows a small bubble at the bottom-left
   // of the page. An empty URL means the pointer left the link, which hides the bubble.
