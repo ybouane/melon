@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Default Web Browser (granted to surf.melon.mobile by Apple, 2026-12-02): Melon can be chosen as the default browser. -->
+	<key>com.apple.developer.web-browser</key>
+	<true/>
+</dict>
+</plist>
