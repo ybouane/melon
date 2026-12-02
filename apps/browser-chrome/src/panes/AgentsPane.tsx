@@ -1722,7 +1722,10 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       spaceId: spaceId ?? undefined,
       readImage: (path: string): Promise<string | null> => {
         if (!spaceId) return Promise.resolve(null);
-        const rel = current?.cwd && path.startsWith(current.cwd + "/") ? path.slice(current.cwd.length + 1) : path;
+        // A relative image (`![](docs/shot.png)`) is relative to where the agent works, as its links are: the Space's
+        // folder only when the agent runs there (not in a worktree or a subfolder).
+        const full = resolveAgainst(path, linkCwd);
+        const rel = current?.cwd && full.startsWith(current.cwd + "/") && linkCwd === current.cwd ? full.slice(current.cwd.length + 1) : full;
         let hit = imageCache.current.get(rel);
         if (!hit) {
           const ext = (/\.([a-z0-9]+)$/i.exec(rel)?.[1] ?? "png").toLowerCase();
@@ -1735,7 +1738,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
               .catch(() =>
                 activeRun
                   ? client
-                      .call("agents.readImage", { runId: activeRun, path })
+                      .call("agents.readImage", { runId: activeRun, path: full })
                       .then((r) => r.dataUrl)
                       .catch(() => null)
                   : null,
@@ -1771,7 +1774,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       },
       showImages: (srcs: string[], index: number) => setLightbox({ srcs, index }),
     }),
-    [client, spaceId, current?.cwd, activeRun],
+    [client, spaceId, current?.cwd, linkCwd, activeRun],
   );
 
   // Keep the effort valid for the selected model, once the platforms have loaded (before that every model looks like
