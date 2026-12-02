@@ -1950,17 +1950,55 @@ struct AgentBadgeView: View {
     }
 }
 
-/// The badge's spinner: an open arc turning once a second (still under Reduce Motion).
-private struct BadgeSpinner: View {
+/// The badge's spinner: an open arc turning about once a second (still under Reduce Motion). The turn is a Core
+/// Animation layer animation, which the render server runs on its own: a SwiftUI repeating animation redrew the whole
+/// sidebar every frame for as long as an agent worked (a steady share of the main thread, felt as general slowness).
+private struct BadgeSpinner: NSViewRepresentable {
     let color: Color
     let lineWidth: CGFloat
-    @State private var spin = false
-    var body: some View {
-        Circle().trim(from: 0, to: 0.72)
-            .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .animation(Motion.anim(.linear(duration: 0.9).repeatForever(autoreverses: false)), value: spin)
-            .onAppear { spin = true }
+
+    final class SpinnerView: NSView {
+        let arc = CAShapeLayer()
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            arc.fillColor = nil
+            arc.lineCap = .round
+            arc.strokeEnd = 0.72
+            layer?.addSublayer(arc)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func layout() {
+            super.layout()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            arc.frame = bounds
+            let inset = arc.lineWidth / 2
+            arc.path = CGPath(ellipseIn: bounds.insetBy(dx: inset, dy: inset), transform: nil)
+            CATransaction.commit()
+            spinIfNeeded()
+        }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); spinIfNeeded() }
+        /// A layer animation is dropped when the layer leaves the window: add it back when it returns.
+        func spinIfNeeded() {
+            guard window != nil, arc.animation(forKey: "spin") == nil else { return }
+            let a = CABasicAnimation(keyPath: "transform.rotation.z")
+            a.fromValue = 0
+            a.toValue = -2 * Double.pi   // clockwise, as the SwiftUI one turned
+            a.duration = 0.9
+            a.repeatCount = .infinity
+            a.isRemovedOnCompletion = false
+            arc.add(a, forKey: "spin")
+        }
+    }
+
+    func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
+    func updateNSView(_ v: SpinnerView, context: Context) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        v.arc.strokeColor = NSColor(color).cgColor
+        v.arc.lineWidth = lineWidth
+        CATransaction.commit()
+        v.needsLayout = true
     }
 }
 
