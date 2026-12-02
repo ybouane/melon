@@ -19,7 +19,7 @@ final class RecordingController {
         let root = RecordChooserView(
             onPick: { [weak self] scope in self?.chooserCtl.dismiss(); self?.start(scope: scope, tabId: tabId, browser: browser) },
             onCancel: { [weak self] in self?.chooserCtl.dismiss() })
-        chooserCtl.present(root, size: NSSize(width: 380, height: 168), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
+        chooserCtl.present(root, size: NSSize(width: 380, height: 200), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
     }
 
     /// Start recording `scope` for `tabId` in `browser`. The active tab's window (and, for .tab, its
@@ -38,8 +38,16 @@ final class RecordingController {
         let contentRect: CGRect? = (scope == .tab) ? contentRectInWindow(view: view, window: window) : nil
         Task {
             do {
-                try await ScreenRecorder.shared.start(scope: scope, window: window, contentRect: contentRect)
+                // The camera first (its bubble must exist for a full-screen capture to leave it out).
+                withCamera = CameraRecorder.enabled ? await CameraRecorder.shared.start(over: window) : false
+                if CameraRecorder.enabled, !withCamera {
+                    NSLog("[Melon] recording: camera unavailable (no camera, or access denied); recording the screen only")
+                }
+                try await ScreenRecorder.shared.start(scope: scope, window: window, contentRect: contentRect,
+                                                      excludingWindowNumber: CameraRecorder.shared.bubbleWindowNumber)
             } catch {
+                NSLog("%@", "[Melon] recording: couldn't start: \(error)")
+                if withCamera { _ = await CameraRecorder.shared.stop(screenStart: nil); withCamera = false }
                 browser.hostView?.setCardCornersFlat(false)
                 flattenedCard = false
                 present(error: "Couldn't start recording. Grant Screen Recording permission in System Settings ▸ Privacy & Security, then try again.")
@@ -47,13 +55,22 @@ final class RecordingController {
         }
     }
     private var flattenedCard = false
+    private var withCamera = false
 
     /// Stop the active recording and open it in the Video Studio modal (the recording counterpart of the
     /// screenshot studio — trim, frame, export). Falls back to revealing the file if anything is missing.
     func stopAndSave() async {
         if flattenedCard { browser?.hostView?.setCardCornersFlat(false); flattenedCard = false }
-        guard let url = await ScreenRecorder.shared.stop() else {
-            NSLog("[Melon] stopAndSave: recorder returned no file"); return
+        guard ScreenRecorder.shared.isRecording else { return }   // already stopped (Stop and a system stop together)
+        let screen = await ScreenRecorder.shared.stop()
+        let camera = withCamera ? await CameraRecorder.shared.stop(screenStart: ScreenRecorder.shared.screenStart) : nil
+        withCamera = false
+        guard let url = screen else {
+            let why = ScreenRecorder.shared.lastError ?? "unknown error"
+            NSLog("%@", "[Melon] stopAndSave: recorder returned no file: \(why)")
+            Diagnostics.shared.record(.exception, "Screen recording couldn't be saved: \(why)")
+            present(error: "The recording couldn't be saved (\(why)).")
+            return
         }
         guard let browser = browser ?? (NSApp.mainWindow?.windowController as? MainWindowController)?.browser,
               let parentWindow = parentWindow ?? NSApp.mainWindow ?? NSApp.keyWindow,
@@ -74,7 +91,17 @@ final class RecordingController {
                 return
             }
             NSLog("%@", "[Melon] stopAndSave: opening video studio clip=\(id)")
-            ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window)
+            // The camera goes in as its own clip; without one (or if it can't be stashed) the screen opens alone.
+            guard let camera, let camData = try? Data(contentsOf: camera.url) else {
+                ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window)
+                return
+            }
+            try? FileManager.default.removeItem(at: camera.url)
+            CoreSocket.request(method: "POST", path: "/clip", contentType: "video/mp4", body: camData) { cresp in
+                let camId = cresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
+                NSLog("%@", "[Melon] stopAndSave: camera clip=\(camId ?? "none") offset=\(camera.offset)")
+                ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, spaceId: spaceId, over: window)
+            }
         }
     }
 

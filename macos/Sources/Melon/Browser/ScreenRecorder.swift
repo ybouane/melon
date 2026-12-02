@@ -18,6 +18,10 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     @Published private(set) var isRecording = false
     @Published private(set) var elapsed: TimeInterval = 0
+    /// Why the last recording couldn't be saved (the writer's error), for the message shown on stop.
+    private(set) var lastError: String?
+    /// The last recording's first frame, on the host clock (to line the camera up with it).
+    private(set) var screenStart: CMTime?
 
     enum Scope { case tab, window, display }
 
@@ -41,7 +45,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     /// Begin recording. `window` is the on-screen NSWindow to capture; `contentRect` (in that window's
     /// coordinates, top-left origin) crops to the web-content area when scope == .tab.
-    func start(scope: Scope, window: NSWindow?, contentRect: CGRect?) async throws {
+    func start(scope: Scope, window: NSWindow?, contentRect: CGRect?, excludingWindowNumber: Int? = nil) async throws {
         guard !isRecording else { return }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 
@@ -65,7 +69,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
                   let scDisplay = content.displays.first(where: { $0.displayID == did }) else {
                 throw RecorderError.displayNotFound
             }
-            filter = SCContentFilter(display: scDisplay, excludingWindows: [])
+            // The camera bubble floats over the screen while recording; the editor draws the camera itself.
+            let excluded = content.windows.filter { w in excludingWindowNumber.map { CGWindowID($0) == w.windowID } ?? false }
+            filter = SCContentFilter(display: scDisplay, excludingWindows: excluded)
             captureSize = CGSize(width: scDisplay.width, height: scDisplay.height)
         }
 
@@ -130,6 +136,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
         if let stream { try? await stream.stopCapture() }
         let ok = await sink?.finish() ?? false
+        lastError = ok ? nil : (sink?.failure ?? "the video file couldn't be finished")
+        screenStart = sink?.firstTime
         let url = outputURL
         stream = nil; output = nil; sink = nil; outputURL = nil
         let size = url.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
@@ -163,7 +171,10 @@ final class ScreenRecorder: NSObject, ObservableObject {
             sink.append(sampleBuffer)
         }
         func stream(_ stream: SCStream, didStopWithError error: Error) {
-            Task { @MainActor in _ = await ScreenRecorder.shared.stop() }
+            // macOS ended the capture (the window left the screen, permission was revoked…): keep what was recorded
+            // and open it, the same as pressing Stop. It used to finalize the file without a word.
+            NSLog("%@", "[Melon] recorder: capture stopped by the system: \(error.localizedDescription)")
+            Task { @MainActor in await RecordingController.shared.stopAndSave() }
         }
     }
 }
@@ -177,18 +188,22 @@ final class RecordingSink: @unchecked Sendable {
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private var sessionStarted = false
+    /// The first frame's time (host clock).
+    private(set) var firstTime: CMTime?
 
     init(url: URL, width: Int, height: Int) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        var compression: [String: Any] = [
+            AVVideoAverageBitRateKey: max(2_000_000, width * height * 8),
+            AVVideoMaxKeyFrameIntervalKey: 60,
+        ]
+        if max(width, height) <= 4096 { compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel }
         let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            // H.264 stops at 4096 px a side: a bigger capture (a 5K display, a large window at 2x) is HEVC.
+            AVVideoCodecKey: max(width, height) > 4096 ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: max(2_000_000, width * height * 8),
-                AVVideoMaxKeyFrameIntervalKey: 60,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ],
+            AVVideoCompressionPropertiesKey: compression,
         ]
         input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = true
@@ -212,6 +227,7 @@ final class RecordingSink: @unchecked Sendable {
         if !sessionStarted {
             writer.startSession(atSourceTime: pts)
             sessionStarted = true
+            firstTime = pts   // ScreenCaptureKit stamps frames on the host clock
         }
         guard input.isReadyForMoreMediaData, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         adaptor.append(pb, withPresentationTime: pts)
@@ -220,8 +236,18 @@ final class RecordingSink: @unchecked Sendable {
     /// Finalize the file. Safe to call after stopCapture() — no more frames will arrive.
     func finish() async -> Bool {
         guard writer.status == .writing else { return writer.status == .completed }
+        guard sessionStarted else {
+            // Not one frame arrived: there's nothing to write (an empty session can't be finished).
+            writer.cancelWriting()
+            failure = "no frames were captured"
+            return false
+        }
         input.markAsFinished()
         await writer.finishWriting()
+        if writer.status != .completed { failure = writer.error?.localizedDescription ?? "the encoder stopped" }
         return writer.status == .completed
     }
+
+    /// Why the file couldn't be written, when it couldn't.
+    private(set) var failure: String?
 }

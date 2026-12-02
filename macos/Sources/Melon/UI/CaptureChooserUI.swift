@@ -67,6 +67,7 @@ private struct CaptureCard: View {
 struct RecordChooserView: View {
     var onPick: (ScreenRecorder.Scope) -> Void
     var onCancel: () -> Void
+    @State private var camera = CameraRecorder.enabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -84,6 +85,15 @@ struct RecordChooserView: View {
                 CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
                 CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
             }
+            // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
+            Toggle(isOn: $camera) {
+                HStack(spacing: 6) {
+                    Image(systemName: "web.camera").font(.system(size: 11))
+                    Text("Include camera").font(.system(size: 12))
+                }.foregroundStyle(Theme.text)
+            }
+            .toggleStyle(.switch).controlSize(.mini)
+            .onChange(of: camera) { CameraRecorder.enabled = $0 }
         }
         .padding(16)
         .frame(width: 380)

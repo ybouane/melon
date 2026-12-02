@@ -46,6 +46,9 @@ const TOOLS: { id: Tool; icon: string; label: string }[] = [
 export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
   const clipId = new URLSearchParams(window.location.search).get("clip") ?? resourceId;
+  // The webcam, recorded beside the screen (its own clip), and how many seconds after the screen it started.
+  const camId = new URLSearchParams(window.location.search).get("cam");
+  const camOffset = Number(new URLSearchParams(window.location.search).get("camOffset") ?? "0") || 0;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -71,6 +74,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [toast, setToast] = useState("");
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
   const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
+  // The camera bubble over the recording: its shape, size (share of the video's shorter side) and corner.
+  const [camShape, setCamShape] = useState<CamShape>("circle");
+  const [camSize, setCamSize] = useState(24);
+  const [camCorner, setCamCorner] = useState<CamCorner>("bl");
+  const camRef = useRef<HTMLVideoElement | null>(null);
 
   // Annotations (static overlay drawn on every frame — the screenshot tools brought into video).
   const [tool, setTool] = useState<Tool>("none");
@@ -129,6 +137,23 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       v.src = "";
     };
   }, [clipId]);
+
+  // The camera's own <video>, kept in step with the recording's while previewing.
+  useEffect(() => {
+    if (!camId) return;
+    const c = document.createElement("video");
+    c.src = `/clip/${camId}`;
+    c.crossOrigin = "anonymous";
+    c.muted = true;
+    c.playsInline = true;
+    c.preload = "auto";
+    camRef.current = c;
+    return () => {
+      c.pause();
+      c.src = "";
+      camRef.current = null;
+    };
+  }, [camId]);
 
   const sw = videoRef.current?.videoWidth || 1280;
   const sh = videoRef.current?.videoHeight || 720;
@@ -195,7 +220,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so
   // the on-screen preview doesn't visibly play during export.
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement) => {
+    (ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement, cam?: HTMLVideoElement | null) => {
       const v = vid ?? videoRef.current;
       if (!v) return;
       paintComposition(ctx, scale, {
@@ -210,8 +235,14 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         annotations,
         draft,
       });
+      const c = cam === undefined ? camRef.current : cam;
+      if (c && camShape !== "off") {
+        // Preview: the camera follows the recording (play, pause, seek). Export drives its own pair.
+        if (cam === undefined) followVideo(c, v, camOffset);
+        paintCamera(ctx, scale, c, { x: geo.imgX, y: geo.imgY, w: sw, h: sh }, camShape, camSize / 100, camCorner);
+      }
     },
-    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft],
+    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset],
   );
 
   // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
@@ -339,6 +370,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (exporting || !clipId) return;
     setExporting(true);
     const ev = document.createElement("video");
+    let cev: HTMLVideoElement | null = null;
     ev.src = `/clip/${clipId}`;
     ev.muted = true;
     ev.crossOrigin = "anonymous";
@@ -366,16 +398,37 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       await new Promise((r) => {
         ev.onseeked = () => r(null);
       });
+      if (camId && camShape !== "off") {
+        cev = document.createElement("video");
+        cev.src = `/clip/${camId}`;
+        cev.muted = true;
+        cev.crossOrigin = "anonymous";
+        cev.playsInline = true;
+        const c = cev;
+        await new Promise<void>((res) => {
+          c.onloadeddata = () => res();
+          c.onerror = () => res(); // no camera then, rather than no export
+        });
+        if (c.readyState >= 2) {
+          c.currentTime = Math.max(0, trim[0] - camOffset);
+          await new Promise((r) => {
+            c.onseeked = () => r(null);
+            window.setTimeout(() => r(null), 1500);
+          });
+        } else cev = null;
+      }
       // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true
       // (play() is async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks
       // flush periodically, and end on `ended`/trim-end (not `paused`).
       await ev.play().catch(() => {});
-      paint(octx, 1, ev); // prime a frame so the captured stream isn't blank
+      if (cev && ev.currentTime >= camOffset) await cev.play().catch(() => {});
+      paint(octx, 1, ev, cev); // prime a frame so the captured stream isn't blank
       rec.start(200);
       const end = Math.max(trim[1], trim[0] + 0.1);
       let raf = 0;
       const draw = () => {
-        paint(octx, 1, ev);
+        if (cev) followVideo(cev, ev, camOffset);
+        paint(octx, 1, ev, cev);
         if (!ev.ended && ev.currentTime < end) raf = requestAnimationFrame(draw);
         else {
           cancelAnimationFrame(raf);
@@ -392,6 +445,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       flash("Export failed");
     } finally {
       ev.src = "";
+      if (cev) cev.src = "";
       setExporting(false);
     }
   };
@@ -469,6 +523,40 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               ))}
             </div>
           </PanelSection>
+          {camId && (
+            <PanelSection label="Camera">
+              <div className="stu-presets">
+                {CAM_SHAPES.map((c) => (
+                  <button key={c.id} className={`stu-preset${camShape === c.id ? " is-on" : ""}`} onClick={() => setCamShape(c.id)}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              {camShape !== "off" && (
+                <>
+                  <div className="edsizerow">
+                    <span className="mln-label">Size</span>
+                    <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
+                  </div>
+                  <div className="stu-corners" role="radiogroup" aria-label="Camera position">
+                    {CAM_CORNERS.map((c) => (
+                      <button
+                        key={c.id}
+                        role="radio"
+                        aria-checked={camCorner === c.id}
+                        aria-label={c.label}
+                        title={c.label}
+                        className={`stu-corner stu-corner--${c.id}${camCorner === c.id ? " is-on" : ""}`}
+                        onClick={() => setCamCorner(c.id)}
+                      >
+                        <span />
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </PanelSection>
+          )}
           <PanelSection label="Background">
             <div className="stu-grads">
               <button
@@ -626,6 +714,82 @@ function Timeline({
   );
 }
 
+type CamShape = "circle" | "rounded" | "off";
+type CamCorner = "tl" | "tr" | "bl" | "br";
+const CAM_SHAPES: { id: CamShape; label: string }[] = [
+  { id: "circle", label: "Circle" },
+  { id: "rounded", label: "Rounded" },
+  { id: "off", label: "Hidden" },
+];
+const CAM_CORNERS: { id: CamCorner; label: string }[] = [
+  { id: "tl", label: "Top left" },
+  { id: "tr", label: "Top right" },
+  { id: "bl", label: "Bottom left" },
+  { id: "br", label: "Bottom right" },
+];
+
+/** Keep the camera's <video> on the recording's clock: `offset` seconds after the screen began. Before the camera
+ *  started (or after it ended) it waits on its first (or last) frame. */
+function followVideo(cam: HTMLVideoElement, main: HTMLVideoElement, offset: number): void {
+  if (cam.readyState < 1) return;
+  const target = main.currentTime - offset;
+  const inRange = target >= 0 && (!cam.duration || target < cam.duration);
+  if (Math.abs(cam.currentTime - Math.max(0, target)) > 0.25) {
+    try {
+      cam.currentTime = Math.max(0, Math.min(target, (cam.duration || target) - 0.05));
+    } catch {
+      /* not seekable yet */
+    }
+  }
+  if (!main.paused && inRange) {
+    if (cam.paused) void cam.play().catch(() => {});
+  } else if (!cam.paused) cam.pause();
+}
+
+/** The camera bubble over the video area (`box`, in composition pixels): a square cut from the middle of the camera's
+ *  picture, mirrored like a mirror, in a circle or a rounded square with a thin light ring and a soft shadow. */
+export function paintCamera(
+  ctx: CanvasRenderingContext2D,
+  scale: number,
+  cam: HTMLVideoElement,
+  box: { x: number; y: number; w: number; h: number },
+  shape: "circle" | "rounded",
+  size: number,
+  corner: CamCorner,
+): void {
+  const vw = cam.videoWidth,
+    vh = cam.videoHeight;
+  if (!vw || !vh) return;
+  const short = Math.min(box.w, box.h);
+  const d = short * size;
+  const m = short * 0.035;
+  const x = box.x + (corner.endsWith("l") ? m : box.w - m - d);
+  const y = box.y + (corner.startsWith("t") ? m : box.h - m - d);
+  const r = shape === "circle" ? d / 2 : d * 0.16;
+  const side = Math.min(vw, vh);
+  ctx.save();
+  ctx.scale(scale, scale);
+  const path = new Path2D();
+  path.roundRect(x, y, d, d, r);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.35)";
+  ctx.shadowBlur = d * 0.08;
+  ctx.shadowOffsetY = d * 0.02;
+  ctx.fillStyle = "#111";
+  ctx.fill(path);
+  ctx.restore();
+  ctx.save();
+  ctx.clip(path);
+  ctx.translate(x + d, y);
+  ctx.scale(-1, 1); // a mirror image, as the camera preview showed while recording
+  ctx.drawImage(cam, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, d, d);
+  ctx.restore();
+  ctx.lineWidth = Math.max(2, d * 0.018);
+  ctx.strokeStyle = "rgba(255,255,255,0.85)";
+  ctx.stroke(path);
+  ctx.restore();
+}
+
 // Prefer MP4 (H.264) so exports play everywhere; fall back to WebM only if the engine can't mux MP4.
 function pickMime(): { mime: string; ext: string } {
   const mp4 = ["video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E", "video/mp4"];
@@ -661,6 +825,14 @@ const CSS = `
 @keyframes stu-spin{to{transform:rotate(360deg)}}
 .stu-side{width:248px;background:var(--bg-panel);border-left:1px solid var(--border-subtle);padding:16px;overflow-y:auto}
 .stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.stu-corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.stu-corner{position:relative;height:30px;border-radius:8px;border:1px solid var(--border);background:var(--bg-panel);cursor:pointer}
+.stu-corner:hover{background:var(--bg-hover)}
+.stu-corner.is-on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.stu-corner span{position:absolute;width:9px;height:9px;border-radius:50%;background:var(--text-muted)}
+.stu-corner.is-on span{background:var(--accent)}
+.stu-corner--tl span{top:5px;left:6px}.stu-corner--tr span{top:5px;right:6px}
+.stu-corner--bl span{bottom:5px;left:6px}.stu-corner--br span{bottom:5px;right:6px}
 .stu-preset{height:30px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui)}
 .stu-preset.is-on{background:var(--accent-grad);border-color:transparent;color:#fff}
 .stu-grads{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}

@@ -17,8 +17,10 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
         present(tool: "screenshot", params: ["shot": shotId], title: "Screenshot", spaceId: spaceId, over: parent)
     }
     /// Present the video studio for a stashed recording `clipId`.
-    func presentVideo(clipId: String, spaceId: String?, over parent: NSWindow) {
-        present(tool: "videostudio", params: ["clip": clipId], title: "Recording", spaceId: spaceId, over: parent)
+    func presentVideo(clipId: String, camId: String? = nil, camOffset: Double = 0, spaceId: String?, over parent: NSWindow) {
+        var params = ["clip": clipId]
+        if let camId { params["cam"] = camId; params["camOffset"] = String(format: "%.3f", camOffset) }
+        present(tool: "videostudio", params: params, title: "Recording", spaceId: spaceId, over: parent)
     }
 
     /// Generic: host a studio tool (`?tool=…`) in the modal over `parent`.
