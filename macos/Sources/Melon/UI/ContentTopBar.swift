@@ -106,34 +106,19 @@ struct PaneHeader: View {
             else { forward ? browser.forward(tabId) : browser.back(tabId) }
         }
         .onMiddleClick { if enabled { browser.openHistoryInNewTab(tabId, offset: forward ? 1 : -1) } }
-        .contextMenu { historyMenu(forward: forward) }
+        .nativeContextMenu { historyMenu(forward: forward) }
     }
 
-    @ViewBuilder private func historyMenu(forward: Bool) -> some View {
-        // Entries on the chosen side of the current page, nearest first.
+    /// Entries on the chosen side of the current page, nearest first: click goes there, middle-click or ⌘-click opens it
+    /// in a new tab behind this one.
+    private func historyMenu(forward: Bool) -> NSMenu {
         let entries = browser.historyEntries(tabId)
             .filter { forward ? $0.offset > 0 : $0.offset < 0 }
             .sorted { abs($0.offset) < abs($1.offset) }
-        if entries.isEmpty {
-            Text(forward ? "No forward history" : "No back history")
-        } else {
-            ForEach(entries, id: \.offset) { e in
-                Button {
-                    browser.focusPane(tabId)
-                    browser.goToHistoryOffset(tabId, e.offset)
-                } label: {
-                    // Each history entry shows the site's favicon (cached; globe until first fetched).
-                    Label {
-                        Text(e.title.isEmpty ? e.url : e.title)
-                    } icon: {
-                        if let img = FaviconCache.shared.image(for: e.url) { Image(nsImage: img) }
-                        else { Image(systemName: "globe") }
-                    }
-                }
-            }
-            // Pre-warm favicons so they're present the next time the menu opens.
-            .onAppear { for e in entries { FaviconCache.shared.warm(for: e.url) } }
-        }
+        let browser = browser, tabId = tabId
+        return HistoryMenu.make(entries: entries, emptyText: forward ? "No forward history" : "No back history",
+                                go: { off in browser.focusPane(tabId); browser.goToHistoryOffset(tabId, off) },
+                                openInNewTab: { off in browser.openHistoryInNewTab(tabId, offset: off) })
     }
 
     // MARK: - Address pill

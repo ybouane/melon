@@ -83,6 +83,29 @@ struct MiddleClick: NSViewRepresentable {
 extension View {
     /// A middle-click (button 2) on this view; every other click passes through to it as usual.
     func onMiddleClick(_ action: @escaping () -> Void) -> some View { overlay(MiddleClick(action: action)) }
+    /// A native menu on right-click (or control-click), built when it opens: for menus whose items need more than a
+    /// SwiftUI context menu offers (item views that see which button clicked them).
+    func nativeContextMenu(_ make: @escaping () -> NSMenu) -> some View { overlay(NativeContextMenu(make: make)) }
+}
+
+/// Catches right-clicks (and control-clicks) only, like MiddleClickNSView, and pops up the menu `make` builds.
+final class NativeContextMenuNSView: NSView {
+    var make: () -> NSMenu = { NSMenu() }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let e = NSApp.currentEvent else { return nil }
+        switch e.type {
+        case .rightMouseDown, .rightMouseUp: return self
+        case .leftMouseDown where e.modifierFlags.contains(.control): return self
+        default: return nil
+        }
+    }
+    override func rightMouseDown(with event: NSEvent) { NSMenu.popUpContextMenu(make(), with: event, for: self) }
+    override func mouseDown(with event: NSEvent) { NSMenu.popUpContextMenu(make(), with: event, for: self) }
+}
+struct NativeContextMenu: NSViewRepresentable {
+    var make: () -> NSMenu
+    func makeNSView(context: Context) -> NativeContextMenuNSView { let v = NativeContextMenuNSView(); v.make = make; return v }
+    func updateNSView(_ v: NativeContextMenuNSView, context: Context) { v.make = make }
 }
 
 /// Chrome's rule for the toolbar's Back / Forward / Reload: a middle-click or ⌘-click opens the page in a new tab
@@ -3535,10 +3558,12 @@ private struct SidebarNavCluster: View {
                 if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: -1) } else { browser.back(id) } }
             }
             .onMiddleClick { if let id, !isTool, info?.canGoBack == true { browser.openHistoryInNewTab(id, offset: -1) } }
+            .nativeContextMenu { navHistoryMenu(forward: false) }
             button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) {
                 if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: 1) } else { browser.forward(id) } }
             }
             .onMiddleClick { if let id, !isTool, info?.canGoForward == true { browser.openHistoryInNewTab(id, offset: 1) } }
+            .nativeContextMenu { navHistoryMenu(forward: true) }
             let loading = info?.isLoading == true && !isTool
             button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
                 if let id {
@@ -3547,6 +3572,16 @@ private struct SidebarNavCluster: View {
             }
             .onMiddleClick { if let id, !isTool, !loading { browser.openHistoryInNewTab(id, offset: 0) } }
         }
+    }
+
+    /// Back / Forward's history (right-click), as on the page's own top bar.
+    private func navHistoryMenu(forward: Bool) -> NSMenu {
+        guard let id, !isTool else { return HistoryMenu.make(entries: [], emptyText: forward ? "No forward history" : "No back history", go: { _ in }, openInNewTab: { _ in }) }
+        let entries = browser.historyEntries(id).filter { forward ? $0.offset > 0 : $0.offset < 0 }.sorted { abs($0.offset) < abs($1.offset) }
+        let browser = browser
+        return HistoryMenu.make(entries: entries, emptyText: forward ? "No forward history" : "No back history",
+                                go: { off in browser.focusPane(id); browser.goToHistoryOffset(id, off) },
+                                openInNewTab: { off in browser.openHistoryInNewTab(id, offset: off) })
     }
 
     private func icon(_ name: String, _ enabled: Bool) -> some View {
