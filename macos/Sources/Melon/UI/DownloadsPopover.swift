@@ -824,6 +824,11 @@ struct DownloadArrivalPulse: ViewModifier {
 
     private func play() {
         guard !A11y.reduceMotion else { return }
+        // The file's icon is flying in (DownloadArrival): pop when it lands.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { burst() }
+    }
+
+    private func burst() {
         ring = false
         ringShown = true
         withAnimation(.spring(response: 0.2, dampingFraction: 0.55)) { pop = true }

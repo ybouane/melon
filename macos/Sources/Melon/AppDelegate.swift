@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DownloadArrival.shared.install()
         DockBadge.shared.start()   // agents' badge on the Dock icon
         Diagnostics.shared.start()   // first, so the log file catches everything after it
         TestKeys.startIfAsked()
