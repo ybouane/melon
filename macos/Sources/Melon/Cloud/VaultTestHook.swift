@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import MelonVault
@@ -46,7 +47,7 @@ enum VaultTestHook {
         let status: [String: Any] = [
             "phase": "\(v.phase)", "epoch": v.keyring?.epoch ?? 0, "sync": "\(CloudSync.shared.status)",
             "spaces": (m?.spaces ?? []).map { ["id": $0.id, "name": $0.name] },
-            "tabs": (b?.tabs ?? []).filter { $0.kind == .web }.map { ["url": $0.url, "spaceId": $0.spaceId ?? ""] },
+            "tabs": (b?.tabs ?? []).filter { $0.kind == .web }.map { ["url": $0.url, "spaceId": $0.spaceId ?? "", "title": $0.title] },
             "history": (b?.history?.items ?? []).prefix(200).map(\.url),
             "activeBackForward": (b?.activeTabId.map { b?.historyEntries($0).map { "\($0.offset) \($0.url)" } ?? [] } ?? []) as Any,
             "passwords": passwords,
@@ -83,6 +84,24 @@ enum VaultTestHook {
             if let b = SyncExtras.shared.browser, let id = b.activeTabId { b.closeTab(id) }
         case "reopenclosed":  // ⌘⇧T
             SyncExtras.shared.browser?.reopenClosedTab()
+        case "midclick", "leftclick":   // a click in the middle of the front window (sent to the window; the cursor stays)
+            if let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }),
+               let cv = w.contentView {
+                let p = NSPoint(x: cv.bounds.midX + 100, y: cv.bounds.midY)
+                let types: [NSEvent.EventType] = parts[0] == "leftclick" ? [.leftMouseDown, .leftMouseUp] : [.otherMouseDown, .otherMouseUp]
+                NSLog("[Melon] test click %@ at %@ hit %@", parts[0], NSStringFromPoint(p), String(describing: cv.hitTest(p).map { type(of: $0) }))
+                for type in types {
+                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .otherMouseDown ? 1 : 0) {
+                        w.sendEvent(e)
+                    }
+                }
+            }
+        case "space":         // `space <id> <folder>`: a local Space on a folder
+            let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
+            if a.count == 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1]) }
+        case "select":        // select the tab at index N of the current Space
+            if parts.count == 2, let n = Int(parts[1]), let b = SyncExtras.shared.browser, n < b.visibleTabs.count { b.select(b.visibleTabs[n].id) }
         case "tab", "tool":
             var a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
             let pin = a.last == "pin"
