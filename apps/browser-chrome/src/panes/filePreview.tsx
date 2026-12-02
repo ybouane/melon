@@ -476,7 +476,8 @@ export const PREVIEW_CSS = `
 .ed-svg-stage{max-width:100%}
 .ed-svg-stage svg{display:block;max-width:100%;max-height:80vh;height:auto}
 .ed-media{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:18px;overflow:auto}
-.ed-media-check{background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/20px 20px}
+/* The transparency checkerboard sits behind the picture only, not the whole stage. */
+.ed-media-check img{background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/16px 16px}
 .ed-media img{max-width:100%;max-height:calc(100% - 34px);object-fit:contain;border-radius:6px;box-shadow:var(--shadow-md);min-height:0}
 .ed-media video{max-width:100%;max-height:100%;border-radius:8px}
 .ed-media-meta{flex:none;padding:3px 9px;border-radius:6px;background:var(--bg-raised);color:var(--text-muted);font-size:12px}
