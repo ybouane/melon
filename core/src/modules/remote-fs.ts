@@ -194,11 +194,14 @@ export const remoteArchiveBase64 = (host: string, root: string, path: string): P
   ).then((s) => s.replace(/\s+/g, ""));
 
 /** Archive `path` into a temp file on the host (a .tar.gz) and return that file's absolute path. */
-export const remoteArchiveToFile = (host: string, root: string, path: string): Promise<string> =>
+export const remoteArchiveToFile = (host: string, root: string, paths: string | string[]): Promise<string> =>
   sshExec(
     host,
+    // Each item from its own folder (`-C dir name` per item), so it keeps just its name in the archive.
     `cd ${rootArg(root)} && t=$(mktemp "\${TMPDIR:-/tmp}/melon-download-XXXXXX") && ` +
-      `tar -czf "$t" -C "$(dirname -- ${q(path)})" -- "$(basename -- ${q(path)})" && printf %s "$t"`,
+      `tar -czf "$t" ${(Array.isArray(paths) ? paths : [paths])
+        .map((p) => `-C "$(cd ${rootArg(root)} && cd "$(dirname -- ${q(p)})" && pwd)" "$(basename -- ${q(p)})"`)
+        .join(" ")} && printf %s "$t"`,
     undefined,
     { idempotent: true, timeoutMs: 600_000 },
   ).then((s) => s.trim());

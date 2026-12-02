@@ -634,11 +634,84 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   /** Several items, one download each (folders as archives), one after the other. */
   const downloadMany = async (paths: string[]) => {
-    for (const p of paths) {
-      const e = byPathRef.current.get(p)?.entry ?? { path: p, name: baseName(p), kind: "file" as const };
-      await download(e as FsEntry);
+    for (const p of paths) await download(entryFor(p));
+  };
+  const entryFor = (p: string): FsEntry =>
+    (byPathRef.current.get(p)?.entry ?? { path: p, name: p === "." ? rootLabel : baseName(p), kind: "file" }) as FsEntry;
+
+  /** Items (files and whole folders, as they are) into a folder picked on this Mac. Without a folder picker, each one
+   *  downloads on its own as before. */
+  const downloadToFolder = async (entries: FsEntry[]) => {
+    if (!spaceId || !entries.length) return;
+    const picker = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<DirHandle> }).showDirectoryPicker;
+    if (!picker) return downloadMany(entries.map((e) => e.path));
+    let dest: DirHandle;
+    try {
+      dest = await picker({ id: "melon-files-download", mode: "readwrite", startIn: "downloads" });
+    } catch (err) {
+      if ((err as DOMException)?.name === "AbortError") return; // cancelled
+      return downloadMany(entries.map((e) => e.path));
+    }
+    const write = async (into: DirHandle, e: FsEntry): Promise<void> => {
+      if (e.kind === "dir") {
+        const sub = await into.getDirectoryHandle(e.path === "." ? rootLabel : e.name, { create: true });
+        const kids = await client.call("fs.tree", { spaceId, dir: e.path });
+        for (const k of kids) await write(sub, k);
+        return;
+      }
+      const r = await readFileBlob(client, spaceId, e.path);
+      const fh = await into.getFileHandle(e.name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(r.blob);
+      await w.close();
+    };
+    setDownloading((s) => new Set([...s, ...entries.map((e) => e.path)]));
+    try {
+      for (const e of entries) await write(dest, e);
+    } catch (err) {
+      setBanner({ text: `Couldn't download to ${dest.name}: ${errorText(err)}`, retry: () => void downloadToFolder(entries) });
+    } finally {
+      setDownloading((s) => {
+        const n = new Set(s);
+        for (const e of entries) n.delete(e.path);
+        return n;
+      });
     }
   };
+
+  /** Items (files and folders) as one archive: .zip from this Mac, .tar.gz from a server over SSH. */
+  const downloadArchive = async (entries: FsEntry[]) => {
+    if (!spaceId || !entries.length) return;
+    if (entries.length === 1 && entries[0]!.kind === "dir") return download(entries[0]!);
+    const paths = entries.map((e) => e.path);
+    setDownloading((s) => new Set([...s, ...paths]));
+    try {
+      const a = await client.call("fs.archiveStart", { spaceId, paths, name: entries.length === 1 ? entries[0]!.name : rootLabelOf(dir) });
+      try {
+        const parts: Uint8Array<ArrayBuffer>[] = [];
+        for (let off = 0; off < a.size; ) {
+          const r = await client.call("fs.archiveRange", { spaceId, id: a.id, offset: off, length: READ_CHUNK });
+          const bytes = fromBase64(r.dataBase64);
+          if (!bytes.length) break;
+          parts.push(bytes);
+          off += bytes.length;
+        }
+        saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), a.filename);
+      } finally {
+        void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
+      }
+    } catch (err) {
+      setBanner({ text: `Couldn't make the archive: ${errorText(err)}`, retry: () => void downloadArchive(entries) });
+    } finally {
+      setDownloading((s) => {
+        const n = new Set(s);
+        for (const p of paths) n.delete(p);
+        return n;
+      });
+    }
+  };
+  /** A folder's name for an archive of things in it ("." is the Space's folder). */
+  const rootLabelOf = (d: string): string => (d === "." || !d ? rootLabel : baseName(d));
   // Right-click on a preview (the Quick Look panel or the preview window).
   const showPreviewMenu = async (e: FsEntry, x: number, y: number, image: Blob | null) => {
     const items: MenuItem[] = [
@@ -871,7 +944,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "duplicate", label: "Duplicate", enabled: !multi },
       { id: "move", label: multi ? `Move ${sel.size} Items…` : "Move…" },
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
-      { id: "download", label: multi ? `Download ${sel.size} Items` : isFile ? "Download…" : "Download as Archive…" },
+      ...(isFile && !multi
+        ? [{ id: "download", label: "Download…" } as MenuItem]
+        : [
+            { id: "downloadTo", label: multi ? `Download ${sel.size} Items to Folder…` : "Download to Folder…" } as MenuItem,
+            { id: "downloadZip", label: multi ? `Download ${sel.size} Items as Archive` : "Download as Archive" } as MenuItem,
+          ]),
       ...(isFile && !multi ? [{ id: "preview", label: "Quick Look" } as MenuItem] : []),
       { type: "separator" },
       { id: "copyPath", label: multi ? `Copy ${sel.size} Paths` : "Copy Path" },
@@ -914,8 +992,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         setSheet(multi ? { t: "moveMany", paths: [...sel] } : { t: "move", path: e.path });
         break;
       case "download":
-        if (multi) void downloadMany([...sel]);
-        else void download(e);
+        void download(e);
+        break;
+      case "downloadTo":
+        void downloadToFolder(multi ? [...sel].map(entryFor) : [e]);
+        break;
+      case "downloadZip":
+        void downloadArchive(multi ? [...sel].map(entryFor) : [e]);
         break;
       case "preview":
         openPreview(e);
@@ -944,7 +1027,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "refresh", label: "Refresh" },
       ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
-      { id: "download", label: "Download as Archive…" },
+      { id: "downloadTo", label: "Download to Folder…" },
+      { id: "download", label: "Download as Archive" },
       { type: "separator" },
       { id: "copyPath", label: "Copy Path" },
       { id: "copyRel", label: "Copy Relative Path" },
@@ -976,6 +1060,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         break;
       case "download":
         void download(here);
+        break;
+      case "downloadTo":
+        void downloadToFolder([here]);
         break;
     }
   };
@@ -2026,4 +2113,11 @@ function SkeletonRows(): ReactNode {
       ))}
     </div>
   );
+}
+
+/** The File System Access directory handle, as much of it as a download into a folder needs. */
+interface DirHandle {
+  name: string;
+  getDirectoryHandle(name: string, o?: { create?: boolean }): Promise<DirHandle>;
+  getFileHandle(name: string, o?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(b: Blob): Promise<void>; close(): Promise<void> }> }>;
 }

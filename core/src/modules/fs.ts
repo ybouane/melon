@@ -187,27 +187,32 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // Archive a folder into a temp file and read it in pieces (fs.archiveRange): a folder of any size downloads, where
       // fs.archiveBase64 hit the message size limit. The archive is known by an id; fs.archiveDone (or an hour) removes it.
-      "fs.archiveStart": async ({ spaceId, path }) => {
+      "fs.archiveStart": async ({ spaceId, path, paths, name: askedName }) => {
         const space = await ctx.requireSpace(spaceId);
-        const name = basename(path) || "archive";
+        // One path (a folder) or several (a selection), each kept under its own name inside the archive.
+        const items = paths?.length ? paths : [path ?? "."];
+        const name = askedName?.replace(/[/\\]/g, "-").trim() || (items.length === 1 ? basename(items[0]!) : "") || "archive";
         const id = randomUUID();
         if (space.folder?.ssh) {
-          const file = await remoteArchiveToFile(space.folder.ssh, space.folder.path ?? "~", path);
+          const file = await remoteArchiveToFile(space.folder.ssh, space.folder.path ?? "~", items);
           const r = await remoteReadRange(space.folder.ssh, space.folder.path ?? "~", file, 0, 0);
           archives.set(id, { spaceId, ssh: space.folder.ssh, file, size: r.size, at: Date.now() });
           return { id, filename: `${name}.tar.gz`, size: r.size };
         }
-        const abs = ctx.resolveInSpace(space, path);
         const file = join(tmpdir(), `melon-download-${id}.zip`);
-        await new Promise<void>((done, fail) => {
-          const p = spawn("zip", ["-r", "-q", file, basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "ignore", "pipe"] });
-          let err = "";
-          p.stderr.setEncoding("utf8");
-          p.stderr.on("data", (d) => (err += d));
-          p.on("error", fail);
-          // 12 = "nothing to do" (an empty folder): an empty archive is still an answer.
-          p.on("close", (code) => (code === 0 || code === 12 ? done() : fail(new Error(err.trim() || `zip exit ${code}`))));
-        });
+        // zip adds to the archive it's given: each item from its own folder, so it keeps just its name.
+        for (const item of items) {
+          const abs = ctx.resolveInSpace(space, item);
+          await new Promise<void>((done, fail) => {
+            const p = spawn("zip", ["-r", "-q", file, basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "ignore", "pipe"] });
+            let err = "";
+            p.stderr.setEncoding("utf8");
+            p.stderr.on("data", (d) => (err += d));
+            p.on("error", fail);
+            // 12 = "nothing to do" (an empty folder): an empty archive is still an answer.
+            p.on("close", (code) => (code === 0 || code === 12 ? done() : fail(new Error(err.trim() || `zip exit ${code}`))));
+          });
+        }
         const size = await stat(file).then((st) => st.size).catch(() => 0);
         archives.set(id, { spaceId, file, size, at: Date.now() });
         sweepArchives();

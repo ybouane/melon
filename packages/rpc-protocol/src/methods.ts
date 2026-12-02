@@ -119,7 +119,12 @@ export interface RpcMethods {
   // `filename` carries the right extension so the caller just saves it.
   "fs.archiveBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string; filename: string } };
   /** Archive a folder into a temp file for download; read it with fs.archiveRange, then fs.archiveDone. */
-  "fs.archiveStart": { params: { spaceId: SpaceId; path: string }; result: { id: string; filename: string; size: number } };
+  /** Archive a folder (`path`) or a selection (`paths`, each under its own name) into one file to read in pieces;
+   *  `name` names it (without the extension). */
+  "fs.archiveStart": {
+    params: { spaceId: SpaceId; path?: string; paths?: string[]; name?: string };
+    result: { id: string; filename: string; size: number };
+  };
   "fs.archiveRange": { params: { spaceId: SpaceId; id: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   "fs.archiveDone": { params: { spaceId: SpaceId; id: string }; result: { ok: boolean } };
   "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
