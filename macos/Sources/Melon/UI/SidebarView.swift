@@ -3211,26 +3211,33 @@ private struct SplitPaneChip: View {
             // than "Ter…".
             let showTitle = w >= (compact ? 74 : 82)
             let showClose = w >= 46 && hover
-            HStack(spacing: showTitle ? 6 : 0) {
-                Favicon(tab: tab, size: compact ? 13 : 15).modifier(PaneIconDrag(tab: tab))
+            let close = Button(action: closePane) {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Remove from split")
+            .accessibilityLabel("Remove \(tab.shownTitle.isEmpty ? "tab" : tab.shownTitle) from split")
+            Group {
                 if showTitle {
-                    Text(paneTitle(tab))
-                        .font(.system(size: compact ? 11.5 : 12))
-                        .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
-                        .lineLimit(1).truncationMode(.tail)
-                }
-                if showTitle || showClose { Spacer(minLength: 0) }
-                if showClose {
-                    Button(action: closePane) {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Remove from split")
-                    .accessibilityLabel("Remove \(tab.shownTitle.isEmpty ? "tab" : tab.shownTitle) from split")
+                    HStack(spacing: 6) {
+                        Favicon(tab: tab, size: compact ? 13 : 15).modifier(PaneIconDrag(tab: tab))
+                        Text(paneTitle(tab))
+                            .font(.system(size: compact ? 11.5 : 12))
+                            .foregroundStyle(active ? Theme.frameText(accentHex) : Theme.frameTextMuted(accentHex))
+                            .lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                        if showClose { close }
+                    }
+                    .padding(.leading, compact ? 7 : 8).padding(.trailing, showClose ? 3 : 0)
+                    .frame(width: w, height: height, alignment: .leading)
+                } else {
+                    // Too narrow for a title: the icon stays centered, and the close button comes in over the right edge
+                    // on hover (the icon used to jump to the left to make room for it).
+                    Favicon(tab: tab, size: compact ? 13 : 15).modifier(PaneIconDrag(tab: tab))
+                        .frame(width: w, height: height)
+                        .overlay(alignment: .trailing) { if showClose { close.padding(.trailing, 3) } }
                 }
             }
-            .padding(.leading, showTitle ? (compact ? 7 : 8) : 0).padding(.trailing, showClose ? 3 : 0)
-            .frame(width: w, height: height, alignment: showTitle || showClose ? .leading : .center)
             // Only the pane on screen is lit (and one under the pointer): the pill behind already marks the group, and a fill
             // on every chip made a split in the background look as selected as the current tab.
             .background(RoundedRectangle(cornerRadius: compact ? 7 : 8)
