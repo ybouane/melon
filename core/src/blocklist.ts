@@ -8,11 +8,29 @@ import path from "node:path";
 import { logWarn } from "./log.js";
 
 export const BLOCKLIST_FEEDS = [
-  // abuse.ch URLhaus — hosts currently serving malware (hosts-file format).
-  "https://urlhaus.abuse.ch/downloads/hostfile/",
-  // Phishing.Database — currently active phishing domains (one per line).
-  "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+  // malware-filter (curbengh): URLhaus's malware hosts and PhishTank/OpenPhish/IPThreat's phishing hosts, with popular
+  // domains taken out (Tranco and Cloudflare Radar top lists) so a site that merely hosted one bad page isn't blocked.
+  // They replace URLhaus's own host file (it needs an API key since 21 Oct 2026) and Phishing.Database, which listed
+  // whole domains like gravatar.com and sites.google.com.
+  "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
+  "https://malware-filter.gitlab.io/malware-filter/phishing-filter-hosts.txt",
 ];
+
+/**
+ * Shared platforms a feed must never block whole (their users' pages can be bad; the platform isn't). A listed host
+ * under one of them (`someone.wordpress.com`) still counts: only the platform itself and its own subdomains above
+ * users' pages are spared. The engine blocks a host's subdomains too, so one wrong entry here blocks every page.
+ */
+const NEVER_BLOCK = new Set([
+  "gravatar.com", "en.gravatar.com", "wordpress.com", "google.com", "sites.google.com", "docs.google.com",
+  "drive.google.com", "plus.google.com", "appengine.google.com", "github.com", "github.io", "githubusercontent.com",
+  "gitlab.com", "gitlab.io", "microsoft.com", "live.com", "office.com", "sharepoint.com", "onedrive.live.com",
+  "apple.com", "icloud.com", "dropbox.com", "box.com", "amazonaws.com", "s3.amazonaws.com", "cloudfront.net",
+  "azurewebsites.net", "blob.core.windows.net", "web.app", "firebaseapp.com", "pages.dev", "workers.dev", "netlify.app",
+  "vercel.app", "herokuapp.com", "weebly.com", "wixsite.com", "blogspot.com", "medium.com", "notion.site", "canva.com",
+  "linkedin.com", "facebook.com", "instagram.com", "twitter.com", "x.com", "youtube.com", "t.me", "telegram.org",
+  "discord.com", "discord.gg", "bit.ly", "tinyurl.com", "forms.gle", "typeform.com", "jotform.com", "webflow.io",
+]);
 
 /**
  * Ad and tracker domains for the engine's content blocker (MELON_ADBLOCK_FILE): blocked when a page loads them as
@@ -36,7 +54,7 @@ export function parseBlocklist(text: string): string[] {
     const parts = line.split(/\s+/);
     const host = parts[parts.length - 1]!.toLowerCase();
     if (host === "localhost" || host.endsWith(".local")) continue;
-    if (HOST_RE.test(host)) out.add(host);
+    if (HOST_RE.test(host) && !NEVER_BLOCK.has(host)) out.add(host);
   }
   return [...out];
 }

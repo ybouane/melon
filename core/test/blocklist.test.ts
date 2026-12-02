@@ -22,6 +22,11 @@ describe("blocklist", () => {
     assert.deepEqual(hosts.sort(), ["1.2.3.4", "evil.example.com", "phish.test"]);
   });
 
+  it("never blocks a shared platform whole, only a listed page host under it", () => {
+    const hosts = parseBlocklist("gravatar.com\n0.0.0.0 sites.google.com\nchlapaz.wordpress.com\nwordpress.com\nevil.example\n");
+    assert.deepEqual(hosts.sort(), ["chlapaz.wordpress.com", "evil.example"]);
+  });
+
   it("merges feeds, tolerates a failing one, and writes atomically", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "melon-bl-"));
     const file = path.join(dir, "sub", "hosts.txt");
