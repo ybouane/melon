@@ -80,7 +80,8 @@ import {
   type TreeRow,
 } from "./filesModel.js";
 import { Banner, ConfirmSheet, PathBar, PopItem, Popover, PromptSheet, RenameInput, Thumb } from "./filesUi.js";
-import { QuickLook } from "./filesQuickLook.js";
+import { copyImageBlob, PreviewModal, QuickLook } from "./filesQuickLook.js";
+import { classifyByExt } from "./filePreview.js";
 
 const DRAG_ONE = "application/x-melon-path";
 const DRAG_MANY = "application/x-melon-paths";
@@ -173,6 +174,9 @@ function Highlighted({ parts }: { parts: TextPart[] }): ReactNode {
 
 type Sheet = { t: "delete"; paths: string[] } | { t: "move"; path: string } | { t: "moveMany"; paths: string[] };
 type Creating = { kind: "file" | "dir"; parent: string };
+
+/** Files whose opening previews them instead of opening the Editor. */
+const PREVIEWED = new Set<string>(["image", "video", "audio", "pdf", "markdown", "svg"]);
 
 export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
@@ -445,6 +449,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     return flattenTree(dir, tree, isGrid ? new Set<string>() : expanded, order);
   }, [searching, results, dir, tree, isGrid, expanded, order]);
   const entryRows = useMemo(() => rows.filter((r): r is Extract<TreeRow, { t: "entry" }> => r.t === "entry"), [rows]);
+  // The files the preview window steps through: those shown, in their order.
+  const filesHereRef = useRef<FsEntry[]>([]);
+  filesHereRef.current = entryRows.map((r) => r.entry).filter((e) => e.kind === "file");
   const isLeaving = useCallback(
     (path: string) => {
       for (const c of collapsing) if (path.startsWith(`${c}/`)) return true;
@@ -455,6 +462,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const navigable = useMemo(() => entryRows.filter((r) => !isLeaving(r.entry.path)), [entryRows, isLeaving]);
   const paths = useMemo(() => navigable.map((r) => r.entry.path), [navigable]);
   const byPath = useMemo(() => new Map(entryRows.map((r) => [r.entry.path, r])), [entryRows]);
+  const byPathRef = useRef(byPath);
+  byPathRef.current = byPath;
 
   const loadedHere = tree[dir] !== undefined;
   const hasMeta = !remote || entryRows.some((r) => r.entry.mtime !== undefined || r.entry.size !== undefined);
@@ -548,12 +557,21 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     (path: string, ev?: OpenModifiers) => openToolPage(toolURL("editor", spaceId ? { spaceId, path } : { path }), ev),
     [spaceId],
   );
+  // Opening a picture, a video, a PDF or a document previews it in a window over the list (← → step through the
+  // folder's files); code and text open in the Editor. A modifier-click still opens it as a link would.
+  const [previewAt, setPreviewAt] = useState<{ files: FsEntry[]; index: number } | null>(null);
+  const openPreview = useCallback((e: FsEntry) => {
+    const all = filesHereRef.current;
+    const i = all.findIndex((f) => f.path === e.path);
+    setPreviewAt(i < 0 ? { files: [e], index: 0 } : { files: all, index: i });
+  }, []);
   const activate = useCallback(
     (e: FsEntry, ev?: OpenModifiers) => {
       if (e.kind === "dir") goTo(e.path);
+      else if (!ev?.metaKey && !ev?.ctrlKey && !ev?.altKey && PREVIEWED.has(classifyByExt(e.path))) openPreview(e);
       else openEditor(e.path, ev);
     },
-    [goTo, openEditor],
+    [goTo, openEditor, openPreview],
   );
   const run = (e: FsEntry) => {
     const cmd = runCommandFor(e.path);
@@ -600,6 +618,47 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     },
     [client, spaceId, rootLabel],
   );
+
+  /** Several items, one download each (folders as archives), one after the other. */
+  const downloadMany = async (paths: string[]) => {
+    for (const p of paths) {
+      const e = byPathRef.current.get(p)?.entry ?? { path: p, name: baseName(p), kind: "file" as const };
+      await download(e as FsEntry);
+    }
+  };
+  // Right-click on a preview (the Quick Look panel or the preview window).
+  const showPreviewMenu = async (e: FsEntry, x: number, y: number, image: Blob | null) => {
+    const items: MenuItem[] = [
+      { id: "open", label: "Open in Editor" },
+      { id: "download", label: "Download…" },
+      ...(image ? [{ id: "copyImage", label: "Copy Image" } as MenuItem] : []),
+      { type: "separator" },
+      { id: "copyPath", label: "Copy Path" },
+      { id: "copyRel", label: "Copy Relative Path" },
+      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+    ];
+    switch (await nativeMenu(items, x, y)) {
+      case "open":
+        setPreviewAt(null);
+        openEditor(e.path);
+        break;
+      case "download":
+        void download(e);
+        break;
+      case "copyImage":
+        if (image) void copyImageBlob(image).catch((err) => setBanner({ text: `Couldn't copy the image: ${errorText(err)}` }));
+        break;
+      case "copyPath":
+        copyPaths([absolutePath(e.path, rootPath)]);
+        break;
+      case "copyRel":
+        copyPaths([relativePath(e.path, rootPath)]);
+        break;
+      case "reveal":
+        reveal(e);
+        break;
+    }
+  };
 
   /** Names already in a folder, from the cache or a fresh listing (null if it can't be read). */
   const namesIn = useCallback(
@@ -799,7 +858,8 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "duplicate", label: "Duplicate", enabled: !multi },
       { id: "move", label: multi ? `Move ${sel.size} Items…` : "Move…" },
       ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
-      { id: "download", label: isFile ? "Download…" : "Download as Archive…" },
+      { id: "download", label: multi ? `Download ${sel.size} Items` : isFile ? "Download…" : "Download as Archive…" },
+      ...(isFile && !multi ? [{ id: "preview", label: "Quick Look" } as MenuItem] : []),
       { type: "separator" },
       { id: "copyPath", label: multi ? `Copy ${sel.size} Paths` : "Copy Path" },
       { id: "copyRel", label: multi ? `Copy ${sel.size} Relative Paths` : "Copy Relative Path" },
@@ -841,7 +901,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         setSheet(multi ? { t: "moveMany", paths: [...sel] } : { t: "move", path: e.path });
         break;
       case "download":
-        void download(e);
+        if (multi) void downloadMany([...sel]);
+        else void download(e);
+        break;
+      case "preview":
+        openPreview(e);
         break;
       case "reveal":
         reveal(e);
@@ -1853,9 +1917,32 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               setQlWidth(next);
               updatePrefs({ quickLookWidth: next });
             }}
-            onOpen={activate}
+            onOpen={(e, ev) => (e.kind === "dir" ? goTo(e.path) : openEditor(e.path, ev))}
             onReveal={reveal}
             onDownload={(e) => void download(e)}
+            onContextMenu={(e, x, y, img) => void showPreviewMenu(e, x, y, img)}
+          />
+        )}
+        {previewAt && spaceId && (
+          <PreviewModal
+            spaceId={spaceId}
+            files={previewAt.files}
+            index={previewAt.index}
+            onIndex={(i) => {
+              setPreviewAt((pv) => (pv ? { ...pv, index: i } : pv));
+              const f = previewAt.files[i];
+              if (f) selectOnly(f.path);
+            }}
+            onClose={() => {
+              setPreviewAt(null);
+              focusBody();
+            }}
+            onOpen={(e) => {
+              setPreviewAt(null);
+              openEditor(e.path);
+            }}
+            onDownload={(e) => void download(e)}
+            onContextMenu={(e, x, y, img) => void showPreviewMenu(e, x, y, img)}
           />
         )}
       </div>

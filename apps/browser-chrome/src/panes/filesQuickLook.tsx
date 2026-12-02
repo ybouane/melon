@@ -3,7 +3,7 @@
  * code, PDF, audio, video) with its metadata and the open / reveal actions. Previews are debounced so holding an
  * arrow key doesn't flood the Core, and size-capped so a stray 2 GB file never travels over SSH.
  */
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import React, { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import DOMPurify from "dompurify";
 import { useClient } from "@melon/client";
 import type { FsEntry, SpaceId } from "@melon/types";
@@ -149,6 +149,75 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
   return { preview, stat, loadProgress };
 }
 
+
+/** The preview itself (image, media, Markdown, code…), shared by the Quick Look panel and the preview window. */
+function PreviewStage({
+  entry,
+  preview,
+  loadProgress,
+  spaceId,
+  onContextMenu,
+}: {
+  entry: FsEntry;
+  preview: Preview;
+  loadProgress: LoadProgress | null;
+  spaceId: SpaceId;
+  onContextMenu?: (entry: FsEntry, x: number, y: number, image: Blob | null) => void;
+}): ReactNode {
+  const onMenu = onContextMenu
+    ? (ev: ReactMouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onContextMenu(entry, ev.clientX, ev.clientY, preview.t === "media" && preview.kind === "image" ? preview.blob : null);
+      }
+    : undefined;
+  return (
+    <div className="fx-ql-stage" onContextMenu={onMenu}>
+            {preview.t === "loading" ? (
+              <FileLoadProgress
+                progress={loadProgress}
+                name={entry.name}
+                placeholder={
+                  <div className="fx-ql-skel">
+                    {[92, 76, 84, 58, 70].map((w) => (
+                      <span key={w} className="mln-skeleton" style={{ width: `${w}%` }} />
+                    ))}
+                  </div>
+                }
+              />
+            ) : preview.t === "media" ? (
+              <MediaPreview
+                kind={preview.kind}
+                mime={preview.mime}
+                blob={preview.blob}
+                name={entry.name}
+                size={preview.size}
+              />
+            ) : preview.t === "text" ? (
+              preview.kind === "markdown" || preview.kind === "svg" ? (
+                <TextPreview kind={preview.kind} text={preview.text} path={entry.path} spaceId={spaceId} />
+              ) : (
+                <CodeView text={preview.text} path={entry.path} />
+              )
+            ) : preview.t === "error" ? (
+              <div className="mln-empty">
+                <div className="mln-empty__icon">
+                  <Ico name="error" size={22} />
+                </div>
+                <div className="mln-empty__hint">{preview.message}</div>
+              </div>
+            ) : (
+              <div className="mln-empty">
+                <div className="mln-empty__icon">
+                  <FileTypeIcon entry={entry} size={24} />
+                </div>
+                {preview.reason && <div className="mln-empty__hint">{preview.reason}</div>}
+              </div>
+            )}
+          </div>
+  );
+}
+
 export interface QuickLookProps {
   spaceId: SpaceId;
   entry: FsEntry | null;
@@ -164,6 +233,8 @@ export interface QuickLookProps {
   onOpen: (e: FsEntry, ev?: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; button?: number }) => void;
   onReveal: (e: FsEntry) => void;
   onDownload: (e: FsEntry) => void;
+  /** Right-click on the preview (`image` is the shown image, for Copy Image). */
+  onContextMenu?: (entry: FsEntry, x: number, y: number, image: Blob | null) => void;
 }
 
 export function QuickLook(p: QuickLookProps): ReactNode {
@@ -229,49 +300,7 @@ export function QuickLook(p: QuickLookProps): ReactNode {
         </div>
       ) : (
         <>
-          <div className="fx-ql-stage">
-            {preview.t === "loading" ? (
-              <FileLoadProgress
-                progress={loadProgress}
-                name={entry.name}
-                placeholder={
-                  <div className="fx-ql-skel">
-                    {[92, 76, 84, 58, 70].map((w) => (
-                      <span key={w} className="mln-skeleton" style={{ width: `${w}%` }} />
-                    ))}
-                  </div>
-                }
-              />
-            ) : preview.t === "media" ? (
-              <MediaPreview
-                kind={preview.kind}
-                mime={preview.mime}
-                blob={preview.blob}
-                name={entry.name}
-                size={preview.size}
-              />
-            ) : preview.t === "text" ? (
-              preview.kind === "markdown" || preview.kind === "svg" ? (
-                <TextPreview kind={preview.kind} text={preview.text} path={entry.path} spaceId={p.spaceId} />
-              ) : (
-                <CodeView text={preview.text} path={entry.path} />
-              )
-            ) : preview.t === "error" ? (
-              <div className="mln-empty">
-                <div className="mln-empty__icon">
-                  <Ico name="error" size={22} />
-                </div>
-                <div className="mln-empty__hint">{preview.message}</div>
-              </div>
-            ) : (
-              <div className="mln-empty">
-                <div className="mln-empty__icon">
-                  <FileTypeIcon entry={entry} size={24} />
-                </div>
-                {preview.reason && <div className="mln-empty__hint">{preview.reason}</div>}
-              </div>
-            )}
-          </div>
+          <PreviewStage entry={entry} preview={preview} loadProgress={loadProgress} spaceId={p.spaceId} onContextMenu={p.onContextMenu} />
           <div className="fx-ql-info">
             <div className="fx-ql-title">
               <FileTypeIcon entry={entry} />
@@ -334,4 +363,81 @@ export function QuickLook(p: QuickLookProps): ReactNode {
       )}
     </aside>
   );
+}
+
+/**
+ * A file opened from Files, previewed in a window over the list: ← and → (or the side buttons) step through the
+ * folder's files, Esc closes, ⌘↩ opens it in the Editor. Right-click for Copy Image, Copy Path, Download….
+ */
+export function PreviewModal(p: {
+  spaceId: SpaceId;
+  files: FsEntry[];
+  index: number;
+  onIndex: (i: number) => void;
+  onClose: () => void;
+  onOpen: (e: FsEntry) => void;
+  onDownload: (e: FsEntry) => void;
+  onContextMenu?: (entry: FsEntry, x: number, y: number, image: Blob | null) => void;
+}): ReactNode {
+  const entry = p.files[p.index] ?? null;
+  const { preview, loadProgress } = usePreview(p.spaceId, entry, 0);
+  const n = p.files.length;
+  const box = useRef<HTMLDivElement>(null);
+  const go = (d: number) => n > 1 && p.onIndex((p.index + d + n) % n);
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+  }, []);
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("input,textarea,video,audio")) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") go(1);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") go(-1);
+    else if (e.key === "Escape" || (e.key === " " && !e.metaKey)) p.onClose();
+    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && entry) p.onOpen(entry);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  if (!entry) return null;
+  return (
+    <div className="fx-pv" role="dialog" aria-modal="true" aria-label={`Preview of ${entry.name}`} onMouseDown={(e) => e.target === e.currentTarget && p.onClose()}>
+      <div className="fx-pv-box" ref={box} tabIndex={-1} onKeyDown={onKey}>
+        <header className="fx-pv-bar">
+          <FileTypeIcon entry={entry} />
+          <span className="fx-pv-name" title={entry.path}>{entry.name}</span>
+          {n > 1 && <span className="fx-pv-count">{p.index + 1} of {n}</span>}
+          <span className="fx-pv-spacer" />
+          <button className="mln-btn" onClick={() => p.onDownload(entry)} title="Download">Download</button>
+          <button className="mln-btn mln-btn--primary" onClick={() => p.onOpen(entry)} title="Open in Editor (⌘↩)">Open</button>
+          <button className="mln-icon-btn" onClick={p.onClose} title="Close (Esc)" aria-label="Close"><Ico name="close" /></button>
+        </header>
+        <div className="fx-pv-body">
+          {n > 1 && (
+            <button className="fx-pv-nav fx-pv-prev" onClick={() => go(-1)} aria-label="Previous file" title="Previous (←)">
+              <Ico name="chevron" size={16} />
+            </button>
+          )}
+          <PreviewStage entry={entry} preview={preview} loadProgress={loadProgress} spaceId={p.spaceId} onContextMenu={p.onContextMenu} />
+          {n > 1 && (
+            <button className="fx-pv-nav fx-pv-next" onClick={() => go(1)} aria-label="Next file" title="Next (→)">
+              <Ico name="chevron" size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Put an image on the clipboard (as PNG, the one image type every app takes). */
+export async function copyImageBlob(blob: Blob): Promise<void> {
+  let png = blob;
+  if (blob.type !== "image/png") {
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement("canvas");
+    c.width = bmp.width;
+    c.height = bmp.height;
+    c.getContext("2d")!.drawImage(bmp, 0, 0);
+    png = await new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("no image"))), "image/png"));
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }

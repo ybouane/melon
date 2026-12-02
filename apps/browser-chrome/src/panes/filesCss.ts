@@ -210,4 +210,19 @@ export const FILES_CSS = `
 .fx-suggest__row:hover{background:var(--bg-hover,rgba(127,127,127,.12))}
 .fx-suggest__name{font-weight:500;flex:none}
 .fx-suggest__dir{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text-faint);font-size:12px}
+
+.fx-pv{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:28px;background:rgba(0,0,0,.42);animation:fx-pv-in .14s ease-out}
+@keyframes fx-pv-in{from{opacity:0}}
+.fx-pv-box{display:flex;flex-direction:column;width:min(1100px,100%);height:min(820px,100%);border-radius:14px;overflow:hidden;background:var(--bg-panel);box-shadow:0 24px 70px -20px rgba(0,0,0,.6),0 0 0 .5px var(--border);outline:none}
+.fx-pv-bar{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.fx-pv-name{font-weight:600;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fx-pv-count{color:var(--text-faint);font-variant-numeric:tabular-nums;flex:none}
+.fx-pv-spacer{flex:1}
+.fx-pv-body{position:relative;flex:1;min-height:0;display:flex}
+.fx-pv-body .fx-ql-stage{flex:1;border-bottom:0;display:flex;flex-direction:column}
+.fx-pv-body .fx-ql-stage>*{flex:1;min-height:0}
+.fx-pv-nav{position:absolute;top:50%;z-index:2;display:grid;place-items:center;width:34px;height:34px;margin-top:-17px;border:0;border-radius:50%;color:var(--text);background:var(--bg-raised);box-shadow:0 2px 10px rgba(0,0,0,.18),inset 0 0 0 .5px var(--border);opacity:.85;cursor:default}
+.fx-pv-nav:hover{opacity:1}
+.fx-pv-prev{left:10px}.fx-pv-prev svg{transform:rotate(180deg)}
+.fx-pv-next{right:10px}
 `;
