@@ -100,6 +100,15 @@ enum VaultTestHook {
         case "space":         // `space <id> <folder>`: a local Space on a folder
             let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
             if a.count == 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1]) }
+        case "record":        // `record tab|window|display`: record the active tab; `stoprecord` stops and opens the editor
+            if let b = SyncExtras.shared.browser, let id = b.activeTabId {
+                let scope: ScreenRecorder.Scope = parts.count == 2 && parts[1] == "window" ? .window : parts.count == 2 && parts[1] == "display" ? .display : .tab
+                RecordingController.shared.start(scope: scope, tabId: id, browser: b)
+            }
+        case "stoprecord":
+            Task { await RecordingController.shared.stopAndSave() }
+        case "closestudio":   // close the screenshot / video editor
+            ScreenshotStudio.shared.dismiss()
         case "select":        // select the tab at index N of the current Space
             if parts.count == 2, let n = Int(parts[1]), let b = SyncExtras.shared.browser, n < b.visibleTabs.count { b.select(b.visibleTabs[n].id) }
         case "tab", "tool":
