@@ -49,6 +49,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // The webcam, recorded beside the screen (its own clip), and how many seconds after the screen it started.
   const camId = new URLSearchParams(window.location.search).get("cam");
   const camOffset = Number(new URLSearchParams(window.location.search).get("camOffset") ?? "0") || 0;
+  // A recorded window's corner radius, in the video's pixels: its corners are drawn round, as on screen.
+  const mediaRadius = Number(new URLSearchParams(window.location.search).get("radius") ?? "0") || 0;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -234,6 +236,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         crop: null,
         annotations,
         draft,
+        mediaRadius,
       });
       const c = cam === undefined ? camRef.current : cam;
       if (c && camShape !== "off") {
@@ -242,7 +245,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         paintCamera(ctx, scale, c, { x: geo.imgX, y: geo.imgY, w: sw, h: sh }, camShape, camSize / 100, camCorner);
       }
     },
-    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset],
+    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset, mediaRadius],
   );
 
   // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the

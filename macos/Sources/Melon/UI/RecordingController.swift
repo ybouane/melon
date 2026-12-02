@@ -78,6 +78,7 @@ final class RecordingController {
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
         let spaceId = browser.currentSpaceId
+        let radius = ScreenRecorder.shared.cornerRadiusPx
         NSLog("%@", "[Melon] stopAndSave: /clip \(url.lastPathComponent)")
         let window = parentWindow
         // The Core serves the recording from its file (a long one is hundreds of MB: sending the bytes over the socket
@@ -93,13 +94,13 @@ final class RecordingController {
             NSLog("%@", "[Melon] stopAndSave: opening video studio clip=\(id)")
             // The camera goes in as its own clip; without one (or if it can't be stashed) the screen opens alone.
             guard let camera else {
-                ScreenshotStudio.shared.presentVideo(clipId: id, spaceId: spaceId, over: window)
+                ScreenshotStudio.shared.presentVideo(clipId: id, radius: radius, spaceId: spaceId, over: window)
                 return
             }
             CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json", body: Self.pathBody(camera.url)) { cresp in
                 let camId = cresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
                 NSLog("%@", "[Melon] stopAndSave: camera clip=\(camId ?? "none") offset=\(camera.offset)")
-                ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, spaceId: spaceId, over: window)
+                ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, radius: radius, spaceId: spaceId, over: window)
             }
         }
     }

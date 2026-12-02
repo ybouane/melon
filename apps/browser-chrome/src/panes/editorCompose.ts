@@ -135,11 +135,14 @@ export interface PaintArgs {
   crop?: { x: number; y: number; w: number; h: number } | null;
   annotations: Annotation[];
   draft?: Annotation | null;
+  /** The media's own corner radius in its pixels (a recorded window's rounded corners); it's drawn clipped to it. */
+  mediaRadius?: number;
 }
 
 /** Paint one composed frame. `scale` is the view scale (canvas already DPR-transformed by the caller). */
 export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a: PaintArgs): void {
   const { geo, gradient, titleFont, captionFont, media, mediaW, mediaH, crop, annotations, draft } = a;
+  const radius = Math.max(geo.framed ? 12 : 0, a.mediaRadius ?? 0);
   ctx.save();
   ctx.scale(scale, scale);
   ctx.clearRect(0, 0, geo.w, geo.h);
@@ -169,15 +172,15 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
     ctx.shadowColor = "rgba(0,0,0,0.34)";
     ctx.shadowBlur = 44;
     ctx.shadowOffsetY = 20;
-    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, 12);
+    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, radius);
     ctx.fillStyle = "#000";
     ctx.fill();
     ctx.restore();
   }
 
   ctx.save();
-  if (geo.framed) {
-    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, 12);
+  if (radius > 0) {
+    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, radius);
     ctx.clip();
   }
   if (crop) ctx.drawImage(media, crop.x, crop.y, crop.w, crop.h, geo.imgX, geo.imgY, mediaW, mediaH);

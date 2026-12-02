@@ -71,6 +71,13 @@ final class ScreenshotCapture: NSObject {
             // the capture; we use it only as a last-resort fallback.
             if #available(macOS 14.0, *) {
                 Task { @MainActor in
+                    // As it looks on screen: the glass shows what's behind the window (a capture of the window alone
+                    // has nothing behind it, so its see-through parts came out flat), with clear rounded corners.
+                    if let cg = try? await OnScreenWindowCapture.image(of: window),
+                       let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
+                        ScreenshotRelay.shared.open(pngData: png, browser: browser)
+                        return
+                    }
                     do {
                         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                         guard let scWindow = content.windows.first(where: { $0.windowID == winID }) else {

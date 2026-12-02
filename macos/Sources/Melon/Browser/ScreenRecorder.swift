@@ -22,6 +22,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private(set) var lastError: String?
     /// The last recording's first frame, on the host clock (to line the camera up with it).
     private(set) var screenStart: CMTime?
+    /// A window recording's corner radius in the video's pixels (0: square), for the editor to round its corners.
+    private(set) var cornerRadiusPx = 0
 
     enum Scope { case tab, window, display }
 
@@ -54,6 +56,16 @@ final class ScreenRecorder: NSObject, ObservableObject {
         var crop: CGRect?
         let scale = window?.backingScaleFactor ?? (NSScreen.main?.backingScaleFactor ?? 2)
 
+        cornerRadiusPx = 0
+        if scope == .window, #available(macOS 14.0, *), let win = window,
+           let onScreen = try? await OnScreenWindowCapture.onScreenFilter(for: win) {
+            // The window as it looks on screen (its glass shows what's behind it), cropped to it; the editor rounds
+            // the corners. A capture of the window alone has nothing behind its see-through parts.
+            filter = onScreen.filter
+            captureSize = onScreen.rect.size
+            crop = onScreen.rect
+            cornerRadiusPx = Int(await OnScreenWindowCapture.cornerRadius(of: win) * scale)
+        } else {
         switch scope {
         case .tab, .window:
             guard let win = window,
@@ -73,6 +85,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
             let excluded = content.windows.filter { w in excludingWindowNumber.map { CGWindowID($0) == w.windowID } ?? false }
             filter = SCContentFilter(display: scDisplay, excludingWindows: excluded)
             captureSize = CGSize(width: scDisplay.width, height: scDisplay.height)
+        }
         }
 
         let config = SCStreamConfiguration()
