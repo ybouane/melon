@@ -109,7 +109,7 @@ final class InWindowPanel {
 
     /// The glass's tint: the raised surface, a little of the Space color mixed in, at about half the old veil, so text
     /// keeps its contrast over bright pages while the glass still shows.
-    private static func glassTint(veil: Double, tint: Color?) -> NSColor {
+    static func glassTint(veil: Double, tint: Color?) -> NSColor {
         var base = NSColor(Theme.raised)
         if let tint, let mixed = base.blended(withFraction: 0.35, of: NSColor(tint).withAlphaComponent(1)) { base = mixed }
         return base.withAlphaComponent(min(0.6, veil * (Theme.isLight ? 0.7 : 0.75)))

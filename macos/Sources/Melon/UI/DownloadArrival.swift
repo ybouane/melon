@@ -105,16 +105,39 @@ final class DownloadToast {
         guard let window = anchor.window else { return }
         self.anchor = anchor
         let panel = self.panel ?? make()
-        let host = NSHostingView(rootView: DownloadToastCard(itemId: itemId, onHover: { [weak self] in self?.hover($0) },
+        // The same Liquid Glass as the Downloads list behind the button: the system's glass, tinted by the Space color
+        // (a plain material card before macOS 26 or with Reduce Transparency).
+        let accent = (window.windowController as? MainWindowController)?.browser.accentHex
+        var nativeGlass = false
+        if #available(macOS 26, *) { nativeGlass = !A11y.reduceTransparency }
+        let host = NSHostingView(rootView: DownloadToastCard(itemId: itemId, glass: nativeGlass, accentHex: accent,
+                                                             onHover: { [weak self] in self?.hover($0) },
                                                              onOpen: { [weak self] in self?.openList() }))
-        panel.contentView = host
+        let size = host.fittingSize
+        host.frame = NSRect(origin: .zero, size: size)
+        if #available(macOS 26, *), nativeGlass {
+            let glass = NSGlassEffectView(frame: host.frame)
+            glass.cornerRadius = Self.radius
+            glass.appearance = NSAppearance(named: Theme.isLight ? .aqua : .darkAqua)
+            glass.tintColor = InWindowPanel.glassTint(veil: 0.58, tint: Theme.accent(accent).opacity(Theme.isLight ? 0.10 : 0.16))
+            glass.contentView = host
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = Self.radius
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
+            panel.contentView = glass
+        } else {
+            panel.contentView = host
+        }
         if panel.parent !== window {
             panel.parent?.removeChildWindow(panel)
             window.addChildWindow(panel, ordered: .above)
         }
-        let size = host.fittingSize
         let a = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         var origin = NSPoint(x: a.midX - size.width / 2, y: a.minY - size.height - 6)
+        // Inside the window (and the screen): under a button near the window's edge it slides in rather than hanging out.
+        let wf = window.frame
+        origin.x = min(max(origin.x, wf.minX + 8), wf.maxX - size.width - 8)
         if let vf = window.screen?.visibleFrame {
             origin.x = min(max(origin.x, vf.minX + 6), vf.maxX - size.width - 6)
         }
@@ -131,6 +154,8 @@ final class DownloadToast {
         hovering = false
         scheduleHide()
     }
+
+    static let radius: CGFloat = 16
 
     private func make() -> NSPanel {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -182,6 +207,9 @@ final class DownloadToast {
 
 private struct DownloadToastCard: View {
     let itemId: UUID
+    /// On the system's glass (the panel supplies it): no surface of its own.
+    var glass = false
+    var accentHex: String?
     var onHover: (Bool) -> Void
     var onOpen: () -> Void
     @ObservedObject private var model = DownloadsManager.shared
@@ -194,25 +222,38 @@ private struct DownloadToastCard: View {
                 Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: (item.filename as NSString).pathExtension) ?? .data))
                     .resizable().frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.filename).font(.system(size: 12, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(item.filename).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.middle)
                     if item.isInProgress, item.totalBytes > 0 {
                         ProgressView(value: max(0, min(1, item.progress))).progressViewStyle(.linear).controlSize(.small)
                     }
                     Text(DownloadFormat.status(item, exists: item.fileExists))
-                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1)
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-        .frame(width: 260, alignment: .leading)
-        .background(.regularMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(scheme == .dark ? 0.16 : 0.09), lineWidth: 0.5))
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(width: 280, alignment: .leading)
+        .modifier(ToastSurface(glass: glass, accentHex: accentHex))
         .contentShape(Rectangle())
         .onHover(perform: onHover)
         .onTapGesture(perform: onOpen)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Shows all downloads")
+    }
+}
+
+/// The card's surface when the panel has no system glass: the app's glass surface, tinted like the Downloads list.
+private struct ToastSurface: ViewModifier {
+    let glass: Bool
+    let accentHex: String?
+    func body(content: Content) -> some View {
+        if glass {
+            content
+        } else {
+            content.glassSurface(cornerRadius: DownloadToast.radius, veil: 0.58,
+                                 glassTint: Theme.accent(accentHex).opacity(Theme.isLight ? 0.10 : 0.16))
+        }
     }
 }
