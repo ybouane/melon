@@ -923,7 +923,9 @@ struct SidebarView: View {
             if let tree { SplitGroupBody(tree: tree, focused: focused, browser: browser) }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 11).fill(Theme.framePill(spaceAccent, active: isActiveSplit || selected)))
+        // A split that isn't on screen (and isn't selected) has no fill at all, like any other tab that isn't current.
+        .background(RoundedRectangle(cornerRadius: 11)
+            .fill(isActiveSplit || selected ? Theme.framePill(spaceAccent, active: true) : Color.clear))
         .overlay { if selected { SelectedRowRing(accentHex: spaceAccent, radius: 11) } }
         .contentShape(Rectangle())
         // Nested under its folders, like a tab row.
