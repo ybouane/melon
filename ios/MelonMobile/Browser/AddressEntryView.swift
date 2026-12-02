@@ -54,7 +54,36 @@ enum SuggestionEngine {
         }
     }
 
-    static func suggestions(for raw: String, model: AppModel, agentMode: Bool = false) -> [Suggestion] {
+    /// The address to fill in after what's typed (Chrome's inline autocomplete): the most visited site in history, a
+    /// favorite or an open tab whose address starts with it. Up to the host while the host is being typed, the whole
+    /// address once a path is. nil when nothing starts with it, or it's a search (spaces) or a `> command`.
+    static func inlineCompletion(for typed: String, model: AppModel) -> (text: String, url: URL)? {
+        let q = typed.lowercased()
+        guard !q.isEmpty, !q.contains(" "), !q.hasPrefix(">") else { return nil }
+        let typedHost = !q.contains("/")
+        var best: (text: String, url: URL, score: Double)?
+        func consider(_ raw: String, _ weight: Double) {
+            guard let url = URL(string: raw), url.scheme == "https" || url.scheme == "http" else { return }
+            let s = stripScheme(raw)
+            guard s.hasPrefix(q) else { return }
+            var full = typedHost ? String(s.prefix(while: { $0 != "/" })) : s
+            if full.hasSuffix("/") { full.removeLast() }
+            guard full.count > q.count else { return }
+            // Shorter completions first (the site before one of its pages), then how much it's used.
+            let score = weight - Double(full.count) * 0.01
+            if best == nil || score > best!.score {
+                let target = typedHost ? URL(string: "\(url.scheme ?? "https")://\(url.host(percentEncoded: false) ?? full)") ?? url : url
+                best = (typed + full.dropFirst(q.count), target, score)
+            }
+        }
+        for h in model.phone.history.prefix(2000) { consider(h.url, Double(min(h.visits, 40)) + 2) }
+        for f in model.phone.favorites { consider(f.url, 30) }
+        for t in model.phone.sortedTabs { consider(t.url, 10) }
+        return best.map { ($0.text, $0.url) }
+    }
+
+    static func suggestions(for raw: String, model: AppModel, agentMode: Bool = false,
+                            completion: URL? = nil, remote: [String] = []) -> [Suggestion] {
         let text = raw.trimmingCharacters(in: .whitespaces)
         let hasTools = model.selectedSpaceHasTools
         // Notes need no computer: any synced Space offers them.
@@ -83,6 +112,11 @@ enum SuggestionEngine {
                                symbol: "apple.terminal"))
             }
         }
+        // The address filled in after what's typed: what Go opens.
+        if let completion {
+            add(Suggestion(id: "complete", kind: .open(completion), title: URLInput.display(completion), subtitle: "Open address",
+                           symbol: "arrow.up.right", url: completion))
+        }
         let direct = URLInput.directURL(text)
         if let url = direct {
             add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: "Open address", symbol: "arrow.up.right", url: url))
@@ -96,6 +130,10 @@ enum SuggestionEngine {
         }
         let engine = model.phone.settings.searchEngine
         add(Suggestion(id: "search", kind: .search(text), title: text, subtitle: "Search \(engine.title)", symbol: "magnifyingglass"))
+        // The search engine's own suggestions for it.
+        for r in remote.prefix(4) {
+            add(Suggestion(id: "rs-\(r)", kind: .search(r), title: r, subtitle: nil, symbol: "magnifyingglass"))
+        }
         // A request in words (not an address) can go straight to an agent on the Space's computer.
         if hasTools, direct == nil, !text.hasPrefix(">"), text.split(separator: " ").count >= 2 {
             add(Suggestion(id: "agent-claude", kind: .agent(.claude, text), title: text, subtitle: "Ask Claude in \(spaceName)", symbol: "sparkles"))
@@ -190,6 +228,12 @@ struct AddressEntryView: View {
     @State private var failure: String?
     /// Terminals already open in the Space (synced from its computer), offered before starting a new one here.
     @State private var openTerminals: [SyncedTab] = []
+    /// What was actually typed; `text` may also hold an address filled in after it (selected, so typing replaces it).
+    @State private var typed = ""
+    @State private var completion: URL?
+    @State private var settingCompletion = false
+    /// The search engine's suggestions for `typed`.
+    @State private var remote: [String] = []
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -198,7 +242,8 @@ struct AddressEntryView: View {
     private var heroPaused: Bool { model.isDrawerPresented || model.sheet != nil || scenePhase != .active }
 
     var body: some View {
-        let suggestions = SuggestionEngine.suggestions(for: text, model: model, agentMode: agentMode)
+        let suggestions = SuggestionEngine.suggestions(for: completion != nil ? typed : text, model: model, agentMode: agentMode,
+                                                       completion: completion, remote: remote)
         let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId))
             .effective(reduceTransparency: reduceTransparency)
         Group {
@@ -244,7 +289,34 @@ struct AddressEntryView: View {
             failure = nil
             focused = !model.isDrawerPresented
         }
-        .onChange(of: text) { highlighted = 0; failure = nil }
+        .onChange(of: text) { _, new in
+            if settingCompletion { settingCompletion = false; return }
+            highlighted = 0; failure = nil
+            // Typed a character or two at the end (not a deletion, a paste or an address put in the field): fill in the
+            // rest of an address it starts, selected so the next keystroke replaces it and Delete removes it.
+            let typing = new.count > typed.count && new.count - typed.count <= 2 && new.hasPrefix(typed)
+            typed = new
+            completion = nil
+            guard typing, !agentMode, let c = SuggestionEngine.inlineCompletion(for: new, model: model) else { return }
+            settingCompletion = true
+            completion = c.url
+            text = c.text
+            if let start = text.index(text.startIndex, offsetBy: new.count, limitedBy: text.endIndex) {
+                selection = TextSelection(range: start..<text.endIndex)
+            }
+        }
+        // The engine's suggestions, a moment after typing pauses (none in private browsing).
+        .task(id: typed) {
+            let q = typed.trimmingCharacters(in: .whitespaces)
+            guard !q.isEmpty, !agentMode, !model.isPrivateSelected, URLInput.directURL(q) == nil, !q.hasPrefix(">") else {
+                remote = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            let found = await SearchSuggestions.fetch(q, engine: model.phone.settings.searchEngine)
+            if !Task.isCancelled { remote = found }
+        }
         .confirmationDialog("Open a Terminal", isPresented: Binding(get: { !openTerminals.isEmpty }, set: { if !$0 { openTerminals = [] } }),
                             titleVisibility: .visible, presenting: openTerminals) { terminals in
             ForEach(terminals) { t in

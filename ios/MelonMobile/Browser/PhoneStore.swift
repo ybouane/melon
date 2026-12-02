@@ -56,6 +56,37 @@ enum SearchEngine: String, Codable, CaseIterable, Identifiable {
         }
         return URL(string: s)!
     }
+
+    /// Where the engine suggests completions for what's typed (the OpenSearch JSON: `[query, [suggestion…]]`).
+    func suggestURL(for query: String) -> URL? {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? query
+        let s: String = switch self {
+        case .google: "https://suggestqueries.google.com/complete/search?client=firefox&q=\(q)"
+        case .duckduckgo: "https://duckduckgo.com/ac/?type=list&q=\(q)"
+        case .bing: "https://api.bing.com/osjson.aspx?query=\(q)"
+        case .ecosia: "https://ac.ecosia.org/autocomplete?type=list&q=\(q)"
+        case .kagi: "https://kagi.com/api/autosuggest?q=\(q)"
+        }
+        return URL(string: s)
+    }
+}
+
+/// The search engine's suggestions for what's typed in the address field. Never for private browsing (the caller's
+/// check) or when turned off in Settings.
+enum SearchSuggestions {
+    static let settingKey = "melon.searchSuggestions"
+    static var enabled: Bool { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
+
+    static func fetch(_ query: String, engine: SearchEngine) async -> [String] {
+        guard enabled, let url = engine.suggestURL(for: query) else { return [] }
+        var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 4)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [Any], json.count > 1,
+              let list = json[1] as? [String] else { return [] }
+        return list.filter { !$0.isEmpty && $0.lowercased() != query.lowercased() }
+    }
 }
 
 struct PhoneSettings: Codable, Equatable {

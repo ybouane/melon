@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClearData = false
+    @AppStorage(SearchSuggestions.settingKey) private var searchSuggestions = true
 
     /// "Melon 0.9.0 (202611241130)": the Melon version and the build number.
     static var versionText: String {
@@ -62,6 +63,10 @@ struct SettingsView: View {
                         ForEach(SearchEngine.allCases) { Text($0.title).tag($0) }
                     } label: {
                         Label("Search Engine", systemImage: "magnifyingglass")
+                    }
+                    // What's typed in the address field goes to the search engine for its suggestions (never in private).
+                    Toggle(isOn: $searchSuggestions) {
+                        Label("Search Engine Suggestions", systemImage: "text.magnifyingglass")
                     }
                     Toggle(isOn: $phone.settings.tintBrowserChrome) {
                         Label("Tint Toolbar with Space Color", systemImage: "paintpalette")
