@@ -8004,7 +8004,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   const int count = static_cast<int>(urls.count);
   const int selected = std::clamp(static_cast<int>(index), 0, count - 1);
   content::NavigationController& nav = wc->GetController();
-  if (nav.GetEntryCount() != 0 || nav.GetPendingEntry()) {
+  // A fresh WebContents holds only Chromium's initial entry (Restore() replaces it); anything else means the tab
+  // already navigated, so just load the page.
+  content::NavigationEntry* last = nav.GetLastCommittedEntry();
+  const bool used = nav.GetPendingEntry() || nav.GetEntryCount() > 1 || (last && !last->IsInitialEntry());
+  if (used) {
     GURL current(base::SysNSStringToUTF8(urls[selected]));
     if (current.is_valid()) {
       nav.LoadURL(current, content::Referrer(), ui::PAGE_TRANSITION_RELOAD, std::string());
