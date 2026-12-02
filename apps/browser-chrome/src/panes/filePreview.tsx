@@ -4,12 +4,14 @@
  * triggers the "unusual line terminators" warning and corrupts the file). Markdown / SVG / HTML are text,
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
 import { FileTypeIcon } from "./filesIcons.js";
 import { formatBytes, kindLabel } from "./filesModel.js";
 import { toolURL } from "../toolUrl.js";
+import { useClient } from "@melon/client";
+import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
@@ -23,8 +25,39 @@ md.use({
       const l = codeLanguage(lang, text, hljs);
       return `<div class="ed-pre">${copyButtonHtml("ed-codecopy")}<pre><code class="hljs${l ? ` language-${l}` : ""}">${highlightCode(text, l, hljs)}</code></pre></div>`;
     },
+    // An image in the project (`![](img/shot.png)`, relative to the file) has no URL the preview could load: it's marked
+    // for TextPreview to read from the Space. A web or data image keeps its src.
+    image({ href, title, text }) {
+      const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+      const t = title ? ` title="${attr(title)}"` : "";
+      if (!href || /^(https?|data|blob):/i.test(href)) return `<img src="${attr(href ?? "")}" alt="${attr(text)}"${t}>`;
+      return `<img data-local-src="${attr(href)}" alt="${attr(text)}"${t}>`;
+    },
   },
 });
+
+/** A local image named in a Markdown file, as a data URL; cached per Space and path while the page is open. */
+const localImages = new Map<string, Promise<string | null>>();
+function readLocalImage(
+  client: ReturnType<typeof useClient>,
+  spaceId: string,
+  path: string,
+): Promise<string | null> {
+  const key = `${spaceId}\n${path}`;
+  let hit = localImages.get(key);
+  if (!hit) {
+    hit = client
+      .call("fs.readBase64", { spaceId: spaceId as SpaceId, path })
+      .then((r) => `data:${mimeForExt(path)};base64,${r.dataBase64}`)
+      .catch(() => {
+        localImages.delete(key); // missing now, maybe there later: don't keep the failure
+        return null;
+      });
+    if (localImages.size > 200) localImages.delete(localImages.keys().next().value!);
+    localImages.set(key, hit);
+  }
+  return hit;
+}
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
 /** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
@@ -237,6 +270,31 @@ export function TextPreview({
     if (kind === "svg") return sanitizeSvg(text);
     return "";
   }, [kind, text, hl]);
+  // Local images: read from the Space, relative to the file's folder (as its links are).
+  const client = useClient();
+  const mdRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = mdRef.current;
+    if (!el || kind !== "markdown") return;
+    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>("img[data-local-src]"))) {
+      let src = img.dataset.localSrc!.replace(/^file:\/\//i, "").split(/[?#]/)[0]!;
+      try {
+        src = decodeURI(src);
+      } catch {
+        /* keep it as written */
+      }
+      const full = resolveFromFile(src, path);
+      if (!spaceId || !full) continue;
+      void readLocalImage(client, spaceId, full).then((url) => {
+        if (url) img.src = url;
+        else {
+          img.alt = img.alt || full;
+          img.title = `Not found: ${full}`;
+          img.classList.add("ed-img-missing");
+        }
+      });
+    }
+  }, [html, kind, path, spaceId, client]);
   const onClick = (e: ReactMouseEvent<HTMLElement>) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>(".ed-codecopy");
     if (btn) {
@@ -256,7 +314,7 @@ export function TextPreview({
       </div>
     );
   }
-  return <div className="ed-preview ed-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div ref={mdRef} className="ed-preview ed-md" onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Non-editable preview for media / binary, given base64 bytes + the resolved MIME. `actions` sit on the
@@ -413,6 +471,7 @@ export const PREVIEW_CSS = `
 .ed-md th,.ed-md td{border:1px solid var(--border-subtle);padding:5px 9px}
 .ed-md hr{border:0;border-top:1px solid var(--border-subtle);margin:1.6em 0}
 .ed-md img{max-width:100%;border-radius:6px}
+.ed-md img.ed-img-missing{display:inline-block;min-width:120px;min-height:28px;padding:6px 10px;border:1px dashed var(--border-strong,var(--border));color:var(--text-muted);font-size:12px}
 .ed-preview-svg{display:flex;align-items:center;justify-content:center;min-height:100%;padding:18px;background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/20px 20px}
 .ed-svg-stage{max-width:100%}
 .ed-svg-stage svg{display:block;max-width:100%;max-height:80vh;height:auto}

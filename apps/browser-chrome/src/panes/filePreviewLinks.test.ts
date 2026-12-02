@@ -1,5 +1,6 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { resolveFromFile } from "./filePreview.js";
+import { renderMarkdown, resolveFromFile } from "./filePreview.js";
 
 describe("resolveFromFile", () => {
   it("resolves against the open file's folder (absolute file path)", () => {
@@ -15,5 +16,17 @@ describe("resolveFromFile", () => {
   it("keeps absolute and home paths", () => {
     expect(resolveFromFile("/etc/hosts", "docs/README.md")).toBe("/etc/hosts");
     expect(resolveFromFile("~/notes.md", "/a/b.md")).toBe("~/notes.md");
+  });
+});
+
+describe("Markdown images", () => {
+  it("leaves a project image for the preview to read, relative to the file", () => {
+    const html = renderMarkdown("![shot](img/a.png)");
+    expect(html).toContain('data-local-src="img/a.png"');
+    expect(html).not.toMatch(/\ssrc=/);
+  });
+  it("keeps web and data images as they are", () => {
+    expect(renderMarkdown("![x](https://example.com/a.png)")).toContain('src="https://example.com/a.png"');
+    expect(renderMarkdown("![x](data:image/png;base64,AAAA)")).toContain('src="data:image/png;base64,AAAA"');
   });
 });
