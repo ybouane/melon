@@ -133,7 +133,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
     func folders(in spaceId: String) -> [SyncedFolder] { allFolders.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
     func split(of tab: SyncedTab) -> SplitLayout? { tab.splitId.flatMap { splits[$0] } }
     func leaves(of split: SplitLayout) -> [SyncedTab] { split.tree.leaves.compactMap { id in allTabs.first { $0.id == id } } }
-    func ownerName(of space: SyncedSpace) -> String? { space.ownerDeviceId == "studio-mac" ? "Studio Mac" : "Yassine's MacBook Pro" }
+    func ownerName(of space: SyncedSpace) -> String? { space.ownerDeviceId == "studio-mac" ? "Studio Mac" : "MacBook Pro" }
     func place(of space: SyncedSpace) -> SpacePlace {
         SpacePlace.of(space, ownerName: ownerName(of: space), serverName: space.serverId == "ms2_devbox" ? "devbox" : nil)
     }

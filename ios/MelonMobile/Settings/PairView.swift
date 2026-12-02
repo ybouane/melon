@@ -147,7 +147,7 @@ struct PairView: View {
 
     /// `MELON_DEMO=1`: walk the screens without a server (`MELON_DEMO_PAIR_HOLD=1` stays on the waiting screen).
     private func demoPair() {
-        serverName = "Yassine's MacBook Pro"
+        serverName = "MacBook Pro"
         phase = .connecting
         task = Task {
             try? await Task.sleep(for: .milliseconds(800))
@@ -157,7 +157,7 @@ struct PairView: View {
             if ProcessInfo.processInfo.environment["MELON_DEMO_PAIR_HOLD"] == "1" { return }
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
-            phase = .paired("Yassine's MacBook Pro")
+            phase = .paired("MacBook Pro")
         }
     }
 

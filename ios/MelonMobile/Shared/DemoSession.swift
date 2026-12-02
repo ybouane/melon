@@ -217,7 +217,7 @@ nonisolated final class DemoTerminal: TerminalStream, @unchecked Sendable {
 @MainActor
 enum DemoServers {
     static let all: [PairedServer] = [
-        PairedServer(id: "ms2_demostudio", name: "Yassine's MacBook Pro", fingerprint: "k3vq-m7tx-p2aa-x9fd-41lm-qe2u-zz7c-b8wn",
+        PairedServer(id: "ms2_demostudio", name: "MacBook Pro", fingerprint: "k3vq-m7tx-p2aa-x9fd-41lm-qe2u-zz7c-b8wn",
                      addresses: [MelonKit.Route(kind: .direct, url: "ws://192.168.1.24:43117", source: .lease),
                                  MelonKit.Route(kind: .tunnel, url: "wss://quiet-river-1234.trycloudflare.com", source: .lease)],
                      spaceIds: ["melon", "web"]),
