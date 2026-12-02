@@ -54,7 +54,7 @@ struct ToolShell: View {
         Group {
             if kind == .notes {
                 // Notes live on the phone and sync through Melon Cloud: no connection to the Space's computer.
-                NotesHomeView(spaceId: tab.spaceId)
+                NotesHomeView(spaceId: tab.spaceId, initialNote: tab.toolParam("note"))
             } else if !kind.hasMobileView {
                 StateView(symbol: kind.symbol, title: "Open on Your Computer",
                           message: "\(kind.title) isn't available on the phone yet. It's running on \(computer).")

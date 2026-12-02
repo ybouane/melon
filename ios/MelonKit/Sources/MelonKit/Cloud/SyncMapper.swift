@@ -173,7 +173,16 @@ enum SyncMapper {
                          content: .tool(kind: kind, sid: nonEmpty(d["sid"]), runId: nonEmpty(d["runId"]), path: nonEmpty(d["path"])),
                          title: d["title"]?.string ?? "", customTitle: nonEmpty(d["customTitle"]), pinned: false,
                          listPinned: d["listPinned"]?.bool ?? false, folderId: nonEmpty(d["folderId"]),
-                         splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0)
+                         splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0,
+                         toolParams: toolParams(d["params"]))
+    }
+
+    /// A tool tab record's `params` (string values only).
+    static func toolParams(_ j: JSON?) -> [String: String]? {
+        guard let o = j?.object else { return nil }
+        var out: [String: String] = [:]
+        for (k, v) in o { if let s = v.string, !s.isEmpty { out[k] = s } }
+        return out.isEmpty ? nil : out
     }
 
     /// The desktop's tool host names (`melon://<kind>`), with the few aliases it has used.

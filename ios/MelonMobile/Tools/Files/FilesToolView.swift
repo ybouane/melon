@@ -6,6 +6,9 @@ enum FsNav: Hashable { case dir(String), file(String) }
 /// The Space's files, one folder per screen (fs.tree loads lazily per folder).
 struct FilesToolView: View {
     let ctx: ToolContext
+    /// The folder the desktop Files tab shows, opened over the Space's root (Back goes to the root).
+    @State private var start: FsNav?
+    @State private var started = false
 
     var body: some View {
         FolderView(ctx: ctx, dir: "")
@@ -14,6 +17,14 @@ struct FilesToolView: View {
                 case .dir(let path): FolderView(ctx: ctx, dir: path)
                 case .file(let path): FileEditorView(ctx: ctx, path: path)
                 }
+            }
+            .navigationDestination(item: $start) { nav in
+                if case .dir(let path) = nav { FolderView(ctx: ctx, dir: path) }
+            }
+            .onAppear {
+                guard !started else { return }
+                started = true
+                if let d = ctx.tab.toolParam("dir"), d != "." { start = .dir(d) }
             }
     }
 }

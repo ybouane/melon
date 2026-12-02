@@ -229,6 +229,9 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
     public var order: Double
     /// A desktop pinned tab's own page (Arc's pinned URL), when it has browsed away from it or not. nil for Today tabs.
     public var pinnedURL: String?
+    /// A tool tab's place on the desktop (its address's other parameters: `note`, `dir`, `sel`, `line`, `view`,
+    /// `commit`…), so the phone opens it there. Optional so tabs cached before it existed still load.
+    public var toolParams: [String: String]?
 
     /// Whether this pinned tab is on another page than its pinned URL.
     public var isAwayFromPinned: Bool {
@@ -259,10 +262,16 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
 
     public init(id: String, spaceId: String, content: Content, title: String, customTitle: String? = nil, pinned: Bool = false,
                 listPinned: Bool = false, folderId: String? = nil, splitId: String? = nil, order: Double = 0,
-                pinnedURL: String? = nil) {
+                pinnedURL: String? = nil, toolParams: [String: String]? = nil) {
         self.id = id; self.spaceId = spaceId; self.content = content; self.title = title; self.customTitle = customTitle
         self.pinned = pinned; self.listPinned = listPinned; self.folderId = folderId; self.splitId = splitId; self.order = order
-        self.pinnedURL = pinnedURL
+        self.pinnedURL = pinnedURL; self.toolParams = toolParams
+    }
+
+    /// One of the tool tab's place parameters (nil when absent or empty).
+    public func toolParam(_ name: String) -> String? {
+        guard let v = toolParams?[name], !v.isEmpty else { return nil }
+        return v
     }
 }
 

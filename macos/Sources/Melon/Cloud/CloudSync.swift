@@ -608,6 +608,9 @@ final class CloudSync: ObservableObject {
             for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
                 if let v = q.first(where: { $0.name == param })?.value, !v.isEmpty { d[field] = v }
             }
+            // Where the tool is (the note, the folder, the line, the Git view…), so another device opens it there.
+            let extra = Self.toolParams(q)
+            if !extra.isEmpty { d["params"] = extra }
             out["tooltabs/\(t.id.uuidString)"] = Self.canonical(d)
         }
         // Split layouts, so another device shows a split as one tab and lists its views in layout order.
@@ -718,6 +721,19 @@ final class CloudSync: ObservableObject {
 
     /// "Available on all my devices" for a Space's record: the model's explicit value, else what the record says (a copy
     /// follows its owner, and the phone may have changed it), else the default for where it runs.
+    /// A tool tab's own place in its address (the note, the folder, the selected file, the line, the Git view…), synced
+    /// as `params`. Not what the record has its own fields for, nor the page context (Space, theme), nor long values.
+    static func syncedToolParam(_ name: String) -> Bool {
+        !["sid", "run", "path", "spaceId", "tool", "theme", "peek"].contains(name) && name.count <= 32
+    }
+    static func toolParams(_ q: [URLQueryItem]) -> [String: String] {
+        var out: [String: String] = [:]
+        for it in q where syncedToolParam(it.name) {
+            if let v = it.value, !v.isEmpty, v.count <= 1000 { out[it.name] = v }
+        }
+        return out
+    }
+
     static func accountAccess(_ s: Space, record: [String: Any]?) -> Bool {
         if let v = s.sync?.accountAccess { return v }
         if let v = (record?["access"] as? [String: Any])?["account"] as? Bool { return v }
@@ -980,6 +996,9 @@ final class CloudSync: ObservableObject {
                 }
                 guard browser.info(tid) == nil, opensTool(d), let kind = d["kind"] as? String else { continue }
                 var params: [String: String] = [:]
+                if let extra = d["params"] as? [String: Any] {
+                    for (k, v) in extra { if let v = v as? String, Self.syncedToolParam(k), !v.isEmpty { params[k] = v } }
+                }
                 for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
                     if let v = d[field] as? String, !v.isEmpty { params[param] = v }
                 }

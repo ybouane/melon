@@ -27,7 +27,10 @@ struct NotesScreen: View {
 /// offline; sync catches up.
 struct NotesHomeView: View {
     let spaceId: String
+    /// A note to open on top of the list (a desktop Notes tab showing it), once it's known here.
+    var initialNote: String? = nil
     @Environment(AppModel.self) private var model
+    @State private var openedInitial = false
     @State private var query = ""
     @State private var expanded: Set<String> = []
     @State private var openNote: NoteRoute?
@@ -38,6 +41,12 @@ struct NotesHomeView: View {
     @State private var deleting: NoteNode?
 
     private var store: NotesStore { model.notes }
+
+    private func openInitial() {
+        guard !openedInitial, let id = initialNote, store.node(id: id) != nil else { return }
+        openedInitial = true
+        openNote = NoteRoute(id: id)
+    }
 
     var body: some View {
         let tree = store.tree(spaceId: spaceId)
@@ -68,6 +77,9 @@ struct NotesHomeView: View {
         .searchable(text: $query, prompt: "Search notes")
         .navigationTitle("Notes")
         .navigationDestination(item: $openNote) { NoteScreen(noteId: $0.id, spaceId: spaceId).id($0.id) }
+        // The note the tab shows on the desktop, as soon as the notes have arrived (they may still be syncing).
+        .onAppear(perform: openInitial)
+        .onChange(of: tree.count) { _, _ in openInitial() }
         .toolbar {
             SpacesToolbarButton()
             ToolbarItem(placement: .topBarTrailing) {
