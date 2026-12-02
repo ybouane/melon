@@ -3168,7 +3168,10 @@ private struct SplitPaneChip: View {
             }
             .padding(.leading, showTitle ? (compact ? 7 : 8) : 0).padding(.trailing, showClose ? 3 : 0)
             .frame(width: w, height: height, alignment: showTitle || showClose ? .leading : .center)
-            .background(RoundedRectangle(cornerRadius: compact ? 7 : 8).fill(Theme.framePill(accentHex, active: active || hover)))
+            // Only the pane on screen is lit (and one under the pointer): the pill behind already marks the group, and a fill
+            // on every chip made a split in the background look as selected as the current tab.
+            .background(RoundedRectangle(cornerRadius: compact ? 7 : 8)
+                .fill(active || hover ? Theme.framePill(accentHex, active: active) : Color.clear))
             .contentShape(Rectangle())
             .onTapGesture(perform: focus)
             .onHover { hover = $0 }
@@ -3275,7 +3278,7 @@ private struct SplitCardView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(tree.leafRects(in: CGRect(x: 0, y: 0, width: 46, height: 34), gap: 2), id: \.id) { cell in
                     if let tab = browser.info(cell.id) {
-                        SplitCardCell(tab: tab, size: cell.rect.size, on: cell.id == focused, focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } })
+                        SplitCardCell(tab: tab, size: cell.rect.size, on: cell.id == browser.activeTabId, focus: { if !browser.sidebarClick(cell.id) { browser.select(cell.id) } })
                             .offset(x: cell.rect.minX, y: cell.rect.minY)
                     }
                 }
