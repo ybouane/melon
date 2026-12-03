@@ -40,5 +40,5 @@ jobs:
           for t in ${{ matrix.bun }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime bun --out dist/runtimes; done
           for t in ${{ matrix.node }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime node --out dist/runtimes; done
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }
