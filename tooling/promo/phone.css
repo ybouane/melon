@@ -11,8 +11,9 @@
 .iphone .bezel{position:relative;width:100%;height:100%;border-radius:calc(var(--w)*.166);background:#050506;padding:var(--bezel)}
 .iphone .screen{position:relative;width:100%;height:100%;border-radius:calc(var(--w)*.141);overflow:hidden;background:#000}
 .iphone .screen img{position:absolute;inset:0;width:100%;height:100%;display:block}
-/* The island: 126 x 37 pt, 11 pt from the top of a 440 pt wide screen. */
-.iphone .island{position:absolute;left:50%;top:2.5%;width:28.6%;height:0;padding-bottom:8.4%;transform:translateX(-50%);
+/* The island: 126 x 37 pt, centered on the status bar's line (the time and battery are centered 96 px down a
+   1320 x 2868 capture: top = 96 - 111/2 = 40.5 px = 1.41% of the height; `top` % is of the height, padding % of the width). */
+.iphone .island{position:absolute;left:50%;top:1.41%;width:28.6%;height:0;padding-bottom:8.4%;transform:translateX(-50%);
   border-radius:999px;background:#000}
 .iphone .island::after{content:"";position:absolute;right:13%;top:50%;width:18%;height:0;padding-bottom:18%;transform:translateY(-50%);
   border-radius:50%;background:radial-gradient(circle at 40% 35%,#1d2a3a,#05070a 70%)}
