@@ -658,6 +658,16 @@ struct AddressEntryView: View {
 
 /// The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into.
 private struct StartContent: View {
+    /// `MELON_DEMO_QUIET=1` (demo, debug builds): the start page without the demo's agents (an App Store screenshot of the
+    /// bare page).
+    static var demoQuiet: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["MELON_DEMO_QUIET"] == "1"
+        #else
+        false
+        #endif
+    }
+
     var theme: SpaceTheme
     let hero: MelonHeroField
     var heroPaused: Bool
@@ -709,7 +719,7 @@ private struct StartContent: View {
                 }
                 // Agents first (one that needs you, is working or finished something you haven't seen, then the ones you
                 // used last), then the pages you had open: five rows at most.
-                let agents = model.isPrivateSelected ? [] : model.agentActivity.recent(limit: 3)
+                let agents = model.isPrivateSelected || Self.demoQuiet ? [] : model.agentActivity.recent(limit: 3)
                 let recent = model.phone.sortedTabs.sorted { $0.lastOpened > $1.lastOpened }.prefix(max(2, 5 - agents.count))
                 if !model.isPrivateSelected, !recent.isEmpty || !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {

@@ -84,16 +84,16 @@ final class DemoSpaceDirectory: SpaceDirectory {
 
     init() {
         spaces = [
-            SyncedSpace(id: "melon", name: "Melon", icon: "🍉", accent: "E5484D", accent2: "F28A8E", background: "glass dark noise=0.00 see=0.22",
+            SyncedSpace(id: "melon", name: "Melon", icon: "🍉", accent: "B8676B", accent2: "D49A9C", background: "glass dark noise=0.00 see=0.45",
                         order: 1, ownerDeviceId: "mac", environment: .local),
-            SyncedSpace(id: "web", name: "Research", icon: "book.closed", accent: "4FA8E0", background: "glass light noise=0.00 see=0.25",
+            SyncedSpace(id: "web", name: "Research", icon: "book.closed", accent: "7FA6C2", background: "glass light noise=0.00 see=0.40",
                         order: 2, ownerDeviceId: "mac", environment: .local),
-            SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "7C5CFF", background: "glass dark noise=0.00 see=0.22",
+            SyncedSpace(id: "server", name: "Server", icon: "server.rack", accent: "7B76A8", background: "glass dark noise=0.00 see=0.45",
                         order: 3, ownerDeviceId: "mac", environment: .ssh, availableOnAllDevices: true,
                         serverId: "ms2_devbox", onRemoteServer: true),
             {
                 // A folder on another of the account's Macs, hosted by that Mac's own Melon Server.
-                var s = SyncedSpace(id: "studio", name: "Studio", icon: "🎛️", accent: "F5A524", background: "glass dark noise=0.00 see=0.25",
+                var s = SyncedSpace(id: "studio", name: "Studio", icon: "🎛️", accent: "A88B62", background: "glass dark noise=0.00 see=0.45",
                                     order: 4, ownerDeviceId: "studio-mac", environment: .local, availableOnAllDevices: true,
                                     serverId: "ms2_studio", serverName: "Studio Mac")
                 s.location = .device
