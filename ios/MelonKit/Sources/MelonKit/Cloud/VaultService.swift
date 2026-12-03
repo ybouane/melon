@@ -7,6 +7,16 @@ import os
 /// sign-in and on every sync whether this phone creates the vault, opens its envelope, or asks another device for the
 /// key, answers other devices' key requests, and rotates the key for a new recovery key. Sync (SyncService) pushes and
 /// applies records only while `mode` is `.ready` (sealed) or `.legacy` (a Melon Cloud without encrypted sync).
+/// The demo account's recovery words from its sign-in, used once by the vault and then forgotten.
+@MainActor
+enum ReviewUnlock {
+    static var pending: String?
+    static func take() -> String? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
 @MainActor
 final class VaultService: VaultImpl {
     enum Mode: Equatable {
@@ -361,6 +371,15 @@ final class VaultService: VaultImpl {
     // MARK: Asking for the key
 
     private func requestKey(force: Bool = false) async {
+        // The demo account signed in with its recovery words (`ReviewUnlock`): unlock with them, no approval needed.
+        if let review = ReviewUnlock.take() {
+            do {
+                try await useRecoveryKey(review)
+                return
+            } catch {
+                facade?.lastError = error.localizedDescription
+            }
+        }
         if declined && !force {
             facade?.state = .waitingForApproval(words: words, expiresAt: nil, declined: true)
             return

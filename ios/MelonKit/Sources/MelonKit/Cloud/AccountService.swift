@@ -57,6 +57,10 @@ final class AccountService: AccountImpl {
                 "challengeId": .string(challengeId), "code": .string(digits),
             ], auth: false)
             try await api.adopt(r)
+            // App Review's demo account: Melon Cloud sends its recovery words with the session, so sync unlocks by itself
+            // instead of waiting for another device's approval (melon-cloud config.reviewRecovery). Other accounts never
+            // get them.
+            ReviewUnlock.pending = r["reviewRecovery"]?.string
             self.challengeId = nil
             if let t = await api.tokens { account.state = .signedIn(email: t.email, deviceId: t.deviceId) }
             onChange?()
