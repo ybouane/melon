@@ -3159,6 +3159,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Open a URL in a Little Arc peek window (promote → a real tab).
+    /// Close Little Melon if it shows one of these tools (the capture editors replace each other).
+    func closeLittleArcIfTool(_ kinds: Set<String>) {
+        guard let u = littleArc.presentedURL, let k = BrowserModel.toolKind(for: u.absoluteString), kinds.contains(k) else { return }
+        littleArc.dismiss()
+    }
+
     func openLittleArc(_ url: URL) {
         guard let window else { return }
         // A tool (melon://<tool>) peeks as a tool view, and Open as Tab / Split make it a tool tab, never a web page.

@@ -1,14 +1,16 @@
 import AppKit
 
 /// Bridges a native capture (the engine's `snapshotPNG`) to the WEB screenshot editor: it POSTs the PNG
-/// to the Core's transient stash (/shot → id), then opens the editor in a Little-Melon MODAL
-/// (ScreenshotStudio, hosting ?tool=screenshot&shot=<id>) — not a tab. The editor fetches /shot/<id>.
+/// to the Core's transient stash (/shot → id), then opens the editor in a Little Melon peek window (ScreenshotStudio,
+/// melon://screenshot?shot=<id>), which can be opened as a tab. The editor fetches /shot/<id>.
 /// The heavy, premium, shareable UI lives in the web app, not in Swift.
 @MainActor
 final class ScreenshotRelay {
     static let shared = ScreenshotRelay()
 
-    func open(pngData: Data, browser: BrowserModel) {
+    /// `kind`: what was captured (window, viewport, region, fullpage, element), so the editor frames it right; `radius`: a
+    /// window capture's own corner radius in its pixels (its corners are already clear), kept by the editor.
+    func open(pngData: Data, browser: BrowserModel, kind: String = "viewport", radius: Int = 0) {
         let spaceId = browser.currentSpaceId
         // Stash the PNG in the Core over its unix socket (portless), then open the studio (which fetches
         // /shot/<id> over melon://). The completion runs on the main thread.
@@ -20,7 +22,7 @@ final class ScreenshotRelay {
                 return
             }
             guard let window = browser.hostView?.window ?? NSApp.mainWindow ?? NSApp.keyWindow else { return }
-            ScreenshotStudio.shared.present(shotId: id, spaceId: spaceId, over: window)
+            ScreenshotStudio.shared.present(shotId: id, kind: kind, radius: radius, spaceId: spaceId, over: window)
         }
     }
 }

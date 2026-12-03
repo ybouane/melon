@@ -43,7 +43,7 @@ final class ScreenshotCapture: NSObject {
         let view = host.view
         switch mode {
         case .viewport:
-            if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+            if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "viewport") }
         case .window:
             captureWindow(window: window, browser: browser)
         case .fullPage:
@@ -75,11 +75,13 @@ final class ScreenshotCapture: NSObject {
                     // has nothing behind it, so its see-through parts came out flat), with clear rounded corners.
                     // On a Glass background: a PNG that's see-through itself (its glass semi-transparent). Otherwise
                     // the window as it looks on screen.
+                    // The window's own corner radius in the capture's pixels: the editor keeps those corners.
+                    let radiusPx = Int((await OnScreenWindowCapture.cornerRadius(of: window) * scale).rounded())
                     var shot = await OnScreenWindowCapture.translucentImage(of: window)
                     if shot == nil { shot = try? await OnScreenWindowCapture.image(of: window) }
                     if let cg = shot,
                        let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) {
-                        ScreenshotRelay.shared.open(pngData: png, browser: browser)
+                        ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "window", radius: radiusPx)
                         return
                     }
                     do {
@@ -101,7 +103,7 @@ final class ScreenshotCapture: NSObject {
                         let cg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
                         let rep = NSBitmapImageRep(cgImage: cg)
                         guard let png = rep.representation(using: .png, properties: [:]) else { return }
-                        ScreenshotRelay.shared.open(pngData: png, browser: browser)
+                        ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "window", radius: radiusPx)
                     } catch {
                         NSLog("%@", "[Melon] SCScreenshotManager window capture failed: \(error.localizedDescription)")
                         Self.fallbackWindowCapture(winID: winID, browser: browser)
@@ -120,7 +122,7 @@ final class ScreenshotCapture: NSObject {
         }
         let rep = NSBitmapImageRep(cgImage: cg)
         guard let png = rep.representation(using: .png, properties: [:]) else { return }
-        ScreenshotRelay.shared.open(pngData: png, browser: browser)
+        ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "window")
     }
 
     // MARK: - Full page (scroll + stitch)
@@ -140,7 +142,7 @@ final class ScreenshotCapture: NSObject {
             engine.captureFullPagePNG!(forView: view) { [weak self] data in
                 DispatchQueue.main.async {
                     if let data, !data.isEmpty {
-                        ScreenshotRelay.shared.open(pngData: data, browser: browser)
+                        ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "fullpage")
                     } else {
                         self?.captureFullPageStitch(host: host, view: view, browser: browser)
                     }
@@ -159,7 +161,7 @@ final class ScreenshotCapture: NSObject {
             guard let m = Self.json(await eval(host, metricsJS)),
                   let sh = (m["sh"] as? Double) ?? (m["sh"] as? Int).map(Double.init),
                   let ih = (m["ih"] as? Double) ?? (m["ih"] as? Int).map(Double.init), ih > 0 else {
-                if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+                if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "viewport") }
                 return
             }
             let originalScrollY = (m["sy"] as? Double) ?? 0
@@ -194,7 +196,7 @@ final class ScreenshotCapture: NSObject {
             tile.img.draw(at: NSPoint(x: 0, y: drawY), from: .zero, operation: .copy, fraction: 1)
         }
         out.unlockFocus()
-        if let data = out.pngData() { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+        if let data = out.pngData() { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "fullpage") }
     }
 
     // MARK: - Region (native overlay)
@@ -220,7 +222,7 @@ final class ScreenshotCapture: NSObject {
             let cropPx = CGRect(x: rectInView.minX * sx, y: rectInView.minY * sy,
                                 width: rectInView.width * sx, height: rectInView.height * sy)
             if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
-                ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
+                ScreenshotRelay.shared.open(pngData: cropped, browser: browser, kind: "region")
             }
         }
         overlay.makeKeyAndOrderFront(nil)
@@ -264,7 +266,7 @@ final class ScreenshotCapture: NSObject {
                 if let engine = EngineBridge.shared.engine, engine.captureClipPNG != nil {
                     engine.captureClipPNG!(forView: view, x: x, y: y, width: w, height: h) { data in
                         DispatchQueue.main.async {
-                            if let data, !data.isEmpty { ScreenshotRelay.shared.open(pngData: data, browser: browser) }
+                            if let data, !data.isEmpty { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "element") }
                         }
                     }
                     return
@@ -275,7 +277,7 @@ final class ScreenshotCapture: NSObject {
                 let scale = img.size.height / view.bounds.height
                 let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
                 if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
-                    ScreenshotRelay.shared.open(pngData: cropped, browser: browser)
+                    ScreenshotRelay.shared.open(pngData: cropped, browser: browser, kind: "element")
                 }
                 return
             }

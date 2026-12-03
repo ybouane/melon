@@ -1,6 +1,7 @@
 import AppKit
 
-/// The Screenshot Studio modal — a Little-Melon floating window that hosts the WEB screenshot editor
+/// Opens the capture editors (screenshot, recording) in the browser window's Little Melon peek, which can become a tab.
+/// Fallback when there's no browser window: the Screenshot Studio modal — a floating window that hosts the WEB editor
 /// (an engine WebContents loading ?tool=screenshot&shot=<id>) instead of opening a tab. Centered over
 /// the main window on a dimmed backdrop, rounded card, a thin title bar with a close control, ⎋ to
 /// dismiss. The heavy, premium, shareable editor UI lives in the web app; this is just its frame.
@@ -11,10 +12,14 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     private var panel: StudioPanel?
     private var dim: WindowScrim?
     private var host: WebTabHosting?
+    /// The browser window whose Little Melon shows the editor.
+    private weak var peekOwner: MainWindowController?
 
     /// Present the screenshot editor for a stashed capture `shotId`.
-    func present(shotId: String, spaceId: String?, over parent: NSWindow) {
-        present(tool: "screenshot", params: ["shot": shotId], title: "Screenshot", spaceId: spaceId, over: parent)
+    func present(shotId: String, kind: String = "viewport", radius: Int = 0, spaceId: String?, over parent: NSWindow) {
+        var params = ["shot": shotId, "kind": kind]
+        if radius > 0 { params["radius"] = String(radius) }
+        present(tool: "screenshot", params: params, title: "Screenshot", spaceId: spaceId, over: parent)
     }
     /// Present the video studio for a stashed recording `clipId`.
     func presentVideo(clipId: String, camId: String? = nil, camOffset: Double = 0, radius: Int = 0, spaceId: String?, over parent: NSWindow) {
@@ -27,6 +32,15 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     /// Generic: host a studio tool (`?tool=…`) in the modal over `parent`.
     func present(tool: String, params: [String: String], title: String, spaceId: String?, over parent: NSWindow) {
         dismiss()
+        // A Little Melon peek over the browser window, like any page opened from a link: Open as Tab (or Split) keeps the
+        // live editor, unsaved edits and all. The modal panel below is only for a window that isn't a browser window.
+        var browserWindow: NSWindow? = parent
+        while let w = browserWindow, !(w.windowController is MainWindowController) { browserWindow = w.parent }
+        if let wc = browserWindow?.windowController as? MainWindowController {
+            peekOwner = wc
+            wc.openLittleArc(BrowserModel.toolURL(tool, params: params))
+            return
+        }
         let host = TabFactory.make(spaceId: spaceId)
         self.host = host
         host.load(BrowserModel.toolURL(tool, params: params))   // its Space is the host's (TabFactory above)
@@ -59,6 +73,8 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     @objc private func closeTapped() { dismiss() }
 
     func dismiss() {
+        peekOwner?.closeLittleArcIfTool(["screenshot", "videostudio"])
+        peekOwner = nil
         if let panel { panel.parent?.removeChildWindow(panel); panel.orderOut(nil); self.panel = nil }
         dim?.remove(); dim = nil
         host = nil
