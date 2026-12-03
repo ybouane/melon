@@ -6,6 +6,7 @@
 <!-- App Store product-page header (5244x2950 or 3840x1646): our pixel-art wallpaper, the headline, three real iPhone screens
      (captures/phone/<n>.png). Open as appheader.html#<w>,<h>; appheader.sh renders both sizes. Key content stays centered:
      the App Store crops the header differently per device and orientation. -->
+<link rel="stylesheet" href="phone.css">
 <style>
 @font-face{font-family:"Instrument Serif";font-style:normal;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Regular.woff2) format("woff2")}
 @font-face{font-family:"Instrument Serif";font-style:italic;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Italic.woff2) format("woff2")}
@@ -20,19 +21,15 @@ h1{font-family:"Instrument Serif",serif;font-weight:400;line-height:.98;letter-s
 h1 em{font-style:italic;color:#ffd9c7}
 .sub{margin-top:.6em;font-weight:500;color:rgba(255,255,255,.95);text-shadow:0 2px 30px rgba(0,0,0,.65)}
 .phones{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:flex-start}
-.phone{border-radius:16%/7.4%;padding:2.4%;background:linear-gradient(160deg,#3a3f48,#0d1014 55%,#1a1d22);
-  box-shadow:0 60px 160px rgba(0,0,0,.6),inset 0 0 0 4px rgba(255,255,255,.16)}
-.screen{position:relative;width:100%;aspect-ratio:1320/2868;border-radius:13%/6%;overflow:hidden;background:#000}
-.screen img{position:absolute;inset:0;width:100%;height:100%}
 </style>
 </head>
 <body>
 <div id="stage"><div class="wall"></div><div class="scrim"></div>
 <div class="head"><h1>Every project, <em>its own world.</em></h1><div class="sub">Your Spaces, agents and tools from your Mac, in your pocket.</div></div>
 <div class="phones">
-  <div class="phone"><div class="screen"><img src="captures/phone/2.png"></div></div>
-  <div class="phone"><div class="screen"><img src="captures/phone/1.png"></div></div>
-  <div class="phone"><div class="screen"><img src="captures/phone/3.png"></div></div>
+  <div class="phone iphone"><span class="btn l" style="top:18%;height:5%"></span><span class="btn l" style="top:26%;height:8%"></span><span class="btn l" style="top:36%;height:8%"></span><span class="btn r" style="top:28%;height:12%"></span><span class="btn r" style="top:58%;height:7%"></span><div class="bezel"><div class="screen"><img src="captures/phone/2.png"><div class="island"></div></div></div></div>
+  <div class="phone iphone"><span class="btn l" style="top:18%;height:5%"></span><span class="btn l" style="top:26%;height:8%"></span><span class="btn l" style="top:36%;height:8%"></span><span class="btn r" style="top:28%;height:12%"></span><span class="btn r" style="top:58%;height:7%"></span><div class="bezel"><div class="screen"><img src="captures/phone/1.png"><div class="island"></div></div></div></div>
+  <div class="phone iphone"><span class="btn l" style="top:18%;height:5%"></span><span class="btn l" style="top:26%;height:8%"></span><span class="btn l" style="top:36%;height:8%"></span><span class="btn r" style="top:28%;height:12%"></span><span class="btn r" style="top:58%;height:7%"></span><div class="bezel"><div class="screen"><img src="captures/phone/3.png"><div class="island"></div></div></div></div>
 </div></div>
 <script type="module">
 const [W, H] = location.hash.slice(1).split(",").map(Number);
@@ -53,7 +50,7 @@ const phones = document.querySelector(".phones");
 phones.style.top = Math.round(headBottom + safeH * 0.05) + "px";
 phones.style.gap = gap + "px";
 [...document.querySelectorAll(".phone")].forEach((p, i) => {
-  p.style.width = (i === 1 ? Math.round(pw * 1.12) : pw) + "px";
+  p.style.setProperty("--w", (i === 1 ? Math.round(pw * 1.12) : pw) + "px");
   p.style.marginTop = (i === 1 ? 0 : Math.round(safeH * 0.06)) + "px";
 });
 await Promise.all([...document.images].map((i) => i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })));

@@ -1,0 +1,26 @@
+/* An iPhone 17 Pro Max for the App Store images, drawn to its proportions (440 x 956 pt screen): a thin titanium band
+   with a light rim, a slim even black border, the screen's own corner curve, the Dynamic Island, and the side buttons.
+   Size it with --w (the device width); everything else follows. */
+.iphone{--w:1000px;--edge:calc(var(--w)*.012);--bezel:calc(var(--w)*.026);
+  position:relative;width:var(--w);aspect-ratio:1/2.1305;border-radius:calc(var(--w)*.178);
+  padding:var(--edge);
+  background:linear-gradient(135deg,#8d8a86 0%,#3b3a39 18%,#6f6c68 40%,#2e2d2c 62%,#86837e 82%,#3a3938 100%);
+  box-shadow:0 calc(var(--w)*.09) calc(var(--w)*.16) rgba(0,0,0,.42),0 calc(var(--w)*.02) calc(var(--w)*.04) rgba(0,0,0,.35);}
+.iphone::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:inset 0 0 0 calc(var(--w)*.0025) rgba(255,255,255,.55),inset 0 0 0 calc(var(--w)*.006) rgba(0,0,0,.35)}
+.iphone .bezel{position:relative;width:100%;height:100%;border-radius:calc(var(--w)*.166);background:#050506;padding:var(--bezel)}
+.iphone .screen{position:relative;width:100%;height:100%;border-radius:calc(var(--w)*.141);overflow:hidden;background:#000}
+.iphone .screen img{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* The island: 126 x 37 pt, 11 pt from the top of a 440 pt wide screen. */
+.iphone .island{position:absolute;left:50%;top:2.5%;width:28.6%;height:0;padding-bottom:8.4%;transform:translateX(-50%);
+  border-radius:999px;background:#000}
+.iphone .island::after{content:"";position:absolute;right:13%;top:50%;width:18%;height:0;padding-bottom:18%;transform:translateY(-50%);
+  border-radius:50%;background:radial-gradient(circle at 40% 35%,#1d2a3a,#05070a 70%)}
+/* A faint sheen across the glass. */
+.iphone .screen::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(115deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 32%)}
+/* Buttons: action, volume up and down on the left; power and Camera Control on the right. */
+.iphone .btn{position:absolute;width:calc(var(--w)*.012);border-radius:calc(var(--w)*.006);
+  background:linear-gradient(90deg,#4a4846,#8e8b86 50%,#4a4846)}
+.iphone .btn.l{left:calc(var(--w)*-.009)}
+.iphone .btn.r{right:calc(var(--w)*-.009)}
