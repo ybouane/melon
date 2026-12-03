@@ -49,6 +49,27 @@ export async function saveBlob(blob: Blob, filename: string): Promise<boolean> {
   return true;
 }
 
+/** Where an export will be written, chosen BEFORE a long export: the Save dialog needs the click's user activation,
+ *  which has long expired once a real-time video export finishes. Returns null if the user cancels the dialog. */
+export type SaveTarget = (blob: Blob) => Promise<void>;
+export async function chooseSaveTarget(filename: string): Promise<SaveTarget | null> {
+  const ext = (filename.split(".").pop() || "").toLowerCase();
+  const w = window as PickerWindow;
+  if (!getAutosave() && typeof w.showSaveFilePicker === "function") {
+    try {
+      const handle = await w.showSaveFilePicker({ suggestedName: filename, types: pickTypes(ext) });
+      return async (blob) => {
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+      };
+    } catch (e) {
+      if ((e as DOMException)?.name === "AbortError") return null;
+    }
+  }
+  return async (blob) => triggerDownload(blob, filename);
+}
+
 function triggerDownload(blob: Blob, filename: string): void {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);

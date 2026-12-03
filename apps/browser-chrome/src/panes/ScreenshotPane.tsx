@@ -1,52 +1,39 @@
 /**
- * Screenshot Studio. Opened in a Little-Melon
- * modal after a capture (the native shell stashes the PNG on the Core; we fetch /shot/<id>).
+ * Screenshot Studio, opened after a capture (melon://screenshot?shot=<id>[&kind=window|viewport|region|fullpage|
+ * element][&radius=<px>]); the native shell stashes the PNG on the Core and we fetch /shot/<id>.
  *
- * Composition: the screenshot keeps its OWN aspect ratio; an optional PADDING + GRADIENT background
- * frame surrounds it, with an optional TITLE above and CAPTION below (each with its own font + size).
- * The background is only dropped when padding is 0 AND there is no title AND no caption (then export is
- * the raw screenshot). Annotations (pen · arrow · rectangle · highlight) are stored in SCREENSHOT
- * coordinates, so they stay pinned to the shot when padding / title / caption change. Undo/redo via
- * ⌘Z / ⇧⌘Z (and toolbar). Export by Copy or Save (PNG). All controls come from the shared @melon/ui kit.
+ * Composition (shared with the video studio via editorCompose): the screenshot becomes a rounded card with a soft
+ * layered shadow on a procedural background (studioBackgrounds), with an optional title/subtitle and watermark, grown
+ * to an aspect or social preset. With no padding, a transparent background and no text it exports the raw capture.
+ * A window capture (kind=window) already has its own transparent rounded corners at `radius`: they're kept as-is and
+ * the shadow follows them.
+ *
+ * Annotations (pen · highlighter · arrow · rectangle) and the crop are stored in SCREENSHOT pixels, so they stay pinned
+ * to the shot whatever the frame does. The look (background, frame, fonts, ink) is remembered for the next capture.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
+import { Icon } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { saveBlob, getAutosave, setAutosave } from "./save.js";
-import { computeGeo, paintComposition, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
+import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
+import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
+import { isTransparentBg } from "./studioBackgrounds.js";
+import { aspectById, exportSize } from "./studioStyle.js";
+import {
+  BackgroundSection,
+  FrameSection,
+  SaveOptions,
+  STUDIO_CSS,
+  StudioBar,
+  TextSection,
+  Toast,
+  useFontsReady,
+  useStudioStyle,
+  useToast,
+  type ToolDef,
+} from "./studioUi.js";
 
-// ── Fonts (self-hosted in /public/fonts, linked from index.html → instant, offline) ─────────────────
-const FONTS = [
-  "Inter",
-  "Poppins",
-  "Playfair Display",
-  "Bebas Neue",
-  "Caveat",
-  "Kalam",
-  "Dancing Script",
-  "Permanent Marker",
-];
-/** Force the canvas-needed faces to load, then repaint (canvas can only draw a LOADED font). */
-function useFontsReady(onReady: () => void): void {
-  useEffect(() => {
-    let alive = true;
-    const want = FONTS.flatMap((f) => [`400 24px "${f}"`, `700 24px "${f}"`]);
-    Promise.all(want.map((s) => (document.fonts ? document.fonts.load(s).catch(() => {}) : Promise.resolve()))).then(
-      () => {
-        if (alive) onReady();
-      },
-    );
-    document.fonts?.ready.then(() => {
-      if (alive) onReady();
-    });
-    return () => {
-      alive = false;
-    };
-  }, [onReady]);
-}
-
-// ── Model ───────────────────────────────────────────────────────────────────────────────────────────
 type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect";
 type Crop = { x: number; y: number; w: number; h: number };
 interface EditorState {
@@ -54,126 +41,40 @@ interface EditorState {
   crop: Crop | null;
 }
 
-const GRADIENTS: [string, string][] = [
-  ["#667eea", "#764ba2"],
-  ["#f093fb", "#f5576c"],
-  ["#4facfe", "#00f2fe"],
-  ["#43e97b", "#38f9d7"],
-  ["#fa709a", "#fee140"],
-  ["#30cfd0", "#330867"],
-  ["#0b0b0d", "#3a3a40"],
-  ["#e2e2e7", "#ffffff"],
-];
-const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
-// Output aspect-ratio presets (Default = keep the screenshot's own ratio). A preset grows the frame to
-// that ratio with the (padded, titled) screenshot centered — for square/social exports.
-// `ratio` grows the frame to that aspect ratio; `exact` (social) also fixes the EXPORT pixel size to
-// the platform's real dimensions. Default keeps the screenshot's own ratio.
-interface Preset {
-  name: string;
-  ratio: number | null;
-  exact?: [number, number];
-}
-const PRESETS: Preset[] = [
-  { name: "Default", ratio: null },
-  { name: "1:1", ratio: 1 },
-  { name: "16:9", ratio: 16 / 9 },
-  { name: "9:16", ratio: 9 / 16 },
-  { name: "4:3", ratio: 4 / 3 },
-  { name: "3:4", ratio: 3 / 4 },
-];
-const TOOLS: { id: Tool; icon: string; label: string }[] = [
-  { id: "crop", icon: "crop", label: "Crop" },
-  { id: "pen", icon: "pen", label: "Pen" },
-  { id: "highlight", icon: "highlight", label: "Highlighter" },
-  { id: "arrow", icon: "arrow", label: "Arrow" },
-  { id: "rect", icon: "rect", label: "Rectangle" },
+const TOOLS: ToolDef<Tool>[] = [
+  { id: "crop", icon: "crop", label: "Crop", key: "C" },
+  { id: "pen", icon: "pen", label: "Pen", key: "P" },
+  { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
+  { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
+  { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
 ];
 
-// Remembered style settings (fonts, background, sizes…) — persisted per Core origin so the editor
-// reopens with your last choices.
-const PREFS_KEY = "melon.shotStudio.prefs";
-function loadPrefs(): Record<string, unknown> {
-  try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-/** Font picker that renders the selected font AND every option in its own typeface (a real preview). */
-function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }): ReactNode {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="stu-fontpick">
-      <button className="stu-fontbtn" style={{ fontFamily: `"${value}"` }} onClick={() => setOpen((o) => !o)}>
-        <span>{value}</span>
-        <span className="stu-fontchev">⌄</span>
-      </button>
-      {open && (
-        <>
-          <div className="stu-fontscrim" onClick={() => setOpen(false)} />
-          <div className="stu-fontmenu mln-scroll">
-            {FONTS.map((f) => (
-              <button
-                key={f}
-                className={`stu-fontopt${f === value ? " is-on" : ""}`}
-                style={{ fontFamily: `"${f}"` }}
-                onClick={() => {
-                  onChange(f);
-                  setOpen(false);
-                }}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
+/** Typing in an inspector field must not trigger editor shortcuts. */
+export function isTyping(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
 }
 
 export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
-  const shotId = new URLSearchParams(window.location.search).get("shot") ?? resourceId;
+  const q = new URLSearchParams(window.location.search);
+  const shotId = q.get("shot") ?? resourceId;
+  const kind = q.get("kind") ?? "";
+  // A window capture's own corner radius, in image pixels (its corners are transparent in the PNG).
+  const windowRadius = kind === "window" ? Math.max(0, Number(q.get("radius") ?? "0") || 0) : 0;
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [loadTick, setLoadTick] = useState(0);
   const [fontTick, setFontTick] = useState(0);
   useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
 
-  // Tools / style (style choices restored from the last session).
-  const prefs = useMemo(loadPrefs, []);
+  const [style, update] = useStudioStyle();
   const [tool, setTool] = useState<Tool>("arrow");
-  void fontTick;
-  const [color, setColor] = useState((prefs.color as string) ?? COLORS[0]!);
-  const [width, setWidth] = useState((prefs.width as number) ?? 7);
-
-  // Frame — background defaults to NONE (transparent): padding gives a floating screenshot + shadow on
-  // a transparent PNG. A gradient is opt-in.
-  const [padding, setPadding] = useState((prefs.padding as number) ?? 0);
-  const [gradient, setGradient] = useState<[string, string] | null>(
-    (prefs.gradient as [string, string] | null) ?? null,
-  );
-  const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [titleFont, setTitleFont] = useState((prefs.titleFont as string) ?? FONTS[1]!);
-  const [titleSize, setTitleSize] = useState((prefs.titleSize as number) ?? 120);
-  const [captionFont, setCaptionFont] = useState((prefs.captionFont as string) ?? FONTS[0]!);
-  const [captionSize, setCaptionSize] = useState((prefs.captionSize as number) ?? 66);
-
-  // Remember style choices for next time.
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize }),
-      );
-    } catch {
-      /* ignore */
-    }
-  }, [color, width, padding, gradient, titleFont, titleSize, captionFont, captionSize]);
+  const [toast, flash] = useToast();
+  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
@@ -200,22 +101,13 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     setState(next);
   }, [state]);
 
-  // Live (uncommitted) drawing
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [cropDraft, setCropDraft] = useState<{ a: Pt; b: Pt } | null>(null);
-  const [toast, setToast] = useState("");
-  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
-  // Switching to the highlighter auto-selects yellow (the classic marker colour); other tools keep
-  // the current colour.
+  // Switching to the highlighter auto-selects yellow (the classic marker colour); other tools keep the colour.
   const pickTool = (t: Tool) => {
     setTool(t);
-    if (t === "highlight") setColor("#ffd60a");
-  };
-  // Picking a colour background floats the screenshot — give it breathing room if there's none yet.
-  const pickGradient = (g: [string, string] | null) => {
-    setGradient(g);
-    if (g && padding < 24) setPadding(96);
+    if (t === "highlight") update({ annColor: "#ffd60a" });
   };
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -224,62 +116,45 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // Load the captured image.
   useEffect(() => {
     if (!shotId) return;
+    setLoadError(false);
     const im = new Image();
     im.onload = () => setImg(im);
+    im.onerror = () => setLoadError(true);
     im.src = `/shot/${shotId}`;
-  }, [shotId]);
-
-  // ⌘Z / ⇧⌘Z.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        e.shiftKey ? redo() : undo();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo]);
+  }, [shotId, loadTick]);
 
   // Source rect after crop (image space).
   const src = useMemo<Crop>(() => {
     if (!img) return { x: 0, y: 0, w: 0, h: 0 };
     return state.crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
   }, [img, state.crop]);
+  const rscale = rscaleFor(src.w);
 
-  // Sizes (fonts, brush, arrows) are stored RELATIVE to the image: the slider values are calibrated for
-  // a 1200px-wide reference and scaled by the real capture width, so a tiny thumbnail and a huge
-  // full-page capture both get a proportionate (never microscopic) title/stroke.
-  const SIZE_REF = 1200;
-  const rscale = useMemo(() => (src.w || SIZE_REF) / SIZE_REF, [src.w]);
-
-  // SHARED composition with the video studio (editorCompose) → identical wrapping/spacing/grain.
+  // A crop cuts the window's own corners away → then it's an ordinary rectangle that gets the chosen radius.
+  const ownCorners = windowRadius > 0 && !state.crop;
+  const aspect = aspectById(style.aspect);
   const frameOpts: FrameOpts = useMemo(
     () => ({
-      padding,
+      style,
       title,
       caption,
-      titleFont,
-      captionFont,
-      titleSize,
-      captionSize,
-      gradient,
-      ratio: preset.ratio ?? null,
+      ratio: aspect.ratio,
+      mediaRadius: ownCorners ? windowRadius : 0,
+      ownCorners,
     }),
-    [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset],
+    // fontTick: re-wrap text once web fonts have loaded (measurement depends on them).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [style, title, caption, aspect, ownCorners, windowRadius, fontTick],
   );
   const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
+  const out = exportSize(geo.w, geo.h, aspect);
 
-  // ── Painter (shared with the video studio) ──────────────────────────────────────────────────────────
   const paint = useCallback(
     (ctx: CanvasRenderingContext2D, scale: number) => {
       if (!img) return;
-      void fontTick;
       paintComposition(ctx, scale, {
         geo,
-        gradient,
-        titleFont,
-        captionFont,
+        opts: frameOpts,
         media: img,
         mediaW: src.w,
         mediaH: src.h,
@@ -288,22 +163,21 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         draft,
       });
     },
-    [img, geo, gradient, src, state.annotations, draft, titleFont, captionFont, fontTick],
+    [img, geo, frameOpts, src, state.annotations, draft],
   );
 
-  // Fit-to-wrapper render.
+  // Fit-to-stage render.
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
   useEffect(() => {
     const el = wrapRef.current;
     const cv = canvasRef.current;
     if (!el || !cv || !img) return;
     const fit = () => {
-      const aw = el.clientWidth - 48;
-      const ah = el.clientHeight - 48;
-      const scale = Math.min(aw / geo.w, ah / geo.h, 1);
+      const m = el.clientWidth < 700 ? 28 : 48;
+      const scale = Math.min((el.clientWidth - m * 2) / geo.w, (el.clientHeight - m * 2) / geo.h, 1.5);
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(geo.w * scale * dpr);
-      cv.height = Math.round(geo.h * scale * dpr);
+      cv.width = Math.max(1, Math.round(geo.w * scale * dpr));
+      cv.height = Math.max(1, Math.round(geo.h * scale * dpr));
       cv.style.width = `${geo.w * scale}px`;
       cv.style.height = `${geo.h * scale}px`;
       const ctx = cv.getContext("2d")!;
@@ -317,10 +191,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     return () => ro.disconnect();
   }, [img, geo, paint]);
 
-  // ── Pointer → ORIGINAL image coords ────────────────────────────────────────────────────────────────
+  // ── Pointer → ORIGINAL image coords ──────────────────────────────────────────────────────────────
   const toOut = (e: React.PointerEvent): Pt => {
-    const cv = canvasRef.current!;
-    const r = cv.getBoundingClientRect();
+    const r = canvasRef.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / view.scale, y: (e.clientY - r.top) / view.scale };
   };
   const toImg = (e: React.PointerEvent): Pt => {
@@ -329,7 +202,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   };
 
   const onDown = (e: React.PointerEvent) => {
-    if (!img) return;
+    if (!img || e.button !== 0) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (tool === "crop") {
       setCropDraft({ a: toOut(e), b: toOut(e) });
@@ -337,7 +210,8 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     }
     const p = toImg(e);
     // Stroke widths are stored in image pixels, scaled to the capture so they read the same on any size.
-    const w = width * rscale;
+    const w = style.annWidth * rscale;
+    const color = style.annColor;
     if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
     else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
@@ -353,12 +227,11 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const onUp = () => {
     if (cropDraft && img) {
       const { a, b } = cropDraft;
-      // Crop rect in ORIGINAL image space (out-space → image-space).
       const iw = img.naturalWidth,
         ih = img.naturalHeight;
       const clampX = (v: number) => Math.max(0, Math.min(v, iw));
       const clampY = (v: number) => Math.max(0, Math.min(v, ih));
-      // Clamp BOTH corners to the image bounds so a drag past any edge never extends beyond the picture.
+      // Clamp BOTH corners to the image so a drag past any edge never extends beyond the picture.
       const x1 = clampX(Math.min(a.x, b.x) - geo.imgX + src.x);
       const y1 = clampY(Math.min(a.y, b.y) - geo.imgY + src.y);
       const x2 = clampX(Math.max(a.x, b.x) - geo.imgX + src.x);
@@ -384,192 +257,158 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────
   const renderFull = (): HTMLCanvasElement => {
     const c = document.createElement("canvas");
-    if (preset.exact) {
-      // Export at the platform's exact pixel size (the frame ratio already matches the preset).
-      [c.width, c.height] = preset.exact;
-      paint(c.getContext("2d")!, c.width / geo.w);
-    } else {
-      c.width = Math.round(geo.w);
-      c.height = Math.round(geo.h);
-      paint(c.getContext("2d")!, 1);
-    }
+    c.width = out.w;
+    c.height = out.h;
+    paint(c.getContext("2d")!, out.scale);
     return c;
   };
-  const flash = (m: string) => {
-    setToast(m);
-    window.setTimeout(() => setToast(""), 1500);
-  };
+  const toBlob = () => new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
   const copy = async () => {
     try {
-      const blob = await new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
-      if (blob) {
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-        flash("Copied to clipboard");
-      }
+      // Hand the clipboard a promise so the write starts inside the user gesture (Chromium requires it).
+      await navigator.clipboard.write([
+        new ClipboardItem({ "image/png": toBlob().then((b) => b ?? Promise.reject(new Error("render"))) }),
+      ]);
+      flash("Copied to clipboard");
     } catch {
-      flash("Copy failed");
+      flash("Couldn't copy the image", "error");
     }
   };
   const download = async () => {
-    const blob = await new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
+    const blob = await toBlob();
     if (!blob) {
-      flash("Save failed");
+      flash("Couldn't render the image", "error");
       return;
     }
     const ok = await saveBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
-    if (ok) flash("Saved");
+    if (ok) flash(askWhereToSave ? "Saved" : "Saved to Downloads");
   };
 
-  // ── UI ──────────────────────────────────────────────────────────────────────────────────────────
+  // Keyboard: ⌘Z / ⇧⌘Z, ⌘C copy, ⌘S save, tool letters.
+  const keyRef = useRef({ undo, redo, copy, download, pickTool });
+  keyRef.current = { undo, redo, copy, download, pickTool };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping()) return;
+      const k = e.key.toLowerCase();
+      const r = keyRef.current;
+      if (e.metaKey || e.ctrlKey) {
+        if (k === "z") {
+          e.preventDefault();
+          if (e.shiftKey) r.redo();
+          else r.undo();
+        } else if (k === "c" && !window.getSelection()?.toString()) {
+          e.preventDefault();
+          void r.copy();
+        } else if (k === "s") {
+          e.preventDefault();
+          void r.download();
+        }
+        return;
+      }
+      if (e.altKey) return;
+      const t = TOOLS.find((x) => x.key?.toLowerCase() === k);
+      if (t) r.pickTool(t.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const clear = isTransparentBg(style.bg);
+
   return (
-    <div className="stu-root">
-      <style>{CSS}</style>
+    <div className="sx-root">
+      <style>{STUDIO_CSS + EDITOR_CONTROLS_CSS}</style>
 
-      <div className="mln-toolbar stu-toolbar">
-        <div className="mln-row">
-          {TOOLS.map((t) => (
-            <IconButton key={t.id} on={tool === t.id} title={t.label} onClick={() => pickTool(t.id)}>
-              <Icon name={t.icon} />
-            </IconButton>
-          ))}
-        </div>
-        <div className="mln-sep" />
-        <div className="mln-row" style={{ gap: 6 }}>
-          {COLORS.map((c) => (
-            <Swatch key={c} color={c} on={color === c} onClick={() => setColor(c)} />
-          ))}
-        </div>
-        <div className="mln-sep" />
-        <div className="stu-thick">
-          <span className="mln-label">Size</span>
-          <div style={{ width: 110 }}>
-            <Slider value={width} min={1} max={16} onChange={setWidth} />
-          </div>
-        </div>
-        <div style={{ flex: 1 }} />
-        <IconButton title="Undo (⌘Z)" disabled={!undoStack.current.length} onClick={undo}>
-          <Icon name="undo" />
-        </IconButton>
-        <IconButton title="Redo (⇧⌘Z)" disabled={!redoStack.current.length} onClick={redo}>
-          <Icon name="redo" />
-        </IconButton>
-        <div className="mln-sep" />
-        <TextButton onClick={copy} title="Copy to clipboard">
+      <StudioBar
+        tools={TOOLS}
+        tool={tool}
+        onTool={pickTool}
+        color={style.annColor}
+        width={style.annWidth}
+        onColor={(c) => update({ annColor: c })}
+        onWidth={(w) => update({ annWidth: w })}
+        canUndo={undoStack.current.length > 0}
+        canRedo={redoStack.current.length > 0}
+        onUndo={undo}
+        onRedo={redo}
+      >
+        <button className="mln-btn sx-act" onClick={copy} disabled={!img} title="Copy image (⌘C)">
           <Icon name="copy" size={15} /> Copy
-        </TextButton>
-        <TextButton variant="primary" onClick={download} title="Save PNG">
+        </button>
+        <button className="mln-btn mln-btn--primary sx-act" onClick={download} disabled={!img} title="Save PNG (⌘S)">
           <Icon name="download" size={15} /> Save
-        </TextButton>
-      </div>
+        </button>
+      </StudioBar>
 
-      <div className="stu-body">
-        <div className="stu-stage mln-scroll" ref={wrapRef}>
-          <div className="stu-frame" style={{ width: view.w, height: view.h }}>
+      <div className="sx-body">
+        <div className="sx-stage" ref={wrapRef}>
+          <div
+            className={`sx-frame${clear ? " is-clear" : ""}`}
+            style={{ width: view.w, height: view.h, display: img ? undefined : "none" }}
+          >
             <canvas
               ref={canvasRef}
-              className="stu-canvas"
+              className="sx-canvas"
               style={{ cursor: "crosshair" }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
+              onPointerCancel={onUp}
             />
-            {cropDraft && <div className="stu-croprect" style={cropStyle(cropDraft, view.scale)} />}
+            {cropDraft && <div className="sx-croprect" style={cropStyle(cropDraft, view.scale)} />}
           </div>
-          {!img && <div className="stu-loading">Loading capture…</div>}
+          {!img && !loadError && (
+            <div className="sx-skel" aria-label="Loading capture">
+              <span className="mln-skeleton" />
+            </div>
+          )}
+          {loadError && (
+            <div className="mln-empty">
+              <div className="mln-empty__icon">
+                <Icon name="viewport" />
+              </div>
+              <div className="mln-empty__title">This capture couldn't be loaded</div>
+              <div className="mln-empty__hint">It may have expired. Try again, or take a new screenshot.</div>
+              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>
+                Try again
+              </button>
+            </div>
+          )}
         </div>
 
-        <aside className="stu-side mln-scroll">
-          <PanelSection label="Size">
-            <div className="stu-presets">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.name}
-                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
-                  onClick={() => setPreset(p)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </PanelSection>
-
-          <PanelSection label="Background">
-            <div className="stu-grads">
-              {/* None = transparent (default): a floating screenshot + drop shadow, alpha PNG. */}
-              <button
-                className={`stu-grad stu-grad--none${gradient === null ? " is-on" : ""}`}
-                title="Transparent"
-                onClick={() => setGradient(null)}
-              />
-              {GRADIENTS.map((g, i) => (
-                <button
-                  key={i}
-                  className={`stu-grad${gradient === g ? " is-on" : ""}`}
-                  style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
-                  onClick={() => pickGradient(g)}
-                />
-              ))}
-            </div>
-          </PanelSection>
-
-          <PanelSection label="Padding">
-            <Slider value={padding} min={0} max={260} onChange={setPadding} />
-            <div className="stu-hint">
-              {padding === 0 && !title && !caption ? "No frame — raw screenshot" : `${padding}px`}
-            </div>
-          </PanelSection>
-
-          <PanelSection label="Title">
-            <TextInput value={title} onChange={setTitle} placeholder="Add a title above…" />
-            {title.trim() !== "" && (
-              <div className="stu-textopts">
-                <FontPicker value={titleFont} onChange={setTitleFont} />
-                <div className="stu-sizerow">
-                  <span className="mln-label">Size</span>
-                  <Slider value={titleSize} min={40} max={260} onChange={setTitleSize} />
-                </div>
-              </div>
+        <aside className="sx-insp mln-scroll" aria-label="Style">
+          <BackgroundSection spec={style.bg} onChange={(bg) => update({ bg })} />
+          <FrameSection
+            style={style}
+            update={update}
+            ownCorners={ownCorners}
+            outputLabel={img ? `${out.w} × ${out.h}` : undefined}
+          />
+          <TextSection
+            title={title}
+            caption={caption}
+            setTitle={setTitle}
+            setCaption={setCaption}
+            style={style}
+            update={update}
+          />
+          <SaveOptions
+            ask={askWhereToSave}
+            onAsk={(v) => {
+              setAskWhereToSave(v);
+              setAutosave(!v);
+            }}
+          >
+            {state.crop && (
+              <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>
+                <Icon name="crop" size={15} /> Reset crop
+              </button>
             )}
-          </PanelSection>
-
-          <PanelSection label="Caption">
-            <TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" />
-            {caption.trim() !== "" && (
-              <div className="stu-textopts">
-                <FontPicker value={captionFont} onChange={setCaptionFont} />
-                <div className="stu-sizerow">
-                  <span className="mln-label">Size</span>
-                  <Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} />
-                </div>
-              </div>
-            )}
-          </PanelSection>
-
-          {state.crop && (
-            <TextButton variant="ghost" onClick={() => commit({ ...state, crop: null })}>
-              Reset crop
-            </TextButton>
-          )}
-
-          <PanelSection label="Save">
-            <label className="stu-check">
-              <input
-                type="checkbox"
-                checked={askWhereToSave}
-                onChange={(e) => {
-                  setAskWhereToSave(e.target.checked);
-                  setAutosave(!e.target.checked);
-                }}
-              />
-              <span>Ask where to save</span>
-            </label>
-            <div className="stu-hint">
-              {askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}
-            </div>
-          </PanelSection>
+          </SaveOptions>
         </aside>
       </div>
-      {toast && <div className="mln-toast">{toast}</div>}
+      <Toast toast={toast} />
     </div>
   );
 }
@@ -582,48 +421,3 @@ function cropStyle(c: { a: Pt; b: Pt }, scale: number): React.CSSProperties {
     height: Math.abs(c.b.y - c.a.y) * scale,
   };
 }
-
-const CSS = `
-.stu-root{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:13px/1.4 var(--font-ui)}
-.stu-toolbar{flex-wrap:wrap;row-gap:8px}
-.stu-thick{display:flex;align-items:center;gap:10px}
-.stu-body{flex:1;display:flex;min-height:0}
-.stu-stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:
-  radial-gradient(circle at 50% 0%, #1f2024, var(--bg-sunken));padding:24px;position:relative}
-.stu-frame{position:relative}
-.stu-canvas{display:block;border-radius:8px}
-.stu-croprect{position:absolute;border:1.5px dashed #fff;background:rgba(10,132,255,.14);pointer-events:none;border-radius:4px}
-.stu-loading{position:absolute;color:var(--text-faint)}
-.stu-side{width:248px;background:var(--bg-panel);border-left:1px solid var(--border-subtle);padding:16px;overflow-y:auto}
-.stu-grads{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
-.stu-grad{height:34px;border-radius:9px;border:2px solid transparent;cursor:pointer;transition:transform .14s var(--ease)}
-.stu-grad:hover{transform:scale(1.06)}
-.stu-grad.is-on{border-color:var(--bg-panel);box-shadow:0 0 0 2px var(--accent)}
-.stu-grad--none{background:
-  linear-gradient(45deg,#3a3b40 25%,transparent 25%,transparent 75%,#3a3b40 75%) 0 0/12px 12px,
-  linear-gradient(45deg,#3a3b40 25%,#222327 25%,#222327 75%,#3a3b40 75%) 6px 6px/12px 12px,#222327}
-/* Transparency checkerboard sits ONLY behind the exported image (the frame), not the whole stage. */
-.stu-frame{background-image:
-  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%),
-  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);
-  background-size:18px 18px;background-position:0 0,9px 9px;background-color:#2b2c31;border-radius:8px}
-.stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
-.stu-socials{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.stu-preset{height:30px;padding:0 4px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui);transition:all .14s var(--ease)}
-.stu-preset:hover{background:var(--bg-hover);color:var(--text)}
-.stu-preset.is-on{background:var(--accent-grad);border-color:transparent;color:#fff}
-.stu-fontpick{position:relative}
-.stu-fontbtn{width:100%;height:var(--control-h);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px;background:var(--bg-sunken);border:1px solid var(--border);border-radius:var(--radius-lg);color:var(--text);cursor:pointer;font-size:14px}
-.stu-fontbtn:hover{border-color:var(--border-strong)}
-.stu-fontchev{font-size:13px;color:var(--text-faint)}
-.stu-fontscrim{position:fixed;inset:0;z-index:40}
-.stu-fontmenu{position:absolute;z-index:41;top:calc(var(--control-h) + 6px);left:0;right:0;max-height:280px;overflow-y:auto;background:var(--bg-raised);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);padding:5px}
-.stu-fontopt{display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:transparent;color:var(--text);border-radius:8px;cursor:pointer;font-size:17px;line-height:1}
-.stu-fontopt:hover{background:var(--bg-hover)}
-.stu-fontopt.is-on{background:var(--accent-soft);color:var(--text)}
-.stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
-.stu-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer;user-select:none}
-.stu-check input{accent-color:var(--accent);width:14px;height:14px}
-.stu-textopts{margin-top:9px;display:flex;flex-direction:column;gap:9px}
-.stu-sizerow{display:flex;align-items:center;gap:10px}
-`;

@@ -1,79 +1,79 @@
 /**
- * Video Studio — the screen-recording counterpart of the Screenshot Studio, opened in a Little-Melon
- * modal after a recording. It reuses the SAME frame composition (size preset · transparent/gradient
- * background · padding · title · caption) but around a VIDEO, plus a TRIM timeline. Preview and export
- * share one canvas paint loop: the canvas continuously draws the current video frame inside the frame;
- * Save records that canvas (canvas.captureStream → MediaRecorder) over the trimmed range to a .webm.
+ * Video Studio — the screen-recording counterpart of the Screenshot Studio (melon://videostudio?clip=<id>
+ * [&cam=<id>&camOffset=<s>][&radius=<px>]). It reuses the SAME composition (editorCompose: background preset, rounded
+ * card + layered shadow, title/subtitle, watermark, aspect/social presets) and inspector, around a VIDEO, plus a TRIM
+ * timeline and the webcam bubble.
+ *
+ * Preview and export share one paint: the static parts (background, shadow, text) are a cached plate bitmap, so a
+ * frame is just plate + video frame + annotations + camera. Export plays a SEPARATE offscreen video through the trimmed
+ * range in real time and records the composed canvas (canvas.captureStream → MediaRecorder), with a progress card,
+ * Cancel, and editing locked meanwhile.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { Icon, IconButton, Slider, Swatch, TextButton, TextInput, PanelSection } from "@melon/ui";
+import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
-import { saveBlob, getAutosave, setAutosave } from "./save.js";
+import { chooseSaveTarget, getAutosave, setAutosave } from "./save.js";
 import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
-import { FontPicker, EDITOR_CONTROLS_CSS } from "./editorControls.js";
+import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
+import { isTransparentBg } from "./studioBackgrounds.js";
+import { aspectById, exportProgress, exportSize, fmtDuration, type ExportProgress } from "./studioStyle.js";
+import {
+  BackgroundSection,
+  FrameSection,
+  Row,
+  SaveOptions,
+  Section,
+  STUDIO_CSS,
+  StudioBar,
+  TextSection,
+  Toast,
+  useFontsReady,
+  useStudioStyle,
+  useToast,
+  type ToolDef,
+} from "./studioUi.js";
+import { isTyping } from "./ScreenshotPane.js";
 
-interface Preset {
-  name: string;
-  ratio: number | null;
-}
-const PRESETS: Preset[] = [
-  { name: "Default", ratio: null },
-  { name: "1:1", ratio: 1 },
-  { name: "16:9", ratio: 16 / 9 },
-  { name: "9:16", ratio: 9 / 16 },
-  { name: "4:3", ratio: 4 / 3 },
-  { name: "3:4", ratio: 3 / 4 },
-];
-const GRADIENTS: [string, string][] = [
-  ["#667eea", "#764ba2"],
-  ["#f093fb", "#f5576c"],
-  ["#4facfe", "#00f2fe"],
-  ["#43e97b", "#38f9d7"],
-  ["#fa709a", "#fee140"],
-  ["#30cfd0", "#330867"],
-  ["#0b0b0d", "#3a3a40"],
-  ["#e2e2e7", "#ffffff"],
-];
-const COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
 type Tool = "none" | "pen" | "highlight" | "arrow" | "rect";
-const TOOLS: { id: Tool; icon: string; label: string }[] = [
-  { id: "pen", icon: "pen", label: "Pen" },
-  { id: "highlight", icon: "highlight", label: "Highlighter" },
-  { id: "arrow", icon: "arrow", label: "Arrow" },
-  { id: "rect", icon: "rect", label: "Rectangle" },
+const TOOLS: ToolDef<Tool>[] = [
+  { id: "pen", icon: "pen", label: "Pen", key: "P" },
+  { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
+  { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
+  { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
 ];
+// Real-time encoders choke on huge canvases: cap the long side (a Retina window recording + padding can exceed 4K).
+const VIDEO_MAX_LONG = 3840;
+
 export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
-  const clipId = new URLSearchParams(window.location.search).get("clip") ?? resourceId;
+  const q = new URLSearchParams(window.location.search);
+  const clipId = q.get("clip") ?? resourceId;
   // The webcam, recorded beside the screen (its own clip), and how many seconds after the screen it started.
-  const camId = new URLSearchParams(window.location.search).get("cam");
-  const camOffset = Number(new URLSearchParams(window.location.search).get("camOffset") ?? "0") || 0;
+  const camId = q.get("cam");
+  const camOffset = Number(q.get("camOffset") ?? "0") || 0;
   // A recorded window's corner radius, in the video's pixels: its corners are drawn round, as on screen.
-  const mediaRadius = Number(new URLSearchParams(window.location.search).get("radius") ?? "0") || 0;
+  const mediaRadius = Math.max(0, Number(q.get("radius") ?? "0") || 0);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [loadTick, setLoadTick] = useState(0);
   const [firstFrame, setFirstFrame] = useState(false);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
   const [trim, setTrim] = useState<[number, number]>([0, 0]);
 
-  const [preset, setPreset] = useState<Preset>(PRESETS[0]!);
-  const [padding, setPadding] = useState(48);
-  const [gradient, setGradient] = useState<[string, string] | null>(null);
+  const [style, update] = useStudioStyle();
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
-  const [titleSize, setTitleSize] = useState(120);
-  const [captionSize, setCaptionSize] = useState(66);
-  const [titleFont, setTitleFont] = useState("Poppins");
-  const [captionFont, setCaptionFont] = useState("Inter");
-  const [exporting, setExporting] = useState(false);
-  const [toast, setToast] = useState("");
+  const [fontTick, setFontTick] = useState(0);
+  useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
+  const [toast, flash] = useToast();
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
   const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
   // The camera bubble over the recording: its shape, size (share of the video's shorter side) and corner.
@@ -82,10 +82,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [camCorner, setCamCorner] = useState<CamCorner>("bl");
   const camRef = useRef<HTMLVideoElement | null>(null);
 
+  // Export: null when idle, else live progress. `cancelRef` stops the running export and discards it.
+  const [progress, setProgress] = useState<ExportProgress | null>(null);
+  const cancelRef = useRef<(() => void) | null>(null);
+  const exporting = progress != null;
+  // Lock the inspector while exporting (inert: no focus, no clicks) — edits mid-export would change the output.
+  const inspRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    inspRef.current?.toggleAttribute("inert", exporting);
+  }, [exporting]);
+
   // Annotations (static overlay drawn on every frame — the screenshot tools brought into video).
   const [tool, setTool] = useState<Tool>("none");
-  const [color, setColor] = useState(COLORS[0]!);
-  const [width, setWidth] = useState(7);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
@@ -103,7 +111,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     });
   const pickTool = (t: Tool) => {
     setTool(t);
-    if (t === "highlight") setColor("#ffd60a");
+    if (t === "highlight") update({ annColor: "#ffd60a" });
   };
 
   // Build the offscreen <video> once.
@@ -111,6 +119,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (!clipId) return;
     setReady(false);
     setFirstFrame(false);
+    setLoadError(false);
     const v = document.createElement("video");
     v.src = `/clip/${clipId}`;
     v.crossOrigin = "anonymous";
@@ -121,24 +130,26 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       setDuration(v.duration || 0);
       setTrim([0, v.duration || 0]);
       setReady(true);
-      // A paused video at t=0 hasn't decoded a frame yet → the preview would be BLACK. Nudge the
-      // playhead a hair to force the first frame to decode; the paint loop then shows it.
+      // A paused video at t=0 hasn't decoded a frame yet → the preview would be BLACK. Nudge the playhead a hair
+      // to force the first frame to decode; the paint loop then shows it.
       try {
         v.currentTime = Math.min(0.1, (v.duration || 1) * 0.01);
       } catch {
         /* ignore */
       }
     };
-    // First decoded frame is ready → drop the spinner.
+    v.onerror = () => setLoadError(true);
+    // First decoded frame is ready → drop the skeleton.
     v.onseeked = () => setFirstFrame(true);
     v.oncanplay = () => setFirstFrame(true);
     v.ontimeupdate = () => setCur(v.currentTime);
+    v.onpause = () => setPlaying(false);
     videoRef.current = v;
     return () => {
       v.pause();
       v.src = "";
     };
-  }, [clipId]);
+  }, [clipId, loadTick]);
 
   // The camera's own <video>, kept in step with the recording's while previewing.
   useEffect(() => {
@@ -157,11 +168,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [camId]);
 
-  const sw = videoRef.current?.videoWidth || 1280;
-  const sh = videoRef.current?.videoHeight || 720;
+  const sw = (ready && videoRef.current?.videoWidth) || 1280;
+  const sh = (ready && videoRef.current?.videoHeight) || 720;
 
-  // Build a filmstrip (sampled thumbnails) for the timeline, from a SEPARATE offscreen video so it
-  // doesn't fight the preview/playback video for the playhead.
+  // Build a filmstrip (sampled thumbnails) for the timeline, from a SEPARATE offscreen video so it doesn't fight
+  // the preview/playback video for the playhead.
   useEffect(() => {
     if (!clipId || !ready || duration <= 0) return;
     let canceled = false;
@@ -202,41 +213,32 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       fv.src = "";
     };
   }, [clipId, ready, duration, sw, sh]);
-  // SHARED composition with the screenshot studio (editorCompose) → identical wrapping/spacing/grain.
+
+  const aspect = aspectById(style.aspect);
   const frameOpts: FrameOpts = useMemo(
-    () => ({
-      padding,
-      title,
-      caption,
-      titleFont,
-      captionFont,
-      titleSize,
-      captionSize,
-      gradient,
-      ratio: preset.ratio ?? null,
-    }),
-    [padding, title, caption, titleFont, captionFont, titleSize, captionSize, gradient, preset],
+    () => ({ style, title, caption, ratio: aspect.ratio, mediaRadius }),
+    // fontTick: re-wrap text once web fonts have loaded.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [style, title, caption, aspect, mediaRadius, fontTick],
   );
   const geo = useMemo(() => computeGeo(sw, sh, frameOpts), [sw, sh, frameOpts]);
+  const out = exportSize(geo.w, geo.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true });
 
-  // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so
-  // the on-screen preview doesn't visibly play during export.
+  // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so the
+  // on-screen preview doesn't visibly play during export.
   const paint = useCallback(
     (ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement, cam?: HTMLVideoElement | null) => {
       const v = vid ?? videoRef.current;
       if (!v) return;
       paintComposition(ctx, scale, {
         geo,
-        gradient,
-        titleFont,
-        captionFont,
+        opts: frameOpts,
         media: v,
         mediaW: sw,
         mediaH: sh,
         crop: null,
         annotations,
         draft,
-        mediaRadius,
       });
       const c = cam === undefined ? camRef.current : cam;
       if (c && camShape !== "off") {
@@ -245,35 +247,37 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         paintCamera(ctx, scale, c, { x: geo.imgX, y: geo.imgY, w: sw, h: sh }, camShape, camSize / 100, camCorner);
       }
     },
-    [geo, gradient, titleFont, captionFont, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset, mediaRadius],
+    [geo, frameOpts, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset],
   );
 
-  // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the
-  // latest paint/geo through refs — so editing (annotations, padding, title…) never tears down and
-  // recreates the loop, which previously blanked the canvas for a frame on every change (the flicker).
+  // Preview render. The rAF loop and the canvas sizing are SEPARATE effects, and the loop reads the latest
+  // paint/geo through refs — so editing never tears down and recreates the loop (that blanked the canvas for a
+  // frame on every change).
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
   const paintRef = useRef(paint);
   paintRef.current = paint;
   const geoRef = useRef(geo);
   geoRef.current = geo;
+  const sizeTick = useRef(0);
 
-  // Sizing only (when geo changes or the stage resizes); repaint immediately so the resize never shows
-  // a blank frame.
+  // Sizing only (when geo changes or the stage resizes); repaint immediately so a resize never shows a blank frame.
   useEffect(() => {
     const el = wrapRef.current,
       cv = canvasRef.current;
     if (!el || !cv || !ready) return;
     const fit = () => {
       const g = geoRef.current;
-      const scale = Math.min((el.clientWidth - 48) / g.w, (el.clientHeight - 48) / g.h, 1);
+      const m = el.clientWidth < 700 ? 24 : 40;
+      const scale = Math.min((el.clientWidth - m * 2) / g.w, (el.clientHeight - m * 2) / g.h, 1);
       const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.round(g.w * scale * dpr);
-      cv.height = Math.round(g.h * scale * dpr);
+      cv.width = Math.max(1, Math.round(g.w * scale * dpr));
+      cv.height = Math.max(1, Math.round(g.h * scale * dpr));
       cv.style.width = `${g.w * scale}px`;
       cv.style.height = `${g.h * scale}px`;
       const cx = cv.getContext("2d")!;
       cx.setTransform(dpr, 0, 0, dpr, 0, 0);
       paintRef.current(cx, scale);
+      sizeTick.current++;
       setView({ scale, w: g.w * scale, h: g.h * scale });
     };
     fit();
@@ -282,17 +286,34 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return () => ro.disconnect();
   }, [ready, geo]);
 
-  // The continuous draw loop — set up ONCE per recording, persists across edits.
+  // The continuous draw loop — set up ONCE per recording. It only repaints when something changed (a new frame,
+  // an edit, a resize, the camera moving), so a paused editor costs nothing.
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv || !ready) return;
     let raf = 0;
+    let last: unknown[] = [];
     const loop = () => {
-      const cx = cv.getContext("2d")!;
-      const dpr = window.devicePixelRatio || 1;
-      const scale = cv.width / dpr / geoRef.current.w;
-      cx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paintRef.current(cx, scale);
+      const v = videoRef.current;
+      const c = camRef.current;
+      const sig = [
+        paintRef.current,
+        v?.currentTime,
+        v?.paused,
+        v?.readyState,
+        c?.currentTime,
+        c?.readyState,
+        sizeTick.current,
+        cv.width,
+      ];
+      if (sig.some((x, i) => x !== last[i])) {
+        last = sig;
+        const cx = cv.getContext("2d")!;
+        const dpr = window.devicePixelRatio || 1;
+        const scale = cv.width / dpr / geoRef.current.w;
+        cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        paintRef.current(cx, scale);
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
@@ -315,7 +336,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
   const togglePlay = () => {
     const v = videoRef.current;
-    if (!v) return;
+    if (!v || exporting) return;
     if (v.paused) {
       if (v.currentTime < trim[0] || v.currentTime >= trim[1]) v.currentTime = trim[0];
       void v.play();
@@ -339,10 +360,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return { x: (e.clientX - r.left) / view.scale - geo.imgX, y: (e.clientY - r.top) / view.scale - geo.imgY };
   };
   const onDown = (e: React.PointerEvent) => {
-    if (tool === "none") return;
+    if (tool === "none" || exporting || e.button !== 0) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = toImg(e);
-    const w = width * rscaleFor(sw); // stroke widths in video pixels, scaled to the recording resolution
+    const w = style.annWidth * rscaleFor(sw); // stroke widths in video pixels, scaled to the recording resolution
+    const color = style.annColor;
     if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
     else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
@@ -356,22 +378,37 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   };
   const onUp = () => {
     if (draft) {
-      setAnnotations((a) => [...a, draft]);
-      setRedo([]);
+      const ok =
+        draft.kind === "pen" || draft.kind === "highlight"
+          ? draft.points.length > 1
+          : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
+      if (ok) {
+        setAnnotations((a) => [...a, draft]);
+        setRedo([]);
+      }
       setDraft(null);
     }
   };
 
-  const flash = (m: string) => {
-    setToast(m);
-    window.setTimeout(() => setToast(""), 1800);
-  };
-
-  // Export: record the composed canvas over the trimmed range. Drives a SEPARATE offscreen <video> so
-  // the on-screen preview stays put (it used to visibly auto-play the preview during export).
+  // Export: record the composed canvas over the trimmed range. Drives a SEPARATE offscreen <video> so the
+  // on-screen preview stays put.
   const save = async () => {
-    if (exporting || !clipId) return;
-    setExporting(true);
+    if (exporting || !clipId || !ready) return;
+    const { mime, ext } = pickMime();
+    const name = `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
+    // Ask where to save FIRST, while this click still counts as a user gesture.
+    const target = await chooseSaveTarget(name);
+    if (!target) return;
+    videoRef.current?.pause();
+    const start = trim[0];
+    const end = Math.max(trim[1], trim[0] + 0.1);
+    setProgress({ fraction: 0, elapsedSec: 0, remainingSec: null });
+    let canceled = false;
+    let stop = () => {};
+    cancelRef.current = () => {
+      canceled = true;
+      stop();
+    };
     const ev = document.createElement("video");
     let cev: HTMLVideoElement | null = null;
     ev.src = `/clip/${clipId}`;
@@ -383,13 +420,12 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         ev.onloadeddata = () => res();
         ev.onerror = () => rej(new Error("load"));
       });
-      const out = document.createElement("canvas");
-      out.width = Math.round(geo.w);
-      out.height = Math.round(geo.h);
-      const octx = out.getContext("2d")!;
-      const stream = out.captureStream(30);
-      const { mime, ext } = pickMime();
-      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 8_000_000 });
+      const outCv = document.createElement("canvas");
+      outCv.width = out.w;
+      outCv.height = out.h;
+      const octx = outCv.getContext("2d")!;
+      const stream = outCv.captureStream(30);
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrateFor(out.w, out.h) });
       const chunks: BlobPart[] = [];
       rec.ondataavailable = (e) => {
         if (e.data.size) chunks.push(e.data);
@@ -397,7 +433,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       const done = new Promise<void>((res) => {
         rec.onstop = () => res();
       });
-      ev.currentTime = trim[0];
+      ev.currentTime = start;
       await new Promise((r) => {
         ev.onseeked = () => r(null);
       });
@@ -413,213 +449,220 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           c.onerror = () => res(); // no camera then, rather than no export
         });
         if (c.readyState >= 2) {
-          c.currentTime = Math.max(0, trim[0] - camOffset);
+          c.currentTime = Math.max(0, start - camOffset);
           await new Promise((r) => {
             c.onseeked = () => r(null);
             window.setTimeout(() => r(null), 1500);
           });
         } else cev = null;
       }
-      // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true
-      // (play() is async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks
-      // flush periodically, and end on `ended`/trim-end (not `paused`).
+      if (canceled) throw new Error("canceled");
+      // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true (play() is
+      // async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks flush periodically, and
+      // end on `ended`/trim-end (not `paused`).
       await ev.play().catch(() => {});
       if (cev && ev.currentTime >= camOffset) await cev.play().catch(() => {});
-      paint(octx, 1, ev, cev); // prime a frame so the captured stream isn't blank
+      paint(octx, out.scale, ev, cev); // prime a frame so the captured stream isn't blank
       rec.start(200);
-      const end = Math.max(trim[1], trim[0] + 0.1);
+      const t0 = performance.now();
       let raf = 0;
+      let lastUi = 0;
+      stop = () => {
+        cancelAnimationFrame(raf);
+        ev.pause();
+        cev?.pause();
+        if (rec.state !== "inactive") rec.stop();
+      };
       const draw = () => {
         if (cev) followVideo(cev, ev, camOffset);
-        paint(octx, 1, ev, cev);
-        if (!ev.ended && ev.currentTime < end) raf = requestAnimationFrame(draw);
-        else {
-          cancelAnimationFrame(raf);
-          ev.pause();
-          if (rec.state !== "inactive") rec.stop();
+        paint(octx, out.scale, ev, cev);
+        const now = performance.now();
+        if (now - lastUi > 120) {
+          lastUi = now;
+          setProgress(exportProgress(start, end, ev.currentTime, now - t0));
         }
+        if (!ev.ended && ev.currentTime < end) raf = requestAnimationFrame(draw);
+        else stop();
       };
       raf = requestAnimationFrame(draw);
       await done;
-      const blob = new Blob(chunks, { type: mime.split(";")[0] });
-      await saveBlob(blob, `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`);
-      flash("Saved");
+      if (canceled) throw new Error("canceled");
+      setProgress(exportProgress(start, end, end, performance.now() - t0));
+      await target(new Blob(chunks, { type: mime.split(";")[0] }));
+      flash(askWhereToSave ? "Video saved" : "Video saved to Downloads");
     } catch {
-      flash("Export failed");
+      if (canceled) flash("Export canceled", "info");
+      else flash("Export failed", "error");
     } finally {
       ev.src = "";
       if (cev) cev.src = "";
-      setExporting(false);
+      cancelRef.current = null;
+      setProgress(null);
     }
   };
+  const cancelExport = () => cancelRef.current?.();
+
+  // Keyboard: Space play/pause, ⌘Z/⇧⌘Z, ⌘S export, Escape cancels an export, tool letters.
+  const keyRef = useRef({ togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool });
+  keyRef.current = { togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const r = keyRef.current;
+      if (r.exporting) {
+        if (e.key === "Escape") r.cancelExport();
+        return;
+      }
+      if (isTyping()) return;
+      const k = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey) {
+        if (k === "z") {
+          e.preventDefault();
+          if (e.shiftKey) r.doRedo();
+          else r.doUndo();
+        } else if (k === "s") {
+          e.preventDefault();
+          void r.save();
+        }
+        return;
+      }
+      if (e.altKey) return;
+      if (e.key === " ") {
+        e.preventDefault();
+        r.togglePlay();
+        return;
+      }
+      if (e.key === "Escape" && r.tool !== "none") r.pickTool("none");
+      const t = TOOLS.find((x) => x.key?.toLowerCase() === k);
+      if (t) r.pickTool(r.tool === t.id ? "none" : t.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const clear = isTransparentBg(style.bg);
+  const showSkeleton = !loadError && (!ready || !firstFrame);
 
   return (
-    <div className="stu-root">
-      <style>{CSS + EDITOR_CONTROLS_CSS}</style>
-      <div className="mln-toolbar stu-toolbar" style={{ flexWrap: "wrap", rowGap: 8 }}>
-        {TOOLS.map((t) => (
-          <IconButton
-            key={t.id}
-            on={tool === t.id}
-            title={t.label}
-            onClick={() => pickTool(tool === t.id ? "none" : t.id)}
-          >
-            <Icon name={t.icon} />
-          </IconButton>
-        ))}
-        <div className="mln-sep" />
-        <div className="mln-row" style={{ gap: 6 }}>
-          {COLORS.map((c) => (
-            <Swatch key={c} color={c} on={color === c} onClick={() => setColor(c)} />
-          ))}
-        </div>
-        <div className="mln-sep" />
-        <div className="stu-thick">
-          <span className="mln-label">Size</span>
-          <div style={{ width: 110 }}>
-            <Slider value={width} min={1} max={20} onChange={setWidth} />
-          </div>
-        </div>
-        <div style={{ flex: 1 }} />
-        <IconButton title="Undo" disabled={!annotations.length} onClick={doUndo}>
-          <Icon name="undo" />
-        </IconButton>
-        <IconButton title="Redo" disabled={!redo.length} onClick={doRedo}>
-          <Icon name="redo" />
-        </IconButton>
-        <div className="mln-sep" />
-        <TextButton variant="primary" onClick={save} disabled={exporting} title="Export trimmed video">
-          <Icon name="download" size={15} /> {exporting ? "Exporting…" : "Save"}
-        </TextButton>
-      </div>
+    <div className="sx-root">
+      <style>{STUDIO_CSS + EDITOR_CONTROLS_CSS + VIDEO_CSS}</style>
+      <StudioBar
+        tools={TOOLS}
+        tool={tool}
+        onTool={(t) => pickTool(tool === t ? "none" : t)}
+        color={style.annColor}
+        width={style.annWidth}
+        onColor={(c) => update({ annColor: c })}
+        onWidth={(w) => update({ annWidth: w })}
+        canUndo={annotations.length > 0}
+        canRedo={redo.length > 0}
+        onUndo={doUndo}
+        onRedo={doRedo}
+        disabled={exporting}
+      >
+        <button
+          className="mln-btn mln-btn--primary sx-act"
+          onClick={save}
+          disabled={exporting || !ready}
+          title="Export the trimmed video (⌘S)"
+        >
+          <Icon name="download" size={15} /> Export
+        </button>
+      </StudioBar>
 
-      <div className="stu-body">
-        <div className="stu-stage mln-scroll" ref={wrapRef}>
-          <div className="stu-frame" style={{ width: view.w, height: view.h }}>
+      <div className="sx-body">
+        <div className="sx-stage" ref={wrapRef}>
+          <div
+            className={`sx-frame${clear ? " is-clear" : ""}`}
+            style={{ width: view.w, height: view.h, visibility: showSkeleton ? "hidden" : undefined }}
+          >
             <canvas
               ref={canvasRef}
-              className="stu-canvas"
-              style={{ cursor: tool === "none" ? "default" : "crosshair" }}
+              className="sx-canvas"
+              style={{ cursor: tool === "none" || exporting ? "default" : "crosshair" }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
+              onPointerCancel={onUp}
             />
           </div>
-          {(!ready || !firstFrame) && (
-            <div className="stu-loading">
-              <span className="stu-spinner" /> Loading recording…
+          {showSkeleton && (
+            <div className="sx-skel" aria-label="Loading recording">
+              <span className="mln-skeleton" />
             </div>
           )}
+          {loadError && (
+            <div className="mln-empty">
+              <div className="mln-empty__icon">
+                <Icon name="record" />
+              </div>
+              <div className="mln-empty__title">This recording couldn't be loaded</div>
+              <div className="mln-empty__hint">It may have expired or still be finishing. Try again in a moment.</div>
+              <button className="mln-btn" onClick={() => setLoadTick((t) => t + 1)}>
+                Try again
+              </button>
+            </div>
+          )}
+          {progress && <ExportCard progress={progress} onCancel={cancelExport} size={`${out.w} × ${out.h}`} />}
         </div>
 
-        <aside className="stu-side mln-scroll">
-          <PanelSection label="Size">
-            <div className="stu-presets">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.name}
-                  className={`stu-preset${preset.name === p.name ? " is-on" : ""}`}
-                  onClick={() => setPreset(p)}
-                >
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </PanelSection>
+        <aside className="sx-insp mln-scroll" aria-label="Style" aria-disabled={exporting || undefined} ref={inspRef}>
+          <BackgroundSection spec={style.bg} onChange={(bg) => update({ bg })} />
+          <FrameSection
+            style={style}
+            update={update}
+            ownCorners={mediaRadius > 0}
+            outputLabel={ready ? `${out.w} × ${out.h}` : undefined}
+          />
           {camId && (
-            <PanelSection label="Camera">
-              <div className="stu-presets">
-                {CAM_SHAPES.map((c) => (
-                  <button key={c.id} className={`stu-preset${camShape === c.id ? " is-on" : ""}`} onClick={() => setCamShape(c.id)}>
-                    {c.label}
-                  </button>
-                ))}
+            <Section title="Camera">
+              <div className="sx-stack">
+                <Segmented<CamShape> options={CAM_SHAPES} value={camShape} onChange={setCamShape} />
+                {camShape !== "off" && (
+                  <>
+                    <Row label="Size" value={`${camSize}%`}>
+                      <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
+                    </Row>
+                    <Row label="Corner">
+                      <div className="vx-corners" role="radiogroup" aria-label="Camera position">
+                        {CAM_CORNERS.map((c) => (
+                          <button
+                            key={c.id}
+                            role="radio"
+                            aria-checked={camCorner === c.id}
+                            aria-label={c.label}
+                            title={c.label}
+                            className={`vx-corner vx-corner--${c.id}${camCorner === c.id ? " is-on" : ""}`}
+                            onClick={() => setCamCorner(c.id)}
+                          >
+                            <span />
+                          </button>
+                        ))}
+                      </div>
+                    </Row>
+                  </>
+                )}
               </div>
-              {camShape !== "off" && (
-                <>
-                  <div className="edsizerow">
-                    <span className="mln-label">Size</span>
-                    <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
-                  </div>
-                  <div className="stu-corners" role="radiogroup" aria-label="Camera position">
-                    {CAM_CORNERS.map((c) => (
-                      <button
-                        key={c.id}
-                        role="radio"
-                        aria-checked={camCorner === c.id}
-                        aria-label={c.label}
-                        title={c.label}
-                        className={`stu-corner stu-corner--${c.id}${camCorner === c.id ? " is-on" : ""}`}
-                        onClick={() => setCamCorner(c.id)}
-                      >
-                        <span />
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </PanelSection>
+            </Section>
           )}
-          <PanelSection label="Background">
-            <div className="stu-grads">
-              <button
-                className={`stu-grad stu-grad--none${gradient === null ? " is-on" : ""}`}
-                title="Transparent"
-                onClick={() => setGradient(null)}
-              />
-              {GRADIENTS.map((g, i) => (
-                <button
-                  key={i}
-                  className={`stu-grad${gradient === g ? " is-on" : ""}`}
-                  style={{ background: `linear-gradient(135deg, ${g[0]}, ${g[1]})` }}
-                  onClick={() => setGradient(g)}
-                />
-              ))}
+          <TextSection
+            title={title}
+            caption={caption}
+            setTitle={setTitle}
+            setCaption={setCaption}
+            style={style}
+            update={update}
+          />
+          <SaveOptions
+            ask={askWhereToSave}
+            onAsk={(v) => {
+              setAskWhereToSave(v);
+              setAutosave(!v);
+            }}
+          >
+            <div className="vx-trimnote">
+              Exports {fmtDuration(Math.max(0, trim[1] - trim[0]))} ({fmtMs(trim[0])} – {fmtMs(trim[1])}) in real time.
             </div>
-          </PanelSection>
-          <PanelSection label="Padding">
-            <Slider value={padding} min={0} max={260} onChange={setPadding} />
-          </PanelSection>
-          <PanelSection label="Title">
-            <TextInput value={title} onChange={setTitle} placeholder="Add a title above…" />
-            {title.trim() !== "" && (
-              <div className="edtextopts">
-                <FontPicker value={titleFont} onChange={setTitleFont} />
-                <div className="edsizerow">
-                  <span className="mln-label">Size</span>
-                  <Slider value={titleSize} min={40} max={260} onChange={setTitleSize} />
-                </div>
-              </div>
-            )}
-          </PanelSection>
-          <PanelSection label="Caption">
-            <TextInput value={caption} onChange={setCaption} placeholder="Add a caption below…" />
-            {caption.trim() !== "" && (
-              <div className="edtextopts">
-                <FontPicker value={captionFont} onChange={setCaptionFont} />
-                <div className="edsizerow">
-                  <span className="mln-label">Size</span>
-                  <Slider value={captionSize} min={20} max={160} onChange={setCaptionSize} />
-                </div>
-              </div>
-            )}
-          </PanelSection>
-          <PanelSection label="Save">
-            <label className="stu-check">
-              <input
-                type="checkbox"
-                checked={askWhereToSave}
-                onChange={(e) => {
-                  setAskWhereToSave(e.target.checked);
-                  setAutosave(!e.target.checked);
-                }}
-              />
-              <span>Ask where to save</span>
-            </label>
-            <div className="stu-hint">
-              {askWhereToSave ? "A Save dialog opens (defaults to Downloads)." : "Saves straight to Downloads."}
-            </div>
-          </PanelSection>
+          </SaveOptions>
         </aside>
       </div>
 
@@ -629,13 +672,58 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         trim={trim}
         playing={playing}
         filmstrip={filmstrip}
+        disabled={exporting || !ready}
         onTogglePlay={togglePlay}
         onSeek={seek}
         onTrim={(t) => setTrim(t)}
       />
-      {toast && <div className="mln-toast">{toast}</div>}
+      <Toast toast={toast} />
     </div>
   );
+}
+
+/** The export progress card over the stage: bar, percentage, elapsed / remaining, Cancel. */
+function ExportCard({
+  progress,
+  onCancel,
+  size,
+}: {
+  progress: ExportProgress;
+  onCancel: () => void;
+  size: string;
+}): ReactNode {
+  const pct = Math.round(progress.fraction * 100);
+  return (
+    <div className="vx-scrim" role="dialog" aria-label="Exporting video">
+      <div className="vx-card">
+        <div className="vx-card__head">
+          <span className="vx-card__title">Exporting video</span>
+          <span className="vx-card__pct">{pct}%</span>
+        </div>
+        <div className="vx-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <span style={{ width: `${progress.fraction * 100}%` }} />
+        </div>
+        <div className="vx-card__meta">
+          <span>
+            {fmtDuration(progress.elapsedSec)} elapsed
+            {progress.remainingSec != null && ` · about ${fmtDuration(progress.remainingSec)} left`}
+          </span>
+          <span>{size}</span>
+        </div>
+        <div className="vx-card__foot">
+          <span className="vx-card__hint">Keep this window open — the video records in real time.</span>
+          <button className="mln-btn sx-act" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Enough bits for crisp UI text at the export size (screen content is sharp-edged), without huge files. */
+function bitrateFor(w: number, h: number): number {
+  return Math.round(Math.min(24_000_000, Math.max(6_000_000, w * h * 30 * 0.1)));
 }
 
 /** Premium bottom timeline: filmstrip track, draggable trim handles, a live playhead, play/pause and a
@@ -646,6 +734,7 @@ function Timeline({
   trim,
   playing,
   filmstrip,
+  disabled,
   onTogglePlay,
   onSeek,
   onTrim,
@@ -655,6 +744,7 @@ function Timeline({
   trim: [number, number];
   playing: boolean;
   filmstrip: string | null;
+  disabled?: boolean;
   onTogglePlay: () => void;
   onSeek: (t: number) => void;
   onTrim: (t: [number, number]) => void;
@@ -688,8 +778,13 @@ function Timeline({
   const selW = `${Math.max(0, ((trim[1] - trim[0]) / dur) * 100)}%`;
 
   return (
-    <div className="vid-timeline">
-      <button className="vid-play" onClick={onTogglePlay} title={playing ? "Pause" : "Play"}>
+    <div className="vid-timeline" aria-disabled={disabled || undefined}>
+      <button
+        className="vid-play"
+        onClick={onTogglePlay}
+        title={playing ? "Pause (Space)" : "Play (Space)"}
+        disabled={disabled}
+      >
         <Icon name={playing ? "stop" : "play"} filled size={14} />
       </button>
       <span className="vid-tc">
@@ -719,10 +814,10 @@ function Timeline({
 
 type CamShape = "circle" | "rounded" | "off";
 type CamCorner = "tl" | "tr" | "bl" | "br";
-const CAM_SHAPES: { id: CamShape; label: string }[] = [
-  { id: "circle", label: "Circle" },
-  { id: "rounded", label: "Rounded" },
-  { id: "off", label: "Hidden" },
+const CAM_SHAPES: { value: CamShape; label: string }[] = [
+  { value: "circle", label: "Circle" },
+  { value: "rounded", label: "Rounded" },
+  { value: "off", label: "Hidden" },
 ];
 const CAM_CORNERS: { id: CamCorner; label: string }[] = [
   { id: "tl", label: "Top left" },
@@ -812,63 +907,50 @@ function fmtMs(t: number): string {
   return `${m}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 }
 
-const CSS = `
-.stu-root{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:13px/1.4 var(--font-ui)}
-.stu-time{font:600 12px/1 var(--font-mono);color:var(--text-muted);margin-left:6px}
-.stu-thick{display:flex;align-items:center;gap:10px}
-.stu-body{flex:1;display:flex;min-height:0}
-.stu-stage{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:radial-gradient(circle at 50% 0%, #1f2024, var(--bg-sunken));padding:24px;position:relative}
-.stu-frame{position:relative;background-image:
-  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%),
-  linear-gradient(45deg,rgba(255,255,255,.06) 25%,transparent 25%,transparent 75%,rgba(255,255,255,.06) 75%);
-  background-size:18px 18px;background-position:0 0,9px 9px;background-color:#2b2c31;border-radius:8px}
-.stu-canvas{display:block;border-radius:8px}
-.stu-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--text-faint);font-size:12px}
-.stu-spinner{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.18);border-top-color:rgba(255,255,255,.85);animation:stu-spin .7s linear infinite;display:inline-block}
-@keyframes stu-spin{to{transform:rotate(360deg)}}
-.stu-side{width:248px;background:var(--bg-panel);border-left:1px solid var(--border-subtle);padding:16px;overflow-y:auto}
-.stu-presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
-.stu-corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
-.stu-corner{position:relative;height:30px;border-radius:8px;border:1px solid var(--border);background:var(--bg-panel);cursor:pointer}
-.stu-corner:hover{background:var(--bg-hover)}
-.stu-corner.is-on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
-.stu-corner span{position:absolute;width:9px;height:9px;border-radius:50%;background:var(--text-muted)}
-.stu-corner.is-on span{background:var(--accent)}
-.stu-corner--tl span{top:5px;left:6px}.stu-corner--tr span{top:5px;right:6px}
-.stu-corner--bl span{bottom:5px;left:6px}.stu-corner--br span{bottom:5px;right:6px}
-.stu-preset{height:30px;border:1px solid var(--border);background:var(--bg-raised);color:var(--text-muted);border-radius:8px;cursor:pointer;font:600 11.5px/1 var(--font-ui)}
-.stu-preset.is-on{background:var(--accent-grad);border-color:transparent;color:#fff}
-.stu-grads{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
-.stu-grad{height:34px;border-radius:9px;border:2px solid transparent;cursor:pointer}
-.stu-grad.is-on{border-color:var(--bg-panel);box-shadow:0 0 0 2px var(--accent)}
-.stu-grad--none{background:
-  linear-gradient(45deg,#3a3b40 25%,transparent 25%,transparent 75%,#3a3b40 75%) 0 0/12px 12px,
-  linear-gradient(45deg,#3a3b40 25%,#222327 25%,#222327 75%,#3a3b40 75%) 6px 6px/12px 12px,#222327}
-.stu-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer;user-select:none}
-.stu-check input{accent-color:var(--accent);width:14px;height:14px}
-.stu-hint{margin-top:7px;font-size:11px;color:var(--text-faint)}
-
-/* Premium timeline */
-.vid-timeline{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--bg-panel);
-  border-top:1px solid var(--border-subtle)}
-.vid-play{flex:none;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:9px;
-  background:var(--accent-grad);color:#fff;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+const VIDEO_CSS = `
+/* Timeline */
+.vid-timeline{display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--bg-panel);border-top:1px solid var(--border-subtle)}
+.vid-timeline[aria-disabled]{opacity:.5;pointer-events:none}
+.vid-play{flex:none;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:10px;background:var(--accent-grad);color:var(--on-accent);cursor:pointer;box-shadow:var(--shadow-sm);transition:filter var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .vid-play:hover{filter:brightness(1.08)}
-.vid-tc{flex:none;font:600 12px/1 var(--font-mono);color:var(--text);min-width:120px}
+.vid-play:active{transform:scale(.95)}
+.vid-play:focus-visible{outline:none;box-shadow:var(--ring)}
+.vid-tc{flex:none;font:600 12px/1 var(--font-mono);color:var(--text);min-width:120px;font-variant-numeric:tabular-nums}
 .vid-tc-dim{color:var(--text-faint)}
-.vid-track{position:relative;flex:1;height:56px;border-radius:10px;overflow:hidden;cursor:pointer;
-  background:var(--bg-sunken);border:1px solid var(--border);box-shadow:inset 0 0 0 1px rgba(255,255,255,.02)}
-.vid-strip{position:absolute;inset:0;background-size:cover;background-position:center;background-repeat:no-repeat;
-  image-rendering:auto}
-.vid-dim{position:absolute;top:0;bottom:0;background:rgba(12,12,14,.62);pointer-events:none;backdrop-filter:saturate(.4)}
-.vid-sel{position:absolute;top:0;bottom:0;pointer-events:none;border:2px solid var(--accent);border-radius:8px;
-  box-shadow:0 0 0 1px rgba(0,0,0,.35)}
-.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;
-  cursor:ew-resize;z-index:3}
-.vid-handle span{display:block;width:6px;height:60%;border-radius:3px;background:var(--accent);
-  box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.vid-track{position:relative;flex:1;height:52px;border-radius:10px;overflow:hidden;cursor:pointer;background:var(--bg-sunken);border:1px solid var(--border)}
+.vid-strip{position:absolute;inset:0;background-size:cover;background-position:center;background-repeat:no-repeat}
+.vid-dim{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--bg-sunken) 72%,transparent);pointer-events:none}
+.vid-sel{position:absolute;top:0;bottom:0;pointer-events:none;border:2px solid var(--accent);border-radius:9px}
+.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;cursor:ew-resize;z-index:3}
+.vid-handle span{display:block;width:6px;height:56%;border-radius:3px;background:var(--accent);box-shadow:var(--shadow-sm)}
 .vid-handle:hover span{filter:brightness(1.15)}
-.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:#fff;pointer-events:none;
-  box-shadow:0 0 6px rgba(0,0,0,.6);z-index:4}
-.vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:#fff}
+.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--text);pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--bg) 60%,transparent);z-index:4}
+.vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:var(--text)}
+
+/* Camera corner picker */
+.vx-corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.vx-corner{position:relative;height:28px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-raised);cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
+.vx-corner:hover{background:var(--bg-hover)}
+.vx-corner:focus-visible{outline:none;box-shadow:var(--ring)}
+.vx-corner.is-on{border-color:var(--accent);background:var(--accent-soft)}
+.vx-corner span{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--text-faint)}
+.vx-corner.is-on span{background:var(--accent)}
+.vx-corner--tl span{top:5px;left:6px}.vx-corner--tr span{top:5px;right:6px}
+.vx-corner--bl span{bottom:5px;left:6px}.vx-corner--br span{bottom:5px;right:6px}
+/* The toast sits above the timeline. */
+.sx-root .sx-toast{bottom:92px}
+.vx-trimnote{font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+
+/* Export progress */
+.vx-scrim{position:absolute;inset:0;z-index:20;display:grid;place-items:center;background:color-mix(in srgb,var(--bg-sunken) 55%,transparent);backdrop-filter:blur(6px);animation:sx-fade .16s var(--ease)}
+@keyframes sx-fade{from{opacity:0}}
+.vx-card{width:min(380px,calc(100% - 48px));padding:18px 18px 14px;border-radius:16px;background:var(--bg-raised);box-shadow:0 0 0 .5px var(--border-strong),var(--shadow-lg)}
+.vx-card__head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.vx-card__title{font:600 14px/1.2 var(--font-ui);color:var(--text)}
+.vx-card__pct{font:600 20px/1 var(--font-ui);color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.vx-bar{height:6px;border-radius:999px;background:var(--bg-sunken);overflow:hidden}
+.vx-bar span{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .12s linear}
+.vx-card__meta{display:flex;justify-content:space-between;margin-top:9px;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.vx-card__foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle)}
+.vx-card__hint{font-size:11.5px;color:var(--text-faint)}
 `;

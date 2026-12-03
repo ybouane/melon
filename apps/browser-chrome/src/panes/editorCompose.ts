@@ -1,10 +1,19 @@
 /**
- * Shared composition pipeline for the Screenshot AND Video studios. Both render the SAME
- * way: a base composition (gradient/grain background → wrapped title → the media → caption) with the
- * media drawn rounded+shadowed, then annotations on top. The ONLY difference is the media source — an
- * <img> (screenshot, with an optional source-crop) or a <video> frame. Keeping one renderer means text
- * wrapping, spacing, fonts, grain, and annotation geometry are identical across both.
+ * Shared composition pipeline for the Screenshot AND Video studios. Both render the SAME way: a background preset
+ * (studioBackgrounds) → a soft multi-layer drop shadow → title/subtitle → the media as a rounded card → annotations
+ * → an optional watermark. The ONLY difference is the media source — an <img> (screenshot, with an optional
+ * source-crop) or a <video> frame.
+ *
+ * Everything that doesn't change frame to frame (background, shadow, text) is baked into a cached "plate" bitmap at
+ * the destination's device resolution, so the video editor (preview + export) only draws plate + frame +
+ * annotations per frame — no per-frame blur or background rendering.
+ *
+ * Units: the composition is laid out in MEDIA pixels (the media is drawn 1:1). Sizes the user picks (padding,
+ * radius, text sizes) are "reference units" multiplied by `unitFor(media)`, so a small region capture and a Retina
+ * full-window capture come out with the same proportions.
  */
+import { drawBackground, getBgSource, isTransparentBg, lumIn } from "./studioBackgrounds.js";
+import type { ShadowLevel, StudioStyle } from "./studioStyle.js";
 
 export interface Pt {
   x: number;
@@ -17,17 +26,16 @@ export type Annotation =
   | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
   | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
 
-/** Frame controls shared by both studios. `titleSize`/`captionSize` are BASE sizes (scaled by media width). */
+/** What the composition needs: the persisted style plus this capture's text/aspect and its own corners. */
 export interface FrameOpts {
-  padding: number;
+  style: StudioStyle;
   title: string;
   caption: string;
-  titleFont: string;
-  captionFont: string;
-  titleSize: number;
-  captionSize: number;
-  gradient: [string, string] | null;
-  ratio: number | null; // forced aspect-ratio preset (else null)
+  ratio: number | null;
+  /** The media's own corner radius in its pixels (a captured/recorded window). The card keeps exactly that. */
+  mediaRadius?: number;
+  /** The media already has transparent rounded corners (a window PNG): never clip it, the shadow follows them. */
+  ownCorners?: boolean;
 }
 
 export interface Geo {
@@ -36,6 +44,11 @@ export interface Geo {
   imgX: number;
   imgY: number;
   framed: boolean;
+  /** Reference-unit scale for this media. */
+  u: number;
+  /** Card corner radius (media px) and whether the media must be clipped to it. */
+  radius: number;
+  clip: boolean;
   titleLines: string[];
   captionLines: string[];
   titleLineH: number;
@@ -44,32 +57,71 @@ export interface Geo {
   captionPx: number;
   titleStartY: number;
   captionStartY: number;
+  /** The text block's box (for picking a readable ink colour from the background behind it). */
+  textBox: { x: number; y: number; w: number; h: number } | null;
+  textX: number;
+  markPx: number;
+  markX: number;
+  markY: number;
 }
 
-// Title/stroke sizes scale off a 1200px-wide reference so a thumbnail and a full-page/Retina capture
-// both get proportionate (never microscopic) text.
+// Stroke sizes (annotations) scale off a 1200px-wide reference so a thumbnail and a Retina capture both get
+// proportionate strokes.
 const SIZE_REF = 1200;
-
 export function rscaleFor(mediaW: number): number {
   return (mediaW || SIZE_REF) / SIZE_REF;
 }
 
-export function isFramed(o: FrameOpts): boolean {
-  return o.padding > 0 || o.title.trim() !== "" || o.caption.trim() !== "" || o.ratio != null;
+/** Reference unit for frame sizes: the geometric mean of the media's sides (≈1 for a 1200×830 shot), so tall and
+ *  wide captures get comparable padding and text. */
+export function unitFor(mediaW: number, mediaH: number): number {
+  return Math.max(0.25, Math.sqrt(Math.max(1, mediaW) * Math.max(1, mediaH)) / 1000);
 }
 
-/** Output geometry: a wrapped title band + padded media + wrapped caption band, optionally grown to a
- *  preset aspect ratio with the content centered. */
+export function isFramed(o: FrameOpts): boolean {
+  const s = o.style;
+  return (
+    s.padding > 0 ||
+    !isTransparentBg(s.bg) ||
+    o.title.trim() !== "" ||
+    o.caption.trim() !== "" ||
+    o.ratio != null ||
+    s.watermark.trim() !== ""
+  );
+}
+
+export const TITLE_WEIGHT = 700;
+const TITLE_TRACK = -0.022; // em — tighter tracking reads as a designed headline
+const CAPTION_WEIGHT = 400;
+
+export function titleFontCss(o: FrameOpts, px: number): string {
+  return `${TITLE_WEIGHT} ${px}px "${o.style.titleFont}", "Inter", sans-serif`;
+}
+export function captionFontCss(o: FrameOpts, px: number): string {
+  return `${CAPTION_WEIGHT} ${px}px "${o.style.captionFont}", "Inter", sans-serif`;
+}
+
+/** Output geometry: margins, a title/subtitle block above (or below) the card, the card, grown to a preset aspect
+ *  ratio with the content centred. */
 export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   const sw = mediaW || 1;
   const sh = mediaH || 1;
+  const s = o.style;
   const framed = isFramed(o);
-  const base: Geo = {
+  const u = unitFor(sw, sh);
+  const own = o.mediaRadius ?? 0;
+  // A window brings its own corners: keep exactly them (clip only when they aren't in the pixels — a video).
+  const radius = own > 0 ? own : framed ? s.radius * u : 0;
+  const clip = radius > 0 && !o.ownCorners;
+  const geo: Geo = {
     w: sw,
     h: sh,
     imgX: 0,
     imgY: 0,
     framed,
+    u,
+    radius,
+    clip,
     titleLines: [],
     captionLines: [],
     titleLineH: 0,
@@ -78,24 +130,30 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
     captionPx: 0,
     titleStartY: 0,
     captionStartY: 0,
+    textBox: null,
+    textX: sw / 2,
+    markPx: 0,
+    markX: 0,
+    markY: 0,
   };
-  if (!framed) return base;
-  const r = rscaleFor(mediaW);
-  const titlePx = o.titleSize * r;
-  const captionPx = o.captionSize * r;
-  const titleLineH = titlePx * 1.18;
-  const captionLineH = captionPx * 1.32;
-  const titleLines = wrapLines(o.title, `700 ${titlePx}px "${o.titleFont}", sans-serif`, sw);
-  const captionLines = wrapLines(o.caption, `400 ${captionPx}px "${o.captionFont}", sans-serif`, sw);
-  // Gap between the title/caption and the media — kept tight so the text hugs the shot/video.
-  const titleGap = titleLines.length ? titlePx * 0.3 : 0;
-  const captionGap = captionLines.length ? captionPx * 0.36 : 0;
-  const titleH = titleLines.length * titleLineH + titleGap;
-  const captionH = captionLines.length * captionLineH + captionGap;
-  const innerTop = o.padding + titleH;
-  const innerBottom = o.padding + captionH;
-  const baseW = sw + o.padding * 2;
-  const baseH = sh + innerTop + innerBottom;
+  if (!framed) return geo;
+  const pad = s.padding * u;
+  const titlePx = s.titleSize * u;
+  const captionPx = s.captionSize * u;
+  const titleLineH = titlePx * 1.14;
+  const captionLineH = captionPx * 1.42;
+  const wrapW = Math.max(sw * 0.96, 200 * u);
+  const titleLines = wrapLines(o.title, titleFontCss(o, titlePx), wrapW, titlePx * TITLE_TRACK);
+  const captionLines = wrapLines(o.caption, captionFontCss(o, captionPx), wrapW);
+  const hasText = titleLines.length + captionLines.length > 0;
+  const innerGap = titleLines.length && captionLines.length ? captionPx * 0.6 : 0;
+  const textH = titleLines.length * titleLineH + innerGap + captionLines.length * captionLineH;
+  // Gap between the text block and the card: proportional to the text so it reads as one unit, never cramped.
+  const gapToCard = hasText ? Math.max(22 * u, (titleLines.length ? titlePx : captionPx) * 0.8) : 0;
+  // The text side keeps a minimum margin even with zero padding, so a headline never touches the edge.
+  const edge = hasText ? Math.max(pad, 40 * u) : pad;
+  const baseW = sw + pad * 2;
+  const baseH = sh + pad + edge + textH + gapToCard;
   let w = baseW;
   let h = baseH;
   if (o.ratio != null) {
@@ -104,12 +162,22 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   }
   const ex = (w - baseW) / 2;
   const ey = (h - baseH) / 2;
-  const imgY = innerTop + ey;
+  const imgX = pad + ex;
+  let imgY: number, textTop: number;
+  if (s.textPos === "bottom") {
+    imgY = ey + pad;
+    textTop = imgY + sh + gapToCard;
+  } else {
+    textTop = ey + edge;
+    imgY = textTop + textH + gapToCard;
+  }
+  const markPx = 15 * u;
+  const markMargin = Math.max(Math.min(pad * 0.42, 34 * u), 14 * u);
   return {
+    ...geo,
     w,
     h,
-    framed,
-    imgX: o.padding + ex,
+    imgX,
     imgY,
     titleLines,
     captionLines,
@@ -117,16 +185,40 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
     captionLineH,
     titlePx,
     captionPx,
-    titleStartY: o.padding + ey + titleLineH / 2,
-    captionStartY: imgY + sh + captionGap + captionLineH / 2,
+    titleStartY: textTop + titleLineH / 2,
+    captionStartY: textTop + titleLines.length * titleLineH + innerGap + captionLineH / 2,
+    textBox: hasText ? { x: imgX, y: textTop, w: sw, h: textH } : null,
+    textX: s.textAlign === "left" ? imgX : w / 2,
+    markPx,
+    markX: s.markPos === "bl" ? markMargin : s.markPos === "bc" ? w / 2 : w - markMargin,
+    markY: h - markMargin - markPx / 2,
   };
 }
 
+/** Multi-layer shadow recipes in reference units: a tight contact shadow, a mid shadow and a wide ambient one —
+ *  layered like a real soft light, instead of one big blurry blob. */
+export const SHADOWS: Record<ShadowLevel, { blur: number; y: number; a: number }[]> = {
+  none: [],
+  soft: [
+    { blur: 3, y: 1, a: 0.1 },
+    { blur: 18, y: 6, a: 0.1 },
+    { blur: 56, y: 22, a: 0.12 },
+  ],
+  medium: [
+    { blur: 4, y: 2, a: 0.14 },
+    { blur: 26, y: 10, a: 0.17 },
+    { blur: 80, y: 34, a: 0.24 },
+  ],
+  strong: [
+    { blur: 6, y: 3, a: 0.22 },
+    { blur: 38, y: 16, a: 0.26 },
+    { blur: 120, y: 54, a: 0.36 },
+  ],
+};
+
 export interface PaintArgs {
   geo: Geo;
-  gradient: [string, string] | null;
-  titleFont: string;
-  captionFont: string;
+  opts: FrameOpts;
   /** The media to draw: an <img> (screenshot) or a <video> element (current frame). */
   media: CanvasImageSource;
   mediaW: number; // displayed media size (crop.w for screenshots, video width for video)
@@ -135,54 +227,34 @@ export interface PaintArgs {
   crop?: { x: number; y: number; w: number; h: number } | null;
   annotations: Annotation[];
   draft?: Annotation | null;
-  /** The media's own corner radius in its pixels (a recorded window's rounded corners); it's drawn clipped to it. */
-  mediaRadius?: number;
 }
 
-/** Paint one composed frame. `scale` is the view scale (canvas already DPR-transformed by the caller). */
+/** Bumped when web fonts finish loading so cached plates re-render their text. */
+let fontEpoch = 0;
+export function invalidatePlates(): void {
+  fontEpoch++;
+  plates.clear();
+}
+
+/** Paint one composed frame. `scale` is the view scale (the canvas may already be DPR-transformed by the caller). */
 export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a: PaintArgs): void {
-  const { geo, gradient, titleFont, captionFont, media, mediaW, mediaH, crop, annotations, draft } = a;
-  const radius = Math.max(geo.framed ? 12 : 0, a.mediaRadius ?? 0);
+  const { geo, opts, media, mediaW, mediaH, crop, annotations, draft } = a;
   ctx.save();
   ctx.scale(scale, scale);
   ctx.clearRect(0, 0, geo.w, geo.h);
+  const S = Math.abs(ctx.getTransform().a) || 1; // device pixels per composition unit
 
   if (geo.framed) {
-    if (gradient) {
-      const g = ctx.createLinearGradient(0, 0, geo.w, geo.h);
-      g.addColorStop(0, gradient[0]);
-      g.addColorStop(1, gradient[1]);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, geo.w, geo.h);
-      drawGrain(ctx, geo.w, geo.h);
-    }
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    if (geo.titleLines.length) {
-      ctx.fillStyle = pickInk(gradient);
-      ctx.font = `700 ${geo.titlePx}px "${titleFont}", sans-serif`;
-      geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.titleStartY + i * geo.titleLineH));
-    }
-    if (geo.captionLines.length) {
-      ctx.fillStyle = pickInk(gradient, 0.82);
-      ctx.font = `400 ${geo.captionPx}px "${captionFont}", sans-serif`;
-      geo.captionLines.forEach((ln, i) => ctx.fillText(ln, geo.w / 2, geo.captionStartY + i * geo.captionLineH));
-    }
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.34)";
-    ctx.shadowBlur = 44;
-    ctx.shadowOffsetY = 20;
-    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, radius);
-    ctx.fillStyle = "#000";
-    ctx.fill();
-    ctx.restore();
+    const plate = getPlate(geo, opts, mediaW, mediaH, S);
+    if (plate) ctx.drawImage(plate, 0, 0, geo.w, geo.h);
   }
 
   ctx.save();
-  if (radius > 0) {
-    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, radius);
+  if (geo.clip) {
+    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, geo.radius);
     ctx.clip();
   }
+  ctx.imageSmoothingQuality = "high";
   if (crop) ctx.drawImage(media, crop.x, crop.y, crop.w, crop.h, geo.imgX, geo.imgY, mediaW, mediaH);
   else ctx.drawImage(media, geo.imgX, geo.imgY, mediaW, mediaH);
   // Annotations live in the media's own coordinate space → offset into the placed media.
@@ -191,17 +263,162 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
   if (draft) drawAnnotation(ctx, draft);
   ctx.restore();
 
+  const mark = opts.style.watermark.trim();
+  if (geo.framed && mark) {
+    // Drawn after the media: with little padding the corner overlaps the card, and it must stay on top.
+    ctx.save();
+    ctx.font = `600 ${geo.markPx}px "Inter", sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = opts.style.markPos === "bl" ? "left" : opts.style.markPos === "bc" ? "center" : "right";
+    const light = inkFor(opts, geo, "mark") === "light";
+    ctx.fillStyle = light ? "rgba(255,255,255,0.78)" : "rgba(17,17,20,0.62)";
+    if (light) {
+      ctx.shadowColor = "rgba(0,0,0,0.25)";
+      ctx.shadowBlur = geo.markPx * 0.5 * S;
+    }
+    ctx.fillText(mark, geo.markX, geo.markY);
+    ctx.restore();
+  }
   ctx.restore();
+}
+
+// ── The static plate (background + shadow + text), cached ───────────────────────────────────────────
+
+const plates = new Map<string, HTMLCanvasElement>();
+
+function getPlate(geo: Geo, o: FrameOpts, mw: number, mh: number, S: number): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const s = o.style;
+  const key = JSON.stringify([
+    geo.w,
+    geo.h,
+    geo.imgX,
+    geo.imgY,
+    geo.radius,
+    mw,
+    mh,
+    S,
+    s.bg,
+    s.shadow,
+    s.titleFont,
+    s.captionFont,
+    s.textAlign,
+    s.textInk,
+    geo.titleLines,
+    geo.captionLines,
+    geo.titlePx,
+    geo.captionPx,
+    geo.titleStartY,
+    o.ownCorners ?? false,
+    fontEpoch,
+  ]);
+  const hit = plates.get(key);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.ceil(geo.w * S));
+  c.height = Math.max(1, Math.ceil(geo.h * S));
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.scale(c.width / geo.w, c.height / geo.h);
+  drawBackground(ctx, s.bg, 0, 0, geo.w, geo.h, S);
+  drawShadow(ctx, geo, mw, mh, s.shadow, S);
+  drawText(ctx, geo, o, S);
+  plates.set(key, c);
+  // Keep a few (preview + export sizes) — each is a full-size bitmap.
+  while (plates.size > 4) plates.delete(plates.keys().next().value!);
+  return c;
+}
+
+/** Layered drop shadow that follows the card's rounded shape. The shape itself is drawn far off-canvas and only its
+ *  shadow is shifted back in, clipped to OUTSIDE the card — so a see-through (glass) window capture doesn't get a
+ *  dark slab behind it, and the shadow follows a window's own corners exactly. */
+function drawShadow(
+  ctx: CanvasRenderingContext2D,
+  geo: Geo,
+  mw: number,
+  mh: number,
+  level: ShadowLevel,
+  S: number,
+): void {
+  const layers = SHADOWS[level];
+  if (!layers.length) return;
+  const { u, imgX: x, imgY: y, radius: r } = geo;
+  const inset = 1 / S; // let the shadow tuck one device pixel under the card edge (no light seam)
+  ctx.save();
+  const outside = new Path2D();
+  outside.rect(0, 0, geo.w, geo.h);
+  outside.roundRect(x + inset, y + inset, mw - inset * 2, mh - inset * 2, Math.max(0, r - inset));
+  ctx.clip(outside, "evenodd");
+  const off = geo.w + 100;
+  ctx.fillStyle = "#000";
+  for (const l of layers) {
+    ctx.shadowColor = `rgba(0,0,0,${l.a})`;
+    ctx.shadowBlur = l.blur * u * S;
+    ctx.shadowOffsetX = off * S;
+    ctx.shadowOffsetY = l.y * u * S;
+    ctx.beginPath();
+    ctx.roundRect(x - off, y, mw, mh, r);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** "light" or "dark" ink for the text block or the watermark, from the style or the background behind it. */
+export function inkFor(o: FrameOpts, geo: Geo, what: "text" | "mark"): "light" | "dark" {
+  if (o.style.textInk !== "auto" && what === "text") return o.style.textInk;
+  if (isTransparentBg(o.style.bg)) return "dark";
+  const src = getBgSource(o.style.bg, geo.w / geo.h);
+  let l: number | null;
+  if (what === "text" && geo.textBox) {
+    const b = geo.textBox;
+    l = lumIn(src, b.x / geo.w, b.y / geo.h, (b.x + b.w) / geo.w, (b.y + b.h) / geo.h);
+  } else {
+    const fx = geo.markX / geo.w;
+    l = lumIn(src, Math.max(0, fx - 0.12), 0.85, Math.min(1, fx + 0.12), 1);
+  }
+  return l == null || l < 0.6 ? "light" : "dark";
+}
+
+function drawText(ctx: CanvasRenderingContext2D, geo: Geo, o: FrameOpts, S: number): void {
+  if (!geo.titleLines.length && !geo.captionLines.length) return;
+  const light = inkFor(o, geo, "text") === "light";
+  ctx.save();
+  ctx.textAlign = o.style.textAlign === "left" ? "left" : "center";
+  ctx.textBaseline = "middle";
+  if (light) {
+    // A faint, wide shadow keeps white type legible over bright parts of a busy background.
+    ctx.shadowColor = "rgba(0,0,0,0.22)";
+    ctx.shadowBlur = geo.titlePx * 0.35 * S;
+    ctx.shadowOffsetY = geo.titlePx * 0.04 * S;
+  }
+  if (geo.titleLines.length) {
+    ctx.fillStyle = light ? "#ffffff" : "#111114";
+    ctx.font = titleFontCss(o, geo.titlePx);
+    setTracking(ctx, geo.titlePx * TITLE_TRACK);
+    geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.textX, geo.titleStartY + i * geo.titleLineH));
+    setTracking(ctx, 0);
+  }
+  if (geo.captionLines.length) {
+    ctx.fillStyle = light ? "rgba(255,255,255,0.8)" : "rgba(17,17,20,0.68)";
+    ctx.font = captionFontCss(o, geo.captionPx);
+    geo.captionLines.forEach((ln, i) => ctx.fillText(ln, geo.textX, geo.captionStartY + i * geo.captionLineH));
+  }
+  ctx.restore();
+}
+
+function setTracking(ctx: CanvasRenderingContext2D, px: number): void {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${px}px`;
 }
 
 // ── Canvas helpers (shared) ─────────────────────────────────────────────────────────────────────────
 const _measure: CanvasRenderingContext2D | null =
   typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
 
-export function wrapLines(text: string, font: string, maxWidth: number): string[] {
+export function wrapLines(text: string, font: string, maxWidth: number, tracking = 0): string[] {
   if (!text.trim()) return [];
   if (!_measure) return text.split("\n");
   _measure.font = font;
+  setTracking(_measure, tracking);
   const lines: string[] = [];
   for (const para of text.split("\n")) {
     const words = para.split(/\s+/).filter(Boolean);
@@ -219,39 +436,12 @@ export function wrapLines(text: string, font: string, maxWidth: number): string[
     }
     lines.push(cur);
   }
+  setTracking(_measure, 0);
   return lines;
 }
 
-let _grainTile: HTMLCanvasElement | null = null;
-function grainTile(): HTMLCanvasElement {
-  if (_grainTile) return _grainTile;
-  const t = document.createElement("canvas");
-  t.width = t.height = 128;
-  const tctx = t.getContext("2d")!;
-  const id = tctx.createImageData(128, 128);
-  for (let i = 0; i < id.data.length; i += 4) {
-    const v = (Math.random() * 255) | 0;
-    id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
-    id.data[i + 3] = 255;
-  }
-  tctx.putImageData(id, 0, 0);
-  _grainTile = t;
-  return t;
-}
-
-export function drawGrain(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const pat = ctx.createPattern(grainTile(), "repeat");
-  if (!pat) return;
-  ctx.save();
-  ctx.globalAlpha = 0.045;
-  ctx.globalCompositeOperation = "overlay";
-  ctx.fillStyle = pat;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-}
-
 export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.min(r, w / 2, h / 2);
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
   ctx.arcTo(x + w, y, x + w, y + h, rr);
@@ -320,14 +510,4 @@ function drawArrow(ctx: CanvasRenderingContext2D, a: Pt, b: Pt, color: string, w
   ctx.lineTo(b.x - Math.cos(ang + 0.5) * head, b.y - Math.sin(ang + 0.5) * head);
   ctx.closePath();
   ctx.fill();
-}
-
-export function pickInk(g: [string, string] | null, alpha = 1): string {
-  if (!g) return `rgba(255,255,255,${alpha})`;
-  const lum = (hex: string) => {
-    const n = parseInt(hex.slice(1), 16);
-    return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  };
-  const dark = (lum(g[0]) + lum(g[1])) / 2 < 0.55;
-  return dark ? `rgba(255,255,255,${alpha})` : `rgba(20,20,22,${alpha})`;
 }
