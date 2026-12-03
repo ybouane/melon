@@ -5,24 +5,35 @@ import MelonKit
 struct BrowserScreen: View {
     let ref: TabRef
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let page = model.page(for: ref)
-        ZStack(alignment: .top) {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-            if let blocked = page.blockedHostLocalURL {
-                HostLocalView(url: blocked, computer: computerName)
-            } else {
-                WebViewContainer(page: page)
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    .id(ref)
-                if let error = page.lastError, !page.isLoading {
-                    LoadErrorView(message: error, url: page.url) { page.reload() }
-                        .background(Color(uiColor: .systemBackground))
-                }
+        VStack(spacing: 0) {
+            // Collapsed, the bar is a mini address bar above the page (it moves the page down rather than covering it), so
+            // nothing sits over the bottom of the page: buttons there, or a full-screen dialog's, stay reachable.
+            if page.chrome == .collapsed {
+                MiniAddressBar(page: page)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-            // Loading shows in the address bar itself (BottomToolbar's AddressProgress).
+            ZStack(alignment: .top) {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                if let blocked = page.blockedHostLocalURL {
+                    HostLocalView(url: blocked, computer: computerName)
+                } else {
+                    WebViewContainer(page: page)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .id(ref)
+                    if let error = page.lastError, !page.isLoading {
+                        LoadErrorView(message: error, url: page.url) { page.reload() }
+                            .background(Color(uiColor: .systemBackground))
+                    }
+                }
+                // Loading shows in the address bar itself (BottomToolbar's AddressProgress).
+            }
         }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.86), value: page.chrome)
         .overlay(alignment: .bottom) {
             BottomToolbar(page: page)
         }
@@ -30,10 +41,9 @@ struct BrowserScreen: View {
         .onChange(of: ref) { showTab(model.page(for: ref)) }
     }
 
-    /// Loads a tab the first time it is shown; a bar swiped away on it earlier comes back when the tab is shown again.
+    /// Loads a tab the first time it is shown.
     private func showTab(_ page: WebPage) {
         page.loadIfNeeded(model.url(for: ref))
-        if page.chrome == .hidden { page.chrome = .full }
     }
 
     private var computerName: String {

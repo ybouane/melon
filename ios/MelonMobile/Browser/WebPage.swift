@@ -88,7 +88,30 @@ final class WebPage: NSObject {
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pulledToRefresh(_:)), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
+        // A vertical swipe anywhere on the page moves the bar, even on a page that can't scroll (a full-screen dialog that
+        // cancels its touches): the bar never stays over buttons at the bottom of the page. It only watches; the page gets
+        // every touch as usual.
+        let watcher = SwipeWatcher()
+        watcher.onBegan = { [weak self] in
+            guard let self else { return }
+            self.swipeStartOffset = self.webView.scrollView.contentOffset.y
+            self.swipeHandled = false
+        }
+        watcher.onMoved = { [weak self] t in self?.pageSwiped(t) }
+        webView.addGestureRecognizer(watcher)
         observe()
+    }
+
+    @ObservationIgnored private var swipeStartOffset: CGFloat = 0
+    @ObservationIgnored private var swipeHandled = false
+
+    private func pageSwiped(_ t: CGPoint) {
+        guard !swipeHandled else { return }
+        let scrolled = abs(webView.scrollView.contentOffset.y - swipeStartOffset) > 2
+        if let next = ToolbarGestures.Swipe.next(chrome, dx: t.x, dy: t.y, scrolled: scrolled) {
+            swipeHandled = true
+            if next != chrome { chrome = next }
+        }
     }
 
     @objc private func pulledToRefresh(_ control: UIRefreshControl) {
@@ -184,8 +207,6 @@ final class WebPage: NSObject {
 
     private func syncFromWebView() {
         if let u = webView.url, u != url {
-            // A same-document navigation (pushState, #anchor) doesn't commit; a discarded bar still comes back for it.
-            if url != nil, chrome == .hidden { chrome = .full }
             url = u
             pageSwipe.pageNavigated(sameDocument: true)
         }
@@ -365,4 +386,41 @@ enum JSDialogs {
         while let p = top?.presentedViewController { top = p }
         return top
     }
+}
+
+/// Reports a single finger's travel over the page without ever recognizing: it can't claim the touch from the page, and
+/// the page (or WebKit's own touch handling, when a page cancels its touch events) can't stop it from seeing the touch.
+final class SwipeWatcher: UIGestureRecognizer {
+    var onBegan: (() -> Void)?
+    var onMoved: ((CGPoint) -> Void)?
+    private var start: CGPoint?
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+    convenience init() { self.init(target: nil, action: nil) }
+
+    override func canBePrevented(by preventing: UIGestureRecognizer) -> Bool { false }
+    override func canPrevent(_ prevented: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard start == nil, let touch = touches.first, event.allTouches?.count == 1 else { start = nil; return }
+        start = touch.location(in: view?.window)
+        onBegan?()
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let start, let touch = touches.first, event.allTouches?.count == 1 else { return }
+        let p = touch.location(in: view?.window)
+        onMoved?(CGPoint(x: p.x - start.x, y: p.y - start.y))
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish() }
+    private func finish() {
+        start = nil
+        state = .failed   // never recognizes; failing resets it for the next touch
+    }
+    override func reset() { start = nil }
 }

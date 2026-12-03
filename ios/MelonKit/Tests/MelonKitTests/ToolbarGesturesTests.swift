@@ -3,8 +3,8 @@ import Testing
 
 @Suite("Toolbar gestures")
 struct ToolbarGesturesTests {
-    typealias D = ToolbarGestures.Discard
     typealias S = ToolbarGestures.Scroll
+    typealias W = ToolbarGestures.Swipe
 
     @Test func rubberBandIsMonotonicSymmetricAndBounded() {
         #expect(ToolbarGestures.rubberBand(0, limit: 44) == 0)
@@ -16,19 +16,8 @@ struct ToolbarGesturesTests {
             #expect(ToolbarGestures.rubberBand(-x, limit: 44) == -v)
             last = v
         }
-        // Small drags follow closely-ish, never past the finger.
         #expect(ToolbarGestures.rubberBand(10, limit: 44) > 4)
         #expect(ToolbarGestures.rubberBand(10, limit: 44) < 10)
-    }
-
-    @Test func discardNeedsAClearlyHorizontalSwipe() {
-        #expect(D.shouldDiscard(dx: 80, dy: 10, predictedDx: 80))
-        #expect(D.shouldDiscard(dx: -80, dy: 10, predictedDx: -80))
-        #expect(!D.shouldDiscard(dx: 80, dy: 70, predictedDx: 80))   // diagonal
-        #expect(!D.shouldDiscard(dx: 40, dy: 0, predictedDx: 60))    // short and slow: springs back
-        #expect(D.shouldDiscard(dx: 30, dy: 2, predictedDx: 220))    // flick
-        #expect(!D.shouldDiscard(dx: 30, dy: 2, predictedDx: -220))  // flick reversed
-        #expect(!D.shouldDiscard(dx: 0, dy: 0, predictedDx: 0))
     }
 
     private func sample(y: Double, dy: Double, maxY: Double = 5000, scrollable: Bool = true) -> ToolbarGestures.ScrollSample {
@@ -42,14 +31,21 @@ struct ToolbarGesturesTests {
         #expect(S.next(.collapsed, sample(y: 300, dy: -12)) == .full)
         #expect(S.next(.collapsed, sample(y: 300, dy: -5)) == .collapsed)
         #expect(S.next(.collapsed, sample(y: 2, dy: 0)) == .full)
+        // The bounce at the bottom of the page moves up but isn't the person scrolling up.
+        #expect(S.next(.collapsed, sample(y: 5030, dy: -20, maxY: 5000)) == .collapsed)
     }
 
-    @Test func hiddenStaysAwayWhileReadingAndReturnsOnScrollUpOrTop() {
-        #expect(S.next(.hidden, sample(y: 600, dy: 30)) == .hidden)
-        #expect(S.next(.hidden, sample(y: 600, dy: -4)) == .hidden)   // jitter
-        #expect(S.next(.hidden, sample(y: 600, dy: -14)) == .full)
-        #expect(S.next(.hidden, sample(y: 1, dy: 0)) == .full)
-        // The bounce at the bottom of the page moves up but isn't the person scrolling up.
-        #expect(S.next(.hidden, sample(y: 5030, dy: -20, maxY: 5000)) == .hidden)
+    @Test func aSwipeOnAPageThatCantScrollMovesTheBar() {
+        // Finger up (reading on): the bar goes to the top, scrolling or not.
+        #expect(W.next(.full, dx: 0, dy: -40, scrolled: false) == .collapsed)
+        #expect(W.next(.full, dx: 0, dy: -40, scrolled: true) == .collapsed)
+        #expect(W.next(.collapsed, dx: 0, dy: -60, scrolled: false) == nil)
+        // Finger down: back to the full bar, unless the page scrolled up with it (the scroll rule decides then).
+        #expect(W.next(.collapsed, dx: 0, dy: 40, scrolled: false) == .full)
+        #expect(W.next(.collapsed, dx: 0, dy: 40, scrolled: true) == nil)
+        #expect(W.next(.full, dx: 0, dy: 80, scrolled: false) == nil)
+        // Short or sideways (back/forward) swipes don't count.
+        #expect(W.next(.full, dx: 0, dy: -20, scrolled: false) == nil)
+        #expect(W.next(.full, dx: 50, dy: -40, scrolled: false) == nil)
     }
 }

@@ -1,8 +1,9 @@
 import SwiftUI
 import MelonKit
 
-/// The floating Liquid Glass bar: `[•••] [ address ] [▣ n]` (Spaces and tabs on the right, under the thumb). Shrinks to a small URL pill while the page scrolls down;
-/// tap the pill to bring it back, or swipe it sideways to put it away until the page is scrolled back up (`ToolbarGestures`).
+/// The floating Liquid Glass bar: `[•••] [ address ] [▣ n]` (Spaces and tabs on the right, under the thumb). It goes away
+/// while the page scrolls down, on a swipe up on the page, or when dragged down, leaving the mini address bar at the top
+/// (`MiniAddressBar`, `ToolbarGestures`); scrolling back up or tapping the mini bar brings it back.
 /// Swipe the address horizontally to step through the Space's tabs (back and forward are a swipe on the page: `PageSwipe`).
 struct BottomToolbar: View {
     var page: WebPage
@@ -11,13 +12,10 @@ struct BottomToolbar: View {
     @Namespace private var glass
     @State private var dragX: CGFloat = 0
     @State private var showReaderUnavailable = false
-    /// What is on screen: follows `page.chrome`, but through `onChange` so a bar coming back from hidden can rise in.
+    /// What is on screen: follows `page.chrome`, through `onChange` so the bar slides away and back.
     @State private var shown: ToolbarGestures.ChromeState
-    @State private var risingFromHidden = false
-    // Discard fling (swipe the minimized pill away).
-    @State private var discardX: CGFloat = 0
-    @State private var discardOpacity: Double = 1
-    @State private var barWidth: CGFloat = 400
+    /// The bar following a finger dragging it down (it goes away past a short distance).
+    @State private var dragDown: CGFloat = 0
     /// Set while a drag owns the touch, so the button under it doesn't also fire on release.
     @State private var suppressTap = false
 
@@ -25,8 +23,6 @@ struct BottomToolbar: View {
         self.page = page
         _shown = State(initialValue: page.chrome)
     }
-
-    private typealias Discard = ToolbarGestures.Discard
 
     private var tint: Color? {
         let ref = page.ref
@@ -37,35 +33,24 @@ struct BottomToolbar: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 10) {
-            switch shown {
-            case .full:
+            if shown == .full {
                 HStack(spacing: 10) {
                     menuButton
                     addressPill
                     tabsButton
                 }
-                .transition(risingFromHidden ? (reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)) : .identity)
-            case .collapsed:
-                collapsedPill
-            case .hidden:
-                EmptyView()
+                .offset(y: dragDown)
+                .simultaneousGesture(pushDown)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 14)
-        .padding(.bottom, shown == .full ? 6 : 0)
+        .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-        .overlay(alignment: .bottom) {
-            if shown == .hidden { revealStrip }
-        }
         // Like Safari's toolbar, the bar stops growing at the largest non-accessibility text size so the address stays readable.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .onChange(of: page.chrome) { old, new in
-            risingFromHidden = old == .hidden
-            if new != .hidden, discardX != 0 || discardOpacity != 1 {
-                discardX = 0
-                discardOpacity = 1
-            }
+        .onChange(of: page.chrome) { _, new in
+            dragDown = 0
             withAnimation(chromeAnimation) { shown = new }
         }
         .onChange(of: ObjectIdentifier(page)) {
@@ -74,14 +59,33 @@ struct BottomToolbar: View {
         }
     }
 
+    /// Drag the bar down to put it away (to the mini address bar at the top), as a page that can't scroll would otherwise
+    /// keep it over its own buttons.
+    private var pushDown: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { v in
+                guard v.translation.height > 0, v.translation.height > abs(v.translation.width) * 1.3 else { return }
+                suppressTap = true
+                dragDown = ToolbarGestures.rubberBand(v.translation.height, limit: 60)
+            }
+            .onEnded { v in
+                defer { releaseTapSuppression() }
+                if dragDown > 0, v.translation.height > 34 || v.predictedEndTranslation.height > 120 {
+                    Haptics.tap()
+                    page.chrome = .collapsed
+                } else {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragDown = 0 }
+                }
+            }
+    }
+
     private var chromeAnimation: Animation {
         reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.82)
     }
 
     private func resetDrags() {
         dragX = 0
-        discardX = 0
-        discardOpacity = 1
+        dragDown = 0
     }
 
     /// Lets the drag that just ended swallow the button action its release may trigger, then clears.
@@ -188,84 +192,6 @@ struct BottomToolbar: View {
         .accessibilityLabel("Page options")
     }
 
-    private var collapsedPill: some View {
-        Button {
-            guard !suppressTap else { return }
-            page.chrome = .full
-        } label: {
-            Text(page.displayHost.isEmpty ? "Melon" : page.displayHost)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        // The page loading fills the address bar from the left, as Safari's address field used to.
-        .background(AddressProgress(progress: page.progress, loading: page.isLoading, tint: model.activeTheme.accent))
-        .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
-        .glassEffectID("address", in: glass)
-        .offset(x: discardX)
-        .opacity(discardOpacity)
-        .simultaneousGesture(discardSwipe)
-        .accessibilityLabel("Show toolbar, \(page.displayHost)")
-        .accessibilityAction(named: "Hide toolbar") { discard(direction: 1, velocity: 0) }
-    }
-
-    /// Swipe the minimized pill sideways to fling it off screen; it stays away until `ToolbarGestures.Scroll` brings it back.
-    private var discardSwipe: some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { v in
-                guard Discard.isHorizontal(dx: v.translation.width, dy: v.translation.height) || discardX != 0 else { return }
-                suppressTap = true
-                discardX = v.translation.width
-                if reduceMotion { discardOpacity = 1 - min(0.5, Double(abs(v.translation.width)) / 300) }
-            }
-            .onEnded { v in
-                releaseTapSuppression()
-                if Discard.shouldDiscard(dx: v.translation.width, dy: v.translation.height, predictedDx: v.predictedEndTranslation.width) {
-                    discard(direction: v.translation.width < 0 ? -1 : 1, velocity: v.velocity.width)
-                } else {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
-                        discardX = 0
-                        discardOpacity = 1
-                    }
-                }
-            }
-    }
-
-    private func discard(direction: CGFloat, velocity: CGFloat) {
-        Haptics.tap()
-        // The pill stays where the fling left it (off screen / faded) until the bar next comes back.
-        let done = { if page.chrome == .collapsed { page.chrome = .hidden } }
-        if reduceMotion {
-            withAnimation(.easeOut(duration: 0.2)) { discardOpacity = 0 } completion: { done() }
-            return
-        }
-        // Far enough that the pill (centered, at most a third of the bar) is fully off the edge; the spring picks up the
-        // finger's speed so the fling doesn't stall or jump.
-        let target = direction * (barWidth / 2 + 220)
-        let remaining = target - discardX
-        let v = remaining == 0 ? 0 : max(0, min(12, velocity / remaining))
-        withAnimation(.interpolatingSpring(mass: 1, stiffness: 260, damping: 30, initialVelocity: v)) {
-            discardX = target
-        } completion: { done() }
-    }
-
-    /// While the bar is away, a thin strip over the home-indicator edge brings it back on a tap (and is the VoiceOver way back).
-    private var revealStrip: some View {
-        Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: 12)
-            .contentShape(.rect)
-            .onTapGesture { page.chrome = .full }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .accessibilityElement()
-            .accessibilityLabel("Show toolbar")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { page.chrome = .full }
-    }
-
     // MARK: ••• menu
 
     @ViewBuilder private var pageMenu: some View {
@@ -336,5 +262,43 @@ private struct AddressProgress: View {
         .onChange(of: loading, initial: true) { _, on in
             if on { shown = true } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !loading { shown = false } } }
         }
+    }
+}
+
+/// The bar while the page is read: a slim address bar at the top of the page (under the status bar), above the page rather
+/// than over it. Tap it for the full bar; scrolling back up brings that back too. It can't be put away.
+struct MiniAddressBar: View {
+    var page: WebPage
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button {
+            page.chrome = .full
+        } label: {
+            HStack(spacing: 5) {
+                if page.ref.isPrivate {
+                    Image(systemName: "eye.slash").font(.caption2.weight(.semibold))
+                } else if page.url?.scheme == "https" {
+                    Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.secondary)
+                }
+                Text(page.displayHost.isEmpty ? "Melon" : page.displayHost)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 28)
+            .background(AddressProgress(progress: page.progress, loading: page.isLoading, tint: model.activeTheme.accent))
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+        .contentShape(.rect)
+        .onTapGesture { page.chrome = .full }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
+        .accessibilityHint("Shows the toolbar")
     }
 }

@@ -1,8 +1,8 @@
 import Foundation
 
-/// The browser bar's gesture decisions, kept free of UI so they can be tested: the discard fling on the minimized pill, and
-/// when the bar collapses, hides and comes back while the page scrolls. (Back and forward are a swipe on the page itself:
-/// `PageSwipe`; tab switching runs are `TabSwipeRun`.)
+/// The browser bar's gesture decisions, kept free of UI so they can be tested: when the bar shrinks to the mini address bar at
+/// the top of the page and when it comes back, from scrolling or from a swipe on a page that can't scroll (a full-screen
+/// dialog). (Back and forward are a swipe on the page itself: `PageSwipe`; tab switching runs are `TabSwipeRun`.)
 public enum ToolbarGestures {
     /// Resistance that never quite reaches `limit`: small drags move almost 1:1, long drags flatten out.
     public static func rubberBand(_ x: Double, limit: Double) -> Double {
@@ -12,34 +12,14 @@ public enum ToolbarGestures {
         return x < 0 ? -banded : banded
     }
 
-    // MARK: Discard (swipe the minimized pill away)
-
-    public enum Discard {
-        public static let distance: Double = 64
-        public static let flickProjectedDistance: Double = 180
-        /// Horizontal travel must clearly beat vertical travel.
-        public static let horizontalBias: Double = 1.3
-
-        public static func isHorizontal(dx: Double, dy: Double) -> Bool {
-            abs(dx) > abs(dy) * horizontalBias
-        }
-
-        public static func shouldDiscard(dx: Double, dy: Double, predictedDx: Double) -> Bool {
-            guard isHorizontal(dx: dx, dy: dy), dx != 0 else { return false }
-            if abs(dx) >= distance { return true }
-            return abs(predictedDx) >= flickProjectedDistance && (predictedDx > 0) == (dx > 0) && abs(dx) >= 16
-        }
-    }
-
-    // MARK: Bar state while the page scrolls
+    // MARK: Bar state
 
     public enum ChromeState: Equatable, Sendable {
-        /// `[•••] [ address ] [▣ n]`
+        /// `[•••] [ address ] [▣ n]` at the bottom.
         case full
-        /// The small URL pill.
+        /// The mini address bar at the top of the page; the bottom of the page is free. It always stays: a tap brings the
+        /// full bar back.
         case collapsed
-        /// Swiped away: nothing on screen until the person scrolls back up, reaches the top, or navigates.
-        case hidden
     }
 
     public struct ScrollSample: Equatable, Sendable {
@@ -72,12 +52,26 @@ public enum ToolbarGestures {
             case .full:
                 return s.dy > collapseDelta && s.isScrollable ? .collapsed : .full
             case .collapsed:
-                return s.dy < -revealDelta ? .full : .collapsed
-            case .hidden:
-                // Scrolling back up brings the whole bar back; reading on down keeps it out of the way. The bounce at the
-                // bottom of the page also moves up, so it doesn't count.
-                return s.dy < -revealDelta && s.y <= s.maxY ? .full : .hidden
+                // Scrolling back up brings the bar back; the bounce at the bottom of the page also moves up, so it doesn't count.
+                return s.dy < -revealDelta && s.y <= s.maxY ? .full : .collapsed
             }
+        }
+    }
+
+    /// A vertical swipe on the page, whether or not the page scrolled with it: a page that can't scroll (a full-screen
+    /// dialog, a page that blocks scrolling) still lets the bar get out of the way of the buttons at its bottom.
+    public enum Swipe {
+        /// Finger travel before a swipe counts.
+        public static let distance: Double = 36
+        /// Vertical travel must clearly beat horizontal travel (a horizontal swipe is back/forward).
+        public static let verticalBias: Double = 1.4
+
+        /// The bar state for a swipe so far (`dy` < 0: the finger moved up, reading on down the page), or nil to leave it.
+        /// `scrolled`: the page scrolled with this swipe (the scroll rule already decides then, except to collapse).
+        public static func next(_ state: ChromeState, dx: Double, dy: Double, scrolled: Bool) -> ChromeState? {
+            guard abs(dy) >= distance, abs(dy) > abs(dx) * verticalBias else { return nil }
+            if dy < 0 { return state == .full ? .collapsed : nil }
+            return state == .collapsed && !scrolled ? .full : nil
         }
     }
 }
