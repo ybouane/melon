@@ -2,6 +2,6 @@
   "products": {
     "desktop": { "version": "0.9.42", "inputs": "aeb3018d5e5238c0cf7fda76", "channel": "dev" },
     "server": { "version": "0.9.42", "inputs": "5039034c80040998d91e70f8", "channel": "dev" },
-    "ios": { "version": "0.9.43", "inputs": "2ff74eb595d461d4b9b0e6c1", "channel": "dev" }
+    "ios": { "version": "0.9.44", "inputs": "08f7cff843cb5ccee377c5f8", "channel": "dev" }
   }
 }
