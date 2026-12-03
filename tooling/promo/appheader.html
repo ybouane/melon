@@ -32,12 +32,14 @@ h1 em{font-style:italic;color:#ffd9c7}
   <div class="phone iphone"><span class="btn l" style="top:18%;height:5%"></span><span class="btn l" style="top:26%;height:8%"></span><span class="btn l" style="top:36%;height:8%"></span><span class="btn r" style="top:28%;height:12%"></span><span class="btn r" style="top:58%;height:7%"></span><div class="bezel"><div class="screen"><img src="captures/phone/3.png"><div class="island"></div></div></div></div>
 </div></div>
 <script type="module">
-const [W, H] = location.hash.slice(1).split(",").map(Number);
+const [W, H, mode] = location.hash.slice(1).split(",");
+const Wn = Number(W), Hn = Number(H);
 const st = document.getElementById("stage");
-st.style.width = W + "px"; st.style.height = H + "px";
-document.body.style.width = W + "px"; document.body.style.height = H + "px";
+st.style.width = Wn + "px"; st.style.height = Hn + "px";
+document.body.style.width = Wn + "px"; document.body.style.height = Hn + "px";
 // The safe area: the middle 3840x1646 band (the wider size's shape) of the bigger canvas.
-const safeH = Math.min(H, W / (3840 / 1646)), top0 = (H - safeH) / 2;
+// `fill` (the search results asset, shown small): the whole canvas is the safe area, so everything is bigger.
+const safeH = mode === "fill" ? Hn * 0.82 : Math.min(Hn, Wn / (3840 / 1646)), top0 = mode === "fill" ? Hn * 0.02 : (Hn - safeH) / 2;
 const h1 = document.querySelector("h1"), sub = document.querySelector(".sub"), head = document.querySelector(".head");
 h1.style.fontSize = Math.round(safeH * 0.115) + "px";
 sub.style.fontSize = Math.round(safeH * 0.03) + "px";
