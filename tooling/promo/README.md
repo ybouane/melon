@@ -15,7 +15,8 @@ other people's artwork and the images are large.
 ## App Store images (iPhone)
 
 `appstore.html#<1-6>` + `appstore.sh` render the six App Store screenshots (1320×2868, the 6.9" iPhone size) to
-`assets/promo/appstore-<n>.png`, in the banners' style: a pixel-art wallpaper, the serif headline, a real iPhone capture in a
+`assets/promo/appstore-<n>.png`, in the banners' style: our own pixel-art wallpaper (`wall-*.png`, generated with fal.ai
+gpt-image-2.6 from the reference wallpapers' palette, style and layout, every shape redrawn; not committed, large), the serif headline, a real iPhone capture in a
 phone frame. The captures go in `captures/phone/<n>.png`: the iPhone 18 Pro Max simulator in demo mode
 (`MELON_DEMO=1`, Glass Spaces), driven by `ios/MelonMobileUITests/ScriptedTour.swift` with a step file, status bar set with
 `xcrun simctl status_bar <udid> override --time 9:41 --batteryState charged --batteryLevel 100`.
