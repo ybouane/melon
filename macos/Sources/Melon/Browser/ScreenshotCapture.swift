@@ -26,6 +26,9 @@ final class ScreenshotCapture: NSObject {
         }
     }
 
+    /// The test hook's way in (`screenshot viewport|window`): capture without the chooser.
+    func testCapture(_ mode: Mode, browser: BrowserModel, over window: NSWindow) { capture(mode, browser: browser, over: window) }
+
     // MARK: - Chooser
 
     private func presentChooser(over parent: NSWindow, pick: @escaping (Mode) -> Void) {

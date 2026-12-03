@@ -106,6 +106,11 @@ enum VaultTestHook {
                 let scope: ScreenRecorder.Scope = parts.count == 2 && parts[1] == "window" ? .window : parts.count == 2 && parts[1] == "display" ? .display : .tab
                 RecordingController.shared.start(scope: scope, tabId: id, browser: b)
             }
+        case "screenshot":    // `screenshot viewport|window`: take a screenshot without the chooser; the editor opens
+            if let b = SyncExtras.shared.browser,
+               let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
+                ScreenshotCapture.shared.testCapture(parts.count == 2 && parts[1] == "window" ? .window : .viewport, browser: b, over: w)
+            }
         case "stoprecord":
             Task { await RecordingController.shared.stopAndSave() }
         case "shotwindow":    // `shotwindow <path>`: the front window as it looks on screen, as Screenshot ▸ Window takes it
