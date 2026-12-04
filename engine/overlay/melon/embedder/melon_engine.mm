@@ -6217,6 +6217,44 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   return result_png;
 }
 
+- (void)snapshotPNGForView:(NSView*)view
+             maxPixelWidth:(NSInteger)maxPixelWidth
+                      done:(void (^)(NSData* _Nullable png))done {
+  DCHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
+  void (^finish)(NSData*) = [done copy];
+  melon::MelonTab* snapTab = [self tabForView:view];
+  content::WebContents* wc = snapTab ? snapTab->contents() : nullptr;
+  content::RenderWidgetHostView* rwhv = wc && !wc->WasDiscarded() ? wc->GetRenderWidgetHostView() : nullptr;
+  if (!rwhv) {
+    finish(nil);
+    return;
+  }
+  // A hidden page only paints while captured: hold a capture until the frame is back (the callback owns it).
+  base::ScopedClosureRunner temporary_capture;
+  if (!snapTab->capture_lock) {
+    temporary_capture = wc->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false,
+                                                   /*stay_awake=*/false, /*is_activity=*/false);
+  }
+  gfx::Size output_size;
+  if (maxPixelWidth > 0) {
+    const gfx::Size dip = rwhv->GetViewBounds().size();
+    const float scale = rwhv->GetDeviceScaleFactor();
+    const int px_w = static_cast<int>(dip.width() * scale);
+    if (px_w > maxPixelWidth && dip.width() > 0) {
+      const int w = static_cast<int>(maxPixelWidth);
+      output_size = gfx::Size(w, std::max(1, static_cast<int>(static_cast<int64_t>(dip.height()) * w / dip.width())));
+    }
+  }
+  rwhv->CopyFromSurface(
+      gfx::Rect(), output_size, base::Seconds(10),
+      base::BindOnce(
+          [](void (^finish)(NSData*), base::ScopedClosureRunner /*capture*/,
+             const content::CopyFromSurfaceResult& result) {
+            finish(result.has_value() ? melon::EncodeSkBitmapToPNG(result->bitmap) : nil);
+          },
+          finish, std::move(temporary_capture)));
+}
+
 #pragma mark - Verification
 
 - (void)inspectElementForTestInView:(NSView*)view x:(int)x y:(int)y {

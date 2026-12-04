@@ -268,6 +268,12 @@ NS_ASSUME_NONNULL_BEGIN
 // The same, scaled by the compositor so the PNG is at most `maxPixelWidth` pixels wide (0 = full size). Thumbnails use
 // this so a large Retina window isn't read back and encoded at full resolution on the main thread.
 - (nullable NSData*)snapshotPNGForView:(NSView*)view maxPixelWidth:(NSInteger)maxPixelWidth;
+// The same without waiting: the PNG (nil on failure) goes to `done` on the main thread when the compositor hands the
+// frame back. Nothing is pumped meanwhile, so the window keeps taking clicks and keys (the waiting version froze it for
+// up to 12 s on a page that hadn't painted yet). Thumbnails use this.
+- (void)snapshotPNGForView:(NSView*)view
+             maxPixelWidth:(NSInteger)maxPixelWidth
+                      done:(void (^)(NSData* _Nullable png))done;
 
 // VERIFICATION ONLY: resolve `profileId` to its Chromium Profile and report the profile's on-disk
 // path and off-the-record flag as a dictionary (@{ @"path": NSString, @"isOffTheRecord": NSNumber },
