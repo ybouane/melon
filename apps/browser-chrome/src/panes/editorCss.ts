@@ -21,6 +21,13 @@ export const EDITOR_CSS = `
 .ed-grid.preview .ed-pane-code{display:none}
 .ed-pane-prev{position:relative;min-width:0;overflow:auto;background:var(--bg)}
 .ed-grid.split .ed-pane-prev{border-left:1px solid var(--border-subtle)}
+/* Split Markdown: the source's cursor block, a selection found in the preview, and one made in the preview, in the source. */
+.ed-grid.split .ed-md [data-source-line]{border-radius:4px;transition:background-color .16s var(--ease),box-shadow .16s var(--ease)}
+.ed-grid.split .ed-md .md-sync-cursor{background-color:color-mix(in srgb,var(--accent) 6%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 6%,transparent)}
+.ed-grid.split .ed-md .md-sync-block{background-color:color-mix(in srgb,var(--accent) 13%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 13%,transparent)}
+.ed-grid.split .ed-md tr.md-sync-cursor,.ed-grid.split .ed-md tr.md-sync-block{box-shadow:none}
+::highlight(md-sync-sel){background-color:color-mix(in srgb,var(--accent) 26%,transparent);color:inherit}
+.ed-sync-src{background-color:color-mix(in srgb,var(--accent) 20%,transparent);border-radius:2px}
 
 .ed-skel{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;padding:16px 16px 16px 58px;overflow:hidden}
 .ed-skel .mln-skeleton{height:11px}

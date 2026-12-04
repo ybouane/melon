@@ -42,6 +42,7 @@ import {
 } from "./filePreview.js";
 import { keepInUrl, openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
+import { MarkdownSync } from "./mdSync.js";
 import { editorCrumbs, isNotFound, isPermission, selectionSummary } from "./editorModel.js";
 import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
@@ -399,6 +400,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       dispose();
     };
   }, [client, spaceId, path, lang, editorGen, isMedia]);
+
+  // ── Markdown split: the source and its preview scroll together and show each other's selection ──
+  const prevRef = useRef<HTMLDivElement>(null);
+  const syncing = kind === "markdown" && view === "split" && status === "ready";
+  useEffect(() => {
+    const editor = editorRef.current;
+    const scroller = prevRef.current;
+    if (!syncing || !editor || !scroller) return;
+    const sync = new MarkdownSync(editor, scroller);
+    return () => sync.dispose();
+  }, [syncing, editorGen]);
 
   // ── Monaco wiring ──
   const onMount: OnMount = (editor, monaco) => {
@@ -835,7 +847,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               />
             </div>
             {previewable && view !== "code" && (
-              <div className="ed-pane-prev mln-scroll">
+              <div ref={prevRef} className="ed-pane-prev mln-scroll">
                 <TextPreview kind={kind} text={previewText} path={path ?? undefined} spaceId={spaceId ?? undefined} />
               </div>
             )}
