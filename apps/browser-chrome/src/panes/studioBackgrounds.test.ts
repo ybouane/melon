@@ -1,71 +1,64 @@
 import { describe, expect, it } from "vitest";
 import {
   BAYER8,
-  BG_CATEGORIES,
   BG_PRESETS,
   DEFAULT_BG,
-  bgAdjustments,
   bgPalette,
   bgPreset,
+  bgTweak,
   ditherIndex,
   hexToRgb,
   luma,
   normHex,
   pixelGridLong,
-  presetsIn,
   quantizeAspect,
   rampLut,
   rng,
   shiftHue,
   sourceSize,
 } from "./studioBackgrounds.js";
+import { PIXEL_SCENES } from "./studioPixelArt.js";
 
 describe("background presets", () => {
-  it("every category has a healthy set of presets with unique ids", () => {
-    for (const c of BG_CATEGORIES) {
-      const n = presetsIn(c.id).length;
-      expect(n, c.id).toBeGreaterThanOrEqual(8);
-      expect(n, c.id).toBeLessThanOrEqual(18);
-    }
+  it("is a curated set with unique ids", () => {
     const ids = BG_PRESETS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain(DEFAULT_BG.id);
+    expect(ids).toContain("standard-none");
+    expect(BG_PRESETS.length).toBeLessThanOrEqual(16);
   });
 
   it("palettes are valid colours, in the count each painter reads", () => {
-    const need: Record<string, number> = { waves: 6, mesh: 5, sunset: 6, pixel: 9, dither: 5, linear: 2, solid: 1 };
+    const need: Record<string, number> = { waves: 6, mesh: 5, sunset: 6, dither: 5, linear: 2, solid: 1 };
     for (const p of BG_PRESETS) {
       for (const c of p.colors) expect(normHex(c), `${p.id} ${c}`).not.toBeNull();
       if (need[p.kind]) expect(p.colors.length, p.id).toBe(need[p.kind]);
     }
   });
 
-  it("keeps the old editor's gradients and transparent in Standard", () => {
-    const std = presetsIn("standard");
-    expect(std.some((p) => p.kind === "transparent")).toBe(true);
-    expect(std.some((p) => p.kind === "custom")).toBe(true);
-    const grads = std.filter((p) => p.kind === "linear").map((p) => p.colors.join());
-    for (const g of [
-      "#667eea,#764ba2",
-      "#f093fb,#f5576c",
-      "#4facfe,#00f2fe",
-      "#43e97b,#38f9d7",
-      "#fa709a,#fee140",
-      "#30cfd0,#330867",
-    ])
-      expect(grads).toContain(g);
+  it("pixel presets are 2–3 scenes, each with its scene's exact palette", () => {
+    const pix = BG_PRESETS.filter((p) => p.kind === "pixel");
+    expect(pix.length).toBeGreaterThanOrEqual(2);
+    expect(pix.length).toBeLessThanOrEqual(3);
+    for (const p of pix) {
+      const roles = PIXEL_SCENES[p.variant as keyof typeof PIXEL_SCENES];
+      expect(roles, p.id).toBeDefined();
+      expect(p.colors.length, p.id).toBe(roles.length);
+      // A limited palette: no duplicates, small enough to read as pixel art.
+      expect(new Set(p.colors).size, p.id).toBe(p.colors.length);
+      expect(p.colors.length, p.id).toBeLessThanOrEqual(24);
+    }
   });
 
   it("unknown ids fall back to the default preset", () => {
     expect(bgPreset("nope").id).toBe(DEFAULT_BG.id);
   });
 
-  it("only offers adjustments that make sense for the preset", () => {
-    expect(bgAdjustments("standard-none")).toEqual({ hue: false, grain: false, soften: null, custom: false });
-    expect(bgAdjustments("standard-custom").custom).toBe(true);
-    expect(bgAdjustments("energy-sonoma").soften).toBe("blur");
-    expect(bgAdjustments("dither-ember").soften).toBe("pixel");
-    expect(bgAdjustments("pixel-night").soften).toBe("pixel");
+  it("offers one light tweak per background, only where it means something", () => {
+    expect(bgTweak("standard-none")).toBeNull();
+    expect(bgTweak("standard-custom")).toBe("colour");
+    expect(bgTweak("energy-sonoma")).toBe("hue");
+    expect(bgTweak("pixel-lake")).toBe("hue");
   });
 });
 
@@ -81,9 +74,9 @@ describe("colour helpers", () => {
     expect(shiftHue("#ff0000", 360)).toBe("#ff0000");
   });
   it("the palette applies the hue shift, custom uses the picked colour", () => {
-    const base = bgPalette({ ...DEFAULT_BG, id: "standard-violet" });
-    expect(base).toEqual(["#667eea", "#764ba2"]);
-    expect(bgPalette({ ...DEFAULT_BG, id: "standard-violet", hue: 180 })[0]).not.toBe("#667eea");
+    const base = bgPalette({ ...DEFAULT_BG, id: "standard-carbon" });
+    expect(base).toEqual(["#16171b", "#3a3b42"]);
+    expect(bgPalette({ ...DEFAULT_BG, id: "energy-sonoma", hue: 180 })[0]).not.toBe("#0a1640");
     expect(bgPalette({ ...DEFAULT_BG, id: "standard-custom", custom: "#00ff00" })).toEqual(["#00ff00"]);
   });
   it("luma orders black < grey < white", () => {

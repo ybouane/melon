@@ -4,7 +4,8 @@
  *
  * Composition (shared with the video studio via editorCompose): the screenshot becomes a rounded card with a soft
  * layered shadow on a procedural background (studioBackgrounds), with an optional title/subtitle and watermark, grown
- * to an aspect or social preset. With no padding, a transparent background and no text it exports the raw capture.
+ * to an aspect or social size. The look starts from a preset (studioPresets); the first one, None, exports the raw
+ * capture.
  * A window capture (kind=window) already has its own transparent rounded corners at `radius`: they're kept as-is and
  * the shadow follows them.
  *
@@ -16,13 +17,22 @@ import type { IDockviewPanelProps } from "dockview";
 import { Icon } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { saveBlob, getAutosave, setAutosave } from "./save.js";
-import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
+import {
+  computeGeo,
+  paintComposition,
+  rscaleFor,
+  type Annotation,
+  type FrameOpts,
+  type Geo,
+  type Pt,
+} from "./editorCompose.js";
 import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
 import { isTransparentBg } from "./studioBackgrounds.js";
 import { aspectById, exportSize } from "./studioStyle.js";
 import {
-  BackgroundSection,
   FrameSection,
+  PresetSection,
+  ensureStyleFonts,
   SaveOptions,
   STUDIO_CSS,
   StudioBar,
@@ -150,10 +160,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const out = exportSize(geo.w, geo.h, aspect);
 
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, scale: number) => {
+    (ctx: CanvasRenderingContext2D, scale: number, g: Geo = geo) => {
       if (!img) return;
       paintComposition(ctx, scale, {
-        geo,
+        geo: g,
         opts: frameOpts,
         media: img,
         mediaW: src.w,
@@ -255,14 +265,21 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   };
 
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────
-  const renderFull = (): HTMLCanvasElement => {
+  const renderFull = async (): Promise<HTMLCanvasElement> => {
+    // The PNG must use the chosen face: wait for it, and re-measure the text if it only just loaded.
+    const late = await ensureStyleFonts(style);
+    const g = late ? computeGeo(src.w || 1, src.h || 1, frameOpts) : geo;
+    const o = late ? exportSize(g.w, g.h, aspect) : out;
     const c = document.createElement("canvas");
-    c.width = out.w;
-    c.height = out.h;
-    paint(c.getContext("2d")!, out.scale);
+    c.width = o.w;
+    c.height = o.h;
+    paint(c.getContext("2d")!, o.scale, g);
     return c;
   };
-  const toBlob = () => new Promise<Blob | null>((r) => renderFull().toBlob(r, "image/png"));
+  const toBlob = async () => {
+    const c = await renderFull();
+    return new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+  };
   const copy = async () => {
     try {
       // Hand the clipboard a promise so the write starts inside the user gesture (Chromium requires it).
@@ -378,7 +395,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         </div>
 
         <aside className="sx-insp mln-scroll" aria-label="Style">
-          <BackgroundSection spec={style.bg} onChange={(bg) => update({ bg })} />
+          <PresetSection style={style} onChange={(s) => update(s)} />
           <FrameSection
             style={style}
             update={update}

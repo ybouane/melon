@@ -19,8 +19,8 @@ import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
 import { isTransparentBg } from "./studioBackgrounds.js";
 import { aspectById, exportProgress, exportSize, fmtDuration, type ExportProgress } from "./studioStyle.js";
 import {
-  BackgroundSection,
   FrameSection,
+  PresetSection,
   Row,
   SaveOptions,
   Section,
@@ -606,7 +606,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         </div>
 
         <aside className="sx-insp mln-scroll" aria-label="Style" aria-disabled={exporting || undefined} ref={inspRef}>
-          <BackgroundSection spec={style.bg} onChange={(bg) => update({ bg })} />
+          <PresetSection style={style} onChange={(s) => update(s)} />
           <FrameSection
             style={style}
             update={update}

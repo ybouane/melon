@@ -28,15 +28,32 @@ describe("style persistence", () => {
     expect(s.radius).toBe(0);
     expect(s.shadow).toBe(DEFAULT_STYLE.shadow);
     expect(s.aspect).toBe("auto");
+    expect(s.preset).toBe(DEFAULT_STYLE.preset);
     expect(s.bg.id).toBe(DEFAULT_STYLE.bg.id);
-    expect(s.bg.hue).toBe(180);
     expect(s.bg.custom).toBe(DEFAULT_STYLE.bg.custom);
     expect(s.annColor).toBe("#aabbcc");
     expect(s.textPos).toBe("bottom");
   });
   it("round-trips a saved style", () => {
-    const s = { ...DEFAULT_STYLE, padding: 30, aspect: "x", bg: { ...DEFAULT_STYLE.bg, id: "dither-ember", hue: 20 } };
+    const s = {
+      ...DEFAULT_STYLE,
+      preset: "ember",
+      padding: 30,
+      aspect: "x",
+      bg: { ...DEFAULT_STYLE.bg, id: "dither-ember", hue: 20 },
+    };
     expect(normalizeStyle(JSON.parse(JSON.stringify(s)))).toEqual(s);
+  });
+  it("the background always belongs to the preset", () => {
+    const s = normalizeStyle({ preset: "lake", bg: { id: "energy-sonoma", hue: 30 } });
+    expect(s.bg.id).toBe("pixel-lake");
+    expect(s.bg.hue).toBe(0); // a hue made for another background doesn't carry over
+  });
+  it("migrates a style saved before presets", () => {
+    expect(normalizeStyle({ bg: { id: "standard-none" }, padding: 0 }).preset).toBe("none");
+    const golden = normalizeStyle({ bg: { id: "sunset-golden", hue: 12 }, padding: 50 });
+    expect([golden.preset, golden.bg.hue, golden.padding]).toEqual(["golden", 12, 50]);
+    expect(normalizeStyle({ bg: { id: "energy-neon" } }).preset).toBe(DEFAULT_STYLE.preset);
   });
 });
 

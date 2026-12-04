@@ -8,25 +8,24 @@
  * PRNG. The preview and the export then just scale that same source to their size. Sources are cached (LRU) by
  * spec + quantised aspect, so the video editor draws one cached bitmap per frame instead of re-rendering.
  */
+import { paintPixelScene } from "./studioPixelArt.js";
 
 // ── Model ───────────────────────────────────────────────────────────────────────────────────────────
 
-export type BgCategory = "energy" | "radiant" | "sunset" | "pixel" | "dither" | "standard";
 export type BgKind = "transparent" | "solid" | "custom" | "linear" | "waves" | "mesh" | "sunset" | "pixel" | "dither";
 
 export interface BgPreset {
   id: string;
-  category: BgCategory;
   name: string;
   kind: BgKind;
-  /** Palette, in the order the kind's painter expects (see each painter). */
+  /** Palette, in the order the kind's painter expects (see each painter; pixel scenes: PIXEL_SCENES). */
   colors: string[];
   seed: number;
-  /** Painter-specific variant (dither direction, pixel-art scene features…). */
+  /** Painter-specific variant (dither contour shape, pixel-art scene…). */
   variant?: string;
 }
 
-/** The user's background choice: a preset plus its adjustments. Persisted, so keep it plain data. */
+/** The user's background: the preset's background plus its light adjustments. Persisted, so keep it plain data. */
 export interface BgSpec {
   id: string;
   /** Hue rotation in degrees (−180…180) applied to the preset's palette. */
@@ -35,245 +34,165 @@ export interface BgSpec {
   grain: number;
   /** Blur for smooth kinds, pixel size for pixel/dither kinds (0…100). */
   soften: number;
-  /** The colour of the "Custom" solid preset. */
+  /** The colour of the "custom" solid kind. */
   custom: string;
 }
 
-export const BG_CATEGORIES: { id: BgCategory; label: string }[] = [
-  { id: "energy", label: "Energy" },
-  { id: "radiant", label: "Radiant" },
-  { id: "sunset", label: "Sunset" },
-  { id: "pixel", label: "Pixel art" },
-  { id: "dither", label: "Dither" },
-  { id: "standard", label: "Standard" },
-];
+export const DEFAULT_BG: BgSpec = { id: "energy-sonoma", hue: 0, grain: 14, soften: 45, custom: "#f3efe7" };
 
-export const DEFAULT_BG: BgSpec = { id: "energy-sonoma", hue: 0, grain: 14, soften: 45, custom: "#3b5bdb" };
-
-let _seed = 11;
-const p = (
-  category: BgCategory,
-  kind: BgKind,
-  id: string,
-  name: string,
-  colors: string[],
-  variant?: string,
-): BgPreset => ({
-  id: `${category}-${id}`,
-  category,
+// A curated set: the looks (studioPresets) each own one of these. Seeds are fixed so a preset always paints the
+// same picture (and kept from the first release so existing looks didn't change).
+const p = (kind: BgKind, id: string, name: string, colors: string[], seed: number, variant?: string): BgPreset => ({
+  id,
   name,
   kind,
   colors,
-  seed: (_seed = (_seed * 48271) % 2147483647),
+  seed,
   variant,
 });
 
-/** Energy: flowing ribbons (colours: base, base2, then ribbon colours). */
-const ENERGY: BgPreset[] = [
-  p("energy", "waves", "sonoma", "Sonoma", ["#0a1640", "#1b2f8a", "#3d7bff", "#7c4dff", "#ff5fa8", "#ffb36b"]),
-  p("energy", "waves", "aurora", "Aurora", ["#03131c", "#073b4c", "#12b5a5", "#43e8b0", "#3a7bd5", "#9ff7d3"]),
-  p("energy", "waves", "flare", "Flare", ["#1a0629", "#4a0d4f", "#e0245e", "#ff6b3d", "#ffb000", "#ffe29a"]),
-  p("energy", "waves", "lagoon", "Lagoon", ["#041d33", "#05406b", "#0096c7", "#48cae4", "#90e0ef", "#e0fbff"]),
-  p("energy", "waves", "berry", "Berry", ["#17001f", "#3d0a4f", "#9d1f8f", "#ff4fa0", "#ff8cc6", "#ffd1ea"]),
-  p("energy", "waves", "citrus", "Citrus", ["#052a20", "#0e5a3a", "#2fb36b", "#b5e655", "#ffe66d", "#ff9f1c"]),
-  p("energy", "waves", "ember", "Ember", ["#120604", "#3a0f07", "#a8321e", "#ff6a3d", "#ffb36b", "#ffe1bd"]),
-  p("energy", "waves", "neon", "Neon", ["#06020f", "#1d0b45", "#5b18c9", "#f72585", "#4cc9f0", "#b5f2ff"]),
-  p("energy", "waves", "glacier", "Glacier", ["#dfe9ff", "#c4d6ff", "#7aa6ff", "#a78bfa", "#f2b6ff", "#ffffff"]),
-  p("energy", "waves", "mint", "Mint", ["#eafff6", "#c6f5e4", "#58d3b0", "#62a8ff", "#b8e1ff", "#ffffff"]),
-  p("energy", "waves", "dune", "Dune", ["#f6ead8", "#f0d7b6", "#e9a46a", "#d9673c", "#8c3b2a", "#fff4e2"]),
-  p("energy", "waves", "midnight", "Midnight", ["#05060c", "#0d1024", "#2a3a8f", "#4f6bd8", "#9aa8ff", "#e1e6ff"]),
-];
-
-/** Radiant: soft mesh gradients (colours: base, then blobs). */
-const RADIANT: BgPreset[] = [
-  p("radiant", "mesh", "peach", "Peach", ["#ffd9c2", "#ff9a8b", "#ffcf71", "#ff6a88", "#fff1e6"]),
-  p("radiant", "mesh", "iris", "Iris", ["#1b1446", "#6a4cff", "#2fd1ff", "#ff6ad5", "#3d2c9e"]),
-  p("radiant", "mesh", "sorbet", "Sorbet", ["#fde2f3", "#ffb4d1", "#b8c0ff", "#9ee6ff", "#fff3b0"]),
-  p("radiant", "mesh", "ocean", "Ocean", ["#021b2d", "#0353a4", "#00b4d8", "#2ec4b6", "#023e8a"]),
-  p("radiant", "mesh", "rose", "Rose", ["#2b0a1e", "#c2185b", "#ff8a80", "#7b1fa2", "#ff5252"]),
-  p("radiant", "mesh", "lime", "Lime", ["#f4ffe0", "#c6f68d", "#68e3a5", "#ffe86b", "#9be7ff"]),
-  p("radiant", "mesh", "nebula", "Nebula", ["#08051a", "#4b1d8f", "#e0399a", "#2f5bd8", "#14b8c4"]),
-  p("radiant", "mesh", "cream", "Cream", ["#f7f1e8", "#efd9c3", "#d9e4f5", "#f2c6c2", "#fdfbf7"]),
-  p("radiant", "mesh", "forest", "Forest", ["#06140e", "#1f6f4a", "#9bd770", "#0b3d2e", "#2fa36b"]),
-  p("radiant", "mesh", "mango", "Mango", ["#ffb347", "#ff6f3c", "#ffd56b", "#ff3c6f", "#ffe9a8"]),
-  p("radiant", "mesh", "steel", "Steel", ["#1c2230", "#3a4a66", "#7d8fb3", "#2a3346", "#b8c4dc"]),
-  p("radiant", "mesh", "candy", "Candy", ["#ffe5f1", "#ff8fc7", "#8fd3ff", "#c3a6ff", "#fff0b3"]),
-];
-
-/** Sunset: sky top → mid → low → horizon, sun, sea. */
-const SUNSET: BgPreset[] = [
-  p("sunset", "sunset", "golden", "Golden hour", ["#2b3a8c", "#9b4f96", "#ff8c6b", "#ffd18c", "#fff1c4", "#3a2a5c"]),
-  p("sunset", "sunset", "dusk", "Dusk", ["#0c1033", "#3b2667", "#bc4e9c", "#f8a07a", "#ffd9a0", "#1a1638"]),
-  p("sunset", "sunset", "miami", "Miami", ["#3a1c71", "#d76d77", "#ff9a8b", "#ffc988", "#fff3d6", "#2a1b4d"]),
-  p("sunset", "sunset", "desert", "Desert", ["#5b8bd6", "#f2a76b", "#f7c48b", "#fde3b0", "#fff7e0", "#a8573a"]),
-  p("sunset", "sunset", "pastel", "Pastel", ["#a9c4ff", "#d8b4fe", "#fbc2d4", "#ffe1c4", "#fffaf0", "#8d97c9"]),
-  p("sunset", "sunset", "tropic", "Tropic", ["#003f5c", "#7a5195", "#ef5675", "#ffa600", "#fff0b8", "#00324a"]),
-  p("sunset", "sunset", "mars", "Mars", ["#1a0a0a", "#5e1a12", "#c2401c", "#ff7a2f", "#ffd27a", "#2a0e09"]),
-  p("sunset", "sunset", "afterglow", "Afterglow", ["#111827", "#3b3266", "#875a9c", "#e3879e", "#fec7a8", "#141a2e"]),
-  p("sunset", "sunset", "morning", "Morning", ["#7fb2f0", "#b9d3f5", "#f6d7c3", "#fbe8cf", "#ffffff", "#5c86b8"]),
-  p("sunset", "sunset", "lava", "Lava", ["#0a0505", "#3d0c11", "#9e1b32", "#ff4e2a", "#ffcc66", "#180608"]),
-];
-
-/** Pixel art: sky bands (top→horizon), far, mid, near hills, celestial, extra (clouds/stars colour). */
-const PIXEL: BgPreset[] = [
+export const BG_PRESETS: BgPreset[] = [
+  p("transparent", "standard-none", "Transparent", [], 1),
+  // Energy: flowing ribbons (colours: base, base2, then ribbon colours).
+  p("waves", "energy-sonoma", "Sonoma", ["#0a1640", "#1b2f8a", "#3d7bff", "#7c4dff", "#ff5fa8", "#ffb36b"], 530981),
+  p("waves", "energy-aurora", "Aurora", ["#03131c", "#073b4c", "#12b5a5", "#43e8b0", "#3a7bd5", "#9ff7d3"], 2008663734),
   p(
-    "pixel",
-    "pixel",
-    "night",
-    "Night",
-    ["#0b0f2a", "#141b47", "#233072", "#34479a", "#2a2f5e", "#1b1f40", "#0e1026", "#f4f1c9", "#ffffff"],
-    "stars moon",
+    "waves",
+    "energy-glacier",
+    "Glacier",
+    ["#dfe9ff", "#c4d6ff", "#7aa6ff", "#a78bfa", "#f2b6ff", "#ffffff"],
+    1915486307,
   ),
+  // Radiant: soft mesh gradients (colours: base, then blobs).
+  p("mesh", "radiant-peach", "Peach", ["#ffd9c2", "#ff9a8b", "#ffcf71", "#ff6a88", "#fff1e6"], 868714335),
+  p("mesh", "radiant-nebula", "Nebula", ["#08051a", "#4b1d8f", "#e0399a", "#2f5bd8", "#14b8c4"], 2122420524),
+  // Sunset: sky top → mid → low → horizon, sun, sea.
   p(
-    "pixel",
-    "pixel",
-    "dawn",
-    "Dawn",
-    ["#3d4e9e", "#8a6bbf", "#e88fb0", "#ffc6a5", "#6b5a9c", "#4a3d78", "#2b2450", "#fff2c2", "#ffe9f1"],
-    "sun clouds",
+    "sunset",
+    "sunset-golden",
+    "Golden hour",
+    ["#2b3a8c", "#9b4f96", "#ff8c6b", "#ffd18c", "#fff1c4", "#3a2a5c"],
+    1968978684,
   ),
-  p(
-    "pixel",
-    "pixel",
-    "desert",
-    "Desert",
-    ["#4a90d9", "#7ab8ef", "#b9dcf7", "#fde9c9", "#d9925b", "#b86b3a", "#8a4a26", "#fff6d6", "#ffffff"],
-    "sun",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "forest",
-    "Forest",
-    ["#5fa8e8", "#8cc6f2", "#c2e3f8", "#e8f5fb", "#7aa36a", "#4f7d4a", "#2e5233", "#fff7cf", "#ffffff"],
-    "sun clouds",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "synth",
-    "Synthwave",
-    ["#12002b", "#2d0a5e", "#7a1fa2", "#ff3d8b", "#3a1470", "#24104f", "#13072e", "#ffcf4a", "#ff9ee0"],
-    "sun grid stars",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "snow",
-    "Snow peaks",
-    ["#8fb8e8", "#b5d2f2", "#d9e9f9", "#f2f8ff", "#a9bcd6", "#7f95b5", "#55698a", "#ffffff", "#ffffff"],
-    "snow clouds",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "ocean",
-    "Coast",
-    ["#1f6fb2", "#4a9ad6", "#86c3ec", "#c9e8fa", "#3f7f8f", "#2b5d6b", "#1e4450", "#fff3c4", "#ffffff"],
-    "sun water clouds",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "lavender",
-    "Lavender",
-    ["#2a1f4f", "#4b3a82", "#8a6fc4", "#d8b4f0", "#5a4a8f", "#3f3470", "#2a2350", "#ffeef7", "#ffffff"],
-    "moon stars",
-  ),
-  p(
-    "pixel",
-    "pixel",
-    "autumn",
-    "Autumn",
-    ["#f29e6b", "#f7bf86", "#fad8a8", "#fdeccb", "#c76b3a", "#9c4a2a", "#6b2f1e", "#fff2cf", "#ffffff"],
-    "sun clouds",
-  ),
-];
-
-/** Dither: a 5-stop ramp (base/shadow → deep → mid → warm → hot core), lit along one sine contour. Variant =
- *  "tilt,baseY,freq,spread" for the contour's shape. */
-const DITHER: BgPreset[] = [
+  p("sunset", "sunset-dusk", "Dusk", ["#0c1033", "#3b2667", "#bc4e9c", "#f8a07a", "#ffd9a0", "#1a1638"], 1238806438),
+  // Dither: a 5-stop ramp lit along one sine contour; variant = "tilt,baseY,freq,spread".
   p(
     "dither",
-    "dither",
-    "ember",
+    "dither-ember",
     "Ember",
     ["#0a0506", "#3a0c08", "#d11d10", "#ff6a2a", "#ffe6c8"],
+    631793604,
     "0.22,0.46,1.05,0.55",
   ),
-  p("dither", "dither", "ocean", "Ocean", ["#03070d", "#082440", "#0f6ab0", "#33b6e6", "#d8f6ff"], "-0.2,0.5,0.9,0.6"),
+  // Pixel art: layered scenes (palette roles in PIXEL_SCENES[variant]).
   p(
-    "dither",
-    "dither",
-    "violet",
-    "Violet",
-    ["#07040d", "#24093f", "#7a1fd1", "#e04fd8", "#ffe0f6"],
-    "0.3,0.42,1.2,0.5",
+    "pixel",
+    "pixel-lake",
+    "Moonlit lake",
+    [
+      "#0a0e24",
+      "#121a3f",
+      "#1c275c",
+      "#2b3577",
+      "#463f86",
+      "#5b4f9a",
+      "#9b8fd0",
+      "#f7f1d6",
+      "#cfc4a6",
+      "#7f86c4",
+      "#ffffff",
+      "#6a6fb0",
+      "#3b3d77",
+      "#dfe3fb",
+      "#9ba3d6",
+      "#2f3a72",
+      "#222a58",
+      "#18234a",
+      "#0f1734",
+      "#1a2a5e",
+      "#101a42",
+      "#070b1c",
+    ],
+    734812201,
+    "lake",
   ),
-  p("dither", "dither", "acid", "Acid", ["#040703", "#0f2a08", "#4fa80f", "#c5f01d", "#f6ffd0"], "0.1,0.5,1.4,0.45"),
-  p("dither", "dither", "gold", "Gold", ["#080604", "#2e1d06", "#a8700f", "#f2b632", "#fff3cf"], "-0.28,0.44,1.0,0.6"),
-  p("dither", "dither", "mono", "Mono", ["#050505", "#1e1e1e", "#6e6e6e", "#c4c4c4", "#ffffff"], "0.22,0.5,0.8,0.7"),
-  p("dither", "dither", "rose", "Rose", ["#0b0407", "#3d0b1f", "#c2245e", "#ff7aa2", "#ffe3ec"], "0.36,0.4,1.3,0.5"),
-  p("dither", "dither", "ice", "Ice", ["#060a10", "#14273b", "#3f7cb0", "#9cd3f5", "#ffffff"], "-0.12,0.52,1.6,0.42"),
   p(
-    "dither",
-    "dither",
-    "forest",
-    "Forest",
-    ["#030604", "#0b2414", "#1f7a45", "#7fd08b", "#eaffde"],
-    "0.18,0.48,0.7,0.65",
+    "pixel",
+    "pixel-city",
+    "Neon city",
+    [
+      "#0f0828",
+      "#24104e",
+      "#4b1870",
+      "#86257f",
+      "#d2427d",
+      "#ff8a5c",
+      "#ffd56e",
+      "#ff5c8f",
+      "#ffd9f2",
+      "#4a1d6e",
+      "#b04aa2",
+      "#2a0f4a",
+      "#14082a",
+      "#ff7aa8",
+      "#ffcf6b",
+      "#5eeeff",
+      "#ff6bd5",
+      "#1b0b38",
+      "#0e061f",
+    ],
+    1490551337,
+    "city",
   ),
-  p("dither", "dither", "paper", "Paper", ["#f4efe4", "#e2d6bf", "#b59a6e", "#5c4630", "#1d150e"], "0.24,0.5,1.0,0.6"),
+  p(
+    "pixel",
+    "pixel-alpine",
+    "Alpine dawn",
+    [
+      "#3c62ab",
+      "#6189c9",
+      "#9ab6e0",
+      "#efc6b8",
+      "#ffdcaa",
+      "#fff6dc",
+      "#ffe6b8",
+      "#fff2e8",
+      "#f1c2c8",
+      "#c79ab6",
+      "#a3b2da",
+      "#7987bd",
+      "#fffaf2",
+      "#c6cdee",
+      "#6c83a8",
+      "#475b86",
+      "#3f6a5e",
+      "#264845",
+      "#4f7a3e",
+      "#7aa24f",
+      "#26344a",
+    ],
+    205813777,
+    "alpine",
+  ),
+  // Plain: a solid in the user's colour, and a dark gradient.
+  p("custom", "standard-custom", "Solid", [], 2),
+  p("linear", "standard-carbon", "Carbon", ["#16171b", "#3a3b42"], 3),
 ];
-
-/** Standard: transparent, solids, the classic two-colour gradients. */
-const STANDARD: BgPreset[] = [
-  p("standard", "transparent", "none", "Transparent", []),
-  p("standard", "custom", "custom", "Custom colour", []),
-  p("standard", "solid", "white", "White", ["#ffffff"]),
-  p("standard", "solid", "snow", "Snow", ["#f2f2f5"]),
-  p("standard", "solid", "sand", "Sand", ["#efe8dc"]),
-  p("standard", "solid", "graphite", "Graphite", ["#2a2b30"]),
-  p("standard", "solid", "black", "Black", ["#0b0b0d"]),
-  p("standard", "linear", "violet", "Violet", ["#667eea", "#764ba2"]),
-  p("standard", "linear", "pink", "Pink", ["#f093fb", "#f5576c"]),
-  p("standard", "linear", "sky", "Sky", ["#4facfe", "#00f2fe"]),
-  p("standard", "linear", "mint", "Mint", ["#43e97b", "#38f9d7"]),
-  p("standard", "linear", "sunrise", "Sunrise", ["#fa709a", "#fee140"]),
-  p("standard", "linear", "deep", "Deep sea", ["#30cfd0", "#330867"]),
-  p("standard", "linear", "carbon", "Carbon", ["#0b0b0d", "#3a3a40"]),
-  p("standard", "linear", "pearl", "Pearl", ["#e2e2e7", "#ffffff"]),
-  p("standard", "linear", "royal", "Royal", ["#141e30", "#243b55"]),
-  p("standard", "linear", "peach", "Peach", ["#ffecd2", "#fcb69f"]),
-  p("standard", "linear", "lilac", "Lilac", ["#e0c3fc", "#8ec5fc"]),
-];
-
-export const BG_PRESETS: BgPreset[] = [...ENERGY, ...RADIANT, ...SUNSET, ...PIXEL, ...DITHER, ...STANDARD];
 const BY_ID = new Map(BG_PRESETS.map((x) => [x.id, x]));
 
-export function presetsIn(cat: BgCategory): BgPreset[] {
-  return BG_PRESETS.filter((x) => x.category === cat);
-}
 export function bgPreset(id: string): BgPreset {
   return BY_ID.get(id) ?? BY_ID.get(DEFAULT_BG.id)!;
+}
+export function isKnownBg(id: string): boolean {
+  return BY_ID.has(id);
 }
 export function isTransparentBg(spec: BgSpec): boolean {
   return bgPreset(spec.id).kind === "transparent";
 }
-/** Which adjustments make sense for a preset (the inspector hides the others). */
-export function bgAdjustments(id: string): {
-  hue: boolean;
-  grain: boolean;
-  soften: "blur" | "pixel" | null;
-  custom: boolean;
-} {
+/** The one light adjustment a background offers in the inspector: a hue shift, a colour, or nothing. */
+export function bgTweak(id: string): "hue" | "colour" | null {
   const k = bgPreset(id).kind;
-  return {
-    hue: k !== "transparent" && k !== "custom",
-    grain: k !== "transparent",
-    soften: k === "waves" || k === "mesh" || k === "sunset" ? "blur" : k === "pixel" || k === "dither" ? "pixel" : null,
-    custom: k === "custom",
-  };
+  return k === "custom" ? "colour" : k === "transparent" || k === "solid" ? null : "hue";
 }
 
 /** The palette a spec actually paints with (hue shift applied). */
@@ -402,7 +321,7 @@ export function ditherIndex(t: number, n: number, x: number, y: number): number 
 /** Size of the pixel grid (long side, in cells) for pixel/dither kinds; `soften` = pixel size. */
 export function pixelGridLong(kind: BgKind, soften: number): number {
   const s = Math.max(0, Math.min(100, soften)) / 100;
-  return kind === "dither" ? Math.round(640 - s * 480) : Math.round(260 - s * 170);
+  return kind === "dither" ? Math.round(640 - s * 480) : Math.round(400 - s * 280);
 }
 
 /** Aspect ratios are quantised (≈1.5 % steps) so dragging padding doesn't re-render a background every tick;
@@ -527,7 +446,7 @@ function renderSource(spec: BgSpec, aspect: number, long: number): BgSource {
       paintSunset(ctx, w, h, cols, rnd, soft);
       break;
     case "pixel":
-      paintPixel(ctx, w, h, cols, rnd, pr.variant ?? "");
+      paintPixelScene(ctx, w, h, cols, rnd, pr.variant ?? "lake");
       break;
     case "dither":
       paintDither(ctx, w, h, cols, rnd, pr.variant ?? "diag");
@@ -813,177 +732,6 @@ function paintSunset(
       l.drawImage(copy, 0, h - 1, w, 1, ox, oy + h, w, oy);
     });
   }
-}
-
-/** 1-D value noise (smooth), seeded: used for pixel-art ridgelines. */
-function noise1(rnd: () => number): (x: number) => number {
-  const vals = Array.from({ length: 256 }, () => rnd());
-  return (x: number) => {
-    const i = Math.floor(x);
-    const f = x - i;
-    const a = vals[((i % 256) + 256) % 256]!;
-    const b = vals[(((i + 1) % 256) + 256) % 256]!;
-    const t = f * f * (3 - 2 * f);
-    return a + (b - a) * t;
-  };
-}
-
-/** Pixel art: banded (dithered) sky, sun or moon, stars/clouds, three hill layers, optional water or a synth
- *  grid. Drawn at the cell grid; the caller upscales it nearest-neighbour. */
-function paintPixel(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  cols: string[],
-  rnd: () => number,
-  variant: string,
-): void {
-  const has = (f: string) => variant.split(" ").includes(f);
-  const sky = cols.slice(0, 4).map(hexToRgb);
-  const far = hexToRgb(cols[4]!),
-    midC = hexToRgb(cols[5]!),
-    near = hexToRgb(cols[6]!);
-  const cel = hexToRgb(cols[7]!),
-    extra = hexToRgb(cols[8]!);
-  const img = ctx.createImageData(w, h);
-  const d = img.data;
-  const set = (x: number, y: number, c: [number, number, number]) => {
-    if (x < 0 || y < 0 || x >= w || y >= h) return;
-    const i = (y * w + x) * 4;
-    d[i] = c[0];
-    d[i + 1] = c[1];
-    d[i + 2] = c[2];
-    d[i + 3] = 255;
-  };
-  const hz = Math.round(h * (has("water") || has("grid") ? 0.62 : 0.72));
-  // Sky: 4 bands with a dithered seam between each.
-  for (let y = 0; y < h; y++) {
-    const t = Math.min(1, y / hz);
-    for (let x = 0; x < w; x++) set(x, y, sky[ditherIndex(t, sky.length, x, y)]!);
-  }
-  // Stars.
-  if (has("stars")) {
-    const n = Math.round(w * h * 0.006);
-    for (let i = 0; i < n; i++) {
-      const x = Math.floor(rnd() * w),
-        y = Math.floor(rnd() * hz * 0.7);
-      set(
-        x,
-        y,
-        rnd() < 0.3
-          ? extra
-          : [Math.min(255, extra[0] * 0.75), Math.min(255, extra[1] * 0.75), Math.min(255, extra[2] * 0.8)],
-      );
-      if (rnd() < 0.08) {
-        set(x - 1, y, sky[1]!);
-        set(x + 1, y, extra);
-        set(x, y - 1, extra);
-        set(x, y + 1, extra);
-      }
-    }
-  }
-  // Sun / moon.
-  const S = Math.min(w, h);
-  if (has("sun") || has("moon")) {
-    const cx = Math.round(w * (0.62 + rnd() * 0.16)),
-      cy = Math.round(has("sun") ? hz - S * (has("grid") ? 0.3 : 0.36) : h * 0.22);
-    const r = Math.max(3, Math.round(S * (has("grid") ? 0.2 : has("sun") ? 0.12 : 0.07)));
-    for (let y = -r; y <= r; y++)
-      for (let x = -r; x <= r; x++) {
-        const dd = x * x + y * y;
-        if (dd > r * r) continue;
-        // Synthwave sun: horizontal cut-out stripes in its lower half.
-        if (has("grid") && y > 0 && Math.floor(y / Math.max(1, r * 0.18)) % 2 === 1) continue;
-        let c = cel;
-        if (has("moon") && (x + r * 0.3) ** 2 + (y - r * 0.2) ** 2 < (r * 0.28) ** 2) c = shade(cel, 0.86);
-        if (has("moon") && (x - r * 0.35) ** 2 + (y + r * 0.35) ** 2 < (r * 0.18) ** 2) c = shade(cel, 0.9);
-        set(cx + x, cy + y, c);
-      }
-    // A one-cell halo ring, dithered.
-    for (let y = -r - 2; y <= r + 2; y++)
-      for (let x = -r - 2; x <= r + 2; x++) {
-        const dd = Math.sqrt(x * x + y * y);
-        if (dd > r && dd <= r + 2 && ((x + y) & 1) === 0 && cy + y < hz)
-          set(cx + x, cy + y, mixRgb(cel, sky[2]!, 0.55));
-      }
-  }
-  // Clouds: chunky rounded rows.
-  if (has("clouds")) {
-    for (let k = 0; k < 4; k++) {
-      const cw = Math.round(w * (0.1 + rnd() * 0.12));
-      const ch = Math.max(2, Math.round(cw * 0.22));
-      const cx = Math.round(rnd() * w),
-        cy = Math.round(h * (0.08 + rnd() * 0.32));
-      for (let y = 0; y < ch; y++) {
-        const inset = Math.round(((ch - y) / ch) * cw * 0.25 * (0.6 + 0.4 * Math.sin(y + k)));
-        for (let x = inset; x < cw - inset * 0.6; x++) set(cx + x, cy + y, y === ch - 1 ? shade(extra, 0.88) : extra);
-      }
-    }
-  }
-  // Hills: far ridged mountains, rolling mid hills, near hills.
-  const layers: { c: [number, number, number]; base: number; amp: number; freq: number; ridged: boolean }[] = [
-    { c: far, base: hz - S * 0.1, amp: S * 0.24, freq: 0.012, ridged: true },
-    { c: midC, base: hz - S * 0.02, amp: S * 0.1, freq: 0.016, ridged: false },
-    { c: near, base: hz + S * 0.08, amp: S * 0.07, freq: 0.022, ridged: false },
-  ];
-  const waterline = has("water") || has("grid") ? hz : h;
-  for (const [li, ly] of layers.entries()) {
-    if ((has("water") || has("grid")) && li === 2) continue; // the sea/grid replaces the nearest hills
-    if (has("grid") && li === 0) continue; // keep the synthwave sun clear: low hills only
-    const n = noise1(rnd);
-    const scale = 240 / Math.max(w, 1); // keep feature sizes stable across grid sizes
-    for (let x = 0; x < w; x++) {
-      const u = x * scale;
-      let v = n(u * ly.freq * 4) * 0.68 + n(u * ly.freq * 9 + 50) * 0.24 + n(u * ly.freq * 26 + 99) * 0.08;
-      if (ly.ridged) v = 1 - Math.abs(v * 2 - 1);
-      const top = Math.round(ly.base - v * ly.amp + (li === 0 ? S * 0.05 : 0));
-      for (let y = Math.max(0, top); y < waterline; y++) {
-        let c = ly.c;
-        if (has("snow") && li === 0 && y < top + Math.max(1, S * 0.03) && v > 0.55) c = extra;
-        else if (y === top) c = shade(ly.c, 1.12); // a lit ridge line
-        set(x, y, c);
-      }
-    }
-  }
-  // Water with sun-coloured glints, or a synthwave perspective grid.
-  if (has("water")) {
-    const wa = mixRgb(sky[1]!, near, 0.55);
-    for (let y = hz; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const t = (y - hz) / (h - hz);
-        set(x, y, ditherIndex(t, 2, x, y) ? shade(wa, 0.78) : wa);
-      }
-    for (let i = 0; i < w * 0.25; i++) {
-      const y = hz + 1 + Math.floor(rnd() * (h - hz - 1));
-      const x = Math.floor(rnd() * w);
-      const len = 1 + Math.floor(rnd() * 4);
-      for (let k = 0; k < len; k++) set(x + k, y, mixRgb(cel, wa, 0.35));
-    }
-  }
-  if (has("grid")) {
-    const floor = shade(near, 0.8);
-    for (let y = hz; y < h; y++) for (let x = 0; x < w; x++) set(x, y, floor);
-    const line = extra;
-    for (let k = 1; k < 14; k++) {
-      const y = Math.round(hz + Math.pow(k / 14, 2) * (h - hz));
-      for (let x = 0; x < w; x++) set(x, y, line);
-    }
-    for (let k = -14; k <= 14; k++) {
-      for (let y = hz; y < h; y++) {
-        const t = (y - hz) / (h - hz);
-        set(Math.round(w / 2 + k * (w / 14) * t * 1.4), y, line);
-      }
-    }
-    for (let x = 0; x < w; x++) set(x, hz, cel);
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-function shade(c: [number, number, number], f: number): [number, number, number] {
-  return [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f)];
-}
-function mixRgb(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
-  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
 /** Dither gradient. Inspired by and implemented after https://crazygl.com/hero/dither-gradient (original WebGL

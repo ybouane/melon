@@ -3,23 +3,18 @@
  * sections (Background, Frame, Text, Watermark, Export) and the CSS. Both editors render the same pieces so they
  * look and behave as one product; only the media-specific parts (crop, timeline, camera) live in each pane.
  *
- * Inspector rule (owner): few visible controls with good defaults; secondary ones sit behind a "More" disclosure,
- * and each background category only shows the adjustments that mean something for it.
+ * Inspector rule (owner): few visible controls with good defaults; secondary ones sit behind a "More" disclosure.
+ * The look starts from a PRESET (studioPresets): one grid, every preset visible, the first one "None" (the raw
+ * capture). A preset owns the background; padding/corners/shadow/text stay tweakable on top of it.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { Ico } from "./filesIcons.js";
-import { FontPicker, EDITOR_FONTS } from "./editorControls.js";
-import { invalidatePlates } from "./editorCompose.js";
-import {
-  BG_CATEGORIES,
-  bgPreset,
-  bgThumb,
-  normHex,
-  presetsIn,
-  type BgCategory,
-  type BgSpec,
-} from "./studioBackgrounds.js";
+import { FontPicker } from "./editorControls.js";
+import { invalidatePlates, SHADOWS } from "./editorCompose.js";
+import { bgThumb, bgTweak, normHex, type BgSpec } from "./studioBackgrounds.js";
+import { STUDIO_FONTS, loadStudioFonts, studioFont } from "./studioFonts.js";
+import { LOOKS, applyLook, isLookEdited, lookBg, lookById, type LookPreset } from "./studioPresets.js";
 import {
   ASPECTS,
   aspectById,
@@ -46,7 +41,8 @@ export function useStudioStyle(): [StudioStyle, (patch: Partial<StudioStyle>) =>
   return [style, update];
 }
 
-/** Canvas can only draw a LOADED font: load the faces the studios use, then drop cached plates and repaint. */
+/** Canvas can only draw a LOADED font: load every studio face (small local woff2 files), then drop cached plates
+ *  and repaint so text is measured and drawn in the real face. */
 export function useFontsReady(onReady: () => void): void {
   useEffect(() => {
     let alive = true;
@@ -55,15 +51,20 @@ export function useFontsReady(onReady: () => void): void {
       invalidatePlates();
       onReady();
     };
-    const want = EDITOR_FONTS.flatMap((f) => [`400 24px "${f}"`, `700 24px "${f}"`]).concat(`600 24px "Inter"`);
-    void Promise.all(
-      want.map((s) => (document.fonts ? document.fonts.load(s).catch(() => {}) : Promise.resolve())),
-    ).then(done);
+    void loadStudioFonts(STUDIO_FONTS.map((f) => f.family)).then(done, done);
     document.fonts?.ready.then(done);
     return () => {
       alive = false;
     };
   }, [onReady]);
+}
+
+/** Before an export: make sure the style's faces are loaded. Returns true if any had to load (the caller then
+ *  re-measures text; cached plates are already dropped). */
+export async function ensureStyleFonts(style: StudioStyle): Promise<boolean> {
+  const loaded = await loadStudioFonts([style.titleFont, style.captionFont]);
+  if (loaded) invalidatePlates();
+  return loaded;
 }
 
 /** Transient confirmation ("Copied", "Saved …"). */
@@ -268,7 +269,7 @@ export function Section(props: { title: string; children: ReactNode; more?: Reac
 
 export function Row(props: { label: string; children: ReactNode; value?: string; stacked?: boolean }): ReactNode {
   return (
-    <div className={`sx-row${props.stacked ? " sx-row--stacked" : ""}`}>
+    <div className={`sx-row${props.stacked ? " sx-row--stacked" : props.value == null ? " sx-row--noval" : ""}`}>
       <span className="sx-row__label">{props.label}</span>
       <div className="sx-row__ctl">{props.children}</div>
       {props.value != null && <span className="sx-row__val">{props.value}</span>}
@@ -294,147 +295,159 @@ function SliderRow(props: {
   );
 }
 
-// ── Background ──────────────────────────────────────────────────────────────────────────────────────
+// ── Preset ──────────────────────────────────────────────────────────────────────────────────────────
 
-function BgSwatch(props: { spec: BgSpec; on: boolean; name: string; onClick: () => void }): ReactNode {
+/** A preset tile: the preset's background with a little card on it, framed the way the preset frames it (padding,
+ *  corners, shadow). "None" is the card alone, full-bleed — the raw capture. */
+function drawLookThumb(cv: HTMLCanvasElement, look: LookPreset, spec: BgSpec): void {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 80,
+    h = cv.clientHeight || 54;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext("2d");
+  if (!ctx) return;
+  ctx.scale(dpr, dpr);
+  const none = look.padding === 0 && look.bg === "standard-none";
+  if (!none) {
+    const src = bgThumb(spec);
+    if (src.canvas) {
+      ctx.imageSmoothingEnabled = !src.pixelated || src.canvas.width > w * dpr;
+      const k = Math.max(w / src.canvas.width, h / src.canvas.height);
+      const dw = src.canvas.width * k,
+        dh = src.canvas.height * k;
+      ctx.drawImage(src.canvas, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    }
+  }
+  const pad = none ? 0 : Math.max(6, (w * look.padding) / 560);
+  const cw = w - pad * 2,
+    ch = h - pad * 2;
+  const x = pad,
+    y = pad;
+  const r = none ? 0 : Math.min(6, look.radius * 0.28);
+  // The mock capture: a light window with a title strip, two text bars and an accent block.
+  ctx.save();
+  const sh = SHADOWS[look.shadow];
+  if (!none && sh.length) {
+    const top = sh[sh.length - 1]!;
+    ctx.shadowColor = `rgba(0,0,0,${Math.min(0.55, top.a * 1.6)})`;
+    ctx.shadowBlur = top.blur * 0.09 * dpr;
+    ctx.shadowOffsetY = top.y * 0.06 * dpr;
+  }
+  ctx.fillStyle = "#fbfbfd";
+  ctx.beginPath();
+  ctx.roundRect(x, y, cw, ch, r);
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, cw, ch, r);
+  ctx.clip();
+  const bar = Math.max(5, ch * 0.16);
+  ctx.fillStyle = "#e8e8ee";
+  ctx.fillRect(x, y, cw, bar);
+  ["#ff5f57", "#febc2e", "#28c840"].forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(x + bar * 0.6 + i * bar * 0.55, y + bar / 2, bar * 0.17, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = "#d9d9e2";
+  const lx = x + cw * 0.1;
+  ctx.fillRect(lx, y + bar + ch * 0.16, cw * 0.5, Math.max(2, ch * 0.07));
+  ctx.fillRect(lx, y + bar + ch * 0.32, cw * 0.36, Math.max(2, ch * 0.07));
+  ctx.fillStyle = "#c9cfe0";
+  ctx.fillRect(lx, y + bar + ch * 0.48, cw * 0.8, ch * 0.22);
+  ctx.restore();
+}
+
+function LookTile(props: { look: LookPreset; spec: BgSpec; on: boolean; onClick: () => void }): ReactNode {
   const ref = useRef<HTMLCanvasElement>(null);
-  const transparent = bgPreset(props.spec.id).kind === "transparent";
-  const { id, hue, grain, soften, custom } = props.spec;
+  const { look, spec } = props;
+  const { id, hue, grain, soften, custom } = spec;
   useLayoutEffect(() => {
-    const cv = ref.current;
-    if (!cv || transparent) return;
-    const dpr = window.devicePixelRatio || 1;
-    const w = cv.clientWidth || 56,
-      h = cv.clientHeight || 38;
-    cv.width = Math.round(w * dpr);
-    cv.height = Math.round(h * dpr);
-    const ctx = cv.getContext("2d");
-    const src = bgThumb({ id, hue, grain, soften, custom });
-    if (!ctx || !src.canvas) return;
-    ctx.imageSmoothingEnabled = !src.pixelated || src.canvas.width > cv.width;
-    // Cover-fit the 3:2 thumbnail source.
-    const s = Math.max(cv.width / src.canvas.width, cv.height / src.canvas.height);
-    const dw = src.canvas.width * s,
-      dh = src.canvas.height * s;
-    ctx.drawImage(src.canvas, (cv.width - dw) / 2, (cv.height - dh) / 2, dw, dh);
-  }, [id, hue, grain, soften, custom, transparent]);
+    if (ref.current) drawLookThumb(ref.current, look, { id, hue, grain, soften, custom });
+  }, [look, id, hue, grain, soften, custom]);
   return (
     <button
-      className={`sx-bgsw${props.on ? " is-on" : ""}${transparent ? " is-clear" : ""}`}
-      title={props.name}
-      aria-label={props.name}
-      aria-pressed={props.on}
+      className={`sx-look${props.on ? " is-on" : ""}`}
+      role="radio"
+      aria-checked={props.on}
+      title={look.id === "none" ? "None: the capture as is, no frame" : look.name}
       onClick={props.onClick}
     >
-      {!transparent && <canvas ref={ref} />}
+      <span className={`sx-look__thumb${look.id === "none" ? " is-none" : ""}`}>
+        <canvas ref={ref} />
+      </span>
+      <span className="sx-look__name">{look.name}</span>
     </button>
   );
 }
 
-export function BackgroundSection(props: { spec: BgSpec; onChange: (s: BgSpec) => void }): ReactNode {
-  const { spec, onChange } = props;
-  const cur = bgPreset(spec.id);
-  const [cat, setCat] = useState<BgCategory>(cur.category);
-  const set = (patch: Partial<BgSpec>) => onChange({ ...spec, ...patch });
-  const pick = (id: string) => {
-    if (id === spec.id) return;
-    // A hue shift belongs to the palette it was made for: a new preset starts from its own colours.
-    onChange({ ...spec, id, hue: 0 });
-  };
-  const presets = presetsIn(cat);
-  const inCat = cur.category === cat;
-  const k = cur.kind;
-  const smooth = k === "waves" || k === "mesh" || k === "sunset";
-
-  // Per-category controls: what's visible vs tucked behind "More".
-  const hue = (
-    <SliderRow
-      label="Hue"
-      value={spec.hue}
-      min={-180}
-      max={180}
-      onChange={(v) => set({ hue: v })}
-      fmt={(v) => `${Math.round(v)}°`}
-      hue
-    />
-  );
-  const grain = <SliderRow label="Grain" value={spec.grain} min={0} max={100} onChange={(v) => set({ grain: v })} />;
-  let visible: ReactNode = null;
-  let more: ReactNode = null;
-  if (inCat && smooth) {
-    visible = hue;
-    more = (
-      <>
-        {grain}
-        <SliderRow label="Blur" value={spec.soften} min={0} max={100} onChange={(v) => set({ soften: v })} />
-      </>
-    );
-  } else if (inCat && k === "dither") {
-    visible = (
-      <>
-        {hue}
-        <SliderRow label="Scale" value={spec.soften} min={0} max={100} onChange={(v) => set({ soften: v })} />
-      </>
-    );
-    more = grain;
-  } else if (inCat && k === "pixel") {
-    visible = <SliderRow label="Pixels" value={spec.soften} min={0} max={100} onChange={(v) => set({ soften: v })} />;
-    more = (
-      <>
-        {hue}
-        {grain}
-      </>
-    );
-  } else if (inCat && k === "custom") {
-    visible = (
-      <Row label="Colour">
-        <label className="sx-color">
-          <input
-            type="color"
-            value={normHex(spec.custom) ?? "#3b5bdb"}
-            onChange={(e) => set({ custom: e.target.value })}
-          />
-          <span className="sx-color__chip" style={{ background: spec.custom }} />
-          <span className="sx-color__hex">{spec.custom.toUpperCase()}</span>
-        </label>
-      </Row>
-    );
-    more = grain;
-  } else if (inCat && (k === "linear" || k === "solid")) {
-    more = (
-      <>
-        {k === "linear" && hue}
-        {grain}
-      </>
-    );
-  }
-
+export function PresetSection(props: { style: StudioStyle; onChange: (s: StudioStyle) => void }): ReactNode {
+  const { style, onChange } = props;
+  const cur = lookById(style.preset);
+  const edited = isLookEdited(style);
+  const setBg = (patch: Partial<BgSpec>) => onChange({ ...style, bg: { ...style.bg, ...patch } });
+  const tweak = bgTweak(style.bg.id);
   return (
-    <Section title="Background" more={more}>
-      <div className="sx-cats" role="tablist" aria-label="Background style">
-        {BG_CATEGORIES.map((c) => (
+    <Section
+      title="Preset"
+      aside={
+        edited ? (
           <button
-            key={c.id}
-            role="tab"
-            aria-selected={cat === c.id}
-            className={`sx-cat${cat === c.id ? " is-on" : ""}${cur.category === c.id ? " has-sel" : ""}`}
-            onClick={() => setCat(c.id)}
+            className="sx-reset"
+            title={`Back to ${cur.name} as designed`}
+            onClick={() => onChange(applyLook(style, cur))}
           >
-            {c.label}
+            Reset
           </button>
-        ))}
-      </div>
-      <div className="sx-bggrid">
-        {presets.map((pr) => {
-          const on = pr.id === spec.id;
-          const thumbSpec: BgSpec = on
-            ? spec
-            : { id: pr.id, hue: 0, grain: spec.grain, soften: spec.soften, custom: spec.custom };
-          return <BgSwatch key={pr.id} spec={thumbSpec} name={pr.name} on={on} onClick={() => pick(pr.id)} />;
+        ) : undefined
+      }
+    >
+      <div className="sx-looks" role="radiogroup" aria-label="Preset">
+        {LOOKS.map((l) => {
+          const on = l.id === style.preset;
+          return (
+            <LookTile
+              key={l.id}
+              look={l}
+              spec={on ? style.bg : lookBg(l)}
+              on={on}
+              // Clicking the current preset again brings it back as designed.
+              onClick={() => onChange(applyLook(style, l))}
+            />
+          );
         })}
       </div>
-      {inCat && <div className="sx-caption">{cur.name}</div>}
-      {visible && <div className="sx-stack">{visible}</div>}
+      {tweak === "hue" && (
+        <div className="sx-stack">
+          <SliderRow
+            label="Hue"
+            value={style.bg.hue}
+            min={-180}
+            max={180}
+            onChange={(v) => setBg({ hue: v })}
+            fmt={(v) => `${Math.round(v)}°`}
+            hue
+          />
+        </div>
+      )}
+      {tweak === "colour" && (
+        <div className="sx-stack">
+          <Row label="Colour">
+            <label className="sx-color">
+              <input
+                type="color"
+                value={normHex(style.bg.custom) ?? "#f3efe7"}
+                onChange={(e) => setBg({ custom: e.target.value })}
+              />
+              <span className="sx-color__chip" style={{ background: style.bg.custom }} />
+              <span className="sx-color__hex">{style.bg.custom.toUpperCase()}</span>
+            </label>
+          </Row>
+        </div>
+      )}
     </Section>
   );
 }
@@ -553,9 +566,6 @@ export function TextSection(props: {
       title="Text"
       more={
         <div className="sx-stack">
-          <Row label="Title font">
-            <FontPicker value={style.titleFont} onChange={(f) => update({ titleFont: f })} />
-          </Row>
           <SliderRow
             label="Title size"
             value={style.titleSize}
@@ -621,6 +631,12 @@ export function TextSection(props: {
           placeholder="Subtitle"
           onChange={(e) => props.setCaption(e.target.value)}
         />
+        <Row label="Font">
+          <FontPicker
+            value={style.titleFont}
+            onChange={(f) => update({ titleFont: f, captionFont: studioFont(f).pair })}
+          />
+        </Row>
         <div className="sx-mark">
           <input
             className="mln-input"
@@ -662,11 +678,6 @@ export function SaveOptions(props: { ask: boolean; onAsk: (v: boolean) => void; 
       </div>
     </Section>
   );
-}
-
-/** The quick "start over" for a style: the raw capture, no frame. */
-export function rawStyle(s: StudioStyle): StudioStyle {
-  return { ...s, bg: { ...s.bg, id: "standard-none" }, padding: 0, aspect: "auto", watermark: "" };
 }
 
 // ── CSS (both editors) ──────────────────────────────────────────────────────────────────────────────
@@ -738,6 +749,7 @@ export const STUDIO_CSS = `
 .sx-row{display:grid;grid-template-columns:80px 1fr auto;align-items:center;gap:10px;min-height:28px}
 .sx-row__label{font-size:12px;color:var(--text-muted);white-space:nowrap}
 .sx-row--stacked{grid-template-columns:1fr;gap:7px}
+.sx-row--noval{grid-template-columns:80px 1fr}
 .sx-row__ctl{min-width:0;display:flex}
 .sx-row__ctl>*{flex:1;min-width:0}
 .sx-insp .mln-segmented{display:flex;width:100%}
@@ -748,22 +760,26 @@ export const STUDIO_CSS = `
 .sx-stack:not(:first-child){margin-top:10px}
 .sx-hue .mln-slider::-webkit-slider-runnable-track{background:linear-gradient(90deg,hsl(0 80% 60%),hsl(60 80% 55%),hsl(120 60% 50%),hsl(180 70% 50%),hsl(240 70% 62%),hsl(300 70% 60%),hsl(360 80% 60%))!important}
 
-/* Background picker */
-.sx-cats{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;padding:3px;background:var(--bg-sunken);border:1px solid var(--border-subtle);border-radius:10px;margin-bottom:10px}
-.sx-cat{position:relative;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:600 11.5px/1 var(--font-ui);cursor:pointer;white-space:nowrap;transition:background var(--dur) var(--ease),color var(--dur) var(--ease)}
-.sx-cat:hover{color:var(--text)}
-.sx-cat.is-on{background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-sm)}
-.sx-cat.has-sel::after{content:"";position:absolute;top:5px;right:6px;width:4px;height:4px;border-radius:50%;background:var(--accent)}
-.sx-cat:focus-visible{outline:none;box-shadow:var(--ring)}
-.sx-bggrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-.sx-bgsw{position:relative;aspect-ratio:3/2;padding:0;border:0;border-radius:9px;overflow:hidden;cursor:pointer;background:var(--bg-sunken);
+/* Preset grid */
+.sx-looks{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px}
+.sx-look{display:flex;flex-direction:column;gap:5px;min-width:0;padding:0;border:0;background:transparent;color:var(--text-muted);cursor:pointer;text-align:left;font:500 11.5px/1.2 var(--font-ui);transition:color var(--dur) var(--ease)}
+.sx-look:hover,.sx-look.is-on{color:var(--text)}
+.sx-look__thumb{position:relative;display:block;aspect-ratio:3/2;border-radius:9px;overflow:hidden;background:var(--bg-sunken);
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);transition:transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease)}
-.sx-bgsw canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-.sx-bgsw::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);pointer-events:none}
-.sx-bgsw:hover{transform:translateY(-1px);box-shadow:var(--shadow-md)}
-.sx-bgsw.is-on{box-shadow:0 0 0 2px var(--bg-panel),0 0 0 4px var(--accent)}
-.sx-bgsw:focus-visible{outline:none;box-shadow:var(--ring)}
-.sx-bgsw.is-clear{background-color:var(--sx-check-a);background-image:linear-gradient(45deg,var(--sx-check-b) 25%,transparent 25%,transparent 75%,var(--sx-check-b) 75%),linear-gradient(45deg,var(--sx-check-b) 25%,transparent 25%,transparent 75%,var(--sx-check-b) 75%);background-size:10px 10px;background-position:0 0,5px 5px}
+.sx-look__thumb.is-none{background-color:var(--sx-check-a);background-image:linear-gradient(45deg,var(--sx-check-b) 25%,transparent 25%,transparent 75%,var(--sx-check-b) 75%),linear-gradient(45deg,var(--sx-check-b) 25%,transparent 25%,transparent 75%,var(--sx-check-b) 75%);background-size:10px 10px;background-position:0 0,5px 5px}
+.sx-look__thumb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.sx-look__thumb::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--text) 10%,transparent);pointer-events:none}
+.sx-look:hover .sx-look__thumb{transform:translateY(-1px);box-shadow:var(--shadow-md)}
+.sx-look:active .sx-look__thumb{transform:scale(.97)}
+.sx-look.is-on .sx-look__thumb{box-shadow:0 0 0 2px var(--bg-panel),0 0 0 4px var(--accent)}
+.sx-look:focus-visible{outline:none}
+.sx-look:focus-visible .sx-look__thumb{box-shadow:var(--ring)}
+.sx-look__name{padding:0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sx-reset{height:22px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--accent-text);font:600 12px/1 var(--font-ui);cursor:pointer;transition:background var(--dur) var(--ease)}
+.sx-reset:hover{background:var(--accent-soft)}
+.sx-reset:active{transform:scale(.96)}
+.sx-reset:focus-visible{outline:none;box-shadow:var(--ring)}
+.sx-sec__head{min-height:22px;align-items:center}
 .sx-color{position:relative;display:flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 4px;border:1px solid var(--border);border-radius:8px;background:var(--bg-raised);cursor:pointer}
 .sx-color:hover{border-color:var(--border-strong)}
 .sx-color input{position:absolute;inset:0;opacity:0;cursor:pointer}

@@ -3,7 +3,8 @@
  * pure helpers both editors share: aspect/social presets, export sizing and video-export progress math. Kept
  * DOM-free so it's unit-tested.
  */
-import { DEFAULT_BG, bgPreset, normHex, type BgSpec } from "./studioBackgrounds.js";
+import { isKnownBg, normHex, type BgSpec } from "./studioBackgrounds.js";
+import { DEFAULT_LOOK_ID, LOOKS, NONE_LOOK, applyLook, isKnownLook, lookBg, lookById } from "./studioPresets.js";
 
 export type ShadowLevel = "none" | "soft" | "medium" | "strong";
 export type TextPos = "top" | "bottom";
@@ -12,6 +13,8 @@ export type TextInk = "auto" | "light" | "dark";
 export type MarkPos = "bl" | "bc" | "br";
 
 export interface StudioStyle {
+  /** The chosen look (studioPresets). It owns the background; the rest below are its values plus the user's tweaks. */
+  preset: string;
   bg: BgSpec;
   /** Breathing room around the card, in reference units (scaled with the media, see `unitFor`). */
   padding: number;
@@ -32,11 +35,12 @@ export interface StudioStyle {
   annWidth: number;
 }
 
-export const DEFAULT_STYLE: StudioStyle = {
-  bg: DEFAULT_BG,
-  padding: 72,
-  radius: 14,
-  shadow: "medium",
+const BASE_STYLE: StudioStyle = {
+  preset: NONE_LOOK.id,
+  bg: lookBg(NONE_LOOK),
+  padding: 0,
+  radius: 0,
+  shadow: "none",
   aspect: "auto",
   titleFont: "Inter",
   captionFont: "Inter",
@@ -50,6 +54,9 @@ export const DEFAULT_STYLE: StudioStyle = {
   annColor: "#ff3b30",
   annWidth: 6,
 };
+
+/** First run: the default look applied to the base style. */
+export const DEFAULT_STYLE: StudioStyle = applyLook(BASE_STYLE, lookById(DEFAULT_LOOK_ID));
 
 // ── Aspect presets ──────────────────────────────────────────────────────────────────────────────────
 
@@ -86,7 +93,7 @@ export function aspectById(id: string): AspectPreset {
 
 // ── Persistence ─────────────────────────────────────────────────────────────────────────────────────
 
-const KEY = "melon.studio.style.v2";
+const KEY = "melon.studio.style.v2"; // v2 styles predate presets: normalizeStyle infers one
 const OLD_SHOT_KEY = "melon.shotStudio.prefs";
 
 const pick = <T extends string>(v: unknown, allowed: readonly T[], def: T): T =>
@@ -95,19 +102,30 @@ const num = (v: unknown, lo: number, hi: number, def: number): number =>
   typeof v === "number" && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : def;
 const str = (v: unknown, def: string, max = 80): string => (typeof v === "string" ? v.slice(0, max) : def);
 
-/** Validate anything read from storage into a complete style (unknown/garbage fields fall back to defaults). */
+/** Validate anything read from storage into a complete style (unknown/garbage fields fall back to defaults). The
+ *  background always belongs to the preset: a style saved before presets existed gets the preset whose background
+ *  it used (transparent → None), or the default look. */
 export function normalizeStyle(raw: unknown): StudioStyle {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const d = DEFAULT_STYLE;
   const b = (r.bg && typeof r.bg === "object" ? r.bg : {}) as Record<string, unknown>;
-  const bgId = typeof b.id === "string" && bgPreset(b.id).id === b.id ? b.id : d.bg.id;
+  let presetId = typeof r.preset === "string" && isKnownLook(r.preset) ? r.preset : null;
+  if (!presetId && typeof b.id === "string" && isKnownBg(b.id)) {
+    presetId = LOOKS.find((l) => l.bg === b.id)?.id ?? null;
+  }
+  // A pre-preset style whose background no longer exists (or nothing saved): the default look; the user's own
+  // fields below are kept.
+  presetId ??= DEFAULT_LOOK_ID;
+  const look = lookById(presetId);
+  const d = applyLook(DEFAULT_STYLE, look);
+  const lb = d.bg;
   return {
+    preset: look.id,
     bg: {
-      id: bgId,
-      hue: num(b.hue, -180, 180, d.bg.hue),
-      grain: num(b.grain, 0, 100, d.bg.grain),
-      soften: num(b.soften, 0, 100, d.bg.soften),
-      custom: (typeof b.custom === "string" && normHex(b.custom)) || d.bg.custom,
+      id: lb.id,
+      hue: num(b.id === lb.id ? b.hue : undefined, -180, 180, lb.hue),
+      grain: num(b.id === lb.id ? b.grain : undefined, 0, 100, lb.grain),
+      soften: num(b.id === lb.id ? b.soften : undefined, 0, 100, lb.soften),
+      custom: (typeof b.custom === "string" && normHex(b.custom)) || lb.custom,
     },
     padding: num(r.padding, 0, 240, d.padding),
     radius: num(r.radius, 0, 60, d.radius),
