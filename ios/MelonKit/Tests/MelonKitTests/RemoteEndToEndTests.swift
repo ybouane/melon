@@ -809,3 +809,50 @@ struct SpaceServerEndToEndTests {
         withExtendedLifetime(p.vault) {}
     }
 }
+
+/// Which servers stay connected and which are remembered: only servers of listed Spaces keep a connection; signing out
+/// forgets the servers reached through the account and keeps the ones paired by code.
+// In the end-to-end suite (serialized), so its server never runs beside another test's.
+extension RemoteEndToEndTests {
+    @Test func aPairedServerClosesWhenNoListedSpaceNeedsItAndSurvivesSigningOut() async throws {
+        let server = try await MelonServer.start()
+        defer { server.stop() }
+        let r = server.ready!
+        let (hub, svc) = service()
+        svc.freshConnectionGrace = .zero
+        _ = try await hub.pair(url: r.link) { _ in }
+        try await eventually("connected") { hub.environmentStatuses[r.serverId] == .connected(route: .direct) }
+        #expect(svc.record(r.serverId)?.knownThrough == .paired)
+        #expect(hub.servers.first { $0.id == r.serverId }?.pairedHere == true)
+
+        // A listed Space on another server: this one has nothing to do, so its connection closes; the pairing stays.
+        hub.retain(spaceIds: ["somewhere-else"])
+        try await eventually("closed") { hub.environmentStatuses[r.serverId] == nil && hub.linkRoutes[r.serverId] == nil }
+        #expect(svc.record(r.serverId) != nil)
+
+        // Used again: it reconnects.
+        _ = try await hub.session(environmentId: r.serverId)
+        try await eventually("reconnected") { hub.environmentStatuses[r.serverId] == .connected(route: .direct) }
+
+        // Signing out keeps a server paired by code (idle).
+        await svc.signedOut()
+        #expect(svc.record(r.serverId) != nil)
+        try await eventually("idle after sign-out") { hub.environmentStatuses[r.serverId] == nil }
+    }
+}
+
+@Test func serverOriginIsKeptAndInferredForOlderRecords() throws {
+    var account = ServerRecord(serverId: "ms2_a", edPub: nil, name: "A", routes: [Route(kind: .tunnel, url: "wss://a.example", source: .lease)])
+    #expect(account.knownThrough == .share)             // an older record from a grant
+    account.accountAdmitted = true
+    #expect(account.knownThrough == .account)            // an older record from account access
+    var paired = ServerRecord(serverId: "ms2_b", edPub: nil, name: "B", routes: [Route(kind: .direct, url: "ws://10.0.0.2:1", source: .pairing)])
+    #expect(paired.knownThrough == .paired)              // a pairing code's address
+    paired.knownThrough(.account)
+    #expect(paired.knownThrough == .paired)              // pairing by code isn't undone by the account
+    account.knownThrough(.paired)
+    #expect(account.knownThrough == .paired)             // pairing by code wins
+    let data = try JSONEncoder().encode([account, paired])
+    let back = ServerRecord.decodeAll(data)
+    #expect(back.map(\.knownThrough) == [.paired, .paired])
+}
