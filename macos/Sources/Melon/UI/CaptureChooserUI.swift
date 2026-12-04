@@ -70,6 +70,7 @@ struct RecordChooserView: View {
     /// The card's height changed (the camera row shows or hides): the panel refits.
     var onResize: () -> Void = {}
     @State private var camera = CameraRecorder.enabled
+    @State private var fps = ScreenRecorder.fps
     @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
     @State private var micId = CameraRecorder.micId == CameraRecorder.noMic
         ? CameraRecorder.noMic : (CameraRecorder.chosenMicrophone()?.uniqueID ?? CameraRecorder.noMic)
@@ -93,14 +94,24 @@ struct RecordChooserView: View {
                 CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
                 CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
             }
-            // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
-            Toggle(isOn: $camera) {
-                HStack(spacing: 6) {
-                    Image(systemName: "web.camera").font(.system(size: 11))
-                    Text("Include camera").font(.system(size: 12))
-                }.foregroundStyle(Theme.text)
+            HStack {
+                // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
+                Toggle(isOn: $camera) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "web.camera").font(.system(size: 11))
+                        Text("Include camera").font(.system(size: 12))
+                    }.foregroundStyle(Theme.text)
+                }
+                .toggleStyle(.switch).controlSize(.mini)
+                Spacer()
+                Picker("Frame rate", selection: $fps) {
+                    Text("30 fps").tag(30)
+                    Text("60 fps").tag(60)
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
+                .help("Frames a second to record")
+                .onChange(of: fps) { ScreenRecorder.fps = $0 }
             }
-            .toggleStyle(.switch).controlSize(.mini)
             .onChange(of: camera) { on in
                 CameraRecorder.enabled = on
                 if on { preview.start() } else { preview.stop() }
