@@ -294,7 +294,10 @@ final class TabHostView: NSView {
     func refreshPaneAccents() { panes.values.forEach { $0.applyAccentOutline() } }
 
     /// A downscaled thumbnail of the mounted pane for `id` (⌃Tab switcher previews) — nil if not mounted.
-    func snapshotPane(_ id: UUID) -> NSImage? { panes[id]?.thumbnail() }
+    func snapshotPane(_ id: UUID, done: @escaping (NSImage?) -> Void) {
+        guard let pane = panes[id] else { return done(nil) }
+        pane.thumbnail(done: done)
+    }
     /// Whether `id` has a pane (shown, or kept mounted but hidden — TabHostView keeps those marked hidden itself).
     func hasPane(_ id: UUID) -> Bool { panes[id] != nil }
 
@@ -951,19 +954,24 @@ final class PaneView: NSView {
         return (img, card.convert(card.bounds, to: coord), card.layer?.cornerRadius ?? 0)
     }
 
-    /// A DOWNSCALED content thumbnail (for the ⌃Tab switcher previews). nil if the engine can't capture this
-    /// pane (off-screen / not yet rendered) — the switcher then falls back to a favicon card.
-    func thumbnail(maxWidth: CGFloat = 360) -> NSImage? {
-        guard let content = card.subviews.first, let engine = EngineBridge.shared.engine else { return nil }
-        // Ask the compositor for a small frame (2× the card for Retina) when the engine can: a full-size read-back and
-        // PNG encode of a 5K window blocked the main thread after every tab switch.
-        let data: Data?
-        if let scaled = engine.snapshotPNG(for:maxPixelWidth:) {
-            data = scaled(content, Int(maxWidth * 2))
+    /// A DOWNSCALED content thumbnail (for the ⌃Tab switcher previews), handed to `done` on the main thread; nil if
+    /// the engine can't capture this pane (off-screen / not yet rendered) — the switcher then falls back to a favicon
+    /// card. The engine is asked without waiting, so a page that hasn't painted can't hold the window up.
+    func thumbnail(maxWidth: CGFloat = 360, done: @escaping (NSImage?) -> Void) {
+        guard let content = card.subviews.first, let engine = EngineBridge.shared.engine else { return done(nil) }
+        let finish: (Data?) -> Void = { data in done(data.flatMap { Self.scaled($0, maxWidth: maxWidth) }) }
+        // A small frame (2× the card for Retina): a full-size read-back and encode of a 5K window is slow.
+        if let later = engine.snapshotPNG(for:maxPixelWidth:done:) {
+            later(content, Int(maxWidth * 2)) { data in DispatchQueue.main.async { finish(data) } }
+        } else if let scaled = engine.snapshotPNG(for:maxPixelWidth:) {
+            finish(scaled(content, Int(maxWidth * 2)))      // an older engine: it waits, pumping the run loop
         } else {
-            data = engine.snapshotPNG?(for: content) ?? nil
+            finish(engine.snapshotPNG?(for: content) ?? nil)
         }
-        guard let data, let img = NSImage(data: data), img.size.width > 1 else { return nil }
+    }
+
+    private static func scaled(_ data: Data, maxWidth: CGFloat) -> NSImage? {
+        guard let img = NSImage(data: data), img.size.width > 1 else { return nil }
         let scale = min(1, maxWidth / img.size.width)
         if scale > 0.999 { return img }
         let size = NSSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())

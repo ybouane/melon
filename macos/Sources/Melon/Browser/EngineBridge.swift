@@ -134,6 +134,9 @@ final class EngineBridge {
     /// The same, scaled down by the compositor to at most `maxPixelWidth` pixels wide (thumbnails), so a big Retina
     /// window isn't read back and PNG-encoded at full size on the main thread. Newer engines only.
     @objc(snapshotPNGForView:maxPixelWidth:) optional func snapshotPNG(for view: NSView, maxPixelWidth: Int) -> Data?
+    /// The same without waiting: `done` gets the PNG on the main thread when the frame is back. Nothing is pumped
+    /// meanwhile, so the window keeps working (the waiting one froze it for up to 12 s on a page still loading).
+    @objc(snapshotPNGForView:maxPixelWidth:done:) optional func snapshotPNG(for view: NSView, maxPixelWidth: Int, done: @escaping (Data?) -> Void)
     /// Run JS in the view's WebContents; stringified result on the main thread (automation/testing).
     /// ObjC selector `runJavaScript:inView:completionHandler:`.
     @objc(runJavaScript:inView:completionHandler:) optional func runJavaScript(_ js: String, in view: NSView, completionHandler: @escaping (String?) -> Void)

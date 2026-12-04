@@ -878,14 +878,17 @@ final class BrowserModel: ObservableObject {
         return out
     }
 
-    /// Snapshot a tab's content into the thumbnail cache (best-effort) while it's still mounted — called as
-    /// the tab is LEFT and when the switcher opens. Guarded against re-entrancy (the engine snapshot pumps
-    /// the run loop, so a queued event could otherwise re-enter this).
+    /// Snapshot a tab's content into the thumbnail cache (best-effort), a beat after it becomes active. The picture
+    /// arrives later; nothing waits for it.
     func captureThumbnail(_ id: UUID?) {
-        guard let id, !capturingThumbnail, hostView != nil else { return }
-        capturingThumbnail = true
+        // Not while the page loads: there's no frame worth keeping yet, and an older engine would wait for one with the
+        // window frozen meanwhile (up to 12 s after switching to a tab that was still loading).
+        guard let id, !capturingThumbnail, hostView != nil, info(id)?.isLoading != true else { return }
+        capturingThumbnail = true          // covers an older engine's wait, which pumps the run loop
         defer { capturingThumbnail = false }
-        if let img = hostView?.snapshotPane(id) { tabThumbnails[id] = img }
+        hostView?.snapshotPane(id) { [weak self] img in
+            if let img { self?.tabThumbnails[id] = img }
+        }
     }
 
     func select(_ id: UUID) {
