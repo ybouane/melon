@@ -142,7 +142,7 @@ struct GitToolView: View {
             }
         }
         .refreshable { await model.refresh() }
-        .navigationDestination(for: GitDiffTarget.self) { t in GitDiffView(ctx: ctx, target: t) }
+        .navigationDestination(for: GitDiffTarget.self) { t in GitDiffView(ctx: ctx, target: t).spacesButtonBesideBack() }
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
                 Button {

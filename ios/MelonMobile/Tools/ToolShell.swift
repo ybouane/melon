@@ -39,6 +39,12 @@ struct SpacesToolbarButton: ToolbarContent {
     }
 }
 
+extension View {
+    /// The Spaces button beside the back button of a screen pushed inside a tool (a folder, a file, a diff, a note), so
+    /// the Spaces drawer (and, tapped twice, a new tab) is one tap away from any depth.
+    func spacesButtonBesideBack() -> some View { toolbar { SpacesToolbarButton() } }
+}
+
 /// The consistent mini-app container: title, Spaces button, and the environment's connection states as friendly
 /// screens with Retry. The tool's content gets the live session once connected.
 struct ToolShell: View {

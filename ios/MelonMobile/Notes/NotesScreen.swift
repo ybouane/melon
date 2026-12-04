@@ -76,7 +76,7 @@ struct NotesHomeView: View {
         .safeAreaInset(edge: .bottom) { SyncFootnote(status: store.status) }
         .searchable(text: $query, prompt: "Search notes")
         .navigationTitle("Notes")
-        .navigationDestination(item: $openNote) { NoteScreen(noteId: $0.id, spaceId: spaceId).id($0.id) }
+        .navigationDestination(item: $openNote) { NoteScreen(noteId: $0.id, spaceId: spaceId).id($0.id).spacesButtonBesideBack() }
         // The note the tab shows on the desktop, as soon as the notes have arrived (they may still be syncing).
         .onAppear(perform: openInitial)
         .onChange(of: tree.count) { _, _ in openInitial() }

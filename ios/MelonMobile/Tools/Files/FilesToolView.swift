@@ -14,12 +14,12 @@ struct FilesToolView: View {
         FolderView(ctx: ctx, dir: "")
             .navigationDestination(for: FsNav.self) { nav in
                 switch nav {
-                case .dir(let path): FolderView(ctx: ctx, dir: path)
-                case .file(let path): FileEditorView(ctx: ctx, path: path)
+                case .dir(let path): FolderView(ctx: ctx, dir: path).spacesButtonBesideBack()
+                case .file(let path): FileEditorView(ctx: ctx, path: path).spacesButtonBesideBack()
                 }
             }
             .navigationDestination(item: $start) { nav in
-                if case .dir(let path) = nav { FolderView(ctx: ctx, dir: path) }
+                if case .dir(let path) = nav { FolderView(ctx: ctx, dir: path).spacesButtonBesideBack() }
             }
             .onAppear {
                 guard !started else { return }
