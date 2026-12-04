@@ -242,7 +242,13 @@ export interface RpcMethods {
   // The UI picks a MODEL; the Core routes it to the right harness (Claude Code / Codex / Cursor).
   "agents.models": { params: Record<string, never>; result: ModelInfo[] };
   "agents.platforms": { /** `spaceId` routes to the environment that owns the Space: providers belong to the machine they run on. */
-    params: { force?: boolean; spaceId?: SpaceId }; result: PlatformInfo[] };
+    params: {
+      force?: boolean;
+      spaceId?: SpaceId;
+      /** Ask the providers for the plan's usage now (the usage popover's refresh) instead of only the last reported. */
+      refreshUsage?: boolean;
+    };
+    result: PlatformInfo[] };
   // Dynamic per-platform detection: the models the user actually has access to, AFTER auth (queries the
   // provider's REST model list when an API key is set, else the curated default list).
   // A cheap installed / signed-in check, polled while the setup card waits for a sign-in to finish in a terminal.

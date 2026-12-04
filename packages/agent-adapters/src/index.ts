@@ -15,7 +15,7 @@ export { classifyFailure, describeFailure, failureMessage } from "./failure.js";
 export { RemoteClaudeAdapter } from "./remote-claude.js";
 export { RemoteCodexAdapter, sshCodexLauncher } from "./remote-codex.js";
 export { remoteCd, remoteExitReason, sshLaunch, type SshAuth } from "./remote-ssh.js";
-export { CodexAdapter, mapCodexItem, codexPolicyFor } from "./codex.js";
+export { CodexAdapter, mapCodexItem, codexPolicyFor, readCodexLimits } from "./codex.js";
 export { CursorAdapter } from "./cursor.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";

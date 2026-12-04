@@ -35,6 +35,7 @@ import {
   redactSecrets,
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
+  readCodexLimits,
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
@@ -212,6 +213,18 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     planLimits.set(key, m);
     savePlanLimits();
   };
+  // A manual refresh asks Codex directly (a session reports Claude's with each reply; nothing else reads it without one).
+  // Concurrent refreshes share one probe.
+  let codexUsageProbe: Promise<void> | null = null;
+  const refreshCodexUsage = (): Promise<void> =>
+    (codexUsageProbe ??= readCodexLimits({ ...process.env, ...agentEnvSecrets(ctx.config.home) })
+      .then((events) => {
+        for (const e of events) if (e.t === "rate_limit") notePlanLimit("codex", e);
+      })
+      .catch(() => {})
+      .finally(() => {
+        codexUsageProbe = null;
+      }));
   /** Windows still current: one past its reset no longer says how much is used. */
   const currentPlanLimits = (key: string): PlanLimit[] | undefined => {
     const now = Date.now();
@@ -703,10 +716,10 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         if (space?.folder?.ssh) return { installed: true, signedIn: null };
         return quickAuth(platform);
       },
-      "agents.platforms": async ({ force, spaceId }) => {
-        const all = await availablePlatforms({ force: Boolean(force) });
+      "agents.platforms": async ({ force, spaceId, refreshUsage }) => {
         const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
         const host = space?.folder?.ssh;
+        const [all] = await Promise.all([availablePlatforms({ force: Boolean(force) }), refreshUsage && !host ? refreshCodexUsage() : null]);
         if (!host) return withLimits(all);
         // Plain-SSH Space: list what the HOST has (Claude Code / Codex run there over SSH).
         const found = await probeHost(host, Boolean(force));

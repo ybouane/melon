@@ -174,6 +174,28 @@ export function codexRateLimits(snap: Obj): AgentEvent[] {
   return out;
 }
 
+/**
+ * Asks Codex for the plan's current usage right now (a short-lived `codex app-server`: initialize, then
+ * account/rateLimits/read), for a manual refresh when no session is running. Empty when Codex is missing, signed
+ * out or on an API key (no plan windows).
+ */
+export async function readCodexLimits(env: NodeJS.ProcessEnv = process.env, timeoutMs = 15_000): Promise<AgentEvent[]> {
+  const bin = await findCodexBinary();
+  if (!bin) return [];
+  const client = new CodexRpcClient(bin, { env });
+  const guard = setTimeout(() => client.kill(), timeoutMs);
+  try {
+    await client.initialize();
+    const r = await client.request<Obj>("account/rateLimits/read", {}, 10_000);
+    return codexRateLimits(obj(obj(r.rateLimitsByLimitId).codex ?? r.rateLimits));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(guard);
+    client.kill();
+  }
+}
+
 export class CodexAdapter implements AgentAdapter {
   readonly id: AdapterId = "codex";
   private out = new AsyncQueue<AgentEvent>();
