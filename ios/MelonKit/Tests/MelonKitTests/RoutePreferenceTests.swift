@@ -130,3 +130,36 @@ private func signedLease(urls: JSON, extra: [String: JSON] = [:]) -> (lease: JSO
     let dead = Route(kind: .direct, url: "ws://127.0.0.1:1", source: .lease)
     await #expect(throws: (any Error).self) { _ = try await Transport.probeHello(dead, serverId: "ms2_x", timeout: .milliseconds(500)) }
 }
+
+@Test func manyRoutesFailingAtOnceAgainAndAgainDoNotCrash() async throws {
+    // An interface switch (LTE → Wi-Fi) fails every route in the same instant; when the race used a task group this
+    // crashed the app in the Swift runtime (a child reporting to a group already torn down). Many routes, no stagger.
+    let routes = (1...8).map { Route(kind: .direct, url: "ws://127.0.0.1:\($0)", source: .lease, via: .lan) }
+    for _ in 0..<15 {
+        async let a: Void = { do { _ = try await Transport.race(routes, lastGood: nil, directTimeout: .seconds(2)) } catch {} }()
+        async let b: Void = { do { _ = try await Transport.race(routes, lastGood: nil, directTimeout: .seconds(2)) } catch {} }()
+        _ = await (a, b)
+    }
+}
+
+@Test func aCancelledRaceStopsAndSaysSo() async {
+    // A route that never answers (a port that accepts but never upgrades isn't needed: a long stagger is enough).
+    let slow = Route(kind: .tunnel, url: "wss://never.invalid", source: .lease)
+    let t = Task { try await Transport.race([slow], lastGood: nil, tunnelTimeout: .seconds(30), dnsRetries: [.seconds(30)]) }
+    try? await Task.sleep(for: .milliseconds(300))
+    t.cancel()
+    let clock = ContinuousClock(), t0 = clock.now
+    let r = await t.result
+    #expect(clock.now - t0 < .seconds(3))
+    if case .success = r { Issue.record("a cancelled race opened a socket") }
+}
+
+@Test func concurrentlyCollectsEveryValueAndCancels() async {
+    let c = Concurrently<Int>()
+    for i in 0..<50 { c.add { i } }
+    #expect(Set(await c.all()) == Set(0..<50))
+    let d = Concurrently<Bool>()
+    for _ in 0..<5 { d.add { do { try await Task.sleep(for: .seconds(30)); return false } catch { return true } } }
+    d.cancelAll()
+    #expect(await d.all() == Array(repeating: true, count: 5))
+}
