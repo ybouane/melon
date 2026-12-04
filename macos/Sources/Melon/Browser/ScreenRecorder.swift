@@ -49,11 +49,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     // MARK: - Start
 
-    /// Frames a second to record (the record chooser's 30 · 60 switch).
-    static var fps: Int {
-        get { UserDefaults.standard.integer(forKey: "melon.record.fps") == 60 ? 60 : 30 }
-        set { UserDefaults.standard.set(newValue == 60 ? 60 : 30, forKey: "melon.record.fps") }
-    }
+    /// Frames a second to record.
+    static let fps = 30
 
     /// The last recording's frame rate.
     private(set) var recordedFps = 30
@@ -70,6 +67,13 @@ final class ScreenRecorder: NSObject, ObservableObject {
     /// coordinates, top-left origin) crops to the web-content area when scope == .tab.
     func start(scope: Scope, window: NSWindow?, contentRect: CGRect?, excludingWindowNumber: Int? = nil) async throws {
         guard !isRecording else { return }
+        // The stop HUD goes up first so every capture below can leave it out.
+        RecordingHUD.shared.show()
+        do { try await startCapture(scope: scope, window: window, contentRect: contentRect, excludingWindowNumber: excludingWindowNumber) }
+        catch { RecordingHUD.shared.hide(); throw error }
+    }
+
+    private func startCapture(scope: Scope, window: NSWindow?, contentRect: CGRect?, excludingWindowNumber: Int?) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
 
         let filter: SCContentFilter
@@ -111,8 +115,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
                   let scDisplay = content.displays.first(where: { $0.displayID == did }) else {
                 throw RecorderError.displayNotFound
             }
-            // The camera bubble floats over the screen while recording; the editor draws the camera itself.
-            let excluded = content.windows.filter { w in excludingWindowNumber.map { CGWindowID($0) == w.windowID } ?? false }
+            // The camera bubble floats over the screen while recording (the editor draws the camera itself), and the stop HUD.
+            let skip = Set([excludingWindowNumber, RecordingHUD.shared.windowNumber].compactMap { $0 }.map { CGWindowID($0) })
+            let excluded = content.windows.filter { skip.contains($0.windowID) }
             filter = SCContentFilter(display: scDisplay, excludingWindows: excluded)
             captureSize = CGSize(width: scDisplay.width, height: scDisplay.height)
         }

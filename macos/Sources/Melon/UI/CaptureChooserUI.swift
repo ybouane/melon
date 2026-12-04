@@ -70,7 +70,6 @@ struct RecordChooserView: View {
     /// The card's height changed (the camera row shows or hides): the panel refits.
     var onResize: () -> Void = {}
     @State private var camera = CameraRecorder.enabled
-    @State private var fps = ScreenRecorder.fps
     @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
     @State private var micId = CameraRecorder.micId == CameraRecorder.noMic
         ? CameraRecorder.noMic : (CameraRecorder.chosenMicrophone()?.uniqueID ?? CameraRecorder.noMic)
@@ -104,13 +103,6 @@ struct RecordChooserView: View {
                 }
                 .toggleStyle(.switch).controlSize(.mini)
                 Spacer()
-                Picker("Frame rate", selection: $fps) {
-                    Text("30 fps").tag(30)
-                    Text("60 fps").tag(60)
-                }
-                .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
-                .help("Frames a second to record")
-                .onChange(of: fps) { ScreenRecorder.fps = $0 }
             }
             .onChange(of: camera) { on in
                 CameraRecorder.enabled = on
