@@ -120,6 +120,18 @@ enum VaultTestHook {
             if parts.count == 2 { (MainWindowController.frontmost ?? NSApp.windows.compactMap { $0.windowController as? MainWindowController }.first)?.testEvalInPeek(parts[1]) }
         case "tabeval":       // `tabeval <js>`: run JS in the active tab's page
             if parts.count == 2, let b = SyncExtras.shared.browser, let id = b.activeTabId { b.host(for: id)?.evaluateJS(parts[1]) { _ in } }
+        case "hang":          // `hang <seconds>`: hold the main thread (the hang watchdog's test)
+            if parts.count == 2, let secs = Double(parts[1]) {
+                let end = Date().addingTimeInterval(secs)
+                var x = 0.0
+                while Date() < end { for i in 0..<10_000 { x += sin(Double(i)) } }
+                if x == .infinity { NSLog("") }
+            }
+        case "diagdump":      // `diagdump <path>`: what a problem report would carry (history, state)
+            if parts.count == 2 {
+                let o: [String: Any] = ["history": Diagnostics.shared.testBreadcrumbs, "state": Diagnostics.shared.snapshot()]
+                if let d = SafeJSON.data(o, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: URL(fileURLWithPath: parts[1])) }
+            }
         case "stoprecord":
             Task { await RecordingController.shared.stopAndSave() }
         case "shotwindow":    // `shotwindow <path>`: the front window as it looks on screen, as Screenshot ▸ Window takes it
