@@ -373,7 +373,10 @@ struct ToolHeader: View {
 
     var body: some View {
         // Just the tool title row — the window-drag strip is a separate band above it (owned by PaneView).
-        toolRow
+        GeometryReader { geo in
+            // Only the pane touching the window's left edge needs to clear the traffic lights / sidebar toggle.
+            toolRow.padding(.leading, geo.frame(in: .global).minX < 24 ? inset.leading : 0)
+        }
             .frame(maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .top)
     }
