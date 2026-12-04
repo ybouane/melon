@@ -5,7 +5,8 @@
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { Marked } from "marked";
+import { Marked, Renderer } from "marked";
+import { locateTokens, tableRowLines, withSourceLines, type LineSpan } from "./mdSourceMap.js";
 import DOMPurify from "dompurify";
 import { FileTypeIcon } from "./filesIcons.js";
 import { formatBytes, kindLabel } from "./filesModel.js";
@@ -178,8 +179,36 @@ export function imageMimeFromBase64(b64: string): string | null {
   return null;
 }
 
+/** Source lines of the tokens being rendered right now, read by the list-item renderer below. */
+let renderingSpans: Map<object, LineSpan> | null = null;
+md.use({
+  renderer: {
+    listitem(item) {
+      return withSourceLines(Renderer.prototype.listitem.call(this, item), renderingSpans?.get(item));
+    },
+  },
+});
+
+/**
+ * Markdown as sanitized HTML. Each block, list item and table row carries `data-source-line` / `data-source-end` (its
+ * lines in `text`), which the editor's split view uses to keep the preview and the source in step.
+ */
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(md.parse(text, { async: false }) as string);
+  const src = text.replace(/\r\n?/g, "\n");
+  const tokens = md.lexer(src);
+  const spans = locateTokens(tokens, src);
+  renderingSpans = spans;
+  try {
+    const html = tokens
+      .map((tok) => {
+        const one = md.parser(Object.assign([tok], { links: tokens.links }));
+        return tok.type === "table" ? tableRowLines(one, spans.get(tok)) : withSourceLines(one, spans.get(tok));
+      })
+      .join("");
+    return DOMPurify.sanitize(html);
+  } finally {
+    renderingSpans = null;
+  }
 }
 export function sanitizeSvg(text: string): string {
   return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } });
