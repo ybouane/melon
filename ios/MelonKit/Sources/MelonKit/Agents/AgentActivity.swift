@@ -181,6 +181,9 @@ public final class AgentActivity {
         watchers.removeValue(forKey: spaceId)?.cancel()
     }
 
+    /// The Spaces being followed.
+    public var watchedSpaceIds: Set<String> { Set(watchers.keys) }
+
     /// A session's current title (what the desktop's agent tab follows), when a watched Space has it and it's named.
     public func title(forThread threadId: String) -> String? {
         for list in bySpace.values {

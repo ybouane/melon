@@ -40,9 +40,10 @@ import Foundation
     sync.onKeyedRound = { [weak notes] in notes?.keyringMayHaveChanged() }
     sync.onVaultReset = { [weak notes] in notes?.vaultWasReset() }
     services.runtime.notes = notes
-    account.onChange = { [weak sync, weak env, weak notes] in
+    account.onChange = { [weak sync, weak env, weak notes, api] in
         Task { @MainActor in
             await sync?.accountChanged()
+            if await api.tokens == nil { await env?.signedOut() }
             env?.sharesChanged()
             await notes?.accountChanged()
         }
@@ -51,6 +52,11 @@ import Foundation
     services.spaces.impl = sync
     services.runtime.account = account
     services.runtime.sync = sync
+    // Signed out already (before this cleanup existed, or the session ended while the app was closed): the servers known
+    // only through the account are forgotten now, as signing out does.
+    Task { @MainActor [weak env] in
+        if await api.tokens == nil { await env?.signedOut() }
+    }
 }
 
 /// Keeps the implementation objects alive for the services' lifetime.

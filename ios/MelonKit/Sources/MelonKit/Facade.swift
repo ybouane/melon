@@ -412,10 +412,13 @@ public struct PairedServer: Identifiable, Hashable, Sendable {
     public var keyChanged: Bool
     public var addresses: [Route]
     public var spaceIds: [String]
+    /// Paired with this phone by its code (stays when signing out), or reached through the account.
+    public var pairedHere: Bool
 
     public init(id: String, name: String, fingerprint: String?, needsPairing: Bool = false, keyChanged: Bool = false,
-                addresses: [Route] = [], spaceIds: [String] = []) {
+                addresses: [Route] = [], spaceIds: [String] = [], pairedHere: Bool = true) {
         self.id = id
+        self.pairedHere = pairedHere
         self.name = name
         self.fingerprint = fingerprint
         self.needsPairing = needsPairing
@@ -497,6 +500,10 @@ public final class EnvironmentHub {
 
     /// Forget a paired server (this phone stays authorized there until it is removed on the server).
     public func forget(environmentId: String) async { await impl?.forget(environmentId: environmentId) }
+
+    /// The Spaces the app lists now: a server none of them runs on has nothing to do, so its connection is closed (it
+    /// opens again when one of its Spaces is used).
+    public func retain(spaceIds: Set<String>) { impl?.retain(spaceIds: spaceIds) }
 }
 
 @MainActor protocol EnvironmentImpl: AnyObject {
@@ -508,6 +515,7 @@ public final class EnvironmentHub {
     func reconnectAll(hub: EnvironmentHub) async
     func forget(environmentId: String) async
     func setForeground(_ on: Bool)
+    func retain(spaceIds: Set<String>)
 }
 
 /// A bus event from the environment (`agent.event`, `git.changed`, `fs.changed`, `pty.exited`, …).

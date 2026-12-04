@@ -114,7 +114,8 @@ final class EnvironmentService: EnvironmentImpl {
     private func publishServers() {
         hub?.servers = records.values.map { r in
             PairedServer(id: r.serverId, name: r.name ?? "Melon Server", fingerprint: r.isPinned ? r.edPub.flatMap(MelonSecure.displayFingerprint) : nil,
-                         needsPairing: r.needsPairing, keyChanged: r.keyChanged == true, addresses: r.routes, spaceIds: r.spaceIds)
+                         needsPairing: r.needsPairing, keyChanged: r.keyChanged == true, addresses: r.routes, spaceIds: r.spaceIds,
+                         pairedHere: r.knownThrough == .paired)
         }.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
         publishServerNames()
     }
@@ -198,10 +199,13 @@ final class EnvironmentService: EnvironmentImpl {
         let (core, hub) = makeCore(record)
         let c = RemoteConnection(core: core, hub: hub, serverId: record.serverId, spaceMap: SpaceMapBox(SpaceMap(record.spaceMap)))
         connections[record.serverId] = c
+        openedAt[record.serverId] = .now
         return c
     }
 
     private func recordChanged(_ r: ServerRecord) {
+        var r = r
+        r.origin = records[r.serverId]?.origin ?? r.origin   // the connection's copy doesn't track how it became known
         guard records[r.serverId] != nil, records[r.serverId] != r else { return }
         records[r.serverId] = r
         saveRecords()
@@ -271,7 +275,7 @@ final class EnvironmentService: EnvironmentImpl {
         if let t = inflight[spaceId] { return try await t.value }
         let t = Task { try await self.openSession(for: spaceId) }
         inflight[spaceId] = t
-        defer { inflight[spaceId] = nil }
+        defer { inflight[spaceId] = nil; pruneConnections() }
         return try await t.value
     }
 
@@ -367,6 +371,7 @@ final class EnvironmentService: EnvironmentImpl {
     /// Pin the server a verified grant names (the owner already authorized this phone's key on it).
     private func pin(_ g: OpenedGrant, spaceId: String) async -> ServerRecord {
         var r = records[g.serverId] ?? ServerRecord(serverId: g.serverId, edPub: g.edPub, name: g.name)
+        r.knownThrough(.share)
         if r.edPub == nil { r.edPub = g.edPub }
         if r.name?.isEmpty ?? true { r.name = g.name }
         var map = SpaceMap(r.spaceMap)
@@ -414,6 +419,7 @@ final class EnvironmentService: EnvironmentImpl {
 
     private func dropConnection(_ serverId: String) async {
         if let c = connections.removeValue(forKey: serverId) { await c.core.close() }
+        openedAt[serverId] = nil
         linkStates[serverId] = nil
         hub?.linkRoutes[serverId] = nil
         for sid in records[serverId]?.spaceIds ?? [] { hub?.spaceLinkRoutes[sid] = nil }
@@ -529,6 +535,7 @@ final class EnvironmentService: EnvironmentImpl {
         r.edPub = edPub
         r.keyChanged = nil
         r.accountAdmitted = true
+        r.knownThrough(.account)
         // Named from its sealed lease (the server's own name, which Melon Cloud can't read) when nothing else named it.
         if r.name == nil { r.name = EndpointLease.sealedName(lease, leaseKey: key) }
         records[serverId] = r
@@ -605,6 +612,67 @@ final class EnvironmentService: EnvironmentImpl {
         }
     }
 
+    // MARK: Which connections are needed
+
+    /// When each connection was opened: a fresh one is left alone (its Space may not be in its record yet).
+    private var openedAt: [String: ContinuousClock.Instant] = [:]
+    private var retained: Set<String>?
+    /// How long a new connection is left alone by `retain` (tests shorten it).
+    var freshConnectionGrace: Duration = .seconds(30)
+    private var pruneLater = false
+
+    /// The Spaces the app lists now. A connection stays only while one of them runs on its server; the others are
+    /// closed and show as not connected (one opens again as soon as a Space of that server is used). Nothing is closed
+    /// while a Space is being opened, nor in a connection's first half minute (`freshConnectionGrace`).
+    func retain(spaceIds: Set<String>) {
+        retained = spaceIds
+        pruneConnections()
+    }
+
+    private func pruneConnections() {
+        guard let keep = retained, inflight.isEmpty else { return }
+        for (serverId, _) in connections {
+            if let at = openedAt[serverId], ContinuousClock.now - at < freshConnectionGrace {
+                if !pruneLater {
+                    pruneLater = true
+                    let wait = freshConnectionGrace - (ContinuousClock.now - at) + .milliseconds(200)
+                    Task { [weak self] in
+                        try? await Task.sleep(for: wait)
+                        self?.pruneLater = false
+                        self?.pruneConnections()
+                    }
+                }
+                continue
+            }
+            let spaces = Set(records[serverId]?.spaceIds ?? [])
+            guard spaces.isDisjoint(with: keep) else { continue }
+            Task { [weak self] in
+                await self?.dropConnection(serverId)
+                self?.hub?.environmentStatuses[serverId] = nil
+            }
+        }
+    }
+
+    /// Signed out: the servers known only through the account (account access, shares) go with it; the ones paired
+    /// with this phone by their code stay, idle until one of their Spaces is used again.
+    func signedOut() async {
+        cloudServerNames = [:]
+        publishServerNames()
+        let gone = records.values.filter { $0.knownThrough != .paired }.map(\.serverId)
+        for id in gone {
+            await dropConnection(id)
+            let spaces = records[id]?.spaceIds ?? []
+            records[id] = nil
+            hub?.environmentStatuses[id] = nil
+            for s in spaces { hub?.statuses[s] = nil }
+        }
+        pendingNarrow = pendingNarrow.filter { !gone.contains($0.key) }
+        secure.setCodable(pendingNarrow, for: Self.narrowAccount)
+        if !gone.isEmpty { saveRecords() }
+        retained = []
+        pruneConnections()
+    }
+
     // MARK: Pairing
 
     func pair(url: String, progress: @escaping @MainActor (PairingProgress) -> Void) async throws -> PairedServer {
@@ -642,10 +710,13 @@ final class EnvironmentService: EnvironmentImpl {
             if case MelonKitError.noAccess(let why) = error { throw MelonKitError.noAccess(why) }
             throw error
         }
-        let paired = await core.record
+        var paired = await core.record
+        paired.origin = records[paired.serverId]?.origin
+        paired.knownThrough(.paired)
         records[paired.serverId] = paired
         connections[paired.serverId] = RemoteConnection(core: core, hub: hub, serverId: paired.serverId,
                                                         spaceMap: SpaceMapBox(SpaceMap(paired.spaceMap)))
+        openedAt[paired.serverId] = .now
         saveRecords()
         linkChanged(paired.serverId, await core.state)
         routesChanged(paired.serverId, await core.routes)

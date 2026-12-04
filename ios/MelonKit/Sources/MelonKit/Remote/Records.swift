@@ -27,6 +27,31 @@ struct ServerRecord: Codable, Equatable, Sendable {
     /// Admitted through account access (docs/ACCOUNT-ACCESS.md §3): every handshake carries the account proof, so the
     /// server can refresh the row's epoch (a row of an older epoch isn't admitted by key alone).
     var accountAdmitted: Bool?
+    /// How this phone came to know the server, which says what signing out does to it: a server paired by its code is
+    /// trusted by this phone itself and stays; one reached through the account (account access or a share) is
+    /// forgotten with the account. Nil in records written before it existed: see `knownThrough`.
+    var origin: Origin?
+
+    enum Origin: String, Codable, Sendable {
+        /// Paired by scanning or pasting the server's pairing code.
+        case paired
+        /// Reached through a Space shared with the account (a grant).
+        case share
+        /// Reached through account access ("Available on all my devices").
+        case account
+    }
+
+    /// `origin`, or for an older record what its addresses say: a pairing code's addresses mean it was paired here.
+    var knownThrough: Origin {
+        if let origin { return origin }
+        if routes.contains(where: { $0.source == .pairing }) { return .paired }
+        return accountAdmitted == true ? .account : .share
+    }
+
+    /// Mark how the server became known; pairing by code wins over the account's ways (it outlives signing out).
+    mutating func knownThrough(_ o: Origin) {
+        if o == .paired || knownThrough != .paired { origin = o }
+    }
 
     init(serverId: String, edPub: String?, name: String?, routes: [Route] = [], lease: JSON? = nil, leaseMark: LeaseMark? = nil,
          lastGoodRoute: String? = nil, lastSeq: Int? = nil, epoch: String? = nil, spaceIds: [String] = [], keyChanged: Bool? = nil,
@@ -61,7 +86,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
 
     private enum K: String, CodingKey {
         case serverId, edPub, name, routes, lease, leaseMark, lastGoodRoute, lastSeq, epoch, spaceIds, keyChanged, environmentId, spaceMap
-        case accountAdmitted
+        case accountAdmitted, origin
     }
 
     init(from decoder: Decoder) throws {
@@ -84,6 +109,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
         keyChanged = (try? c.decodeIfPresent(Bool.self, forKey: .keyChanged)) ?? nil
         spaceMap = (try? c.decodeIfPresent([String: String].self, forKey: .spaceMap)) ?? [:]
         accountAdmitted = (try? c.decodeIfPresent(Bool.self, forKey: .accountAdmitted)) ?? nil
+        origin = ((try? c.decodeIfPresent(String.self, forKey: .origin)) ?? nil).flatMap(Origin.init(rawValue:))
         environmentId = sid != nil ? env : nil
         if !isPinned {
             // A v1 record (environment id + key fingerprint + TLS pin): its resume state belongs to the old protocol.
@@ -110,6 +136,7 @@ struct ServerRecord: Codable, Equatable, Sendable {
         try c.encodeIfPresent(environmentId, forKey: .environmentId)
         if !spaceMap.isEmpty { try c.encode(spaceMap, forKey: .spaceMap) }
         try c.encodeIfPresent(accountAdmitted, forKey: .accountAdmitted)
+        try c.encodeIfPresent(origin, forKey: .origin)
     }
 
     /// The `environments` item: never fails as a whole (a record it can't read is skipped, the rest are kept).
