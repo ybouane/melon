@@ -152,6 +152,9 @@ importers:
       marked:
         specifier: ^14.1.0
         version: 14.1.4
+      mediabunny:
+        specifier: 1.46.0
+        version: 1.46.0
       mermaid:
         specifier: 11.4.1
         version: 11.4.1
