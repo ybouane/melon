@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { SHADOWS, computeGeo, isFramed, unitFor, type FrameOpts } from "./editorCompose.js";
+import {
+  SHADOWS,
+  computeGeo,
+  glassBlurUnits,
+  hasGlassBackdrop,
+  isFramed,
+  unitFor,
+  type FrameOpts,
+} from "./editorCompose.js";
 import { DEFAULT_STYLE, type StudioStyle } from "./studioStyle.js";
 
 const opts = (style: Partial<StudioStyle> = {}, o: Partial<FrameOpts> = {}): FrameOpts => ({
@@ -114,5 +122,25 @@ describe("shadow recipes", () => {
     expect(SHADOWS.soft.length).toBeGreaterThan(1);
     expect(sum("soft")).toBeLessThan(sum("medium"));
     expect(sum("medium")).toBeLessThan(sum("strong"));
+  });
+});
+
+describe("glass backdrop", () => {
+  it("blurs ~28 pt at the capture's scale", () => {
+    expect(glassBlurUnits(2)).toBe(56);
+    expect(glassBlurUnits(1)).toBe(28);
+    expect(glassBlurUnits(0)).toBe(28);
+    expect(glassBlurUnits(10)).toBe(112); // clamped
+  });
+  it("only over a real background, and only for a glass capture", () => {
+    const glass = { pxPerPt: 2 };
+    const framed = opts({ padding: 40 }, { glass });
+    expect(hasGlassBackdrop(computeGeo(1200, 800, framed), framed)).toBe(true);
+    const none = opts(RAW, { glass });
+    expect(hasGlassBackdrop(computeGeo(1200, 800, none), none)).toBe(false);
+    const transparentPadded = opts({ ...RAW, padding: 40 }, { glass });
+    expect(hasGlassBackdrop(computeGeo(1200, 800, transparentPadded), transparentPadded)).toBe(false);
+    const opaque = opts({ padding: 40 });
+    expect(hasGlassBackdrop(computeGeo(1200, 800, opaque), opaque)).toBe(false);
   });
 });

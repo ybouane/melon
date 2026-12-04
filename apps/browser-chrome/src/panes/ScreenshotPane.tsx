@@ -7,7 +7,8 @@
  * to an aspect or social size. The look starts from a preset (studioPresets); the first one, None, exports the raw
  * capture.
  * A window capture (kind=window) already has its own transparent rounded corners at `radius`: they're kept as-is and
- * the shadow follows them.
+ * the shadow follows them. Its see-through (glass) parts show the background BLURRED behind them, clipped to the
+ * window's rounded rect, as macOS draws it (editorCompose `glass`); with no background the PNG stays as captured.
  *
  * Annotations (pen · highlighter · arrow · rectangle) and the crop are stored in SCREENSHOT pixels, so they stay pinned
  * to the shot whatever the frame does. The look (background, frame, fonts, ink) is remembered for the next capture.
@@ -72,6 +73,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const kind = q.get("kind") ?? "";
   // A window capture's own corner radius, in image pixels (its corners are transparent in the PNG).
   const windowRadius = kind === "window" ? Math.max(0, Number(q.get("radius") ?? "0") || 0) : 0;
+  // A window capture may be see-through (glass): over a background it shows that background blurred beneath it,
+  // like macOS. Its pixels per point: the shell's `scale` when given, else this display's.
+  const glassPxPerPt = kind === "window" ? Number(q.get("scale") ?? "") || window.devicePixelRatio || 2 : 0;
 
   const [img, setImg] = useState<HTMLImageElement | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -151,10 +155,11 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       ratio: aspect.ratio,
       mediaRadius: ownCorners ? windowRadius : 0,
       ownCorners,
+      glass: glassPxPerPt ? { pxPerPt: glassPxPerPt } : null,
     }),
     // fontTick: re-wrap text once web fonts have loaded (measurement depends on them).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [style, title, caption, aspect, ownCorners, windowRadius, fontTick],
+    [style, title, caption, aspect, ownCorners, windowRadius, glassPxPerPt, fontTick],
   );
   const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
   const out = exportSize(geo.w, geo.h, aspect);

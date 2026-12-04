@@ -37,6 +37,30 @@ export interface FrameOpts {
   mediaRadius?: number;
   /** The media already has transparent rounded corners (a window PNG): never clip it, the shadow follows them. */
   ownCorners?: boolean;
+  /** A see-through (glass) window: under it the background shows BLURRED and saturated, clipped to the window's
+   *  rounded rect, the way macOS draws a behind-window material. */
+  glass?: GlassOpts | null;
+}
+
+/** The glass backdrop: how many media pixels make a point (the capture's backing scale), and an optional tint
+ *  (CSS colour, its alpha = strength) laid over the blur — or on its own when there's no background to blur. */
+export interface GlassOpts {
+  pxPerPt: number;
+  tint?: string | null;
+}
+
+/** macOS behind-window material, roughly: a ~28 pt Gaussian blur and a saturation boost. */
+export const GLASS_BLUR_PT = 28;
+export const GLASS_SATURATE = 1.7;
+
+/** Blur radius (standard deviation) in composition units (= media pixels) for a capture at `pxPerPt`. */
+export function glassBlurUnits(pxPerPt: number): number {
+  return GLASS_BLUR_PT * Math.max(0.5, Math.min(4, pxPerPt || 1));
+}
+
+/** Whether a composition gets the blurred glass backdrop: only a framed glass capture over a real background. */
+export function hasGlassBackdrop(geo: Geo, o: FrameOpts): boolean {
+  return !!o.glass && geo.framed && !isTransparentBg(o.style.bg);
 }
 
 export interface Geo {
@@ -235,20 +259,19 @@ let fontEpoch = 0;
 export function invalidatePlates(): void {
   fontEpoch++;
   plates.clear();
+  glassCache.clear();
 }
 
 /** Paint one composed frame. `scale` is the view scale (the canvas may already be DPR-transformed by the caller). */
 export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a: PaintArgs): void {
-  const { geo, opts, media, mediaW, mediaH, crop, annotations, draft } = a;
+  const { geo, opts, media, mediaW, mediaH, crop } = a;
   ctx.save();
   ctx.scale(scale, scale);
   ctx.clearRect(0, 0, geo.w, geo.h);
   const S = Math.abs(ctx.getTransform().a) || 1; // device pixels per composition unit
 
-  if (geo.framed) {
-    const plate = getPlate(geo, opts, mediaW, mediaH, S);
-    if (plate) ctx.drawImage(plate, 0, 0, geo.w, geo.h);
-  }
+  paintPlate(ctx, geo, opts, mediaW, mediaH, S);
+  paintGlass(ctx, geo, opts, mediaW, mediaH, S);
 
   ctx.save();
   if (geo.clip) {
@@ -258,28 +281,88 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
   ctx.imageSmoothingQuality = "high";
   if (crop) ctx.drawImage(media, crop.x, crop.y, crop.w, crop.h, geo.imgX, geo.imgY, mediaW, mediaH);
   else ctx.drawImage(media, geo.imgX, geo.imgY, mediaW, mediaH);
+  ctx.restore();
+
+  paintAnnotations(ctx, a);
+  paintWatermark(ctx, geo, opts, S);
+  ctx.restore();
+}
+
+/* The pieces below draw in COMPOSITION units on a context already scaled by the caller (S = device px per unit).
+ * The screenshot paints them all at once; the video scene bakes the static ones into its own layers. */
+
+/** Background + layered shadow + title/subtitle (the cached plate). */
+export function paintPlate(
+  ctx: CanvasRenderingContext2D,
+  geo: Geo,
+  opts: FrameOpts,
+  mediaW: number,
+  mediaH: number,
+  S: number,
+): void {
+  if (!geo.framed) return;
+  const plate = getPlate(geo, opts, mediaW, mediaH, S);
+  if (plate) ctx.drawImage(plate, 0, 0, geo.w, geo.h);
+}
+
+/** What shows through a see-through window: the blurred background and its tint, clipped to its rounded rect. */
+export function paintGlass(
+  ctx: CanvasRenderingContext2D,
+  geo: Geo,
+  opts: FrameOpts,
+  mediaW: number,
+  mediaH: number,
+  S: number,
+): void {
+  if (!opts.glass) return;
+  if (hasGlassBackdrop(geo, opts)) {
+    const g = getGlassBackdrop(geo, opts, mediaW, mediaH, S);
+    if (g) ctx.drawImage(g.canvas, g.x, g.y, g.w, g.h);
+  }
+  // The window's own tint (a recorded glass window brings it): over the blur, or over nothing.
+  if (opts.glass.tint) {
+    ctx.save();
+    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, geo.radius);
+    ctx.fillStyle = opts.glass.tint;
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+/** Annotations (+ the one being drawn), in the media's own coordinates, inside the card's clip. */
+export function paintAnnotations(
+  ctx: CanvasRenderingContext2D,
+  a: Pick<PaintArgs, "geo" | "mediaW" | "mediaH" | "crop" | "annotations" | "draft">,
+): void {
+  const { geo, mediaW, mediaH, crop, annotations, draft } = a;
+  if (!annotations.length && !draft) return;
+  ctx.save();
+  if (geo.clip) {
+    roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, geo.radius);
+    ctx.clip();
+  }
   // Annotations live in the media's own coordinate space → offset into the placed media.
   ctx.translate(geo.imgX - (crop?.x ?? 0), geo.imgY - (crop?.y ?? 0));
   for (const an of annotations) drawAnnotation(ctx, an);
   if (draft) drawAnnotation(ctx, draft);
   ctx.restore();
+}
 
+/** The watermark — drawn after the media: with little padding the corner overlaps the card, and it must stay on top. */
+export function paintWatermark(ctx: CanvasRenderingContext2D, geo: Geo, opts: FrameOpts, S: number): void {
   const mark = opts.style.watermark.trim();
-  if (geo.framed && mark) {
-    // Drawn after the media: with little padding the corner overlaps the card, and it must stay on top.
-    ctx.save();
-    ctx.font = `600 ${geo.markPx}px "Inter", sans-serif`;
-    ctx.textBaseline = "middle";
-    ctx.textAlign = opts.style.markPos === "bl" ? "left" : opts.style.markPos === "bc" ? "center" : "right";
-    const light = inkFor(opts, geo, "mark") === "light";
-    ctx.fillStyle = light ? "rgba(255,255,255,0.78)" : "rgba(17,17,20,0.62)";
-    if (light) {
-      ctx.shadowColor = "rgba(0,0,0,0.25)";
-      ctx.shadowBlur = geo.markPx * 0.5 * S;
-    }
-    ctx.fillText(mark, geo.markX, geo.markY);
-    ctx.restore();
+  if (!geo.framed || !mark) return;
+  ctx.save();
+  ctx.font = `600 ${geo.markPx}px "Inter", sans-serif`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = opts.style.markPos === "bl" ? "left" : opts.style.markPos === "bc" ? "center" : "right";
+  const light = inkFor(opts, geo, "mark") === "light";
+  ctx.fillStyle = light ? "rgba(255,255,255,0.78)" : "rgba(17,17,20,0.62)";
+  if (light) {
+    ctx.shadowColor = "rgba(0,0,0,0.25)";
+    ctx.shadowBlur = geo.markPx * 0.5 * S;
   }
+  ctx.fillText(mark, geo.markX, geo.markY);
   ctx.restore();
 }
 
@@ -328,6 +411,78 @@ function getPlate(geo: Geo, o: FrameOpts, mw: number, mh: number, S: number): HT
   // Keep a few (preview + export sizes) — each is a full-size bitmap.
   while (plates.size > 4) plates.delete(plates.keys().next().value!);
   return c;
+}
+
+// ── The glass backdrop, cached ──────────────────────────────────────────────────────────────────────
+
+const glassCache = new Map<string, GlassBackdrop>();
+interface GlassBackdrop {
+  canvas: HTMLCanvasElement;
+  /** Where it goes, in composition units (the window's bounds). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The background as macOS shows it through a glass window: blurred (~28 pt) and saturated, clipped EXACTLY to the
+ *  window's rounded rect, so its transparent corners still show the sharp background with a clean edge. Built once
+ *  per background/frame (it only covers the window's bounds) and cached. The blur runs on a downsampled copy — a
+ *  wide Gaussian has no detail to lose — and on a margin of real background around the window, so its edges don't
+ *  fade in from transparent. */
+function getGlassBackdrop(geo: Geo, o: FrameOpts, mw: number, mh: number, S: number): GlassBackdrop | null {
+  if (typeof document === "undefined" || !o.glass) return null;
+  const s = o.style;
+  const blur = glassBlurUnits(o.glass.pxPerPt);
+  const key = JSON.stringify([geo.w, geo.h, geo.imgX, geo.imgY, geo.radius, mw, mh, S, s.bg, blur]);
+  const hit = glassCache.get(key);
+  if (hit) return hit;
+  const src = getBgSource(s.bg, geo.w / geo.h);
+  if (!src.canvas) return null;
+  // The region the blur reads: the window plus 3σ of background around it.
+  const m = blur * 3;
+  const rx = geo.imgX - m,
+    ry = geo.imgY - m,
+    rw = mw + m * 2,
+    rh = mh + m * 2;
+  // Downsample so the blur is ~6 device px wide in the work canvas (cheap, and indistinguishable once upscaled).
+  const k = Math.max(1, Math.min(16, (blur * S) / 6));
+  const ws = S / k; // work px per unit
+  const work = document.createElement("canvas");
+  work.width = Math.max(1, Math.ceil(rw * ws));
+  work.height = Math.max(1, Math.ceil(rh * ws));
+  const wc = work.getContext("2d");
+  if (!wc) return null;
+  wc.scale(ws, ws);
+  wc.translate(-rx, -ry);
+  wc.imageSmoothingEnabled = true;
+  wc.imageSmoothingQuality = "high";
+  // Past the composition's edges, a slightly enlarged copy stands in for "more background" (edge clamp).
+  wc.drawImage(src.canvas, -m, -m, geo.w + m * 2, geo.h + m * 2);
+  wc.drawImage(src.canvas, 0, 0, geo.w, geo.h);
+  const blurred = document.createElement("canvas");
+  blurred.width = work.width;
+  blurred.height = work.height;
+  const bc = blurred.getContext("2d");
+  if (!bc) return null;
+  bc.filter = `blur(${blur * ws}px) saturate(${GLASS_SATURATE})`;
+  bc.drawImage(work, 0, 0);
+  // Final: the window's bounds at device resolution, clipped to its exact rounded rect.
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, Math.ceil(mw * S));
+  out.height = Math.max(1, Math.ceil(mh * S));
+  const oc = out.getContext("2d");
+  if (!oc) return null;
+  oc.scale(out.width / mw, out.height / mh);
+  roundRect(oc, 0, 0, mw, mh, geo.radius);
+  oc.clip();
+  oc.imageSmoothingEnabled = true;
+  oc.imageSmoothingQuality = "high";
+  oc.drawImage(blurred, -m, -m, rw, rh);
+  const g: GlassBackdrop = { canvas: out, x: geo.imgX, y: geo.imgY, w: mw, h: mh };
+  glassCache.set(key, g);
+  while (glassCache.size > 4) glassCache.delete(glassCache.keys().next().value!);
+  return g;
 }
 
 /** Layered drop shadow that follows the card's rounded shape. The shape itself is drawn far off-canvas and only its
