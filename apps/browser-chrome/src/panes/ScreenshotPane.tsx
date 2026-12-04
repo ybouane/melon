@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon } from "@melon/ui";
 import { paneParams } from "./util.js";
-import { saveBlob, getAutosave, setAutosave } from "./save.js";
+import { downloadBlob } from "./save.js";
 import {
   computeGeo,
   paintComposition,
@@ -33,8 +33,8 @@ import { aspectById, exportSize } from "./studioStyle.js";
 import {
   FrameSection,
   PresetSection,
+  Section,
   ensureStyleFonts,
-  SaveOptions,
   STUDIO_CSS,
   StudioBar,
   TextSection,
@@ -88,7 +88,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [toast, flash] = useToast();
-  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
@@ -302,8 +301,8 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       flash("Couldn't render the image", "error");
       return;
     }
-    const ok = await saveBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
-    if (ok) flash(askWhereToSave ? "Saved" : "Saved to Downloads");
+    downloadBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
+    flash("Downloaded");
   };
 
   // Keyboard: ⌘Z / ⇧⌘Z, ⌘C copy, ⌘S save, tool letters.
@@ -415,19 +414,13 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
-          <SaveOptions
-            ask={askWhereToSave}
-            onAsk={(v) => {
-              setAskWhereToSave(v);
-              setAutosave(!v);
-            }}
-          >
-            {state.crop && (
+          {state.crop && (
+            <Section title="Crop">
               <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>
                 <Icon name="crop" size={15} /> Reset crop
               </button>
-            )}
-          </SaveOptions>
+            </Section>
+          )}
         </aside>
       </div>
       <Toast toast={toast} />

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
-import { chooseSaveTarget, getAutosave, setAutosave } from "./save.js";
+import { downloadBlob } from "./save.js";
 import {
   computeGeo,
   hasGlassBackdrop,
@@ -39,7 +39,6 @@ import {
   PresetSection,
   ensureStyleFonts,
   Row,
-  SaveOptions,
   Section,
   STUDIO_CSS,
   StudioBar,
@@ -179,7 +178,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
   const [toast, flash] = useToast();
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
-  const [askWhereToSave, setAskWhereToSave] = useState(!getAutosave());
   // The camera bubble over the recording: its shape, size (share of the video's shorter side) and corner.
   const [camShape, setCamShape] = useState<CamShape>("circle");
   const [camSize, setCamSize] = useState(24);
@@ -607,21 +605,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     if (instant) {
       // Nothing would change: the original file, as recorded.
-      const target = await chooseSaveTarget(`Melon Recording ${stamp}.${extFor(clip.blob.type)}`);
-      if (!target) return;
-      try {
-        await target(clip.blob);
-        flash(askWhereToSave ? "Video saved" : "Video saved to Downloads");
-      } catch {
-        flash("Couldn't save the video", "error");
-      }
+      downloadBlob(clip.blob, `Melon Recording ${stamp}.${extFor(clip.blob.type)}`);
+      flash("Video downloaded");
       return;
     }
     const useVf = vfExport !== false;
     const fallback = useVf ? null : pickMime(withVoice);
-    // Ask where to save FIRST, while this click still counts as a user gesture.
-    const target = await chooseSaveTarget(`Melon Recording ${stamp}.${fallback?.ext ?? "mp4"}`);
-    if (!target) return;
+    const filename = `Melon Recording ${stamp}.${fallback?.ext ?? "mp4"}`;
     stopPlayback();
     const ac = new AbortController();
     cancelRef.current = () => ac.abort();
@@ -661,8 +651,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         : await m.exportScene(json, { signal: ac.signal, onProgress });
       if (ac.signal.aborted) throw new DOMException("Render aborted", "AbortError");
       setProgress(exportProgress(0, 1, 1, performance.now() - t0));
-      await target(blob);
-      flash(askWhereToSave ? "Video saved" : "Video saved to Downloads");
+      downloadBlob(blob, filename);
+      flash("Video downloaded");
     } catch {
       if (ac.signal.aborted) flash("Export canceled", "info");
       else flash("Export failed", "error");
@@ -842,19 +832,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
-          <SaveOptions
-            ask={askWhereToSave}
-            onAsk={(v) => {
-              setAskWhereToSave(v);
-              setAutosave(!v);
-            }}
-          >
+          <Section title="Export">
             <div className="vx-trimnote">
               {instant
                 ? `Saves the original recording (${fmtDuration(duration)}) as is.`
                 : `Exports ${fmtDuration(trimLen)} (${fmtMs(trim[0])} – ${fmtMs(trim[1])}) at ${fps} fps.`}
             </div>
-          </SaveOptions>
+          </Section>
         </aside>
       </div>
 

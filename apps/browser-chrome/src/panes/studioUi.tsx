@@ -663,23 +663,6 @@ export function TextSection(props: {
 
 // ── Export ──────────────────────────────────────────────────────────────────────────────────────────
 
-export function SaveOptions(props: { ask: boolean; onAsk: (v: boolean) => void; children?: ReactNode }): ReactNode {
-  return (
-    <Section title="Export">
-      <div className="sx-stack">
-        {props.children}
-        <label className="sx-check">
-          <input type="checkbox" checked={props.ask} onChange={(e) => props.onAsk(e.target.checked)} />
-          <span>
-            Ask where to save
-            <small>{props.ask ? "A Save dialog opens, starting in Downloads." : "Saves straight to Downloads."}</small>
-          </span>
-        </label>
-      </div>
-    </Section>
-  );
-}
-
 // ── CSS (both editors) ──────────────────────────────────────────────────────────────────────────────
 
 export const STUDIO_CSS = `
