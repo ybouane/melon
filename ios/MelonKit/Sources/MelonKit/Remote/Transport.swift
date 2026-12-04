@@ -130,6 +130,7 @@ enum Transport {
     private enum Outcome: Sendable {
         case opened(Socket)
         case failed(url: String)
+        case cancelled(url: String)
         case graceOver
     }
 
@@ -141,17 +142,20 @@ enum Transport {
                      dnsRetries: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]) async throws -> Socket {
         let plan = schedule(routes, lastGood: lastGood)
         guard !plan.isEmpty else { throw RaceFailure(errors: []) }
-        return try await withThrowingTaskGroup(of: Outcome.self) { group in
-            let errors = Mutex<[(url: String, error: Error)]>([])
-            for (route, delay) in plan {
-                group.addTask {
+        // Not a task group: an interface switch fails every route in the same instant, and a group torn down while
+        // its children were completing crashed the app (see Concurrently).
+        let group = Concurrently<Outcome>()
+        let errors = Mutex<[(url: String, error: Error)]>([])
+        for (route, delay) in plan {
+            group.add {
+                do {
                     if delay > .zero { try await Task.sleep(for: delay) }
                     var retries = route.kind == .tunnel ? dnsRetries[...] : []
                     while true {
                         do {
                             return .opened(try await open(route, timeout: route.kind == .direct ? directTimeout : tunnelTimeout))
                         } catch is CancellationError {
-                            throw CancellationError()
+                            return .cancelled(url: route.url)
                         } catch {
                             if isDNSFailure(error), let wait = retries.popFirst() {
                                 try await Task.sleep(for: wait)
@@ -161,8 +165,12 @@ enum Transport {
                             return .failed(url: route.url)
                         }
                     }
+                } catch {
+                    return .cancelled(url: route.url)   // a sleep cut short
                 }
             }
+        }
+        return try await withTaskCancellationHandler {
             // Routes still being tried, by url → preference (a finished route leaves; a socket names its route).
             var running = Dictionary(plan.map { ($0.route.url, $0.route.preference) }, uniquingKeysWith: min)
             var best: Socket?
@@ -172,10 +180,7 @@ enum Transport {
                 guard let best else { return true }
                 return running.values.contains { $0 < best.route.preference }
             }
-            while true {
-                let next: Outcome?
-                do { next = try await group.next() } catch { continue } // a child cancelled after the winner
-                guard let outcome = next else { break }                 // every route answered
+            while let outcome = await group.next() {                    // nil: every route answered
                 switch outcome {
                 case .opened(let s):
                     running[s.route.url] = nil
@@ -185,7 +190,7 @@ enum Transport {
                         best?.discard()
                         best = s
                     }
-                case .failed(let url):
+                case .failed(let url), .cancelled(let url):
                     running[url] = nil
                 case .graceOver:
                     if !done, best != nil { done = true }
@@ -194,16 +199,19 @@ enum Transport {
                     if !betterStillRunning() { done = true }
                     else if !graceArmed {
                         graceArmed = true
-                        group.addTask {
-                            try await Task.sleep(for: grace)
+                        group.add {
+                            do { try await Task.sleep(for: grace) } catch {}
                             return .graceOver
                         }
                     }
                 }
                 if done { group.cancelAll() }
             }
+            if Task.isCancelled { best?.discard(); throw CancellationError() }
             if let best { return best }
             throw RaceFailure(errors: errors.withLock { $0 })
+        } onCancel: {
+            group.cancelAll()
         }
     }
 

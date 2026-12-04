@@ -685,9 +685,9 @@ final class EnvironmentService: EnvironmentImpl {
     func reconnectAll() async {
         refreshServerNames()
         let cores = connections.values.map(\.core)
-        await withTaskGroup(of: Void.self) { g in
-            for c in cores { g.addTask { await c.reconnectNow() } }
-        }
+        let all = Concurrently<Void>()   // not a task group: see Concurrently
+        for c in cores { all.add { await c.reconnectNow() } }
+        _ = await all.all()
         for serverId in pendingNarrow.keys.sorted() { await flushNarrowing(serverId) }
     }
 

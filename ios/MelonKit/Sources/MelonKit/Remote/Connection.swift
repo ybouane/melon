@@ -808,17 +808,14 @@ actor ConnectionCore {
         guard let l = link else { return }
         let better = betterRoutes(than: l.socket.route)
         let serverId = record.serverId
-        let results = await withTaskGroup(of: (Route, Result<Duration, Error>).self) { g in
-            for r in better {
-                g.addTask {
-                    do { return (r, .success(try await Transport.probeHello(r, serverId: serverId))) }
-                    catch { return (r, .failure(error)) }
-                }
+        let probes = Concurrently<(Route, Result<Duration, Error>)>()   // not a task group: see Concurrently
+        for r in better {
+            probes.add {
+                do { return (r, .success(try await Transport.probeHello(r, serverId: serverId))) }
+                catch { return (r, .failure(error)) }
             }
-            var out: [(Route, Result<Duration, Error>)] = []
-            for await x in g { out.append(x) }
-            return out
         }
+        let results = await probes.all()
         var answered: [(route: Route, ms: Int)] = []
         for (r, res) in results {
             switch res {
