@@ -225,3 +225,28 @@ export function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// ── Video export container ──────────────────────────────────────────────────────────────────────────
+
+// Prefer MP4 (H.264) so exports play everywhere; fall back to WebM only if the engine can't mux MP4. With a voice
+// track, ask for an audio codec the container carries (AAC, else Opus).
+export const MIME_CANDIDATES = {
+  video: ["video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E", "video/mp4"],
+  voice: [
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4;codecs=h264,aac",
+    "video/mp4;codecs=avc1.42E01E,opus",
+    "video/mp4;codecs=h264,opus",
+  ],
+  webm: ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"],
+  webmVoice: ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus"],
+};
+export function pickMime(withAudio = false, supported?: (m: string) => boolean): { mime: string; ext: string } {
+  const ok = supported ?? ((m: string) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m));
+  const C = MIME_CANDIDATES;
+  const mp4 = withAudio ? [...C.voice, ...C.video] : C.video;
+  for (const m of mp4) if (ok(m)) return { mime: m, ext: "mp4" };
+  const webm = withAudio ? [...C.webmVoice, ...C.webm] : C.webm;
+  for (const m of webm) if (ok(m)) return { mime: m, ext: "webm" };
+  return { mime: "video/webm", ext: "webm" };
+}

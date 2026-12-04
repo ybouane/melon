@@ -2,7 +2,9 @@
  * Video Studio — the screen-recording counterpart of the Screenshot Studio (melon://videostudio?clip=<id>
  * [&cam=<id>&camOffset=<s>][&radius=<px>]). It reuses the SAME composition (editorCompose: background preset, rounded
  * card + layered shadow, title/subtitle, watermark, aspect/social presets) and inspector, around a VIDEO, plus a TRIM
- * timeline and the webcam bubble.
+ * timeline and the webcam bubble. The webcam clip can carry the microphone: that voice-over plays in the preview and
+ * is mixed into the export (on the camera's clock, so it stays aligned with the camera offset and the trim), even
+ * when the bubble is hidden.
  *
  * Preview and export share one paint: the static parts (background, shadow, text) are a cached plate bitmap, so a
  * frame is just plate + video frame + annotations + camera. Export plays a SEPARATE offscreen video through the trimmed
@@ -14,13 +16,22 @@ import type { IDockviewPanelProps } from "dockview";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { chooseSaveTarget, getAutosave, setAutosave } from "./save.js";
-import { computeGeo, paintComposition, rscaleFor, type Annotation, type Pt, type FrameOpts } from "./editorCompose.js";
+import {
+  computeGeo,
+  paintComposition,
+  rscaleFor,
+  type Annotation,
+  type FrameOpts,
+  type Geo,
+  type Pt,
+} from "./editorCompose.js";
 import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
 import { isTransparentBg } from "./studioBackgrounds.js";
-import { aspectById, exportProgress, exportSize, fmtDuration, type ExportProgress } from "./studioStyle.js";
+import { aspectById, exportProgress, exportSize, fmtDuration, pickMime, type ExportProgress } from "./studioStyle.js";
 import {
   FrameSection,
   PresetSection,
+  ensureStyleFonts,
   Row,
   SaveOptions,
   Section,
@@ -81,6 +92,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [camSize, setCamSize] = useState(24);
   const [camCorner, setCamCorner] = useState<CamCorner>("bl");
   const camRef = useRef<HTMLVideoElement | null>(null);
+  // The camera clip may carry the microphone (AAC). It's the voice-over: it plays and exports even with the bubble
+  // hidden, unless the user mutes it.
+  const [camHasAudio, setCamHasAudio] = useState(false);
+  const [voiceOn, setVoiceOn] = useState(true);
 
   // Export: null when idle, else live progress. `cancelRef` stops the running export and discards it.
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -157,16 +172,22 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const c = document.createElement("video");
     c.src = `/clip/${camId}`;
     c.crossOrigin = "anonymous";
-    c.muted = true;
+    c.muted = true; // unmuted below once we know it has a voice track
     c.playsInline = true;
     c.preload = "auto";
+    c.onloadedmetadata = () => setCamHasAudio(mediaHasAudio(c));
     camRef.current = c;
     return () => {
       c.pause();
       c.src = "";
       camRef.current = null;
+      setCamHasAudio(false);
     };
   }, [camId]);
+  useEffect(() => {
+    const c = camRef.current;
+    if (c) c.muted = !(camHasAudio && voiceOn);
+  }, [camHasAudio, voiceOn, camId]);
 
   const sw = (ready && videoRef.current?.videoWidth) || 1280;
   const sh = (ready && videoRef.current?.videoHeight) || 720;
@@ -227,11 +248,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Single paint used by both preview and export. `vid` lets export drive a SEPARATE offscreen video so the
   // on-screen preview doesn't visibly play during export.
   const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, scale: number, vid?: HTMLVideoElement, cam?: HTMLVideoElement | null) => {
+    (
+      ctx: CanvasRenderingContext2D,
+      scale: number,
+      vid?: HTMLVideoElement,
+      cam?: HTMLVideoElement | null,
+      geoOverride?: Geo,
+    ) => {
       const v = vid ?? videoRef.current;
       if (!v) return;
+      const geo_ = geoOverride ?? geo;
       paintComposition(ctx, scale, {
-        geo,
+        geo: geo_,
         opts: frameOpts,
         media: v,
         mediaW: sw,
@@ -241,10 +269,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         draft,
       });
       const c = cam === undefined ? camRef.current : cam;
+      // Preview: the camera follows the recording (play, pause, seek) — even hidden, it carries the voice. Export
+      // drives its own pair.
+      if (c && cam === undefined) followVideo(c, v, camOffset);
       if (c && camShape !== "off") {
-        // Preview: the camera follows the recording (play, pause, seek). Export drives its own pair.
-        if (cam === undefined) followVideo(c, v, camOffset);
-        paintCamera(ctx, scale, c, { x: geo.imgX, y: geo.imgY, w: sw, h: sh }, camShape, camSize / 100, camCorner);
+        paintCamera(ctx, scale, c, { x: geo_.imgX, y: geo_.imgY, w: sw, h: sh }, camShape, camSize / 100, camCorner);
       }
     },
     [geo, frameOpts, sw, sh, annotations, draft, camShape, camSize, camCorner, camOffset],
@@ -394,7 +423,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // on-screen preview stays put.
   const save = async () => {
     if (exporting || !clipId || !ready) return;
-    const { mime, ext } = pickMime();
+    const withVoice = !!camId && camHasAudio && voiceOn;
+    const { mime, ext } = pickMime(withVoice);
     const name = `Melon Recording ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
     // Ask where to save FIRST, while this click still counts as a user gesture.
     const target = await chooseSaveTarget(name);
@@ -411,6 +441,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     };
     const ev = document.createElement("video");
     let cev: HTMLVideoElement | null = null;
+    let audio: AudioContext | null = null;
     ev.src = `/clip/${clipId}`;
     ev.muted = true;
     ev.crossOrigin = "anonymous";
@@ -420,27 +451,25 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         ev.onloadeddata = () => res();
         ev.onerror = () => rej(new Error("load"));
       });
+      // The title must be drawn in the chosen face: wait for it (re-measuring the text if it only just loaded).
+      const late = await ensureStyleFonts(style);
+      const g = late ? computeGeo(sw, sh, frameOpts) : geo;
+      const o = late ? exportSize(g.w, g.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true }) : out;
       const outCv = document.createElement("canvas");
-      outCv.width = out.w;
-      outCv.height = out.h;
+      outCv.width = o.w;
+      outCv.height = o.h;
       const octx = outCv.getContext("2d")!;
       const stream = outCv.captureStream(30);
-      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrateFor(out.w, out.h) });
-      const chunks: BlobPart[] = [];
-      rec.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
-      };
-      const done = new Promise<void>((res) => {
-        rec.onstop = () => res();
-      });
       ev.currentTime = start;
       await new Promise((r) => {
         ev.onseeked = () => r(null);
       });
-      if (camId && camShape !== "off") {
+      if (camId && (camShape !== "off" || withVoice)) {
         cev = document.createElement("video");
         cev.src = `/clip/${camId}`;
-        cev.muted = true;
+        // Not muted when it carries the voice: a muted element feeds silence to the audio graph. The graph below
+        // reroutes its sound into the recording, so nothing plays out loud.
+        cev.muted = !withVoice;
         cev.crossOrigin = "anonymous";
         cev.playsInline = true;
         const c = cev;
@@ -456,13 +485,35 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           });
         } else cev = null;
       }
+      if (cev && withVoice && mediaHasAudio(cev)) {
+        // Voice-over: camera audio → the recorder, on the same clock as the camera (it only plays while the
+        // recording is past the camera's start, exactly like the picture).
+        audio = new AudioContext();
+        const dest = audio.createMediaStreamDestination();
+        audio.createMediaElementSource(cev).connect(dest);
+        await audio.resume().catch(() => {});
+        for (const t of dest.stream.getAudioTracks()) stream.addTrack(t);
+      }
+      const rec = new MediaRecorder(stream, {
+        mimeType: mime,
+        videoBitsPerSecond: bitrateFor(o.w, o.h),
+        ...(audio ? { audioBitsPerSecond: 128_000 } : {}),
+      });
+      const chunks: BlobPart[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+      };
+      const done = new Promise<void>((res) => {
+        rec.onstop = () => res();
+      });
       if (canceled) throw new Error("canceled");
       // Start PLAYING before recording — otherwise the first rAF runs while ev.paused is still true (play() is
       // async) and the loop stopped instantly → an EMPTY file. Use a timeslice so chunks flush periodically, and
       // end on `ended`/trim-end (not `paused`).
       await ev.play().catch(() => {});
       if (cev && ev.currentTime >= camOffset) await cev.play().catch(() => {});
-      paint(octx, out.scale, ev, cev); // prime a frame so the captured stream isn't blank
+      const paintOut = (c: HTMLVideoElement | null) => paint(octx, o.scale, ev, c, g);
+      paintOut(cev); // prime a frame so the captured stream isn't blank
       rec.start(200);
       const t0 = performance.now();
       let raf = 0;
@@ -475,7 +526,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       };
       const draw = () => {
         if (cev) followVideo(cev, ev, camOffset);
-        paint(octx, out.scale, ev, cev);
+        paintOut(cev);
         const now = performance.now();
         if (now - lastUi > 120) {
           lastUi = now;
@@ -496,6 +547,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     } finally {
       ev.src = "";
       if (cev) cev.src = "";
+      void audio?.close().catch(() => {});
       cancelRef.current = null;
       setProgress(null);
     }
@@ -617,6 +669,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             <Section title="Camera">
               <div className="sx-stack">
                 <Segmented<CamShape> options={CAM_SHAPES} value={camShape} onChange={setCamShape} />
+                {camHasAudio && (
+                  <Row label="Voice">
+                    <Segmented<"on" | "off">
+                      options={[
+                        { value: "on", label: "On" },
+                        { value: "off", label: "Muted" },
+                      ]}
+                      value={voiceOn ? "on" : "off"}
+                      onChange={(v) => setVoiceOn(v === "on")}
+                    />
+                  </Row>
+                )}
                 {camShape !== "off" && (
                   <>
                     <Row label="Size" value={`${camSize}%`}>
@@ -888,15 +952,27 @@ export function paintCamera(
   ctx.restore();
 }
 
-// Prefer MP4 (H.264) so exports play everywhere; fall back to WebM only if the engine can't mux MP4.
-function pickMime(): { mime: string; ext: string } {
-  const mp4 = ["video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E", "video/mp4"];
-  for (const m of mp4)
-    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "mp4" };
-  for (const m of ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]) {
-    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) return { mime: m, ext: "webm" };
+/** Whether a loaded media element has an audio track. Chromium doesn't expose `audioTracks` by default, but a
+ *  capture stream carries one track per media track once metadata is in. */
+export function mediaHasAudio(el: HTMLMediaElement): boolean {
+  const e = el as HTMLMediaElement & {
+    audioTracks?: { length: number };
+    captureStream?: () => MediaStream;
+    mozHasAudio?: boolean;
+  };
+  if (e.audioTracks) return e.audioTracks.length > 0;
+  if (typeof e.mozHasAudio === "boolean") return e.mozHasAudio;
+  try {
+    const st = e.captureStream?.();
+    if (st) {
+      const n = st.getAudioTracks().length;
+      st.getTracks().forEach((t) => t.stop());
+      return n > 0;
+    }
+  } catch {
+    /* not capturable */
   }
-  return { mime: "video/webm", ext: "webm" };
+  return false;
 }
 /** m:ss.cs timecode (centiseconds) for the timeline. */
 function fmtMs(t: number): string {

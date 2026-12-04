@@ -7,6 +7,7 @@ import {
   exportSize,
   fmtDuration,
   normalizeStyle,
+  pickMime,
 } from "./studioStyle.js";
 
 describe("style persistence", () => {
@@ -103,5 +104,23 @@ describe("export progress", () => {
   it("formats durations", () => {
     expect(fmtDuration(0)).toBe("0:00");
     expect(fmtDuration(65.4)).toBe("1:05");
+  });
+});
+
+describe("video export container", () => {
+  const only =
+    (...ok: string[]) =>
+    (m: string) =>
+      ok.includes(m);
+  it("prefers MP4/H.264, with an audio codec when there's a voice", () => {
+    expect(pickMime(false, only("video/mp4;codecs=h264")).ext).toBe("mp4");
+    expect(pickMime(true, only("video/mp4;codecs=h264", "video/mp4;codecs=avc1.42E01E,mp4a.40.2")).mime).toBe(
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    );
+    expect(pickMime(true, only("video/mp4;codecs=h264,opus", "video/mp4")).mime).toBe("video/mp4;codecs=h264,opus");
+  });
+  it("falls back to WebM (Opus for a voice)", () => {
+    expect(pickMime(true, only("video/webm;codecs=vp9,opus", "video/webm")).mime).toBe("video/webm;codecs=vp9,opus");
+    expect(pickMime(false, () => false)).toEqual({ mime: "video/webm", ext: "webm" });
   });
 });
