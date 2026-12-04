@@ -21,10 +21,17 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
         if radius > 0 { params["radius"] = String(radius) }
         present(tool: "screenshot", params: params, title: "Screenshot", spaceId: spaceId, over: parent)
     }
-    /// Present the video studio for a stashed recording `clipId`.
-    func presentVideo(clipId: String, camId: String? = nil, camOffset: Double = 0, radius: Int = 0, spaceId: String?, over parent: NSWindow) {
-        var params = ["clip": clipId]
+    /// Present the video studio for a stashed recording `clipId`. `fps` is the recording's frame rate. A Glass window
+    /// recorded with transparency passes `alphaStacked` (each frame W×2H: the color, premultiplied, on top and the
+    /// alpha as grey below) and `tint`, the glass's sRGB `RRGGBBAA` (its alpha: how strongly it covers what's behind).
+    func presentVideo(clipId: String, camId: String? = nil, camOffset: Double = 0, radius: Int = 0, fps: Int = 30,
+                      alphaStacked: Bool = false, tint: String? = nil, spaceId: String?, over parent: NSWindow) {
+        var params = ["clip": clipId, "fps": String(fps)]
         if radius > 0 { params["radius"] = String(radius) }
+        if alphaStacked {
+            params["alpha"] = "stacked"
+            if let tint { params["tint"] = tint }
+        }
         if let camId { params["cam"] = camId; params["camOffset"] = String(format: "%.3f", camOffset) }
         present(tool: "videostudio", params: params, title: "Recording", spaceId: spaceId, over: parent)
     }
