@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import SwiftUI
 
 /// The webcam half of a screen recording: the camera is written to its own .mp4 beside the screen's, so the video
 /// editor can place it (a circle or a rounded square, any corner, any size) and leave it out. While recording, a small
@@ -17,11 +18,54 @@ final class CameraRecorder: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: "melon.record.camera") }
     }
 
+    /// The camera to record (its unique id); nil or missing → the system default.
+    static var cameraId: String? {
+        get { UserDefaults.standard.string(forKey: "melon.record.cameraId") }
+        set { UserDefaults.standard.set(newValue, forKey: "melon.record.cameraId") }
+    }
+    /// The microphone recorded with the camera: its unique id, `noMic` for none, nil → the system default.
+    static var micId: String? {
+        get { UserDefaults.standard.string(forKey: "melon.record.micId") }
+        set { UserDefaults.standard.set(newValue, forKey: "melon.record.micId") }
+    }
+    static let noMic = "none"
+
+    /// The cameras macOS offers (built-in, external, Continuity Camera).
+    static func cameras() -> [AVCaptureDevice] {
+        var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
+        if #available(macOS 14.0, *) { types += [.external, .continuityCamera] } else { types.append(.externalUnknown) }
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
+    }
+    /// The microphones macOS offers.
+    static func microphones() -> [AVCaptureDevice] {
+        let types: [AVCaptureDevice.DeviceType]
+        if #available(macOS 14.0, *) { types = [.microphone] } else { types = [.builtInMicrophone, .externalUnknown] }
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .audio, position: .unspecified).devices
+    }
+    /// The camera `cameraId` names, or the default.
+    static func chosenCamera() -> AVCaptureDevice? {
+        cameraId.flatMap { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .video)
+    }
+    /// The microphone `micId` names, the default, or nil for none.
+    static func chosenMicrophone() -> AVCaptureDevice? {
+        if micId == noMic { return nil }
+        return micId.flatMap { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .audio)
+    }
+
     private(set) var session: AVCaptureSession?
     private var sink: CameraSink?
     private var url: URL?
     private let queue = DispatchQueue(label: "surf.melon.camerarecorder")
     private let bubble = CameraBubble()
+
+    /// Ask for the microphone if macOS hasn't yet. Whether it may be used.
+    static func requestMicAccess() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
+    }
 
     /// Ask for the camera if macOS hasn't yet. Whether it may be used.
     static func requestAccess() async -> Bool {
@@ -34,9 +78,13 @@ final class CameraRecorder: NSObject {
 
     /// Start the camera and its file, and show the bubble over `window`. False when there's no camera to use.
     func start(over window: NSWindow?) async -> Bool {
+        CameraPreview.shared.stop()   // the chooser's preview holds the camera
         guard session == nil, await Self.requestAccess(),
-              let device = AVCaptureDevice.default(for: .video),
+              let device = Self.chosenCamera(),
               let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        // The microphone goes into the camera's file (the editor mixes it into the export); without access, none.
+        var mic = Self.chosenMicrophone()
+        if mic != nil, !(await Self.requestMicAccess()) { mic = nil }
         let s = AVCaptureSession()
         s.beginConfiguration()
         s.sessionPreset = s.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
@@ -47,13 +95,23 @@ final class CameraRecorder: NSObject {
         out.alwaysDiscardsLateVideoFrames = true
         guard s.canAddOutput(out) else { return false }
         s.addOutput(out)
+        var audioOut: AVCaptureAudioDataOutput?
+        if let mic, let micInput = try? AVCaptureDeviceInput(device: mic), s.canAddInput(micInput) {
+            let a = AVCaptureAudioDataOutput()
+            // One known format for the writer: 48 kHz mono float PCM, whatever the microphone gives.
+            a.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
+                               AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+                               AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false]
+            if s.canAddOutput(a) { s.addInput(micInput); s.addOutput(a); audioOut = a }
+        }
         s.commitConfiguration()
 
         let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("melon-camera-\(UUID().uuidString).mp4")
         guard let sink = try? CameraSink(url: file, width: Int(dims.width), height: Int(dims.height),
-                                         clock: s.synchronizationClock) else { return false }
+                                         clock: s.synchronizationClock, audio: audioOut != nil) else { return false }
         out.setSampleBufferDelegate(sink, queue: queue)
+        audioOut?.setSampleBufferDelegate(sink, queue: queue)
         self.session = s
         self.sink = sink
         self.url = file
@@ -83,15 +141,19 @@ final class CameraRecorder: NSObject {
     }
 }
 
-/// Writes camera frames to an .mp4; remembers the first frame's host time. Confined to the capture queue.
-private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+/// Writes camera frames (and the microphone, when there is one) to an .mp4; remembers the first frame's host time.
+/// Confined to the capture queue.
+private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate,
+                                @unchecked Sendable {
     private let writer: AVAssetWriter
     private let input: AVAssetWriterInput
+    private let audioInput: AVAssetWriterInput?
     private let clock: CMClock?
     private var first: CMTime?
+    private var firstSource: CMTime?
     private var finished = false
 
-    init(url: URL, width: Int, height: Int, clock: CMClock?) throws {
+    init(url: URL, width: Int, height: Int, clock: CMClock?, audio: Bool) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -102,6 +164,15 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw ScreenRecorder.RecorderError.writerSetup }
         writer.add(input)
+        var a: AVAssetWriterInput?
+        if audio {
+            let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 128_000,
+            ])
+            ai.expectsMediaDataInRealTime = true
+            if writer.canAdd(ai) { writer.add(ai); a = ai }
+        }
+        audioInput = a
         self.clock = clock
         super.init()
         writer.startWriting()
@@ -110,8 +181,15 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !finished, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if let fmt = CMSampleBufferGetFormatDescription(sampleBuffer), CMFormatDescriptionGetMediaType(fmt) == kCMMediaType_Audio {
+            // Sound from before the first picture is dropped (the file starts with the camera).
+            guard let audioInput, let firstSource, CMTimeCompare(pts, firstSource) >= 0, audioInput.isReadyForMoreMediaData else { return }
+            audioInput.append(sampleBuffer)
+            return
+        }
         if first == nil {
             writer.startSession(atSourceTime: pts)
+            firstSource = pts
             // On the host clock, the one the screen capture stamps its frames with.
             first = clock.map { CMSyncConvertTime(pts, from: $0, to: CMClockGetHostTimeClock()) } ?? pts
         }
@@ -123,6 +201,7 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         finished = true
         guard let first, writer.status == .writing else { writer.cancelWriting(); return nil }
         input.markAsFinished()
+        audioInput?.markAsFinished()
         await writer.finishWriting()
         return writer.status == .completed ? first : nil
     }
@@ -172,5 +251,64 @@ private final class CameraBubble {
     func hide() {
         panel?.orderOut(nil)
         panel = nil
+    }
+}
+
+/// The live camera thumbnail in the record chooser: its own capture session on the chosen camera, stopped before a
+/// recording starts (one app can't hold the camera twice cleanly) and when the chooser closes.
+@MainActor
+final class CameraPreview: ObservableObject {
+    static let shared = CameraPreview()
+    @Published private(set) var session: AVCaptureSession?
+    private let queue = DispatchQueue(label: "surf.melon.camerapreview")
+
+    /// Show the chosen camera (restarting on another camera). Asks for access the first time.
+    func start() {
+        Task { @MainActor in
+            guard await CameraRecorder.requestAccess(), let device = CameraRecorder.chosenCamera(),
+                  let input = try? AVCaptureDeviceInput(device: device) else { stop(); return }
+            stop()
+            let s = AVCaptureSession()
+            s.beginConfiguration()
+            if s.canSetSessionPreset(.low) { s.sessionPreset = .low }
+            guard s.canAddInput(input) else { return }
+            s.addInput(input)
+            s.commitConfiguration()
+            session = s
+            queue.async { s.startRunning() }
+        }
+    }
+
+    /// Stop and release the camera (waits for it, so a recording can take the camera right after).
+    func stop() {
+        guard let s = session else { return }
+        session = nil
+        queue.sync { s.stopRunning() }
+    }
+}
+
+/// The preview layer for `CameraPreview`, mirrored like a mirror.
+struct CameraPreviewView: NSViewRepresentable {
+    let session: AVCaptureSession?
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.black.cgColor
+        return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {
+        let existing = v.layer?.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.first
+        if existing?.session === session { existing?.frame = v.bounds; return }
+        existing?.removeFromSuperlayer()
+        guard let session else { return }
+        let l = AVCaptureVideoPreviewLayer(session: session)
+        l.videoGravity = .resizeAspectFill
+        l.frame = v.bounds
+        l.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        if let c = l.connection, c.isVideoMirroringSupported {
+            c.automaticallyAdjustsVideoMirroring = false
+            c.isVideoMirrored = true
+        }
+        v.layer?.addSublayer(l)
     }
 }

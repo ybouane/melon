@@ -67,7 +67,15 @@ private struct CaptureCard: View {
 struct RecordChooserView: View {
     var onPick: (ScreenRecorder.Scope) -> Void
     var onCancel: () -> Void
+    /// The card's height changed (the camera row shows or hides): the panel refits.
+    var onResize: () -> Void = {}
     @State private var camera = CameraRecorder.enabled
+    @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
+    @State private var micId = CameraRecorder.micId == CameraRecorder.noMic
+        ? CameraRecorder.noMic : (CameraRecorder.chosenMicrophone()?.uniqueID ?? CameraRecorder.noMic)
+    @ObservedObject private var preview = CameraPreview.shared
+    private let cameras = CameraRecorder.cameras()
+    private let microphones = CameraRecorder.microphones()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -93,11 +101,50 @@ struct RecordChooserView: View {
                 }.foregroundStyle(Theme.text)
             }
             .toggleStyle(.switch).controlSize(.mini)
-            .onChange(of: camera) { CameraRecorder.enabled = $0 }
+            .onChange(of: camera) { on in
+                CameraRecorder.enabled = on
+                if on { preview.start() } else { preview.stop() }
+                onResize()
+            }
+            if camera {
+                HStack(spacing: 12) {
+                    CameraPreviewView(session: preview.session)
+                        .frame(width: 58, height: 58)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                        .overlay {
+                            if preview.session == nil {
+                                Image(systemName: "video.slash").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
+                            }
+                        }
+                        .accessibilityLabel("Camera preview")
+                    VStack(alignment: .leading, spacing: 6) {
+                        devicePicker(icon: "web.camera", label: "Camera", selection: $cameraId,
+                                     items: cameras.map { ($0.uniqueID, $0.localizedName) })
+                        devicePicker(icon: "mic", label: "Microphone", selection: $micId,
+                                     items: [(CameraRecorder.noMic, "No microphone")] + microphones.map { ($0.uniqueID, $0.localizedName) })
+                    }
+                }
+                .transition(.opacity)
+                .onChange(of: cameraId) { CameraRecorder.cameraId = $0; preview.start() }
+                .onChange(of: micId) { CameraRecorder.micId = $0 }
+            }
         }
+        .onAppear { if camera { preview.start() } }
         .padding(16)
         .frame(width: 380)
         .glassSurface(cornerRadius: 16, veil: 0)
+    }
+    /// A compact device menu with its symbol (camera or microphone).
+    private func devicePicker(icon: String, label: String, selection: Binding<String>, items: [(String, String)]) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.textMuted).frame(width: 16)
+            Picker(label, selection: selection) {
+                ForEach(items, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            .labelsHidden().pickerStyle(.menu).controlSize(.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

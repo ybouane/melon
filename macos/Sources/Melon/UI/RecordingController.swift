@@ -16,10 +16,19 @@ final class RecordingController {
     /// Show the recording-scope chooser (This Tab · Window · Full Screen), mirroring the screenshot
     /// chooser, then start recording the chosen scope. Dismisses on Esc or a click outside (shared).
     func begin(tabId: UUID, browser: BrowserModel, over parent: NSWindow) {
+        InWindowPanel.dismiss()   // the controls popover it was started from goes away
         let root = RecordChooserView(
             onPick: { [weak self] scope in self?.chooserCtl.dismiss(); self?.start(scope: scope, tabId: tabId, browser: browser) },
-            onCancel: { [weak self] in self?.chooserCtl.dismiss() })
-        chooserCtl.present(root, size: NSSize(width: 380, height: 200), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
+            onCancel: { [weak self] in self?.cancelChooser() },
+            onResize: { [weak self] in DispatchQueue.main.async { self?.chooserCtl.fit() } })
+        chooserCtl.present(root, size: NSSize(width: 380, height: 200), over: parent) { [weak self] in self?.cancelChooser() }
+        chooserCtl.fit(animated: false)
+    }
+
+    /// The chooser closed without recording: it lets go of the camera preview too.
+    private func cancelChooser() {
+        chooserCtl.dismiss()
+        CameraPreview.shared.stop()
     }
 
     /// Start recording `scope` for `tabId` in `browser`. The active tab's window (and, for .tab, its

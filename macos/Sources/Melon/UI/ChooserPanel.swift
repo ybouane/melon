@@ -42,6 +42,17 @@ final class ChooserPanelController {
         }
     }
 
+    /// Resize the panel to its content's height, keeping its top edge where it is.
+    func fit(animated: Bool = true) {
+        guard let p = panel, let content = p.contentView else { return }
+        let h = content.fittingSize.height
+        guard h > 0, abs(h - p.frame.height) > 0.5 else { return }
+        var f = p.frame
+        f.origin.y = f.maxY - h
+        f.size.height = h
+        p.setFrame(f, display: true, animate: animated)
+    }
+
     /// Tear down the panel + click monitor. Safe to call repeatedly (idempotent).
     func dismiss() {
         if let m = clickMonitor { NSEvent.removeMonitor(m); clickMonitor = nil }
