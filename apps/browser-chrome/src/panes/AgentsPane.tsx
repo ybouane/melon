@@ -57,6 +57,7 @@ import {
 import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
+import { tickTextContent } from "./agents/tick.js";
 import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
 import { attachmentPath, toBase64, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
 
@@ -1886,14 +1887,27 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   // Pick up what other sessions reported: when a turn here ends and when this tab comes to the front (at most every 30s).
   // Only the plan windows are merged in, so detected model lists stay as they are.
   const planFetchedAt = useRef(0);
-  const refreshPlan = useCallback((force = false) => {
-    if (!force && Date.now() - planFetchedAt.current < 30_000) return;
+  // `live` asks the providers themselves (the usage popover's refresh button), not only what sessions last reported.
+  const refreshPlan = useCallback((force = false, live = false): Promise<void> => {
+    if (!force && Date.now() - planFetchedAt.current < 30_000) return Promise.resolve();
     planFetchedAt.current = Date.now();
-    client
-      .call("agents.platforms", spaceId ? { spaceId } : {})
+    return client
+      .call("agents.platforms", { ...(spaceId ? { spaceId } : {}), ...(live ? { refreshUsage: true } : {}) })
       .then((fresh) => setPlatforms((prev) => prev.map((x) => ({ ...x, planLimits: fresh.find((f) => f.id === x.id)?.planLimits }))))
       .catch(() => {});
   }, [client, spaceId]);
+  const [planRefreshing, setPlanRefreshing] = useState(false);
+  const planRefreshBusy = useRef(false);
+  const refreshPlanNow = useCallback(() => {
+    if (planRefreshBusy.current) return;
+    planRefreshBusy.current = true;
+    setPlanRefreshing(true);
+    // Spin for at least a moment, so a fast answer still reads as "refreshed".
+    void Promise.all([refreshPlan(true, true), new Promise((r) => setTimeout(r, 450))]).finally(() => {
+      planRefreshBusy.current = false;
+      setPlanRefreshing(false);
+    });
+  }, [refreshPlan]);
   useEffect(() => {
     if (state === "done") refreshPlan();
   }, [state, refreshPlan]);
@@ -2352,6 +2366,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     apiKey={activePlatform?.auth === "apikey"}
                     canCompact={canCompact && !busy}
                     categories={v2 ? thread.thread?.context?.categories : undefined}
+                    refreshing={planRefreshing}
+                    canRefresh={connected}
+                    onRefresh={refreshPlanNow}
                     onCompact={() => {
                       setMenuOpen(null);
                       compact();
@@ -3114,8 +3131,15 @@ function UsagePanel(props: {
   onCompact: () => void;
   /** What fills the context window (Claude getContextUsage categories, Codex's breakdown), from a v2 Core. */
   categories?: Array<{ name: string; tokens: number }>;
+  /** The plan section's refresh button: asks the provider for its usage now. */
+  refreshing?: boolean;
+  canRefresh?: boolean;
+  onRefresh?: () => void;
 }): ReactNode {
   const u = props.usage;
+  // Subscriptions report plan windows; an API key or another provider has none, so there's nothing to refresh.
+  const hasPlan = props.plan.length > 0 || ((props.platform === "claude" || props.platform === "codex") && !props.apiKey);
+  const planAt = props.plan.length ? Math.max(...props.plan.map((l) => l.at ?? 0)) : 0;
   const ctxPct = u?.ctx ? Math.min(100, Math.round((u.ctx / props.window) * 100)) : null;
   return (
     <div className="ag-usagep">
@@ -3174,9 +3198,30 @@ function UsagePanel(props: {
           </div>
         </>
       )}
-      {props.plan.length > 0 && (
+      {hasPlan && (
         <>
-          <div className="mln-pop__label">{props.platform === "codex" ? "ChatGPT plan" : "Claude plan"}</div>
+          <div className="ag-usagep__head">
+            <span className="mln-pop__label">{props.platform === "codex" ? "ChatGPT plan" : "Claude plan"}</span>
+            {props.onRefresh && (
+              <button
+                type="button"
+                className={`ag-usagep__refresh ${props.refreshing ? "is-busy" : ""}`}
+                title={props.refreshing ? "Refreshing usage…" : props.canRefresh === false ? "Can't refresh while disconnected" : "Refresh usage"}
+                aria-label="Refresh usage"
+                aria-busy={props.refreshing || undefined}
+                disabled={props.refreshing || props.canRefresh === false}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  props.onRefresh?.();
+                }}
+              >
+                <LineIcon name="sync" size={13} />
+              </button>
+            )}
+          </div>
+          {props.plan.length === 0 && (
+            <div className="ag-usagep__row ag-usagep__muted">{props.refreshing ? "Checking usage…" : "Shows after the first reply."}</div>
+          )}
           {props.plan.map((l) => {
             const w = l.window;
             const pct = Math.round(l.used * 100);
@@ -3191,11 +3236,8 @@ function UsagePanel(props: {
               </div>
             );
           })}
-          {(() => {
-            // The provider reports these with each reply: say how fresh they are.
-            const at = Math.max(...props.plan.map((l) => l.at ?? 0));
-            return at > 0 ? <div className="ag-usagep__row ag-usagep__muted">{reportedAgo(at)}</div> : null;
-          })()}
+          {/* The provider reports these with each reply (or on a refresh): say how fresh they are, kept current. */}
+          {planAt > 0 && <div className="ag-usagep__row ag-usagep__muted" ref={tickTextContent(() => reportedAgo(planAt), true)} />}
         </>
       )}
       {props.canCompact && (
@@ -3364,6 +3406,16 @@ const CSS = `
 .ag-usagep__sub{font-size:11.5px}
 .ag-usagep__grid{display:grid;grid-template-columns:1fr auto;gap:3px 12px;padding:2px 9px 6px;font-variant-numeric:tabular-nums}
 .ag-usagep__grid>span:nth-child(even){text-align:right}
+.ag-usagep__head{display:flex;align-items:center;justify-content:space-between;padding-right:4px}
+.ag-usagep__refresh{display:inline-grid;place-items:center;width:26px;height:26px;margin:2px 0 -2px;border:0;border-radius:7px;background:transparent;color:var(--text-faint);cursor:default;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),opacity var(--dur) var(--ease)}
+.ag-usagep__refresh:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.ag-usagep__refresh:active:not(:disabled){background:var(--bg-active)}
+.ag-usagep__refresh:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent-line)}
+.ag-usagep__refresh:disabled{opacity:.45}
+.ag-usagep__refresh.is-busy{opacity:1;color:var(--text-muted)}
+.ag-usagep__refresh.is-busy svg{animation:ag-usage-spin .8s linear infinite}
+@keyframes ag-usage-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.ag-usagep__refresh.is-busy svg{animation-duration:2.4s}}
 .ag-usagep__compact{flex-direction:column;align-items:flex-start;gap:2px;margin-top:4px;border-top:1px solid var(--border-subtle);border-radius:0 0 8px 8px;padding-top:8px}
 .ag-ubar{display:block;height:4px;border-radius:2px;background:var(--bg-active);overflow:hidden}
 .ag-ubar>span{display:block;height:100%;border-radius:2px;background:var(--accent);transition:width var(--dur) var(--ease)}

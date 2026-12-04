@@ -37,8 +37,8 @@ const platforms: PlatformInfo[] = [
       slashCommands: [{ name: "release-notes", description: "Draft release notes" }],
     },
     planLimits: [
-      { window: "five_hour", used: 0.42, status: "allowed", at: Date.now(), resetsAt: Date.now() + 2 * 3_600_000 },
-      { window: "seven_day", used: 0.18, status: "allowed", at: Date.now(), resetsAt: Date.now() + 4 * 86_400_000 },
+      { window: "five_hour", used: 0.42, status: "allowed", at: Date.now() - 12 * 60_000, resetsAt: Date.now() + 2 * 3_600_000 },
+      { window: "seven_day", used: 0.18, status: "allowed", at: Date.now() - 12 * 60_000, resetsAt: Date.now() + 4 * 86_400_000 },
     ],
   },
   {
@@ -69,7 +69,16 @@ export function installMockCore(sc: Scene): void {
   (window as unknown as { __melonMock: unknown }).__melonMock = { emit };
 
   const handlers: Record<string, (p: Record<string, unknown>) => unknown> = {
-    "agents.platforms": () => platforms,
+    // A usage refresh asks the provider (a short wait), which reports a little more used, as of now.
+    "agents.platforms": (p) =>
+      p.refreshUsage
+        ? new Promise((r) =>
+            setTimeout(() => {
+              for (const x of platforms) x.planLimits = x.planLimits?.map((l) => ({ ...l, used: Math.min(1, l.used + 0.03), at: Date.now() }));
+              r(platforms);
+            }, 900),
+          )
+        : platforms,
     "agents.detectModels": () => platforms[0]!.models,
     "agents.list": () => [sc.run],
     "agents.events": () =>
