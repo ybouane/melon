@@ -45,17 +45,15 @@ final class RecordingHUD {
 
 @available(macOS 13.0, *)
 private struct RecordingHUDView: View {
-    @ObservedObject var recorder = ScreenRecorder.shared
-    @State private var pulse = false
-
     var body: some View {
         HStack(spacing: 10) {
-            Circle().fill(Color.red).frame(width: 11, height: 11)
-                .opacity(pulse ? 0.35 : 1)
-                .animation(Motion.anim(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)), value: pulse)
-            Text(recorder.formattedElapsed)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white)
+            PulsingDot().frame(width: 11, height: 11)
+            // Once a second, from the recording's start: nothing else redraws while recording.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(ScreenRecorder.shared.formattedElapsed)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+            }
             Button {
                 Task { await RecordingController.shared.stopAndSave() }
             } label: {
@@ -72,6 +70,31 @@ private struct RecordingHUDView: View {
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(.black.opacity(0.85), in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.12), lineWidth: 1))
-        .onAppear { pulse = true }
     }
+}
+
+/// The red recording dot, pulsing. A Core Animation animation: the window server runs it, so it costs the app nothing per
+/// frame (a SwiftUI animation that repeats forever redraws on the main thread at the display's rate the whole time).
+private struct PulsingDot: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        v.wantsLayer = true
+        let dot = CALayer()
+        dot.backgroundColor = NSColor.systemRed.cgColor
+        dot.frame = CGRect(x: 0, y: 0, width: 11, height: 11)
+        dot.cornerRadius = 5.5
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.35
+            pulse.duration = 0.8
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            dot.add(pulse, forKey: "pulse")
+        }
+        v.layer?.addSublayer(dot)
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

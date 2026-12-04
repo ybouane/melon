@@ -20,7 +20,6 @@ final class ScreenRecorder: NSObject, ObservableObject {
     static let shared = ScreenRecorder()
 
     @Published private(set) var isRecording = false
-    @Published private(set) var elapsed: TimeInterval = 0
     /// Why the last recording couldn't be saved (the writer's error), for the message shown on stop.
     private(set) var lastError: String?
     /// The last recording's first frame, on the host clock (to line the camera up with it).
@@ -34,8 +33,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private var output: StreamOutput?
     private var sink: RecordingSink?
     private var outputURL: URL?
-    private var startDate: Date?
-    private var ticker: Timer?
+    /// When the recording started (the HUD counts from it; nothing is published while recording, so no view redraws
+    /// on a timer).
+    private(set) var startDate: Date?
     private let sampleQueue = DispatchQueue(label: "surf.melon.screenrecorder.samples")
     /// Strong-held: SCStreamConfiguration.backgroundColor is `unowned(unsafe)`, so the CGColor must be
     /// retained for the stream's lifetime or it dangles.
@@ -43,7 +43,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private let clearBackground = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0)
 
     var formattedElapsed: String {
-        let s = Int(elapsed)
+        let s = Int(startDate.map { Date().timeIntervalSince($0) } ?? 0)
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 
@@ -230,13 +230,6 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
         isRecording = true
         startDate = Date()
-        elapsed = 0
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let s = self.startDate else { return }
-                self.elapsed = Date().timeIntervalSince(s)
-            }
-        }
         RecordingHUD.shared.show()
     }
 
@@ -255,7 +248,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     func stop() async -> URL? {
         guard isRecording else { NSLog("[Melon] recorder.stop: not recording"); return nil }
         isRecording = false
-        ticker?.invalidate(); ticker = nil
+        startDate = nil
         RecordingHUD.shared.hide()
 
         if let stream { try? await stream.stopCapture() }
