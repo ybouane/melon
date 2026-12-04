@@ -87,11 +87,16 @@ final class CameraRecorder: NSObject {
         if mic != nil, !(await Self.requestMicAccess()) { mic = nil }
         let s = AVCaptureSession()
         s.beginConfiguration()
-        s.sessionPreset = s.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
         guard s.canAddInput(input) else { return false }
         s.addInput(input)
+        // 1280×720 at 30 fps: the camera is a bubble in the corner, more is only work for the encoder.
+        let hd = s.canSetSessionPreset(.hd1280x720)
+        s.sessionPreset = hd ? .hd1280x720 : .high
         let out = AVCaptureVideoDataOutput()
-        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        // The camera's own 4:2:0 format, straight to the encoder (no conversion to BGRA and back).
+        var video: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+        if hd { video[kCVPixelBufferWidthKey as String] = 1280; video[kCVPixelBufferHeightKey as String] = 720 }
+        out.videoSettings = video
         out.alwaysDiscardsLateVideoFrames = true
         guard s.canAddOutput(out) else { return false }
         s.addOutput(out)
@@ -105,8 +110,10 @@ final class CameraRecorder: NSObject {
             if s.canAddOutput(a) { s.addInput(micInput); s.addOutput(a); audioOut = a }
         }
         s.commitConfiguration()
+        Self.lockFrameRate(device, fps: 30)   // after the preset has chosen the format (a preset change resets the rate)
 
-        let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let native = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+        let dims = hd ? CMVideoDimensions(width: 1280, height: 720) : native
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("melon-camera-\(UUID().uuidString).mp4")
         guard let sink = try? CameraSink(url: file, width: Int(dims.width), height: Int(dims.height),
                                          clock: s.synchronizationClock, audio: audioOut != nil) else { return false }
@@ -121,6 +128,16 @@ final class CameraRecorder: NSObject {
         }
         bubble.show(session: s, over: window)
         return true
+    }
+
+    /// Hold the camera at `fps` (when its format can), instead of whatever rate it picks.
+    private static func lockFrameRate(_ device: AVCaptureDevice, fps: Int) {
+        let d = CMTime(value: 1, timescale: CMTimeScale(fps))
+        guard device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameDuration <= d && d <= $0.maxFrameDuration }),
+              (try? device.lockForConfiguration()) != nil else { return }
+        device.activeVideoMinFrameDuration = d
+        device.activeVideoMaxFrameDuration = d
+        device.unlockForConfiguration()
     }
 
     /// The bubble's window, so a full-screen capture can leave it out.
