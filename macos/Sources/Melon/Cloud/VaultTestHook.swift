@@ -118,6 +118,8 @@ enum VaultTestHook {
             }
         case "peekeval":      // `peekeval <js>`: run JS in the Little Melon page; the result goes to the log
             if parts.count == 2 { (MainWindowController.frontmost ?? NSApp.windows.compactMap { $0.windowController as? MainWindowController }.first)?.testEvalInPeek(parts[1]) }
+        case "tabeval":       // `tabeval <js>`: run JS in the active tab's page
+            if parts.count == 2, let b = SyncExtras.shared.browser, let id = b.activeTabId { b.host(for: id)?.evaluateJS(parts[1]) { _ in } }
         case "stoprecord":
             Task { await RecordingController.shared.stopAndSave() }
         case "shotwindow":    // `shotwindow <path>`: the front window as it looks on screen, as Screenshot ▸ Window takes it
