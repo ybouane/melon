@@ -21,8 +21,12 @@ export interface Rect {
   h: number;
 }
 
-export type CamShape = "circle" | "rounded" | "off";
-export type CamCorner = "tl" | "tr" | "bl" | "br";
+/** How the webcam shows: a circle or a squircle, each with or without a light ring; the person alone (background
+ *  removed, no frame); or not at all (its voice still plays). */
+export type CamStyle = "circle-ring" | "circle" | "squircle-ring" | "squircle" | "cutout" | "off";
+
+/** A squircle's corner radius as a share of its side: as large as Apple's continuous corners allow on a square. */
+export const SQUIRCLE_RADIUS = 0.32;
 
 /** Our per-layer extension block (`settings.melon`), read by the custom runtime layers in vfLayers. */
 export type MelonLayerSpec =
@@ -33,14 +37,18 @@ export type MelonLayerSpec =
       rect: Rect;
       /** Corner radius in project pixels (0 = square; ≥ half the short side = a circle). */
       radius: number;
+      /** Continuous (squircle) corners instead of circular arcs. */
+      squircle?: boolean;
       /** The file is stacked alpha (top half premultiplied colour, bottom half alpha). */
       alpha: boolean;
       /** Draw mirrored (the webcam, as it looked while recording). */
       mirror: boolean;
       /** Use a centred square of the frame (the webcam bubble). */
       cropSquare: boolean;
-      /** The camera bubble's soft shadow and light ring. */
-      decorate: boolean;
+      /** A soft shadow under the frame. */
+      shadow: boolean;
+      /** A light ring around the frame. */
+      ring: boolean;
       /** Before its first / after its last frame, keep showing that frame (no pop-in). */
       hold: boolean;
       /** Draw the picture at all (a hidden camera still carries the voice). */
@@ -54,10 +62,13 @@ export interface SceneCamera {
   /** Seconds after the screen recording began that the camera started. */
   offset: number;
   duration: number;
-  shape: CamShape;
+  style: CamStyle;
+  /** The clip without its background (stacked alpha), for the cutout style. */
+  cutoutUrl?: string | null;
   /** Bubble size as a share of the recording's shorter side (0…1). */
   size: number;
-  corner: CamCorner;
+  /** The bubble's centre, as shares of the recording's width and height (from the top left). Kept inside it. */
+  at: { x: number; y: number };
   /** The camera clip has a microphone track and it's on. */
   voice: boolean;
 }
@@ -82,20 +93,33 @@ export interface SceneInput {
 
 export const SCENE_GROUP_ID = "scene";
 
-/** The webcam bubble inside the recording's box: a square `d` from the chosen corner, with a small margin, and its
- *  corner radius (a circle, or a rounded square). Same units as `box`. */
+/** The webcam bubble: a square `d` (a share of the recording `box`'s shorter side) centred at `at` (shares of `box`,
+ *  from its top left), kept wholly inside `bounds` (the whole canvas: it may sit on the padding beside the recording),
+ *  and its corner radius. Same units as `box`. */
 export function cameraBubble(
   box: Rect,
-  shape: "circle" | "rounded",
+  style: CamStyle,
   size: number,
-  corner: CamCorner,
+  at: { x: number; y: number },
+  bounds: Rect = box,
 ): { x: number; y: number; d: number; r: number } {
-  const short = Math.min(box.w, box.h);
-  const d = short * size;
-  const m = short * 0.035;
-  const x = box.x + (corner.endsWith("l") ? m : box.w - m - d);
-  const y = box.y + (corner.startsWith("t") ? m : box.h - m - d);
-  return { x, y, d, r: shape === "circle" ? d / 2 : d * 0.16 };
+  const d = Math.min(box.w, box.h, bounds.w, bounds.h) * Math.min(1, size);
+  const x = Math.min(Math.max(box.x + at.x * box.w - d / 2, bounds.x), bounds.x + bounds.w - d);
+  const y = Math.min(Math.max(box.y + at.y * box.h - d / 2, bounds.y), bounds.y + bounds.h - d);
+  const r = style.startsWith("circle") ? d / 2 : style.startsWith("squircle") ? d * SQUIRCLE_RADIUS : 0;
+  return { x, y, d, r };
+}
+
+/** The centre `at` (shares of `box`) that keeps a bubble of `size` wholly inside `bounds`: one dragged past the edge
+ *  stops there. */
+export function clampCameraAt(
+  box: Rect,
+  size: number,
+  at: { x: number; y: number },
+  bounds: Rect = box,
+): { x: number; y: number } {
+  const b = cameraBubble(box, "circle", size, at, bounds);
+  return { x: box.w > 0 ? (b.x + b.d / 2 - box.x) / box.w : 0.5, y: box.h > 0 ? (b.y + b.d / 2 - box.y) / box.h : 0.5 };
 }
 
 /** Where the camera clip sits on the scene's timeline: it began `offset` s into the recording, the scene starts at
@@ -142,7 +166,8 @@ export function buildScene(i: SceneInput): VideoJSON {
     alpha: i.rec.alpha,
     mirror: false,
     cropSquare: false,
-    decorate: false,
+    shadow: false,
+    ring: false,
     hold: true,
     visible: true,
     audio: false,
@@ -166,19 +191,22 @@ export function buildScene(i: SceneInput): VideoJSON {
 
   const cam = i.camera;
   const timing = cam ? cameraTiming(i.range, cam.offset, cam.duration) : null;
-  if (cam && timing && (cam.shape !== "off" || cam.voice)) {
-    const shape = cam.shape === "off" ? "circle" : cam.shape;
-    const b = cameraBubble(i.rect, shape, cam.size, cam.corner);
+  if (cam && timing && (cam.style !== "off" || cam.voice)) {
+    const cutout = cam.style === "cutout" && !!cam.cutoutUrl;
+    const style: CamStyle = cam.style === "off" || (cam.style === "cutout" && !cutout) ? "circle-ring" : cam.style;
+    const b = cameraBubble(i.rect, style, cam.size, cam.at, { x: 0, y: 0, w: i.width, h: i.height });
     const spec: MelonLayerSpec = {
       role: "video",
       rect: { x: b.x, y: b.y, w: b.d, h: b.d },
       radius: b.r,
-      alpha: false,
+      squircle: style.startsWith("squircle"),
+      alpha: cutout,
       mirror: true,
       cropSquare: true,
-      decorate: true,
+      shadow: !cutout,
+      ring: style.endsWith("-ring"),
       hold: true,
-      visible: cam.shape !== "off",
+      visible: cam.style !== "off",
       audio: cam.voice,
     };
     children.push({
@@ -190,7 +218,7 @@ export function buildScene(i: SceneInput): VideoJSON {
         sourceStart: timing.sourceStart,
         sourceDuration: timing.sourceDuration,
         mediaDuration: cam.duration,
-        source: cam.url,
+        source: cutout ? cam.cutoutUrl! : cam.url,
         melon: spec,
       },
       properties: { fit: "cover", mute: !cam.voice },

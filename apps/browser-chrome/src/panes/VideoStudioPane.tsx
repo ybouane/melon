@@ -52,13 +52,17 @@ import {
 import { isTyping } from "./ScreenshotPane.js";
 import {
   buildScene,
+  cameraBubble,
   canInstantSave,
+  clampCameraAt,
   parseFps,
   parseTint,
   sceneFrames,
-  type CamCorner,
-  type CamShape,
+  SQUIRCLE_RADIUS,
+  type CamStyle,
+  type Rect,
 } from "./videoScene.js";
+import { squircleSvg } from "./squircle.js";
 import type { ClipInfo, ScenePreview } from "./vfRender.js";
 
 // VideoFlow (renderers, MediaBunny, our layers) is big: load it with the studio, not with every tool page.
@@ -154,6 +158,11 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const pxPerPt = Number(q.get("scale") ?? "") || window.devicePixelRatio || 2;
   const clipUrl = clipId ? `/clip/${clipId}` : null;
   const camUrl = camId ? `/clip/${camId}` : null;
+  // Where the camera bubble was while recording ("x,y,size": its centre as shares of the recording, its size as a share
+  // of the shorter side), and the camera without its background (made after the recording; there once it's ready).
+  const camAt0 = parseCamAt(q.get("camAt"));
+  const camCutoutId = q.get("camCutout");
+  const cutoutUrl = camId && camCutoutId ? `/clip/${camCutoutId}` : null;
 
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null); // the annotation being drawn, over the player
@@ -178,10 +187,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
   const [toast, flash] = useToast();
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
-  // The camera bubble over the recording: its shape, size (share of the video's shorter side) and corner.
-  const [camShape, setCamShape] = useState<CamShape>("circle");
-  const [camSize, setCamSize] = useState(24);
-  const [camCorner, setCamCorner] = useState<CamCorner>("bl");
+  // The camera bubble over the recording: its style, size (share of the video's shorter side) and where it is (its
+  // centre as shares of the recording; dragged on the video). It starts where it was while recording.
+  const [camStyle, setCamStyle] = useState<CamStyle>("circle-ring");
+  const [camSize, setCamSize] = useState(() => Math.round(Math.min(50, Math.max(10, (camAt0?.size ?? 0.24) * 100))));
+  const [camAt, setCamAt] = useState(() => (camAt0 ? { x: camAt0.x, y: camAt0.y } : { x: 0.12, y: 0.8 }));
+  // The camera without its background: "wait" while it's being made, then ready (or "none" if it never came).
+  const [cutout, setCutout] = useState<ClipInfo | "wait" | "none">(cutoutUrl ? "wait" : "none");
   // The camera clip may carry the microphone (AAC). It's the voice-over: it plays and exports even with the bubble
   // hidden, unless the user mutes it.
   const camHasAudio = !!cam?.hasAudio;
@@ -263,6 +275,46 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       void loadVf().then((m) => m.releaseClip(camUrl));
     };
   }, [camUrl]);
+  // The cutout is made after the recording stops: ask for it until it's there (or give up after a while).
+  useEffect(() => {
+    if (!cutoutUrl) return;
+    let alive = true;
+    let loaded = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // It takes about as long as the recording; an empty file (nothing to send: 416) says it couldn't be made.
+    const giveUpAt = Date.now() + 2 * 60 * 60_000;
+    const poll = async () => {
+      if (!alive) return;
+      try {
+        const r = await fetch(cutoutUrl, { headers: { range: "bytes=0-0" }, cache: "no-store" });
+        if (r.ok) {
+          const m = await loadVf();
+          VF_ = m;
+          let info: ClipInfo;
+          try {
+            info = await m.probeClip(cutoutUrl, true);
+          } catch {
+            return alive && setCutout("none"); // there, but not a video we can play
+          }
+          if (!alive) return m.releaseClip(cutoutUrl);
+          loaded = true;
+          setCutout(info);
+          return;
+        }
+        if (r.status === 416) return alive && setCutout("none");
+      } catch {
+        /* try again */
+      }
+      if (Date.now() > giveUpAt) return alive && setCutout("none");
+      timer = setTimeout(() => void poll(), 1500);
+    };
+    void poll();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+      if (loaded) void loadVf().then((m) => m.releaseClip(cutoutUrl));
+    };
+  }, [cutoutUrl]);
 
   const sw = clip?.w || 1280;
   const sh = clip?.h || 720;
@@ -375,16 +427,17 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                 url: camUrl,
                 offset: camOffset,
                 duration: cam.duration,
-                shape: camShape,
+                style: camStyle,
+                cutoutUrl: typeof cutout === "object" ? cutoutUrl : null,
                 size: camSize / 100,
-                corner: camCorner,
+                at: camAt,
                 voice: withVoice,
               }
             : null,
         canvases: parts,
       });
     },
-    [fps, clipUrl, duration, stacked, sw, sh, cam, camUrl, camOffset, camShape, camSize, camCorner, withVoice],
+    [fps, clipUrl, duration, stacked, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice],
   );
 
   // ── Live preview ──────────────────────────────────────────────────────────────────────────────────────
@@ -542,8 +595,31 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const r = canvasRef.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / view.scale - geo.imgX, y: (e.clientY - r.top) / view.scale - geo.imgY };
   };
+  // The camera bubble is dragged straight on the video (before any annotation tool gets the click). Frame units: the
+  // recording's box in the frame and the whole frame it may move within.
+  const camBox: Rect = { x: geo.imgX, y: geo.imgY, w: sw, h: sh };
+  const camBounds: Rect = { x: 0, y: 0, w: geo.w, h: geo.h };
+  const camDrag = useRef<{ start: Pt; at: { x: number; y: number } } | null>(null);
+  const [camCursor, setCamCursor] = useState<"grab" | "grabbing" | null>(null);
+  const toFrame = (e: React.PointerEvent): Pt => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / view.scale, y: (e.clientY - r.top) / view.scale };
+  };
+  const onCamera = (p: Pt): boolean => {
+    if (!cam || camStyle === "off" || !firstFrame) return false;
+    const b = cameraBubble(camBox, camStyle, camSize / 100, camAt, camBounds);
+    return p.x >= b.x && p.x <= b.x + b.d && p.y >= b.y && p.y <= b.y + b.d;
+  };
   const onDown = (e: React.PointerEvent) => {
-    if (tool === "none" || exporting || e.button !== 0) return;
+    if (exporting || e.button !== 0) return;
+    const f = toFrame(e);
+    if (onCamera(f)) {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      camDrag.current = { start: f, at: clampCameraAt(camBox, camSize / 100, camAt, camBounds) };
+      setCamCursor("grabbing");
+      return;
+    }
+    if (tool === "none") return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = toImg(e);
     const w = style.annWidth * rscaleFor(sw); // stroke widths in video pixels, scaled to the recording resolution
@@ -554,12 +630,27 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
-    if (!draft) return;
+    const d = camDrag.current;
+    if (d) {
+      const f = toFrame(e);
+      const at = { x: d.at.x + (f.x - d.start.x) / camBox.w, y: d.at.y + (f.y - d.start.y) / camBox.h };
+      setCamAt(clampCameraAt(camBox, camSize / 100, at, camBounds));
+      return;
+    }
+    if (!draft) {
+      setCamCursor(onCamera(toFrame(e)) ? "grab" : null);
+      return;
+    }
     const p = toImg(e);
     if (draft.kind === "pen" || draft.kind === "highlight") setDraft({ ...draft, points: [...draft.points, p] });
     else setDraft({ ...draft, b: p });
   };
   const onUp = () => {
+    if (camDrag.current) {
+      camDrag.current = null;
+      setCamCursor("grab");
+      return;
+    }
     if (draft) {
       const ok =
         draft.kind === "pen" || draft.kind === "highlight"
@@ -586,7 +677,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [out.w, out.h]);
 
-  const cameraShown = !!cam && camShape !== "off";
+  const cameraShown = !!cam && camStyle !== "off";
   const instant =
     !!clip &&
     canInstantSave({
@@ -745,12 +836,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               style={{
                 width: view.w,
                 height: view.h,
-                cursor: tool === "none" || exporting ? "default" : "crosshair",
+                cursor: exporting ? "default" : (camCursor ?? (tool === "none" ? "default" : "crosshair")),
               }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
               onPointerCancel={onUp}
+              onPointerLeave={() => !camDrag.current && setCamCursor(null)}
             />
           </div>
           {showSkeleton && (
@@ -784,7 +876,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           {camId && (
             <Section title="Camera">
               <div className="sx-stack">
-                <Segmented<CamShape> options={CAM_SHAPES} value={camShape} onChange={setCamShape} />
+                <CamStylePicker value={camStyle} onChange={setCamStyle} cutout={cutout} />
+                {camStyle === "cutout" && cutout === "wait" && (
+                  <div className="vx-trimnote">Removing the background… The camera shows in a circle until it's ready.</div>
+                )}
+                {camStyle !== "off" && (
+                  <>
+                    <Row label="Size" value={`${camSize}%`}>
+                      <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
+                    </Row>
+                    <div className="vx-trimnote">Drag the camera on the video to move it.</div>
+                  </>
+                )}
                 {camHasAudio && (
                   <Row label="Voice">
                     <Segmented<"on" | "off">
@@ -796,30 +899,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                       onChange={(v) => setVoiceOn(v === "on")}
                     />
                   </Row>
-                )}
-                {camShape !== "off" && (
-                  <>
-                    <Row label="Size" value={`${camSize}%`}>
-                      <Slider value={camSize} min={10} max={50} onChange={setCamSize} />
-                    </Row>
-                    <Row label="Corner">
-                      <div className="vx-corners" role="radiogroup" aria-label="Camera position">
-                        {CAM_CORNERS.map((c) => (
-                          <button
-                            key={c.id}
-                            role="radio"
-                            aria-checked={camCorner === c.id}
-                            aria-label={c.label}
-                            title={c.label}
-                            className={`vx-corner vx-corner--${c.id}${camCorner === c.id ? " is-on" : ""}`}
-                            onClick={() => setCamCorner(c.id)}
-                          >
-                            <span />
-                          </button>
-                        ))}
-                      </div>
-                    </Row>
-                  </>
                 )}
               </div>
             </Section>
@@ -987,17 +1066,68 @@ function Timeline({
   );
 }
 
-const CAM_SHAPES: { value: CamShape; label: string }[] = [
+/** "x,y,size" → the camera's place while recording (shares; see the shell's RecordingController). */
+function parseCamAt(v: string | null): { x: number; y: number; size: number } | null {
+  const n = (v ?? "").split(",").map(Number);
+  if (n.length !== 3 || n.some((x) => !Number.isFinite(x))) return null;
+  const c = (x: number) => Math.min(1, Math.max(0, x));
+  return { x: c(n[0]!), y: c(n[1]!), size: c(n[2]!) };
+}
+
+const CAM_STYLES: { value: CamStyle; label: string }[] = [
+  { value: "circle-ring", label: "Circle with border" },
   { value: "circle", label: "Circle" },
-  { value: "rounded", label: "Rounded" },
+  { value: "squircle-ring", label: "Rounded with border" },
+  { value: "squircle", label: "Rounded" },
+  { value: "cutout", label: "Cutout (background removed)" },
   { value: "off", label: "Hidden" },
 ];
-const CAM_CORNERS: { id: CamCorner; label: string }[] = [
-  { id: "tl", label: "Top left" },
-  { id: "tr", label: "Top right" },
-  { id: "bl", label: "Bottom left" },
-  { id: "br", label: "Bottom right" },
-];
+const SQUIRCLE_ICON = squircleSvg(4, 4, 24, 24, 24 * SQUIRCLE_RADIUS);
+
+/** The camera styles as little pictures of each: a frame (circle or squircle, with or without its ring), the person
+ *  alone, or nothing. */
+function CamStylePicker(props: {
+  value: CamStyle;
+  onChange: (v: CamStyle) => void;
+  cutout: ClipInfo | "wait" | "none";
+}): ReactNode {
+  return (
+    <div className="vx-camstyles" role="radiogroup" aria-label="Camera style">
+      {CAM_STYLES.map((o) => {
+        const unavailable = o.value === "cutout" && props.cutout === "none";
+        const on = props.value === o.value;
+        const ring = o.value.endsWith("-ring");
+        return (
+          <button
+            key={o.value}
+            role="radio"
+            aria-checked={on}
+            aria-label={o.label}
+            title={unavailable ? "Background removal isn't available for this recording" : o.label}
+            disabled={unavailable}
+            className={`vx-camstyle${on ? " is-on" : ""}`}
+            onClick={() => props.onChange(o.value)}
+          >
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              {o.value.startsWith("circle") && <circle cx="16" cy="16" r="12" className="vx-cs-fill" />}
+              {o.value.startsWith("squircle") && <path d={SQUIRCLE_ICON} className="vx-cs-fill" />}
+              {o.value.startsWith("circle") && ring && <circle cx="16" cy="16" r="12" className="vx-cs-ring" />}
+              {o.value.startsWith("squircle") && ring && <path d={SQUIRCLE_ICON} className="vx-cs-ring" />}
+              {o.value !== "off" && (
+                <g className="vx-cs-person">
+                  <circle cx="16" cy="13.5" r="4.2" />
+                  <path d={o.value === "cutout" ? "M7.5 28c0-5.2 3.8-8.6 8.5-8.6s8.5 3.4 8.5 8.6z" : "M8.6 25.4c1.3-3.6 4.1-5.9 7.4-5.9s6.1 2.3 7.4 5.9a12 12 0 0 1-14.8 0z"} />
+                </g>
+              )}
+              {o.value === "off" && <path d="M8 8l16 16M24 8L8 24" className="vx-cs-off" />}
+            </svg>
+            {o.value === "cutout" && props.cutout === "wait" && <span className="vx-cs-wait" aria-hidden="true" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** m:ss.cs timecode (centiseconds) for the timeline. */
 function fmtMs(t: number): string {
@@ -1032,16 +1162,20 @@ const VIDEO_CSS = `
 .vx-player{position:absolute;inset:0;border-radius:inherit;overflow:hidden}
 .vx-draw{position:absolute;inset:0}
 
-/* Camera corner picker */
-.vx-corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-.vx-corner{position:relative;height:28px;border-radius:8px;border:1px solid var(--border-subtle);background:var(--bg-raised);cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
-.vx-corner:hover{background:var(--bg-hover)}
-.vx-corner:focus-visible{outline:none;box-shadow:var(--ring)}
-.vx-corner.is-on{border-color:var(--accent);background:var(--accent-soft)}
-.vx-corner span{position:absolute;width:8px;height:8px;border-radius:50%;background:var(--text-faint)}
-.vx-corner.is-on span{background:var(--accent)}
-.vx-corner--tl span{top:5px;left:6px}.vx-corner--tr span{top:5px;right:6px}
-.vx-corner--bl span{bottom:5px;left:6px}.vx-corner--br span{bottom:5px;right:6px}
+/* Camera style picker */
+.vx-camstyles{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.vx-camstyle{position:relative;display:grid;place-items:center;aspect-ratio:1;padding:0;border-radius:9px;border:1px solid var(--border-subtle);background:var(--bg-raised);color:var(--text-muted);cursor:pointer;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease),color var(--dur) var(--ease)}
+.vx-camstyle:hover:not(:disabled){background:var(--bg-hover);color:var(--text)}
+.vx-camstyle:focus-visible{outline:none;box-shadow:var(--ring)}
+.vx-camstyle.is-on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+.vx-camstyle:disabled{opacity:.4;cursor:default}
+.vx-camstyle svg{width:70%;height:70%;overflow:visible}
+.vx-cs-fill{fill:color-mix(in srgb,currentColor 22%,transparent)}
+.vx-cs-ring{fill:none;stroke:currentColor;stroke-width:2}
+.vx-cs-person{fill:currentColor}
+.vx-cs-off{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;opacity:.7}
+.vx-cs-wait{position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;border-right-color:transparent;animation:vx-spin .8s linear infinite}
+@keyframes vx-spin{to{transform:rotate(360deg)}}
 /* The toast sits above the timeline. */
 .sx-root .sx-toast{bottom:92px}
 .vx-trimnote{font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}

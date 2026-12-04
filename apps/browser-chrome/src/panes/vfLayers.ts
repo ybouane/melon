@@ -19,6 +19,7 @@
  * Both report `type` video/image with a project-sized canvas and default transform, so VideoFlow composites them on
  * its fast path (a plain drawImage, no SVG rasterisation).
  */
+import { squirclePath } from "./squircle.js";
 import { loadedMedia, type LayerJSON } from "@videoflow/core";
 import {
   RuntimeGroupLayer,
@@ -278,8 +279,13 @@ class MelonVideoLayer extends RuntimeMediaLayer {
       sw = sh = side;
     }
     let bounds: Rect = r;
-    if (spec.decorate) {
-      const sh_ = this.shadowFor(r.w, radius);
+    const frame = (c: CanvasRenderingContext2D) => {
+      c.beginPath();
+      if (spec.squircle) squirclePath(c, r.x, r.y, r.w, r.h, radius);
+      else c.roundRect(r.x, r.y, r.w, r.h, Math.min(radius, r.w / 2, r.h / 2));
+    };
+    if (spec.shadow) {
+      const sh_ = this.shadowFor(r.w, radius, !!spec.squircle);
       ctx.drawImage(sh_.canvas, r.x - sh_.pad, r.y - sh_.pad);
       bounds = { x: r.x - sh_.pad, y: r.y - sh_.pad, w: sh_.canvas.width, h: sh_.canvas.height };
     }
@@ -287,8 +293,7 @@ class MelonVideoLayer extends RuntimeMediaLayer {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     if (radius > 0) {
-      ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(radius, r.w / 2, r.h / 2));
+      frame(ctx);
       ctx.clip();
     }
     if (spec.mirror) {
@@ -297,10 +302,9 @@ class MelonVideoLayer extends RuntimeMediaLayer {
       ctx.drawImage(src, sx, sy, sw, sh, 0, 0, r.w, r.h);
     } else ctx.drawImage(src, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
     ctx.restore();
-    if (spec.decorate) {
+    if (spec.ring) {
       ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(radius, r.w / 2, r.h / 2));
+      frame(ctx);
       ctx.lineWidth = Math.max(1.5, r.w * 0.018);
       ctx.strokeStyle = "rgba(255,255,255,0.85)";
       ctx.stroke();
@@ -310,8 +314,8 @@ class MelonVideoLayer extends RuntimeMediaLayer {
   }
 
   /** The bubble's soft shadow (and dark backing), rendered once per size. */
-  private shadowFor(d: number, radius: number): { canvas: HTMLCanvasElement; pad: number } {
-    const key = `${d.toFixed(2)}|${radius.toFixed(2)}`;
+  private shadowFor(d: number, radius: number, squircle: boolean): { canvas: HTMLCanvasElement; pad: number } {
+    const key = `${d.toFixed(2)}|${radius.toFixed(2)}|${squircle}`;
     if (this.shadow?.key === key) return this.shadow;
     const pad = Math.ceil(d * 0.2);
     const c = makeCanvas(d + pad * 2, d + pad * 2);
@@ -321,7 +325,8 @@ class MelonVideoLayer extends RuntimeMediaLayer {
     x.shadowOffsetY = d * 0.02;
     x.fillStyle = "#111";
     x.beginPath();
-    x.roundRect(pad, pad, d, d, Math.min(radius, d / 2));
+    if (squircle) squirclePath(x, pad, pad, d, d, radius);
+    else x.roundRect(pad, pad, d, d, Math.min(radius, d / 2));
     x.fill();
     this.shadow = { key, canvas: c, pad };
     return this.shadow;
