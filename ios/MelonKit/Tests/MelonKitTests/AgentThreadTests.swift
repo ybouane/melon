@@ -678,6 +678,22 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(AgentFileLink.resolve("src/a.ts", cwd: nil) == "src/a.ts")
 }
 
+/// A file path written as inline code becomes a link that names it, as on the desktop; other code doesn't.
+@Test func filePathsInCodeBecomeLinks() {
+    func path(_ code: String) -> AgentFileLink.Target? {
+        AgentFileLink.codeLink(code).flatMap { AgentFileLink.target($0.absoluteString) }
+    }
+    #expect(path("src/server/limit.ts:12") == .init(path: "src/server/limit.ts", line: 12))
+    #expect(path("limit.ts:12:3") == .init(path: "limit.ts", line: 12))
+    #expect(path("Package.swift") == .init(path: "Package.swift", line: nil))
+    #expect(path("app/[id]/page.tsx") == .init(path: "app/[id]/page.tsx", line: nil))
+    #expect(path("/abs/a.ts#L3-L9") == .init(path: "/abs/a.ts", line: 3))
+    #expect(path("~/x/notes.md") == .init(path: "~/x/notes.md", line: nil))
+    for no in ["1.2", "v0.9.49", "example.com", "npm run build", "foo", "a.b()", "x.y.z"] {
+        #expect(AgentFileLink.codeLink(no) == nil, "\(no)")
+    }
+}
+
 /// A layout that never settles (each scroll to the end moves the end again) pauses following for a moment instead of
 /// scrolling on every pass forever (the iPhone froze until the watchdog killed it); it resumes on its own.
 @Test func followingPausesWhenTheEndKeepsMoving() {

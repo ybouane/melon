@@ -67,6 +67,10 @@ struct MarkdownText: View, Equatable {
             // Inline code: a faint chip behind the monospaced text.
             if run.inlinePresentationIntent?.contains(.code) == true {
                 a[run.range].backgroundColor = Color.secondary.opacity(0.14)
+                // A file path in code (`src/a.ts:12`, how agents usually name files) opens the file, as on the desktop.
+                if run.link == nil, let url = AgentFileLink.codeLink(String(a[run.range].characters)) {
+                    a[run.range].link = url
+                }
             }
         }
         linkBareURLs(&a)
