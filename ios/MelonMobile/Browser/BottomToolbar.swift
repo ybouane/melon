@@ -295,8 +295,6 @@ struct MiniAddressBar: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 2)
         .padding(.bottom, 6)
-        .contentShape(.rect)
-        .onTapGesture { page.chrome = .full }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
         .accessibilityHint("Shows the toolbar")

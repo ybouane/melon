@@ -9,35 +9,43 @@ struct BrowserScreen: View {
 
     var body: some View {
         let page = model.page(for: ref)
-        VStack(spacing: 0) {
-            // Collapsed, the bar is a mini address bar above the page (it moves the page down rather than covering it), so
-            // nothing sits over the bottom of the page: buttons there, or a full-screen dialog's, stay reachable.
+        ZStack(alignment: .top) {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            if let blocked = page.blockedHostLocalURL {
+                HostLocalView(url: blocked, computer: computerName)
+            } else {
+                WebViewContainer(page: page)
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .id(ref)
+                if let error = page.lastError, !page.isLoading {
+                    LoadErrorView(message: error, url: page.url) { page.reload() }
+                        .background(Color(uiColor: .systemBackground))
+                }
+            }
+            // Loading shows in the address bar itself (BottomToolbar's AddressProgress).
+        }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        // Collapsed, the bar is a mini address bar floating over the top of the page (the page keeps its place under it,
+        // no jump down), so nothing sits over the bottom of the page: buttons there, or a full-screen dialog's, stay
+        // reachable.
+        .overlay(alignment: .top) {
             if page.chrome == .collapsed {
                 MiniAddressBar(page: page)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-            ZStack(alignment: .top) {
-                Color(uiColor: .systemBackground).ignoresSafeArea()
-                if let blocked = page.blockedHostLocalURL {
-                    HostLocalView(url: blocked, computer: computerName)
-                } else {
-                    WebViewContainer(page: page)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .id(ref)
-                    if let error = page.lastError, !page.isLoading {
-                        LoadErrorView(message: error, url: page.url) { page.reload() }
-                            .background(Color(uiColor: .systemBackground))
-                    }
-                }
-                // Loading shows in the address bar itself (BottomToolbar's AddressProgress).
-            }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.86), value: page.chrome)
         .overlay(alignment: .bottom) {
             BottomToolbar(page: page)
         }
-        .onAppear { showTab(page) }
+        .onAppear {
+            showTab(page)
+            // A screenshot offers the whole page while a page (not the drawer or the address field) is what's shown.
+            FullPageScreenshot.shared.install { [weak model] in
+                guard let model, !model.isDrawerPresented, !model.isAddressEntryActive else { return nil }
+                return model.currentPage
+            }
+        }
         .onChange(of: ref) { showTab(model.page(for: ref)) }
     }
 
