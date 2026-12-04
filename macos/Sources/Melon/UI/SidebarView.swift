@@ -1245,7 +1245,7 @@ struct SidebarView: View {
     /// folders).
     @ViewBuilder private func favoriteMenu(_ tab: TabInfo) -> some View {
         // Its own page (Arc's pinned URL), as a Pinned tab has: go back to it, keep the page it browsed to, or change it.
-        if tab.kind == .web && tab.pinnedURL != nil {
+        if tab.pinnedURL != nil {
             let away = tab.splitId == nil && tab.isAwayFromPinned
             if away {
                 Button("Back to Pinned URL") { browser.backToPinnedURL(tab.id) }
@@ -1253,9 +1253,14 @@ struct SidebarView: View {
                     Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.separateFromPinned(tab.id) }
                 }
             }
-            Menu("Edit Pinned Page") {
-                Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }.disabled(!away)
-                Button("Edit…") { editPinnedPage(tab.id) }
+            if tab.kind == .web {
+                Menu("Edit Pinned Page") {
+                    Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }.disabled(!away)
+                    Button("Edit…") { editPinnedPage(tab.id) }
+                }
+            } else if away {
+                // A tool's address isn't shown or typed: only what it shows now can become its pinned page.
+                Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }
             }
             Divider()
         }
@@ -2652,14 +2657,19 @@ private struct TabRow: View {
           if selected, let selectionMenu {
             selectionMenu()
           } else {
-            if inPinnedSection && tab.kind == .web && tab.pinnedURL != nil {
+            if inPinnedSection && tab.pinnedURL != nil {
                 if away {
                     Button("Back to Pinned URL", action: backToPinned)
                     if tab.splitId == nil { Button("Separate From Pinned Tab", action: separateFromPinned) }
                 }
-                Menu("Edit Pinned Page") {
-                    Button("Replace Pinned URL with Current", action: replacePinnedURL).disabled(!away)
-                    Button("Edit…", action: editPinnedPage)
+                if tab.kind == .web {
+                    Menu("Edit Pinned Page") {
+                        Button("Replace Pinned URL with Current", action: replacePinnedURL).disabled(!away)
+                        Button("Edit…", action: editPinnedPage)
+                    }
+                } else if away {
+                    // A tool's address isn't shown or typed: only what it shows now can become its pinned page.
+                    Button("Replace Pinned URL with Current", action: replacePinnedURL)
                 }
                 Divider()
             }

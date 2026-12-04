@@ -71,8 +71,38 @@ struct TabInfo: Identifiable, Equatable {
     /// tab is opened (loading it right away made sites that rewrite their own address push it back, a loop).
     var syncedURL: String?
 
-    /// A Favorite or a Pinned-section web tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have.
-    var keepsHomePage: Bool { kind == .web && !incognito && (pinned || listPinned || folderId != nil) }
+    /// A Favorite or a Pinned-section tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have. A tool tab
+    /// has one too (the folder Files shows, the session an agents tab shows), except the tools whose page is a live
+    /// process or a one-off capture.
+    var keepsHomePage: Bool {
+        guard !incognito, pinned || listPinned || folderId != nil else { return false }
+        switch kind {
+        case .web: return true
+        case .tool: return !Self.toolsWithoutHome.contains(toolKind ?? URL(string: url)?.host ?? "")
+        default: return false
+        }
+    }
+    /// Tools whose tab has no pinned page: a terminal is its shell (a second tab on the same address would share it), and
+    /// a screenshot or recording editor is a one-off.
+    static let toolsWithoutHome: Set<String> = ["terminal", "screenshot", "videostudio"]
+
+    /// What makes two addresses of a tool the same page: the folder Files shows, the file the editor has open, the agent
+    /// session… — not the selection, cursor line or view inside it. Tools not listed compare every key but those.
+    private static let toolPageKeys: [String: Set<String>] = [
+        "files": ["dir"], "editor": ["path"], "agents": ["run"], "notes": ["note"], "git": ["repo"],
+    ]
+    private static let toolStateKeys: Set<String> = ["sel", "line", "commit", "view", "spaceId", "theme", "sid"]
+
+    /// Whether a tool address shows a page of its own yet (an agents tab before its session starts doesn't).
+    static func toolHasPage(_ s: String) -> Bool {
+        guard let c = URLComponents(string: s), c.scheme == "melon" else { return false }
+        let items = c.queryItems ?? []
+        switch c.host {
+        case "agents": return items.contains { $0.name == "run" && !($0.value ?? "").isEmpty }
+        case "notes": return items.contains { $0.name == "note" && !($0.value ?? "").isEmpty }
+        default: return true
+        }
+    }
 
     /// Whether this tab is a Favorite or Pinned-section tab that browsed away from its pinned URL.
     var isAwayFromPinned: Bool {
@@ -83,7 +113,17 @@ struct TabInfo: Identifiable, Equatable {
     /// Two addresses of the same page: scheme (http/https), a leading "www.", a trailing "/" and the fragment don't count.
     static func samePage(_ a: String, _ b: String) -> Bool {
         func norm(_ s: String) -> String {
-            guard var c = URLComponents(string: s), c.host != nil else { return s }
+            guard var c = URLComponents(string: s), let host = c.host else { return s }
+            if c.scheme == "melon" {
+                // A tool: its kind and the keys that say which page it shows, in a fixed order.
+                let keep = toolPageKeys[host]
+                c.queryItems = (c.queryItems ?? [])
+                    .filter { i in !(i.value ?? "").isEmpty && (keep.map { $0.contains(i.name) } ?? !toolStateKeys.contains(i.name)) }
+                    .sorted { $0.name < $1.name }
+                if c.queryItems?.isEmpty == true { c.queryItems = nil }
+                c.path = ""; c.fragment = nil
+                return c.string ?? s
+            }
             c.fragment = nil
             if c.scheme == "http" { c.scheme = "https" }
             if let h = c.host?.lowercased() { c.host = h.hasPrefix("www.") ? String(h.dropFirst(4)) : h }
@@ -1141,6 +1181,7 @@ final class BrowserModel: ObservableObject {
         }
         let sameSite = hostOf(t.url) != nil && hostOf(t.url) == hostOf(home)
         r.url = home
+        if t.kind == .tool, let k = URL(string: home)?.host { r.toolKind = k }
         r.title = t.pinnedTitle ?? (URL(string: home)?.host ?? home)
         if !sameSite { r.faviconURL = nil; r.faviconCandidates = nil }
         r.canGoBack = false; r.canGoForward = false
@@ -2239,7 +2280,7 @@ final class BrowserModel: ObservableObject {
 
     /// Whether typing `url` in `t`'s address bar opens a new tab rather than navigating `t` (pure, for tests).
     nonisolated static func addressBarOpensNewTab(_ t: TabInfo, _ url: URL) -> Bool {
-        t.keepsHomePage && !t.url.isEmpty && !TabInfo.samePage(t.url, url.absoluteString)
+        t.kind == .web && t.keepsHomePage && !t.url.isEmpty && !TabInfo.samePage(t.url, url.absoluteString)
     }
 
     func goBack()    { activeTabId.flatMap { hosts[$0] }?.goBack() }
@@ -2355,7 +2396,8 @@ final class BrowserModel: ObservableObject {
             if t.keepsHomePage {
                 if t.pinnedURL == nil {
                     // Once the page has settled, so a redirect on the way (gmail.com → mail.google.com/…) isn't taken.
-                    guard !t.isLoading, let u = URL(string: t.url), u.scheme == "http" || u.scheme == "https" else { continue }
+                    guard !t.isLoading, let u = URL(string: t.url),
+                          u.scheme == "http" || u.scheme == "https" || (t.kind == .tool && TabInfo.toolHasPage(t.url)) else { continue }
                     tabs[i].pinnedURL = t.url
                     tabs[i].pinnedTitle = t.title.isEmpty || t.title == "New Tab" ? nil : t.title
                 } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, t.title != "New Tab",
@@ -2390,6 +2432,7 @@ final class BrowserModel: ObservableObject {
         } else {
             // Asleep: it wakes on its pinned page.
             tabs[i].url = home
+            if tabs[i].kind == .tool, let k = u.host { tabs[i].toolKind = k }
             tabs[i].title = tabs[i].pinnedTitle ?? (u.host ?? home)
             tabs[i].faviconURL = nil
             tabs[i].faviconCandidates = nil
@@ -2406,6 +2449,8 @@ final class BrowserModel: ObservableObject {
               let home = tabs[i].pinnedURL else { return }
         let page = tabs[i]
         var pin = TabInfo(id: UUID())
+        pin.kind = page.kind
+        if page.kind == .tool { pin.toolKind = URL(string: home)?.host ?? page.toolKind }
         pin.pinned = page.pinned                      // a Favorite's tile stays in its place in the grid
         pin.url = home
         pin.title = page.pinnedTitle ?? (URL(string: home)?.host ?? home)
@@ -2457,7 +2502,8 @@ final class BrowserModel: ObservableObject {
     /// Replace Pinned URL with Current: the page the tab shows becomes its pinned page.
     func replacePinnedURLWithCurrent(_ id: UUID) {
         guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].keepsHomePage,
-              let u = URL(string: tabs[i].url), u.scheme == "http" || u.scheme == "https" else { return }
+              let u = URL(string: tabs[i].url),
+              u.scheme == "http" || u.scheme == "https" || (tabs[i].kind == .tool && TabInfo.toolHasPage(tabs[i].url)) else { return }
         tabs[i].pinnedURL = tabs[i].url
         tabs[i].pinnedTitle = tabs[i].title.isEmpty ? nil : tabs[i].title
         tabs[i].pinnedLanding = nil

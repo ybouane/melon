@@ -118,4 +118,41 @@ final class PinnedURLTests: XCTestCase {
         XCTAssertEqual(c.info(p)?.pinnedURL, "https://home.test/away")
         XCTAssertFalse(c.info(p)!.isAwayFromPinned)
     }
+
+    /// A pinned tool tab keeps its page too: the folder Files shows, the session an agents tab shows.
+    func testPinnedToolTabsKeepTheirPage() {
+        let m = BrowserModel()
+        m.currentSpaceId = "s"
+        let files = UUID(), agents = UUID(), term = UUID()
+        m.performBatch {
+            m.insertSyncedToolTab(id: files, kind: "files", params: ["dir": "src"], title: "src", spaceId: "s", folderId: nil, listPinned: true)
+            m.insertSyncedToolTab(id: agents, kind: "agents", params: [:], title: "New session", spaceId: "s", folderId: nil, listPinned: true)
+            m.insertSyncedToolTab(id: term, kind: "terminal", params: ["sid": "t1"], title: "zsh", spaceId: "s", folderId: nil, listPinned: true)
+        }
+        let home = m.info(files)!.url
+        XCTAssertEqual(m.info(files)?.pinnedURL, home)
+        // The selection inside the folder isn't another page; another folder is.
+        m.setPageForTesting(files, url: home + "&sel=src/a.ts", title: "src")
+        XCTAssertFalse(m.info(files)!.isAwayFromPinned)
+        m.setPageForTesting(files, url: "melon://files/?dir=docs", title: "docs")
+        XCTAssertTrue(m.info(files)!.isAwayFromPinned)
+        m.backToPinnedURL(files)
+        XCTAssertEqual(m.info(files)?.url, home)
+        // Files opened a file in place, then separated: the pinned tab comes back as Files on its folder.
+        m.setPageForTesting(files, url: "melon://editor/?path=src/a.ts", title: "a.ts")
+        XCTAssertTrue(m.info(files)!.isAwayFromPinned)
+        m.separateFromPinned(files)
+        let pin = m.visibleTabs.first { $0.listPinned && $0.pinnedURL == home }!
+        XCTAssertEqual(pin.kind, .tool); XCTAssertEqual(pin.toolKind, "files"); XCTAssertEqual(pin.url, home)
+        // An agents tab has a page once its session starts; another session is away from it.
+        XCTAssertNil(m.info(agents)?.pinnedURL)
+        m.setPageForTesting(agents, url: "melon://agents/?run=r1", title: "Fix the build")
+        m.togglePinnedSection(agents); m.togglePinnedSection(agents)
+        XCTAssertEqual(m.info(agents)?.pinnedURL, "melon://agents/?run=r1")
+        m.setPageForTesting(agents, url: "melon://agents/?run=r2", title: "Other")
+        XCTAssertTrue(m.info(agents)!.isAwayFromPinned)
+        // A terminal is its shell: no pinned page.
+        XCTAssertNil(m.info(term)?.pinnedURL)
+        XCTAssertFalse(m.info(term)!.keepsHomePage)
+    }
 }

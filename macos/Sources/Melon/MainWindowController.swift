@@ -1975,7 +1975,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         EngineBridge.shared.engine?.setCrossSiteLinkObserver? { view, url in
             for wc in Self.all {
                 guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
-                guard wc.browser.info(id)?.keepsHomePage == true, let u = URL(string: url) else { return false }
+                guard let t = wc.browser.info(id), t.kind == .web, t.keepsHomePage, let u = URL(string: url) else { return false }
                 DispatchQueue.main.async { wc.openLittleArc(u) }
                 return true
             }
