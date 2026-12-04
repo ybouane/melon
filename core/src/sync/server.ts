@@ -18,7 +18,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createConnection, createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
-import { extname, join, normalize, resolve as resolvePath, sep } from "node:path";
+import { dirname, extname, isAbsolute, join, normalize, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -653,12 +653,27 @@ export async function startSyncServer(
       // Only the shell names a file (a tool page could otherwise read any video on the Mac), and only a video.
       if (headers["x-melon-origin"]) return deny403(w, "only the app can name a recording file");
       let file = "";
+      let pending = false;
       try {
-        file = String((JSON.parse(body.toString("utf8")) as { path?: unknown }).path ?? "");
+        const o = JSON.parse(body.toString("utf8")) as { path?: unknown; pending?: unknown };
+        file = String(o.path ?? "");
+        pending = o.pending === true;
       } catch {
         /* not JSON */
       }
-      const st = /\.(mp4|mov|m4v)$/i.test(file) && existsSync(file) ? statSync(file) : null;
+      // `pending`: a file the app is still making (the camera without its background). Its address is given out now and
+      // answers 404 until the file is there (the app moves it into place complete).
+      const video = /\.(mp4|mov|m4v)$/i.test(file) && isAbsolute(file);
+      const st = video && existsSync(file) ? statSync(file) : null;
+      if (pending && video && !st && existsSync(dirname(file))) {
+        const id = randomUUID();
+        clipFiles.set(id, { path: file, size: -1 });
+        while (clipFiles.size > STASH_CAP) clipFiles.delete(clipFiles.keys().next().value!);
+        w.head(200, { "content-type": "application/json" });
+        w.write(Buffer.from(JSON.stringify({ id })));
+        w.end();
+        return;
+      }
       if (!st?.isFile()) {
         w.head(400, { "content-type": "application/json" });
         w.write(Buffer.from(JSON.stringify({ error: "no such recording" })));
@@ -674,7 +689,20 @@ export async function startSyncServer(
       return;
     }
     if (path.startsWith("/clip/") && method === "GET" && clipFiles.has(url.slice(6).split("?")[0] ?? "")) {
-      void serveClipFile(clipFiles.get(url.slice(6).split("?")[0]!)!, headers["range"], w);
+      const id = url.slice(6).split("?")[0]!;
+      const f = clipFiles.get(id)!;
+      if (f.size < 0) {
+        // Still being made.
+        const st = existsSync(f.path) ? statSync(f.path) : null;
+        if (!st?.isFile()) {
+          w.head(404, { ...CORS, "content-type": "application/json", "cache-control": "no-store" });
+          w.write(Buffer.from(JSON.stringify({ error: "not ready" })));
+          w.end();
+          return;
+        }
+        f.size = st.size;
+      }
+      void serveClipFile(f, headers["range"], w);
       return;
     }
     if (path === "/clip" && method === "POST") {
