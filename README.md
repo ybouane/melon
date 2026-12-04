@@ -7,13 +7,14 @@ Built by **[@ybouane](https://x.com/ybouane)** · see also [FlashRaw](https://fl
 
 **The browser where every project is its own world.**
 
-[**⬇ Download Melon**](https://melon.surf) · [melon.surf](https://melon.surf)
+[**⬇ Download Melon for Mac**](https://melon.surf) · [**Melon Mobile for iPhone on the App Store**](https://apps.apple.com/app/melon-browser/id6841329445) · [melon.surf](https://melon.surf)
 
 Real Chromium · Manifest V3 extensions · Claude & Codex · Your own servers · End-to-end encrypted sync · Open source
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Chromium 158](https://img.shields.io/badge/Chromium-158-4285F4.svg)](engine/README.md)
 [![macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](https://melon.surf)
+[![App Store](https://img.shields.io/badge/App_Store-iPhone-0D96F6.svg?logo=apple&logoColor=white)](https://apps.apple.com/app/melon-browser/id6841329445)
 
 Melon is a Chromium browser built around **Spaces**. A Space is a project: its tabs, terminal, editor, git and AI
 agents live together, opened in the right folder. Switch projects from the sidebar and everything switches with you.
@@ -123,8 +124,8 @@ end-to-end encrypted: the sync service stores your data but cannot read it.**
 - **Open cryptography.** The vault design (ChaCha20-Poly1305 records, HKDF-derived keys, HPKE for key hand-off) is
   specified in [docs/SYNC-E2E.md](docs/SYNC-E2E.md), and the code is here to read.
 
-Melon Mobile, an iPhone companion that opens the same Spaces and attaches to the same terminals and agents, lives in
-[`ios/`](ios).
+Melon Mobile, the iPhone companion that opens the same Spaces and attaches to the same terminals and agents, is
+[free on the App Store](https://apps.apple.com/app/melon-browser/id6841329445); its source lives in [`ios/`](ios).
 
 | | |
 |---|---|
