@@ -270,7 +270,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const sh = clip?.h || 720;
 
   // Filmstrip (sampled thumbnails) for the timeline, from a separate <video> on the already-fetched bytes. A stacked
-  // file shows its colour half.
+  // file shows its colour half over its glass (the tint on a neutral tone), through its alpha half.
   useEffect(() => {
     if (!clip || clip.duration <= 0) return;
     let canceled = false;
@@ -285,6 +285,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     strip.width = thumbW * N;
     strip.height = thumbH;
     const sctx = strip.getContext("2d")!;
+    // Stacked: colour + glass·(1 − alpha), built with composite ops (no pixel loops).
+    const matte = stacked ? document.createElement("canvas") : null;
+    if (matte) {
+      matte.width = thumbW;
+      matte.height = thumbH;
+    }
+    const glassTone = stacked ? glassThumbTone(tint) : "";
     let i = 0;
     const next = () => {
       if (canceled) return;
@@ -300,6 +307,20 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         const vw = fv.videoWidth,
           vh = stacked ? fv.videoHeight / 2 : fv.videoHeight;
         sctx.drawImage(fv, 0, 0, vw, vh, i * thumbW, 0, thumbW, thumbH);
+        const mctx = matte?.getContext("2d");
+        if (mctx && matte) {
+          mctx.globalCompositeOperation = "copy";
+          mctx.drawImage(fv, 0, vh, vw, vh, 0, 0, thumbW, thumbH); // alpha as grey
+          mctx.globalCompositeOperation = "difference";
+          mctx.fillStyle = "#fff";
+          mctx.fillRect(0, 0, thumbW, thumbH); // 1 − alpha
+          mctx.globalCompositeOperation = "multiply";
+          mctx.fillStyle = glassTone;
+          mctx.fillRect(0, 0, thumbW, thumbH); // glass · (1 − alpha)
+          sctx.globalCompositeOperation = "lighter";
+          sctx.drawImage(matte, i * thumbW, 0);
+          sctx.globalCompositeOperation = "source-over";
+        }
       } catch {
         /* not decodable yet */
       }
@@ -311,7 +332,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       canceled = true;
       fv.src = "";
     };
-  }, [clip, stacked]);
+  }, [clip, stacked, tint]);
 
   const aspect = aspectById(style.aspect);
   const frameOpts: FrameOpts = useMemo(
@@ -1054,3 +1075,13 @@ const VIDEO_CSS = `
 .vx-card__foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle)}
 .vx-card__hint{font-size:11.5px;color:var(--text-faint)}
 `;
+
+/** The glass in a timeline thumbnail: the window's tint over a neutral mid tone, opaque. */
+function glassThumbTone(tint: string | null): string {
+  const m = /rgba\((\d+), (\d+), (\d+), ([\d.]+)\)/.exec(tint ?? "");
+  const base = 118;
+  if (!m) return `rgb(${base}, ${base}, ${base + 6})`;
+  const a = Number(m[4]);
+  const mix = (c: string) => Math.round(Number(c) * a + base * (1 - a));
+  return `rgb(${mix(m[1]!)}, ${mix(m[2]!)}, ${mix(m[3]!)})`;
+}
