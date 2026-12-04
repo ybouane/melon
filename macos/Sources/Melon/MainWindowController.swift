@@ -3160,6 +3160,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Open a URL in a Little Arc peek window (promote → a real tab).
     /// Close Little Melon if it shows one of these tools (the capture editors replace each other).
+    /// Test hook: run `js` in the Little Melon page (the result is logged).
+    func testEvalInPeek(_ js: String) {
+        guard let h = littleArc.presentedHost else { NSLog("[Melon] peekeval: no peek"); return }
+        h.evaluateJS(js) { r in NSLog("%@", "[Melon] peekeval: \(r ?? "nil")") }
+    }
+
     func closeLittleArcIfTool(_ kinds: Set<String>) {
         guard let u = littleArc.presentedURL, let k = BrowserModel.toolKind(for: u.absoluteString), kinds.contains(k) else { return }
         littleArc.dismiss()

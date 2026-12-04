@@ -116,6 +116,8 @@ enum VaultTestHook {
                let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
                 RecordingController.shared.begin(tabId: id, browser: b, over: w)
             }
+        case "peekeval":      // `peekeval <js>`: run JS in the Little Melon page; the result goes to the log
+            if parts.count == 2 { (MainWindowController.frontmost ?? NSApp.windows.compactMap { $0.windowController as? MainWindowController }.first)?.testEvalInPeek(parts[1]) }
         case "stoprecord":
             Task { await RecordingController.shared.stopAndSave() }
         case "shotwindow":    // `shotwindow <path>`: the front window as it looks on screen, as Screenshot ▸ Window takes it
