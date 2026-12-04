@@ -405,6 +405,8 @@ final class ChromeBackgroundView: NSView {
     /// fully in, then hides. `settled` runs once the change is complete (at once when not animated), which is when the
     /// window may turn opaque again.
     func apply(hex: String?, hex2: String? = nil, background bg: SpaceBackground, animated: Bool, settled: (() -> Void)? = nil) {
+        lastLook = (hex, hex2, bg)
+        mirror?.apply(hex: hex, hex2: hex2, background: bg, animated: animated)
         let duration: CFTimeInterval = 0.42
         let wasTranslucent = !glass.isHidden
         generation += 1
@@ -467,6 +469,30 @@ final class ChromeBackgroundView: NSView {
         }
     }
     private var generation = 0
+
+    /// The look last applied, so another background (a glass recording's backdrop) can show the same.
+    private(set) var lastLook: (hex: String?, hex2: String?, background: SpaceBackground)?
+    /// A copy elsewhere that follows every look this one gets (a Space switch while recording).
+    weak var mirror: ChromeBackgroundView?
+
+    /// Round the background's corners (a backdrop window has no window mask to shape it).
+    func setCornerRadius(_ r: CGFloat) {
+        wantsLayer = true
+        layer?.cornerRadius = r
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.cornerRadius = r }
+        if let v = glass as? NSVisualEffectView {
+            let mask = NSImage(size: NSSize(width: 2 * r + 1, height: 2 * r + 1), flipped: false) { rect in
+                NSColor.black.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r).fill()
+                return true
+            }
+            mask.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r)
+            mask.resizingMode = .stretch
+            v.maskImage = mask
+        }
+    }
 
     /// Liquid Glass drops its tint while its window isn't the active one, so a Glass Space's window went grey whenever
     /// another app was in front. While inactive, the tint is laid on as a layer of its own (on macOS 26 the surface
