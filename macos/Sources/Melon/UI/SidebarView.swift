@@ -805,11 +805,12 @@ struct SidebarView: View {
                     // The whole empty area below the last tab is a "move to the end" drop target — not a
                     // thin sliver — so dropping anywhere under the list reliably reorders to the end. Outside the lazy
                     // stack, which would give it only its minimum height.
-                    Color.clear
+                    // Like a title bar, it moves the window when dragged and zooms it on a double-click; a plain click
+                    // ends a selection.
+                    WindowDragArea(onClick: { browser.clearSidebarSelection() })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minHeight: 40)
                         .contentShape(Rectangle())
-                        .onTapGesture { browser.clearSidebarSelection() }   // a click on empty space ends a selection
                         .contextMenu { sidebarMenu }
                         .overlay(alignment: .top) {
                             if endDropTargeted {
@@ -3530,19 +3531,37 @@ private struct NoWindowDrag: NSViewRepresentable {
     }
 }
 
-/// Lets the empty part of the sidebar's top strip move the window, and double-click zoom it, as a title bar does.
+/// Lets an empty part of the sidebar (its top strip, the space under the tabs) move the window, and double-click zoom
+/// it, as a title bar does. A press that doesn't move is a click (`onClick`).
 private struct WindowDragArea: NSViewRepresentable {
+    var onClick: (() -> Void)? = nil
     func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? DragView)?.onClick = onClick }
     private final class DragView: NSView {
+        var onClick: (() -> Void)?
         override var mouseDownCanMoveWindow: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        /// Only a plain left press is ours: a right- or control-click passes through to the area's SwiftUI menu.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let e = NSApp.currentEvent, e.type == .leftMouseDown || e.type == .leftMouseDragged || e.type == .leftMouseUp,
+                  !e.modifierFlags.contains(.control) else { return nil }
+            return super.hitTest(point)
+        }
         override func mouseDown(with event: NSEvent) {
             guard let w = window else { return }
             if event.clickCount == 2 {
                 MelonWindowZoom.titleBarDoubleClick(w)
                 return
             }
-            w.performDrag(with: event)
+            // Wait for the press to become a drag (a few points of movement) or end as a click.
+            let start = event.locationInWindow
+            while let e = w.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+                if e.type == .leftMouseUp { onClick?(); return }
+                if hypot(e.locationInWindow.x - start.x, e.locationInWindow.y - start.y) >= 3 {
+                    w.performDrag(with: event)
+                    return
+                }
+            }
         }
     }
 }
