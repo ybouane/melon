@@ -78,7 +78,7 @@ final class CameraRecorder: NSObject {
 
     /// Start the camera and its file, and show the bubble over `window`. False when there's no camera to use.
     func start(over window: NSWindow?) async -> Bool {
-        CameraPreview.shared.stop()   // the chooser's preview holds the camera
+        await CameraPreview.shared.stopAndWait()   // the chooser's preview holds the camera
         guard session == nil, await Self.requestAccess(),
               let device = Self.chosenCamera(),
               let input = try? AVCaptureDeviceInput(device: device) else { return false }
@@ -143,9 +143,10 @@ final class CameraRecorder: NSObject {
     /// The bubble's window, so a full-screen capture can leave it out.
     var bubbleWindowNumber: Int? { bubble.windowNumber }
 
-    /// Stop and finish the file. The camera's file and how many seconds after `screenStart` (host time) it began, or
-    /// nil when nothing was recorded.
-    func stop(screenStart: CMTime?) async -> (url: URL, offset: Double)? {
+    /// Stop and finish the file. The camera's file, how many seconds after `screenStart` (host time) it began, and where
+    /// its bubble was on screen when it stopped (the editor starts the camera there); nil when nothing was recorded.
+    func stop(screenStart: CMTime?) async -> (url: URL, offset: Double, bubble: NSRect?)? {
+        let bubbleFrame = bubble.frame
         bubble.hide()
         guard let session, let sink, let url else { return nil }
         self.session = nil; self.sink = nil; self.url = nil
@@ -154,7 +155,7 @@ final class CameraRecorder: NSObject {
         }
         guard let first = await sink.finish() else { try? FileManager.default.removeItem(at: url); return nil }
         let offset = screenStart.map { CMTimeGetSeconds(CMTimeSubtract(first, $0)) } ?? 0
-        return (url, offset.isFinite ? offset : 0)
+        return (url, offset.isFinite ? offset : 0, bubbleFrame)
     }
 }
 
@@ -230,6 +231,7 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
 private final class CameraBubble {
     private var panel: NSPanel?
     var windowNumber: Int? { panel?.windowNumber }
+    var frame: NSRect? { panel?.frame }
 
     func show(session: AVCaptureSession, over window: NSWindow?) {
         hide()
@@ -296,11 +298,21 @@ final class CameraPreview: ObservableObject {
         }
     }
 
-    /// Stop and release the camera (waits for it, so a recording can take the camera right after).
+    /// Stop and release the camera, off the main thread (stopping a camera takes a moment; waiting for it here froze
+    /// the window).
     func stop() {
         guard let s = session else { return }
         session = nil
-        queue.sync { s.stopRunning() }
+        queue.async { s.stopRunning() }
+    }
+
+    /// Stop it and wait until the camera is free, so a recording can take it right after.
+    func stopAndWait() async {
+        let s = session
+        session = nil
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            queue.async { s?.stopRunning(); c.resume() }
+        }
     }
 }
 

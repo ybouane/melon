@@ -40,11 +40,13 @@ final class RecordingController {
         }
         self.browser = browser
         self.parentWindow = window
+        self.scope = scope
         // Square off the card corners for a tab recording so the captured rectangle is clean (no rounded
         // corners leaking the space-color frame). Restored on stop.
         flattenedCard = (scope == .tab)
         if flattenedCard { browser.hostView?.setCardCornersFlat(true) }
         let contentRect: CGRect? = (scope == .tab) ? contentRectInWindow(view: view, window: window) : nil
+        self.contentRect = contentRect
         Task {
             do {
                 // The camera first (its bubble must exist for a full-screen capture to leave it out).
@@ -65,6 +67,34 @@ final class RecordingController {
     }
     private var flattenedCard = false
     private var withCamera = false
+    private var scope: ScreenRecorder.Scope = .tab
+    /// The tab's page in its window (top-left origin), for a tab recording.
+    private var contentRect: CGRect?
+
+    /// What the recording shows, on screen (AppKit coordinates) as it is now.
+    private func capturedRect(_ window: NSWindow) -> CGRect {
+        let wf = window.frame
+        switch scope {
+        case .tab:
+            guard let c = contentRect else { return wf }
+            return CGRect(x: wf.minX + c.minX, y: wf.maxY - c.maxY, width: c.width, height: c.height)
+        case .window: return wf
+        case .display: return (window.screen ?? NSScreen.main)?.frame ?? wf
+        }
+    }
+
+    /// The camera bubble's place in the recording, as the editor takes it: its centre (share of the width, and of the
+    /// height from the top) and its size (share of the shorter side). Nil when it wasn't over the recording.
+    private func cameraPlace(_ bubble: NSRect?, in window: NSWindow) -> String? {
+        guard let b = bubble else { return nil }
+        let c = capturedRect(window)
+        guard c.width > 0, c.height > 0, c.intersects(b) else { return nil }
+        func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
+        let x = clamp((b.midX - c.minX) / c.width)
+        let y = clamp((c.maxY - b.midY) / c.height)
+        let s = clamp(b.width / min(c.width, c.height))
+        return String(format: "%.4f,%.4f,%.4f", x, y, s)
+    }
 
     /// Stop the active recording and open it in the Video Studio modal (the recording counterpart of the
     /// screenshot studio — trim, frame, export). Falls back to revealing the file if anything is missing.
@@ -110,18 +140,31 @@ final class RecordingController {
                                                      spaceId: spaceId, over: window)
                 return
             }
+            let place = self.cameraPlace(camera.bubble, in: window)
             CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json", body: Self.pathBody(camera.url)) { cresp in
                 let camId = cresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
                 NSLog("%@", "[Melon] stopAndSave: camera clip=\(camId ?? "none") offset=\(camera.offset)")
-                ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, radius: radius, fps: fps,
-                                                     alphaStacked: alphaStacked, tint: tint, spaceId: spaceId, over: window)
+                // The camera without its background (the editor's Cutout style) is made now, in the background; the
+                // editor gets its address at once and loads it when it's there.
+                let cutout = camera.url.deletingPathExtension().appendingPathExtension("cutout.mp4")
+                CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json",
+                                   body: Self.pathBody(cutout, pending: true)) { mresp in
+                    let matteId = mresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
+                    if matteId != nil { Task { _ = await CameraMatte.make(from: camera.url, to: cutout) } }
+                    ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, camPlace: place,
+                                                         camCutoutId: matteId, radius: radius, fps: fps,
+                                                         alphaStacked: alphaStacked, tint: tint, spaceId: spaceId, over: window)
+                }
             }
         }
     }
 
     /// `{"path": …}` naming a recording file for the Core to serve.
-    private static func pathBody(_ url: URL) -> Data {
-        (try? JSONSerialization.data(withJSONObject: ["path": url.path])) ?? Data()
+    /// `pending`: a file still being made (its address works once it's there).
+    private static func pathBody(_ url: URL, pending: Bool = false) -> Data {
+        var o: [String: Any] = ["path": url.path]
+        if pending { o["pending"] = true }
+        return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
     }
 
     /// The web-content view's rect in TOP-LEFT window coordinates (what ScreenCaptureKit's sourceRect
