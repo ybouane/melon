@@ -13,6 +13,7 @@
  * full-window capture come out with the same proportions.
  */
 import { drawBackground, getBgSource, isTransparentBg, lumIn } from "./studioBackgrounds.js";
+import { captionFont, studioFont, titleFont } from "./studioFonts.js";
 import type { ShadowLevel, StudioStyle } from "./studioStyle.js";
 
 export interface Pt {
@@ -90,15 +91,15 @@ export function isFramed(o: FrameOpts): boolean {
   );
 }
 
-export const TITLE_WEIGHT = 700;
-const TITLE_TRACK = -0.022; // em — tighter tracking reads as a designed headline
-const CAPTION_WEIGHT = 400;
-
 export function titleFontCss(o: FrameOpts, px: number): string {
-  return `${TITLE_WEIGHT} ${px}px "${o.style.titleFont}", "Inter", sans-serif`;
+  return titleFont(o.style.titleFont, px);
 }
 export function captionFontCss(o: FrameOpts, px: number): string {
-  return `${CAPTION_WEIGHT} ${px}px "${o.style.captionFont}", "Inter", sans-serif`;
+  return captionFont(o.style.captionFont, px);
+}
+/** Headline tracking in px for the title face (a designed headline is tightened; display serifs less so). */
+function titleTrack(o: FrameOpts, px: number): number {
+  return px * studioFont(o.style.titleFont).track;
 }
 
 /** Output geometry: margins, a title/subtitle block above (or below) the card, the card, grown to a preset aspect
@@ -143,7 +144,7 @@ export function computeGeo(mediaW: number, mediaH: number, o: FrameOpts): Geo {
   const titleLineH = titlePx * 1.14;
   const captionLineH = captionPx * 1.42;
   const wrapW = Math.max(sw * 0.96, 200 * u);
-  const titleLines = wrapLines(o.title, titleFontCss(o, titlePx), wrapW, titlePx * TITLE_TRACK);
+  const titleLines = wrapLines(o.title, titleFontCss(o, titlePx), wrapW, titleTrack(o, titlePx));
   const captionLines = wrapLines(o.caption, captionFontCss(o, captionPx), wrapW);
   const hasText = titleLines.length + captionLines.length > 0;
   const innerGap = titleLines.length && captionLines.length ? captionPx * 0.6 : 0;
@@ -394,7 +395,7 @@ function drawText(ctx: CanvasRenderingContext2D, geo: Geo, o: FrameOpts, S: numb
   if (geo.titleLines.length) {
     ctx.fillStyle = light ? "#ffffff" : "#111114";
     ctx.font = titleFontCss(o, geo.titlePx);
-    setTracking(ctx, geo.titlePx * TITLE_TRACK);
+    setTracking(ctx, titleTrack(o, geo.titlePx));
     geo.titleLines.forEach((ln, i) => ctx.fillText(ln, geo.textX, geo.titleStartY + i * geo.titleLineH));
     setTracking(ctx, 0);
   }
