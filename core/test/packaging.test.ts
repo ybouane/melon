@@ -17,6 +17,7 @@ import {
   renderLaunchdPlist,
   renderSchtasksArgs,
   renderSystemdUnit,
+  stripNoNewPrivileges,
   renderWinswXml,
   type ServiceSpec,
 } from "../src/remote/service.js";
@@ -44,6 +45,7 @@ test(
       /ExecStart=\/home\/u\/\.melon-service\/current\/bin\/melon-service serve --home \/home\/u\/\.melon-service\/data --host 127\.0\.0\.1 --port 43117 --managed service/,
     );
     assert.match(unit, /Restart=on-failure/);
+    assert.doesNotMatch(unit, /NoNewPrivileges/, "terminals and agents must be able to sudo");
     assert.match(unit, /WantedBy=default\.target/);
     assert.doesNotMatch(
       unit,
@@ -240,4 +242,16 @@ test("no cloud at all (self-built): direct access -> invitation link -> approval
   await dev.router.dispose();
   host.ctx.getDb()?.close();
   dev.ctx.getDb()?.close();
+});
+
+test("an installed unit loses NoNewPrivileges and keeps everything else", () => {
+  const old = renderSystemdUnit(spec).replace(
+    "PrivateTmp=no",
+    "# Hardening that does not interfere with a development environment\nNoNewPrivileges=yes\nPrivateTmp=no",
+  ).replace("--port 43117", "--port 50000");
+  const fixed = stripNoNewPrivileges(old);
+  assert.doesNotMatch(fixed, /NoNewPrivileges|Hardening that does not/);
+  assert.match(fixed, /--port 50000/);
+  assert.match(fixed, /PrivateTmp=no/);
+  assert.equal(stripNoNewPrivileges(fixed), fixed, "nothing left to change the second time");
 });

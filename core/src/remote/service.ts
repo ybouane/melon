@@ -99,8 +99,7 @@ TimeoutStopSec=20
 Environment=MELON_HOME=${s.home}
 StandardOutput=append:${s.logFile}
 StandardError=append:${s.logFile}
-# Hardening that does not interfere with a development environment
-NoNewPrivileges=yes
+# Privileges are not locked down: terminals and agents inherit them, and sudo, su and other setuid tools must work.
 PrivateTmp=no
 
 [Install]
@@ -193,6 +192,24 @@ export async function localService(
   return { manager: "none", installed: false, running: false, detail: "no supported service manager on this platform" };
 }
 
+/** Units written before 0.9.46 set NoNewPrivileges=yes, which every terminal and agent inherits (sudo fails with
+ *  "the no new privileges flag is set"). Take it out of an installed unit, keeping the rest of it as it is (its port,
+ *  user and launcher). Whether the unit changed. Runs on every start/restart, so a self-update fixes older servers. */
+export function stripNoNewPrivileges(unit: string): string {
+  return unit
+    .replace(/^# Hardening that does not interfere with a development environment\n/m, "")
+    .replace(/^NoNewPrivileges=.*\n?/gm, "");
+}
+function dropNoNewPrivileges(): boolean {
+  const path = unitPath();
+  if (!existsSync(path)) return false;
+  const before = readFileSync(path, "utf8");
+  const after = stripNoNewPrivileges(before);
+  if (after === before) return false;
+  writeFileSync(path, after);
+  return true;
+}
+
 async function systemd(action: ServiceAction, s: ServiceSpec): Promise<ServiceStatus> {
   const ctl = (...a: string[]) => run("systemctl", ["--user", ...a]);
   let detail: string | undefined;
@@ -212,6 +229,7 @@ async function systemd(action: ServiceAction, s: ServiceSpec): Promise<ServiceSt
     rmSync(unitPath(), { force: true });
     await ctl("daemon-reload");
   } else if (action !== "status") {
+    if ((action === "start" || action === "restart") && dropNoNewPrivileges()) await ctl("daemon-reload");
     const r = await ctl(action, `${SERVICE_NAME}.service`);
     if (!r.ok) throw new Error(`systemctl ${action} failed: ${r.out.trim()}`);
   }
