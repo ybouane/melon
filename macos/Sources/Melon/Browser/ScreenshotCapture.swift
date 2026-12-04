@@ -21,6 +21,7 @@ final class ScreenshotCapture: NSObject {
     /// Entry point — used by the toolbar / omnibar / ⇧⌘S. Shows the chooser over `window`.
     func begin(browser: BrowserModel, over window: NSWindow) {
         guard browser.activeTabId != nil else { return }
+        InWindowPanel.dismiss()   // the controls popover it was started from goes away
         presentChooser(over: window) { [weak self] mode in
             self?.capture(mode, browser: browser, over: window)
         }
