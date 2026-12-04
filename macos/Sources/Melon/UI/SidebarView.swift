@@ -3677,7 +3677,6 @@ private struct SidebarAddressField: View {
                 }
             }
             Spacer(minLength: 0)
-            if #available(macOS 13.0, *) { RecordingStopPill() }
             trailing
         }
         .padding(.leading, 10).padding(.trailing, 2).frame(height: 34)

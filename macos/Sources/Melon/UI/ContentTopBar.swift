@@ -60,7 +60,6 @@ struct PaneHeader: View {
                         .onMiddleClick { if info?.isLoading != true, info?.kind != .tool { browser.openHistoryInNewTab(tabId, offset: 0) } }
                     }
                     capsule
-                    if #available(macOS 13.0, *), !labelOnly { RecordingStopPill() }
                     if focused && !labelOnly {
                         if !compact {
                             downloadsButton
@@ -390,8 +389,6 @@ struct ToolHeader: View {
                 .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                 .lineLimit(1)
             Spacer(minLength: 8)
-            // A recording in progress is always stoppable, even on an inactive pane.
-            if #available(macOS 13.0, *) { RecordingStopPill() }
             if focused && !labelOnly {
                 // The editor's Save lives in this native title bar (the web pane has none) — calls the
                 // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
@@ -575,29 +572,6 @@ private struct ToolRecordAction: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(recorder.isRecording ? "Stop Recording" : "Record View")
         .accessibilityLabel(recorder.isRecording ? "Stop Recording" : "Record View")
-    }
-}
-
-/// A red "Stop recording" pill shown in the address bar while a screen recording is in progress, so you
-/// can always stop it without hunting for the floating HUD. Renders nothing when not recording.
-@available(macOS 13.0, *)
-struct RecordingStopPill: View {
-    @ObservedObject private var recorder = ScreenRecorder.shared
-    var body: some View {
-        if recorder.isRecording {
-            Button { Task { await RecordingController.shared.stopAndSave() } } label: {
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 8, height: 8)
-                    Text(recorder.formattedElapsed).font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white)
-                }
-                .padding(.horizontal, 9).frame(height: 24)
-                .background(Color.red, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain).help("Stop recording").padding(.leading, 2)
-            .accessibilityLabel("Stop recording, elapsed \(recorder.formattedElapsed)")
-        }
     }
 }
 

@@ -10,6 +10,8 @@ import SwiftUI
 final class RecordingHUD {
     static let shared = RecordingHUD()
     private var panel: NSPanel?
+    /// The HUD's window, which recordings leave out.
+    var windowNumber: Int? { panel?.windowNumber }
 
     func show() {
         guard panel == nil else { return }
