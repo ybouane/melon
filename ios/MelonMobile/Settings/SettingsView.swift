@@ -16,6 +16,20 @@ struct SettingsView: View {
         return "Melon \(v)" + (b.map { " (\($0))" } ?? "")
     }
 
+    /// A server's row, with Forget on a swipe (a server that needs pairing again is often a leftover).
+    private func serverLink(_ server: PairedServer) -> some View {
+        NavigationLink { ServerDetailView(serverId: server.id) } label: {
+            ServerRow(server: server, status: ServerList.status(model, server), link: ServerList.link(model, server))
+        }
+        .swipeActions {
+            if !model.isDemo {
+                Button("Forget", role: .destructive) {
+                    Task { await model.services?.environments.forget(environmentId: server.id) }
+                }
+            }
+        }
+    }
+
     var body: some View {
         @Bindable var phone = model.phone
         NavigationStack {
@@ -44,18 +58,24 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    ForEach(ServerList.servers(model)) { server in
-                        NavigationLink { ServerDetailView(serverId: server.id) } label: {
-                            ServerRow(server: server, status: ServerList.status(model, server), link: ServerList.link(model, server))
-                        }
-                    }
+                    ForEach(ServerList.servers(model).filter(\.pairedHere)) { server in serverLink(server) }
                     NavigationLink { PairView(initialLink: nil, embedded: true) } label: {
                         Label("Pair a Server", systemImage: "qrcode.viewfinder")
                     }
                 } header: {
                     Text("Servers")
                 } footer: {
-                    Text("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route.")
+                    Text("Scan the pairing code Melon shows on your computer or server. The connection is end-to-end encrypted and checked against the server's identity on every route. Paired servers stay when you sign out.")
+                }
+                let throughAccount = ServerList.servers(model).filter { !$0.pairedHere }
+                if !throughAccount.isEmpty {
+                    Section {
+                        ForEach(throughAccount) { server in serverLink(server) }
+                    } header: {
+                        Text("Through Your Account")
+                    } footer: {
+                        Text("Servers of Spaces you reach through your Melon account. They're forgotten when you sign out.")
+                    }
                 }
                 Section("Browsing") {
                     DefaultBrowserRow()

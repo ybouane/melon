@@ -550,6 +550,11 @@ final class AppModel {
 
     /// Follow the agent sessions of every Space whose computer the phone can reach (once each; reconnects resubscribe).
     func watchAgents() {
+        // Spaces that left the list (signed out, removed, no longer shared) stop being followed, and their servers'
+        // connections close unless another listed Space runs there.
+        let listed = Set(directory.spaces.map(\.id))
+        for id in agentActivity.watchedSpaceIds where !listed.contains(id) { agentActivity.stopWatching(spaceId: id) }
+        services?.environments.retain(spaceIds: listed)
         for space in directory.spaces where spaceHasTools(space.id) {
             let id = space.id
             Task {

@@ -29,7 +29,12 @@ struct ServerRow: View {
 
     var body: some View {
         LabeledContent {
-            ConnectionStatusLabel(status: status, link: link, font: .subheadline)
+            if case .notConnected = status {
+                // Nothing on the phone is using it: no connection is kept open for it (one opens when a Space needs it).
+                Text("Not in use").font(.subheadline).foregroundStyle(.tertiary)
+            } else {
+                ConnectionStatusLabel(status: status, link: link, font: .subheadline)
+            }
         } label: {
             Label {
                 Text(server.name)
