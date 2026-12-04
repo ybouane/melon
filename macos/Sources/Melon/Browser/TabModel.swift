@@ -334,6 +334,8 @@ final class BrowserModel: ObservableObject {
     /// Cached content thumbnails for the ⌃Tab switcher, captured ~0.6s after a tab settles (and on open).
     var tabThumbnails: [UUID: NSImage] = [:]
     private var capturingThumbnail = false
+    /// When each loading tab started, for the diagnostics trail's load times.
+    private var loadStarted: [UUID: Date] = [:]
     private var thumbCaptureWork: DispatchWorkItem?
 
     /// Capture `id`'s preview a beat after it becomes active (so it's rendered) — debounced so rapid ⌃Tab
@@ -908,6 +910,9 @@ final class BrowserModel: ObservableObject {
         wakeIfNeeded(id)
         guard hosts[id] != nil else { return }
         let prev = activeTabId
+        if prev != id, let t = info(id) {
+            Diagnostics.shared.trail("tab", "\(t.kind == .tool ? "tool:\(t.toolKind ?? "?")" : "\(t.kind)")\(t.isLoading ? " loading" : "")\(isAsleep(id) ? " asleep" : "")")
+        }
         // A split member left on screen alone (its partner closed meanwhile) brings its split back, like any other.
         if paneOrder.contains(id) && (paneOrder.count >= 2 || splitGroupMembers(of: id).count < 2) {
             activeTabId = id                      // already in the split → just focus it
@@ -1071,6 +1076,7 @@ final class BrowserModel: ObservableObject {
         hosts[id] = nil
         recordedURL[id] = nil; waking.remove(id)
         tabThumbnails[id] = nil
+        loadStarted[id] = nil
         mru.removeAll { $0 == id }
         extClosed(id)
         paneOrder.removeAll { $0 == id }
@@ -2310,6 +2316,11 @@ final class BrowserModel: ObservableObject {
         let urlChanged = tabs[idx].url != info.url
         let toolFinishedLoading = info.kind == .tool && tabs[idx].isLoading && !info.isLoading
         let webFinishedLoading = info.kind == .web && tabs[idx].isLoading && !info.isLoading
+        if !tabs[idx].isLoading && info.isLoading {
+            loadStarted[info.id] = Date()
+        } else if tabs[idx].isLoading && !info.isLoading, let began = loadStarted.removeValue(forKey: info.id) {
+            Diagnostics.shared.trail("loaded", "\(info.kind == .tool ? "tool" : "page") in \(String(format: "%.1f", Date().timeIntervalSince(began))) s")
+        }
         // MERGE, don't overwrite: the engine owns url/title/favicon/loading/nav; the MODEL owns
         // spaceId / pinned / folderId / incognito (sidebar-managed). A wholesale `tabs[idx] = info`
         // reset those on every navigation+title update — which silently un-scoped tabs (so Spaces

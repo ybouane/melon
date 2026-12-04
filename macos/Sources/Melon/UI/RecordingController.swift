@@ -34,6 +34,7 @@ final class RecordingController {
     /// Start recording `scope` for `tabId` in `browser`. The active tab's window (and, for .tab, its
     /// web-content rectangle) are resolved from the live host view.
     func start(scope: ScreenRecorder.Scope, tabId: UUID, browser: BrowserModel) {
+        Diagnostics.shared.trail("record", "start \(scope)")
         guard let view = browser.host(for: tabId)?.view, let window = view.window else {
             present(error: "The page isn't ready to record yet.")
             return
@@ -101,6 +102,7 @@ final class RecordingController {
     func stopAndSave() async {
         if flattenedCard { browser?.hostView?.setCardCornersFlat(false); flattenedCard = false }
         guard ScreenRecorder.shared.isRecording else { return }   // already stopped (Stop and a system stop together)
+        Diagnostics.shared.trail("record", "stop")
         let screen = await ScreenRecorder.shared.stop()
         let camera = withCamera ? await CameraRecorder.shared.stop(screenStart: ScreenRecorder.shared.screenStart) : nil
         withCamera = false

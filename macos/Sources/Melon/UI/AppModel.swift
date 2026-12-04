@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     /// and so the launch frame-color cache matches it (no neutral flash). See restore in `refresh()`.
     @Published var activeSpaceId: String? {
         willSet {
+            if newValue != activeSpaceId { Diagnostics.shared.trail("space") }
             if let from = spaces.firstIndex(where: { $0.id == activeSpaceId }), let to = spaces.firstIndex(where: { $0.id == newValue }) {
                 spaceSlideForward = to >= from
             }

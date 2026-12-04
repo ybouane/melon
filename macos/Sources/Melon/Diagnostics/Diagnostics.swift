@@ -73,6 +73,8 @@ final class Diagnostics: ObservableObject {
             NSLog("[Melon] diagnostics: the previous run didn't quit cleanly")
         }
         state.running = true
+        HangWatchdog.shared.onHang = { [weak self] h in self?.hung(h) }
+        HangWatchdog.shared.start()
         NSLog("[Melon] diagnostics: Melon %@ (%@) started, pid %d", CloudConfig.appVersion, canSend ? "official" : "self-build",
               ProcessInfo.processInfo.processIdentifier)
         // macOS can take a while to write a crash report, so a quick relaunch can beat it: look a few times.
@@ -117,10 +119,11 @@ final class Diagnostics: ObservableObject {
     // MARK: recording
 
     /// A failure seen while running (a renderer died, the Core exited). Logged, and sent when automatic sending is on.
-    func record(_ kind: Kind, _ message: String, process: String = "Melon", stack: String = "") {
+    func record(_ kind: Kind, _ message: String, process: String = "Melon", stack: String = "", frames: [[String: Any]] = []) {
         NSLog("[Melon] diagnostics: %@ in %@: %@", kind.rawValue, process, message)
+        trail(kind.rawValue, message)
         guard canSend, autoSend else { return }
-        queued.append(Event(kind: kind, message: message, process: process, stack: Self.scrub(stack)))
+        queued.append(Event(kind: kind, message: message, process: process, stack: Self.scrub(stack), frames: frames))
         // Batch a cascade (one failure often brings others) into a single report.
         flushTask?.cancel()
         flushTask = Task { [weak self] in
@@ -129,6 +132,114 @@ final class Diagnostics: ObservableObject {
             let batch = self.queued; self.queued = []
             await self.send(batch)
         }
+    }
+
+    // MARK: breadcrumbs
+
+    /// What happened lately (tab switches, page loads and how long they took, Space switches, recordings, hangs), sent
+    /// with a report as its `history`. Never web addresses or titles: kinds, counts and timings only.
+    private var breadcrumbs: [[String: Any]] = []
+    var testBreadcrumbs: [[String: Any]] { breadcrumbs }
+
+    func trail(_ action: String, _ detail: String? = nil) {
+        var e: [String: Any] = ["t": Int(Date().timeIntervalSince1970 * 1000), "action": action]
+        if let detail { e["detail"] = Self.scrub(detail) }
+        breadcrumbs.append(e)
+        if breadcrumbs.count > 150 { breadcrumbs.removeFirst(breadcrumbs.count - 150) }
+    }
+
+    /// The main thread didn't answer for a while (HangWatchdog). Kept for reports; a long one is sent on its own when
+    /// automatic sending is on.
+    private func hung(_ h: HangWatchdog.Hang) {
+        let secs = String(format: "%.1f s", h.seconds)
+        let lines = h.frames.enumerated().map { i, f in
+            "\(i)  \(f["image"] ?? "?")  \(f["offset"] ?? "?")" + ((f["symbol"] as? String).map { "  \($0)" } ?? "")
+        }
+        let top = h.frames.first { ($0["image"] as? String).map { !["libsystem_kernel.dylib", "libsystem_pthread.dylib"].contains($0) } ?? false }
+        let at = top.map { " in \($0["image"] ?? "?")+\($0["offset"] ?? "?")" + (($0["symbol"] as? String).map { " (\($0))" } ?? "") } ?? ""
+        if h.seconds >= HangWatchdog.reportable {
+            record(.hang, "Main thread hung \(secs)\(at)", stack: lines.joined(separator: "\n"), frames: Array(h.frames.prefix(64)))
+        } else {
+            trail("hang", secs)
+        }
+    }
+
+    /// The browser's state when a report is made: what's open and loading, the engine's processes, the system's
+    /// conditions, the settings that change performance, extensions, and this run's hangs. Counts and kinds only.
+    func snapshot() -> [String: Any] {
+        var o: [String: Any] = [:]
+        let windows = NSApp.windows.compactMap { $0.windowController as? MainWindowController }
+        o["windows"] = windows.count
+        if let b = SyncExtras.shared.browser {
+            let tabs = b.tabs
+            var kinds: [String: Int] = [:]
+            for t in tabs { kinds[t.kind == .tool ? "tool:\(t.toolKind ?? "?")" : "\(t.kind)", default: 0] += 1 }
+            o["tabs"] = ["count": tabs.count, "loading": tabs.filter(\.isLoading).count,
+                         "asleep": tabs.filter { b.isAsleep($0.id) }.count, "byKind": kinds,
+                         "panesShown": b.paneOrder.count,
+                         "active": b.activeTabId.flatMap { b.info($0) }.map { t -> [String: Any] in
+                             ["kind": t.kind == .tool ? "tool:\(t.toolKind ?? "?")" : "\(t.kind)", "loading": t.isLoading,
+                              "progress": t.progress]
+                         } ?? [:]] as [String: Any]
+        }
+        if let m = SyncExtras.shared.model { o["spaces"] = m.spaces.count }
+        let p = ProcessInfo.processInfo
+        o["system"] = [
+            "thermal": ["nominal", "fair", "serious", "critical"][min(3, p.thermalState.rawValue)],
+            "lowPower": p.isLowPowerModeEnabled,
+            "memoryPressure": Self.memoryPressure(),
+            "displays": NSScreen.screens.map { s in
+                ["w": Int(s.frame.width), "h": Int(s.frame.height), "scale": s.backingScaleFactor,
+                 "hz": s.maximumFramesPerSecond] as [String: Any]
+            },
+        ] as [String: Any]
+        o["processes"] = Self.processes()
+        let prefs = Prefs.shared
+        o["settings"] = [
+            "background": prefs.background.raw, "blockAds": prefs.blockAds, "autoPiP": prefs.autoPictureInPicture,
+            "memorySaver": EngineBridge.shared.engine?.memorySaverEnabled?() ?? true,
+            "reduceTransparency": NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+            "reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+        ] as [String: Any]
+        if let engine = EngineBridge.shared.engine {
+            o["extensions"] = engine.listExtensions().map { d in
+                ["name": d["name"] as? String ?? "?", "version": d["version"] as? String ?? "", "enabled": d["enabled"] as? Bool ?? true]
+            }
+        }
+        o["hangs"] = HangWatchdog.shared.hangs.suffix(5).map { h in
+            ["at": Int(h.at.timeIntervalSince1970 * 1000), "seconds": (h.seconds * 100).rounded() / 100, "samples": h.samples,
+             "frames": Array(h.frames.prefix(30))] as [String: Any]
+        }
+        return o
+    }
+
+    /// The kernel's memory-pressure level: normal, warning or critical.
+    private static func memoryPressure() -> String {
+        var level: Int32 = 0, size = MemoryLayout<Int32>.size
+        sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        return level >= 4 ? "critical" : level >= 2 ? "warning" : "normal"
+    }
+
+    /// Melon and its engine's child processes (renderers, GPU, utilities): CPU % and memory.
+    private static func processes() -> [[String: Any]] {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-A", "-o", "pid=,ppid=,pcpu=,rss=,comm="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        ps.standardError = FileHandle.nullDevice
+        guard (try? ps.run()) != nil else { return [] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        ps.waitUntilExit()
+        var out: [[String: Any]] = []
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let f = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
+            guard f.count == 5, let pid = Int32(f[0]), let ppid = Int32(f[1]), pid == me || ppid == me else { continue }
+            let name = (String(f[4]) as NSString).lastPathComponent
+            out.append(["name": name, "cpu": Double(f[2]) ?? 0, "rssMb": (Int(f[3]) ?? 0) / 1024])
+        }
+        return out.sorted { ($0["cpu"] as? Double ?? 0) > ($1["cpu"] as? Double ?? 0) }
     }
 
     /// Send the crash the sidebar notice is asking about.
@@ -220,6 +331,8 @@ final class Diagnostics: ObservableObject {
                 return o
             },
         ]
+        body["history"] = breadcrumbs
+        if first.kind == .hang { body["state"] = snapshot() }
         if let r = first.report, r.data.count <= 2 << 20 {
             body["attachments"] = [["kind": "log", "name": r.name, "contentType": "application/json", "base64": r.data.base64EncodedString()]]
         }
@@ -237,6 +350,10 @@ final class Diagnostics: ObservableObject {
     func submitFeedback(kind: String, comment: String, email: String?, screenshot: Data?, includeLog: Bool,
                         progress: (@MainActor (Double) -> Void)? = nil) async throws -> String {
         var body = feedbackBody(kind: kind, comment: comment, email: email)
+        if includeLog {
+            body["history"] = breadcrumbs
+            body["state"] = snapshot()
+        }
         var attachments: [[String: Any]] = []
         if let screenshot, let jpeg = Self.jpeg(screenshot) {
             attachments.append(["kind": "raster", "name": "window.jpg", "contentType": "image/jpeg", "base64": jpeg.base64EncodedString()])
