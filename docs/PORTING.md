@@ -73,7 +73,7 @@ Still open:
 | Local transport | the shell talks to the Core over a Unix socket with file modes. Windows needs a named pipe with a current-user ACL (or AF_UNIX); decide together with the engine side |
 | File permissions | `0600`/`0700` mean nothing on Windows; secret and identity files need ACLs |
 | Secrets master key | macOS Keychain today; Windows Credential Manager/DPAPI, Linux Secret Service with a file fallback |
-| Agent CLIs | detection looks in Unix locations and asks a login shell; add Windows locations and `PATH`/`PATHEXT` lookup |
+| Agent CLIs | `claude.exe` / `codex.exe` are found on `PATH` and in the home folders; npm's `.cmd` shims are not supported yet, and detection has not run on Windows |
 | SSH | uses `ssh` from `PATH`; askpass and `-tt` behaviour need checking with Windows OpenSSH |
 | Services | systemd/launchd/Windows definitions exist; Windows self-update is not implemented |
 | zstd | compressed Codex rollouts need Node 22.15+; the stated minimum is 22.13 |

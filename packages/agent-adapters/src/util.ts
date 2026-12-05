@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { access, constants } from "node:fs/promises";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /**
  * A push-driven async queue: producers call push()/close(); consumers `for await`.
@@ -40,12 +40,17 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   }
 }
 
+/** The file a program called `bin` has on `platform`. On Windows only real executables count: a `.cmd` shim (what npm
+ *  installs) can't be spawned without a shell. */
+export function executableName(bin: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? `${bin}.exe` : bin;
+}
+
 /** Resolve a binary name on PATH; returns the absolute path or null. */
-export async function which(bin: string, searchPath: string = process.env.PATH ?? ""): Promise<string | null> {
-  const path = searchPath;
-  for (const dir of path.split(delimiter)) {
+export async function which(bin: string, searchPath: string = process.env.PATH ?? "", platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  for (const dir of searchPath.split(platform === "win32" ? ";" : ":")) {
     if (!dir) continue;
-    const full = join(dir, bin);
+    const full = join(dir, executableName(bin, platform));
     try {
       await access(full, constants.X_OK);
       return full;

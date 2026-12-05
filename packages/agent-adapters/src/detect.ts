@@ -14,20 +14,20 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { ModelInfo, ProviderHealth } from "@melon/types";
 import { CodexRpcClient } from "./codexRpc.js";
-import { which } from "./util.js";
+import { executableName, which } from "./util.js";
 
 const HOME = homedir();
 const CLAUDE_FALLBACKS = [
-  join(HOME, ".local/bin/claude"),
-  join(HOME, ".claude/local/claude"),
+  join(HOME, ".local/bin", executableName("claude")), // the native installer, on every OS
+  join(HOME, ".claude/local", executableName("claude")),
   "/opt/homebrew/bin/claude",
   "/usr/local/bin/claude",
 ];
 const CODEX_FALLBACKS = [
   "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
   "/Applications/Codex.app/Contents/Resources/codex",
-  join(HOME, ".codex/bin/codex"),
-  join(HOME, ".local/bin/codex"),
+  join(HOME, ".codex/bin", executableName("codex")),
+  join(HOME, ".local/bin", executableName("codex")),
   "/opt/homebrew/bin/codex",
   "/usr/local/bin/codex",
 ];
@@ -92,6 +92,7 @@ async function newestInstalled(name: string): Promise<string | null> {
 
 /** Where the person's login shell finds `name` (their real PATH), or null. */
 async function loginShellWhich(name: string): Promise<string | null> {
+  if (process.platform === "win32") return null; // programs get the user's PATH from Windows itself
   const shell = process.env.SHELL && process.env.SHELL.startsWith("/") ? process.env.SHELL : "/bin/zsh";
   const { code, out } = await run(shell, ["-lic", `command -v ${name}`], 5000);
   if (code !== 0) return null;
@@ -100,7 +101,8 @@ async function loginShellWhich(name: string): Promise<string | null> {
 }
 
 /** `name` in the bin folders of Node version managers and package managers (nvm, volta, fnm, bun, npm/pnpm globals). */
-async function versionManagerBins(name: string): Promise<string[]> {
+async function versionManagerBins(command: string): Promise<string[]> {
+  const name = executableName(command);
   const out = [
     join(HOME, ".bun/bin", name),
     join(HOME, ".volta/bin", name),
