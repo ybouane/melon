@@ -3,8 +3,8 @@
  * disk; the external Space store lives under the OS app-support dir, keyed by Space id —
  * repos are referenced by path and never touched by default.
  */
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { defaultHome } from "./platform.js";
 
 export interface Config {
   /** Root of the external store (Tier 1). */
@@ -17,7 +17,7 @@ export interface Config {
 
 export function loadConfig(): Config {
   // MELON_HOME lets dev/tests use an isolated dir instead of the real app-support path.
-  const home = process.env.MELON_HOME ?? join(homedir(), "Library", "Application Support", "Melon");
+  const home = process.env.MELON_HOME ?? defaultHome();
   return {
     home,
     spacesDir: join(home, "spaces"),

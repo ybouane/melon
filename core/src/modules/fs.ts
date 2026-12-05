@@ -22,6 +22,7 @@ import {
   remoteStat,
 } from "./remote-fs.js";
 import { basename, dirname, join, relative } from "node:path";
+import { zipCommands } from "../platform.js";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import chokidar, { type FSWatcher } from "chokidar";
@@ -133,7 +134,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const out: FsEntry[] = [];
         for (const e of entries) {
           if (e.name === ".git" || e.name === ".DS_Store") continue;
-          const full = `${abs}/${e.name}`;
+          const full = join(abs, e.name);
           let size: number | undefined;
           let mtime: number | undefined;
           try {
@@ -200,17 +201,14 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return { id, filename: `${name}.tar.gz`, size: r.size };
         }
         const file = join(tmpdir(), `melon-download-${id}.zip`);
-        // zip adds to the archive it's given: each item from its own folder, so it keeps just its name.
-        for (const item of items) {
-          const abs = ctx.resolveInSpace(space, item);
+        for (const z of zipCommands(file, items.map((item) => ctx.resolveInSpace(space, item)))) {
           await new Promise<void>((done, fail) => {
-            const p = spawn("zip", ["-r", "-q", file, basename(abs)], { cwd: dirname(abs), stdio: ["ignore", "ignore", "pipe"] });
+            const p = spawn(z.command, z.args, { cwd: z.cwd, stdio: ["ignore", "ignore", "pipe"] });
             let err = "";
             p.stderr.setEncoding("utf8");
             p.stderr.on("data", (d) => (err += d));
             p.on("error", fail);
-            // 12 = "nothing to do" (an empty folder): an empty archive is still an answer.
-            p.on("close", (code) => (code === 0 || code === 12 ? done() : fail(new Error(err.trim() || `zip exit ${code}`))));
+            p.on("close", (code) => (z.ok.includes(code ?? -1) ? done() : fail(new Error(err.trim() || `zip exit ${code}`))));
           });
         }
         const size = await stat(file).then((st) => st.size).catch(() => 0);
@@ -240,8 +238,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         await removeArchive(a);
         return { ok: true };
       },
-      // Archive a whole folder for download. Remote → .tar.gz over ssh; local → .zip via the `zip` CLI
-      // (ships with macOS) streamed to stdout (no temp file). Both return base64 + the suggested filename.
+      // Archive a whole folder for download. Remote → .tar.gz over ssh; local → .zip (`zip`, or Windows' `tar`)
+      // streamed to stdout (no temp file). Both return base64 + the suggested filename.
       "fs.archiveBase64": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
         const name = basename(path) || "archive";
@@ -250,12 +248,10 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return { dataBase64, filename: `${name}.tar.gz` };
         }
         const abs = ctx.resolveInSpace(space, path);
-        // `zip -r -q - <basename>` with cwd = parent dir → archive rooted at the folder's basename.
+        // Written to stdout, rooted at the folder's own name.
+        const z = zipCommands("-", [abs])[0]!;
         const dataBase64 = await new Promise<string>((resolve, reject) => {
-          const p = spawn("zip", ["-r", "-q", "-", basename(abs)], {
-            cwd: dirname(abs),
-            stdio: ["ignore", "pipe", "pipe"],
-          });
+          const p = spawn(z.command, z.args, { cwd: z.cwd, stdio: ["ignore", "pipe", "pipe"] });
           const chunks: Buffer[] = [];
           let err = "";
           p.stdout.on("data", (d: Buffer) => chunks.push(d));

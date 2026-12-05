@@ -7,11 +7,12 @@
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { env as processEnv } from "node:process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import { logDebug, logWarn } from "../log.js";
+import { defaultShell, shellName, userHome } from "../platform.js";
 import { openText, sealText } from "../secrets-store.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshEnv } from "../remote/sshAuth.js";
@@ -177,8 +178,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     if (!space || space.folder?.ssh || space.folder?.environmentId) return false;
     const lib = await ptyLib().catch(() => null);
     if (!lib || spares.has(spaceId) || !warmEnabled()) return false;
-    const cwd = space.folder?.path ?? processEnv.HOME ?? ".";
-    const shell = processEnv.SHELL ?? "/bin/zsh";
+    const cwd = space.folder?.path ?? userHome();
+    const shell = defaultShell(process.platform, processEnv, existsSync);
     let pty: IPtyLike;
     try {
       pty = lib.spawn(shell, [], { name: "xterm-color", cols: 80, rows: 24, cwd, env: withUtf8Locale(processEnv) });
@@ -283,7 +284,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
                   name: "xterm-256color",
                   cols: c,
                   rows: r,
-                  cwd: processEnv.HOME ?? ".",
+                  cwd: userHome(),
                   env: withUtf8Locale(sshEnv(remote, processEnv)),
                 },
               ),
@@ -291,8 +292,8 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           sessionCwd = rp || "~";
           sessionShell = `ssh ${remote}`;
         } else {
-          const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? processEnv.HOME ?? ".");
-          const sh = shell ?? processEnv.SHELL ?? "/bin/zsh";
+          const dir = cwd ? ctx.resolveInSpace(space, cwd) : (space.folder?.path ?? userHome());
+          const sh = shell ?? defaultShell(process.platform, processEnv, existsSync);
           // Only a client that shows `warmOutput` takes a waiting shell (it printed its prompt before the client came).
           const spare = acceptsWarm ? takeSpare(spaceId, dir, sh) : null;
           if (spare) {
@@ -323,7 +324,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           shell: sessionShell,
           cols,
           rows,
-          title: remote ? remote : (sessionShell.split("/").pop() ?? "shell"),
+          title: remote ? remote : shellName(sessionShell),
           alive: true,
           createdAt: Date.now(),
         };

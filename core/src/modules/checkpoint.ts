@@ -6,16 +6,19 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { defaultHome } from "../platform.js";
 
 const MAX_DIFF = 400_000;
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
+    // A checkpoint stores and restores bytes as they are: Git for Windows' line-ending conversion would rewrite the
+    // person's files when a turn is undone.
     execFile(
       "git",
-      args,
+      ["-c", "core.autocrlf=false", "-c", "core.eol=lf", ...args],
       { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024, timeout: 30_000 },
       (err, stdout) => (err ? reject(err) : resolve(stdout)),
     );
@@ -39,7 +42,7 @@ async function context(cwd: string): Promise<Ctx> {
   try {
     return { top: (await git(cwd, ["rev-parse", "--show-toplevel"])).trim(), env: {} };
   } catch {
-    const home = process.env.MELON_HOME ?? join(homedir(), "Library", "Application Support", "Melon");
+    const home = process.env.MELON_HOME ?? defaultHome();
     const dir = join(home, "checkpoints", createHash("sha1").update(cwd).digest("hex").slice(0, 16));
     const env = { GIT_DIR: dir, GIT_WORK_TREE: cwd };
     try {

@@ -9,6 +9,7 @@
 import { mkdirSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
+import { isInside } from "../platform.js";
 import { RpcError } from "@melon/rpc-protocol";
 import { NotesStore } from "../notes/store.js";
 import { NotesSync, type NotesCloudSession } from "../notes/sync.js";
@@ -24,7 +25,7 @@ function resolveInNoteFolders(space: Space, path: string): string {
   const abs = resolve(path);
   for (const folder of space.noteFolders) {
     const root = resolve(folder);
-    if (abs === root || abs.startsWith(root + "/")) return abs;
+    if (isInside(root, abs)) return abs;
   }
   throw new Error(`path is not inside an attached note folder: ${path}`);
 }

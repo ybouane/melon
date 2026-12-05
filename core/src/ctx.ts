@@ -4,7 +4,8 @@
  * event bus, the Space store, an outbound stream channel, and Space/path helpers.
  */
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
+import { isInside, wirePath } from "./platform.js";
 import type { StreamFrame } from "@melon/rpc-protocol";
 import type { AgentRun, Space, SpaceId, TerminalSession } from "@melon/types";
 import type { Config } from "./config.js";
@@ -107,7 +108,8 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
     },
     spacePath(space: Space, abs: string): string {
       const root = resolve(ctx.spaceRoot(space));
-      return abs === root ? "." : abs.startsWith(root + "/") ? abs.slice(root.length + 1) : abs;
+      if (abs === root) return ".";
+      return isInside(root, abs) ? wirePath(relative(root, abs)) : abs;
     },
   };
   return ctx;

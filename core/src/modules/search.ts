@@ -11,6 +11,7 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { rgPath } from "./rg.js";
+import { wirePath } from "../platform.js";
 import { remoteFiles } from "./remote-fs.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -29,7 +30,7 @@ interface RgEvent {
 }
 
 function stripDot(p: string): string {
-  return p.replace(/^\.\//, "");
+  return wirePath(p).replace(/^\.\//, "");
 }
 
 /** Stream `rg --json` over `cwd`, pushing matches as SearchHit until MAX_HITS. */
@@ -103,11 +104,11 @@ function rgFiles(rg: string, cwd: string): Promise<string[]> {
       while ((i = buf.indexOf("\n")) >= 0) {
         const l = buf.slice(0, i);
         buf = buf.slice(i + 1);
-        if (l) files.push(l);
+        if (l) files.push(wirePath(l));
       }
     });
     proc.on("close", () => {
-      if (buf.trim()) files.push(buf.trim());
+      if (buf.trim()) files.push(wirePath(buf.trim()));
       resolve(files);
     });
     proc.on("error", () => resolve(files));

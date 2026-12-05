@@ -8,7 +8,7 @@
  * Emits git.changed when the working tree moves.
  */
 import { execFile } from "node:child_process";
-import { posix } from "node:path";
+import { dirname, posix } from "node:path";
 import type {
   GitBranch,
   GitCommitInfo,
@@ -329,7 +329,8 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         if (typeof path !== "string" || /[\0\r\n]/.test(path)) throw new Error("invalid path");
         // A file's folder: git runs there (`-C` a file fails).
-        const dir = path === "." || path === "" ? "." : path.replace(/\/[^/]*$/, "") || "/";
+        // A path on an SSH host is POSIX; a local one is this machine's.
+        const dir = path === "." || path === "" ? "." : (space.folder?.ssh ? posix.dirname : dirname)(path);
         try {
           const top = (await gitRaw(space, ["-C", dir, "rev-parse", "--show-toplevel"])).trim();
           return { root: top || null };
