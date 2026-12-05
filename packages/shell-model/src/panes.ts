@@ -173,3 +173,30 @@ export function fromSaved(saved: SavedPane, live: ReadonlySet<string>): PaneNode
   if (children.length <= 1) return children[0];
   return split(saved.vertical ? "vertical" : "horizontal", children, saved.fractions ?? []);
 }
+
+/** No pane gets smaller than this share of the split it is in. */
+export const MIN_FRACTION = 0.1;
+
+/**
+ * Moves a divider: `path` leads to the child it follows, `delta` is the share of that split to move from the next
+ * child to it.
+ */
+export function resizing(node: PaneNode, path: readonly number[], delta: number): PaneNode {
+  const [index, ...rest] = path;
+  if ("tab" in node || index === undefined || !node.children[index]) return node;
+  if (rest.length) {
+    const children = node.children.map((child, i) => (i === index ? resizing(child, rest, delta) : child));
+    return split(node.axis, children, node.fractions);
+  }
+  const first = node.fractions[index]!;
+  const second = node.fractions[index + 1];
+  if (second === undefined) return node;
+  const moved = Math.max(
+    Math.min(MIN_FRACTION, first) - first,
+    Math.min(delta, second - Math.min(MIN_FRACTION, second)),
+  );
+  const fractions = [...node.fractions];
+  fractions[index] = first + moved;
+  fractions[index + 1] = second - moved;
+  return split(node.axis, node.children, fractions);
+}

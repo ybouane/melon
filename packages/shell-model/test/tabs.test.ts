@@ -34,3 +34,15 @@ test("splits show together and dissolve when one tab is left", () => {
   const other = run(open("a"), open("x", { space: "t" }), { type: "split", id: "x", target: "a", edge: "left" });
   assert.equal(other.splits.length, 0);
 });
+
+test("a divider moves within limits", () => {
+  const state = run(open("a"), open("b"), { type: "split", id: "b", target: "a", edge: "right" });
+  const sizes = (delta: number) => {
+    const tree = onScreen(reduce(state, { type: "resize", path: [0], delta }));
+    assert.ok(tree && !("tab" in tree));
+    return tree.fractions.map((f) => f.toFixed(2));
+  };
+  assert.deepEqual(sizes(0.2), ["0.70", "0.30"]);
+  assert.deepEqual(sizes(2), ["0.90", "0.10"]);
+  assert.deepEqual(sizes(-2), ["0.10", "0.90"]);
+});

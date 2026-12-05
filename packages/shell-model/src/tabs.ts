@@ -2,7 +2,7 @@
  * The tabs of one window: which exist in which Space, what is on screen, and splits. Pure: `reduce` returns the next
  * state, and what the native shell must do follows from comparing the two.
  */
-import { leaf, leaves, removing, splitInserting, type PaneEdge, type PaneNode } from "./panes.js";
+import { leaf, leaves, removing, resizing, splitInserting, type PaneEdge, type PaneNode } from "./panes.js";
 
 export interface Tab {
   id: string;
@@ -26,7 +26,8 @@ export type TabsAction =
   | { type: "select"; id: string }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string }
-  | { type: "split"; id: string; target: string; edge: PaneEdge };
+  | { type: "split"; id: string; target: string; edge: PaneEdge }
+  | { type: "resize"; path: readonly number[]; delta: number };
 
 export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [] });
 
@@ -88,6 +89,14 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
           t.id === action.id ? { ...t, url: action.url ?? t.url, title: action.title ?? t.title } : t,
         ),
       };
+    case "resize": {
+      const shown = onScreen(state);
+      if (!shown || "tab" in shown) return state;
+      const id = state.active[state.space]!;
+      const current = splitOf(state, id)!;
+      const next = resizing(current, action.path, action.delta);
+      return { ...state, splits: state.splits.map((s) => (s === current ? next : s)) };
+    }
     case "split": {
       const tab = state.tabs.find((t) => t.id === action.id);
       const target = state.tabs.find((t) => t.id === action.target);

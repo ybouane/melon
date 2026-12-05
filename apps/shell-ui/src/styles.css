@@ -1,0 +1,218 @@
+:root {
+  color-scheme: light dark;
+  --text: #1c1b22;
+  --soft: rgb(28 27 34 / 60%);
+  --hover: rgb(0 0 0 / 6%);
+  --chosen: rgb(255 255 255 / 75%);
+  --bar: rgb(250 249 253 / 78%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #f1eff8;
+    --soft: rgb(241 239 248 / 60%);
+    --hover: rgb(255 255 255 / 8%);
+    --chosen: rgb(255 255 255 / 14%);
+    --bar: rgb(30 28 40 / 74%);
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root,
+.shell {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+body {
+  font:
+    13px "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: var(--text);
+  user-select: none;
+  cursor: default;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+}
+button:not(:disabled):hover {
+  background: var(--hover);
+}
+button:disabled {
+  opacity: 0.35;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.shell {
+  display: grid;
+  grid: 40px 1fr / 240px 1fr;
+  /* The native material shows through; the Space's color tints it. */
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.titlebar {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+.window-buttons button {
+  width: 46px;
+  height: 40px;
+  border-radius: 0;
+}
+.window-buttons .close:hover {
+  background: #c42b1c;
+  color: white;
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 0 0 8px 8px;
+}
+.controls {
+  display: flex;
+  gap: 4px;
+}
+.controls button {
+  width: 32px;
+  height: 28px;
+  font-size: 15px;
+}
+.address,
+.row {
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-align: left;
+}
+.address {
+  background: var(--hover);
+  color: var(--soft);
+}
+.new {
+  color: var(--soft);
+}
+ul {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+li.row {
+  border-radius: 8px;
+  padding-right: 4px;
+}
+li.row:hover {
+  background: var(--hover);
+}
+li.row.selected {
+  background: var(--chosen);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+li button:hover {
+  background: none !important;
+}
+.x {
+  width: 22px;
+  height: 22px;
+  visibility: hidden;
+}
+li:hover .x {
+  visibility: visible;
+}
+.x:hover {
+  background: var(--hover) !important;
+}
+footer {
+  display: flex;
+  gap: 4px;
+}
+.space {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+}
+.space.selected {
+  background: var(--chosen);
+}
+.space i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+/* No page may reach a window edge: its own native window would take the mouse there and the edge stops resizing. */
+main {
+  margin: 0 8px 8px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+}
+.divider {
+  position: fixed;
+}
+.divider.horizontal {
+  cursor: col-resize;
+}
+.divider.vertical {
+  cursor: row-resize;
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+}
+.command-bar {
+  position: fixed;
+  top: 110px;
+  left: 50%;
+  width: min(640px, calc(100% - 48px));
+  translate: -50% 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--bar);
+  border: 1px solid var(--hover);
+}
+.command-bar input {
+  width: 100%;
+  font:
+    16px "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: inherit;
+  background: var(--hover);
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.command-bar p {
+  margin: 10px 4px 2px;
+  color: var(--soft);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
