@@ -23,7 +23,7 @@ VERSION=$(cat "$UC/chromium_version.txt")
   https://github.com/ungoogled-software/ungoogled-chromium-windows.git "$UC_WIN"
 while read -r patch; do
   case "$patch" in
-    ''|'#'*|*windows-fix-building-gn*|*windows-fix-building-with-rust*|*windows-fix-unsupported-llvm-flags*|*windows-fix-typescript-lib-dom*) continue ;;
+    ''|'#'*|*windows-fix-building-gn*|*windows-fix-building-with-rust*|*windows-fix-unsupported-llvm-flags*|*windows-fix-typescript-lib-dom*|*windows-fix-complex-builtins*|*windows-disable-rcpy*|*windows-fix-rc*) continue ;;
   esac
   patch -d "$SRC" -p1 -f -i "$UC_WIN/patches/$patch" </dev/null
 done < "$UC_WIN/patches/series"
