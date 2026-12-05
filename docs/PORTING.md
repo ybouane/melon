@@ -122,7 +122,8 @@ About 50k lines in `macos/Sources/Melon`, grouped by what has to happen to them.
 `RPC/Protocol` (the Core already defines it in `packages/rpc-protocol`).
 
 Order: pure functions with tests first (ordering, pane tree, omnibox ranking, link cleaning), then the tab and Space
-model, then sync. Sync is already specified and has a TypeScript reference for the vault (`core/src/secure/vault.ts`).
+model, then sync. Started: the pane tree is in `packages/layout` (`@melon/layout/panes`, tested, same saved form as
+`splits.json`). Sync is already specified and has a TypeScript reference for the vault (`core/src/secure/vault.ts`).
 
 ### Shared React UI
 

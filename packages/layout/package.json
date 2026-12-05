@@ -10,12 +10,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./panes": {
+      "types": "./dist/panes.d.ts",
+      "import": "./dist/panes.js"
     }
   },
   "scripts": {
     "build": "tsc -b",
     "typecheck": "tsc --noEmit",
-    "clean": "rm -rf dist *.tsbuildinfo"
+    "clean": "rm -rf dist *.tsbuildinfo",
+    "test": "node --test --import tsx ./test/*.test.ts"
   },
   "dependencies": {
     "@melon/types": "workspace:*"
@@ -25,9 +30,11 @@
     "react": "^18.3.1"
   },
   "devDependencies": {
+    "@types/node": "^20.14.0",
     "@types/react": "^18.3.3",
     "dockview": "^4.4.0",
     "react": "^18.3.1",
+    "tsx": "^4.16.0",
     "typescript": "^5.5.4"
   }
 }
