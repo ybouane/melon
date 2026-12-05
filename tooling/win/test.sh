@@ -8,7 +8,7 @@ OUTDIR=$(results_dir "$NAME")
 ARGS=""
 for a in "$@"; do ARGS="$ARGS $(psq "$a")"; done
 set +e
-win_ps "Set-Location $(psq "$REMOTE/apps/$NAME"); & $(psq "./$PROG") $ARGS 2>&1 | ForEach-Object { \"\$_\" }; exit \$LASTEXITCODE" | tee "$OUTDIR/test.log"
+win_ps "Set-Location $(psq "$REMOTE/apps/$NAME"); \$p = $(psq "./out/win/$PROG"); if (-not (Test-Path \$p)) { \$p = $(psq "./$PROG") }; & \$p $ARGS 2>&1 | ForEach-Object { \"\$_\" }; exit \$LASTEXITCODE" | tee "$OUTDIR/test.log"
 code=${PIPESTATUS[0]}
 echo "exit $code; log in $OUTDIR/test.log"
 exit "$code"

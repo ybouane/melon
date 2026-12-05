@@ -9,7 +9,7 @@ WAIT="${MELON_WIN_WAIT:-8}"
 STAMP="$(date +%Y%m%d-%H%M%S)-$$"
 RUN="$REMOTE/run/$NAME-$STAMP"
 OUTDIR=$(results_dir "$NAME")
-case "$PROG" in ?:*) EXE="$PROG" ;; *) EXE="$REMOTE/apps/$NAME/$PROG" ;; esac
+case "$PROG" in ?:*) EXE="$PROG" ;; *) EXE="$REMOTE/apps/$NAME/$PROG"; STAGED="$REMOTE/apps/$NAME/out/win/$PROG" ;; esac
 ARGS=""
 for a in "$@"; do ARGS="$ARGS${ARGS:+,}$(psq "$(winarg "$a")")"; done
 
@@ -19,7 +19,9 @@ cat > "$TMP/launch.ps1" <<PS
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 \$env:CHROME_LOG_FILE = '$RUN/chrome.log'
 \$a = @($ARGS)
-\$s = @{ FilePath = $(psq "$EXE"); PassThru = \$true; RedirectStandardOutput = '$RUN/stdout.log'; RedirectStandardError = '$RUN/stderr.log' }
+\$exe = $(psq "$EXE")
+if (Test-Path $(psq "${STAGED:-$EXE}")) { \$exe = $(psq "${STAGED:-$EXE}") }
+\$s = @{ FilePath = \$exe; PassThru = \$true; RedirectStandardOutput = '$RUN/stdout.log'; RedirectStandardError = '$RUN/stderr.log' }
 if (\$a.Count) { \$s.ArgumentList = \$a }
 try { \$p = Start-Process @s -ErrorAction Stop } catch { \$_ | Out-File -Encoding utf8 '$RUN/launch-error.log'; 'done' | Out-File '$RUN/done'; exit 1 }
 Start-Sleep -Seconds $WAIT

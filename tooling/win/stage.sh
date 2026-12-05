@@ -6,7 +6,9 @@ source "$(dirname "$0")/common.sh"
 tool_env
 toolchain_env
 LABEL="$1"; DEST="$OUT/stage/$2"
-mkdir -p "$DEST"
+# Chromium tests look for source files two folders above the program, so the layout is kept: out/win/ and the sources.
+BIN="$DEST/out/win"
+mkdir -p "$BIN"
 cd "$SRC"
 # GN lists runtime files relative to the out folder; files from the source tree (../../x) keep their path.
 gn desc "$OUT_NAME" "$LABEL" runtime_deps | while read -r dep; do
@@ -14,7 +16,7 @@ gn desc "$OUT_NAME" "$LABEL" runtime_deps | while read -r dep; do
   case "$dep" in
     *.pdb) continue ;;
     ../../*) to="$DEST/${dep#../../}" ;;
-    *) to="$DEST/${dep#./}" ;;
+    *) to="$BIN/${dep#./}" ;;
   esac
   mkdir -p "$(dirname "$to")"
   rsync -a "$OUT/${dep%/}" "$(dirname "$to")/"
