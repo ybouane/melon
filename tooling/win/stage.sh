@@ -21,4 +21,6 @@ gn desc "$OUT_NAME" "$LABEL" runtime_deps | while read -r dep; do
   mkdir -p "$(dirname "$to")"
   rsync -a "$OUT/${dep%/}" "$(dirname "$to")/"
 done
+# Resource packs a program loads by name are not all listed as runtime deps (views_examples_resources.pak, ui_test.pak).
+rsync -a "$OUT"/*.pak "$BIN/"
 echo "$DEST"

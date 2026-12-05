@@ -37,7 +37,8 @@ if ('${MELON_WIN_KEEP:-0}' -ne '1' -and -not \$p.HasExited) { taskkill /PID \$p.
 PS
 win_ps "New-Item -ItemType Directory -Force $(psq "$RUN") | Out-Null"
 win_scp "$TMP/launch.ps1" "$MELON_WIN_HOST:$RUN/launch.ps1"
-win_ps "\$t = 'powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"$RUN/launch.ps1\"'
+win_ps "# conhost --headless: no console window appears over the program in the screenshot.
+\$t = 'conhost.exe --headless powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"$RUN/launch.ps1\"'
 schtasks /Create /TN MelonDevRun /TR \$t /SC ONCE /ST 23:59 /IT /F | Out-Null
 schtasks /Run /TN MelonDevRun | Out-Null
 \$d = (Get-Date).AddSeconds($((WAIT + 60)))
