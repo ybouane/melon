@@ -93,7 +93,7 @@ model, then sync. Sync is already specified and has a TypeScript reference for t
 
 | Swift | Notes |
 |---|---|
-| `UI/SidebarView`, `UI/SplitTabs`, `UI/SidebarSelection` | tabs, Spaces, folders, favorites, drag and drop |
+| `UI/SidebarView`, `UI/SplitTabs`, `Browser/SidebarSelection` | tabs, Spaces, folders, favorites, drag and drop |
 | `UI/ContentTopBar`, `UI/BrowserControls`, `UI/CommandBar`, `UI/TabSwitcher` | needs the overlay surface (hypothesis 1) |
 | `UI/SettingsDialog`, `*Settings`, `UI/SpaceEditor`, `UI/BackgroundPicker`, `UI/ImportSheet`, `UI/Onboarding` | plain forms, the safest first migration, usable on macOS too |
 | `UI/VaultViews`, `UI/RemoteApprovals`, `UI/RemoteHostSetup`, `UI/SpaceLocationDialogs`, `UI/SpaceDeleteDialog`, `Diagnostics/FeedbackWindow` | dialogs |
