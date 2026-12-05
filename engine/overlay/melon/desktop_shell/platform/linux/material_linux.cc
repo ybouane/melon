@@ -7,4 +7,6 @@ bool ApplyWindowMaterial(views::Widget*, Material) {
   return false;
 }
 
+void ApplyWindowIcon(views::Widget*) {}
+
 }  // namespace melon

@@ -13,6 +13,9 @@ enum class Material { kNone, kMica, kMicaAlt, kAcrylic };
 // False when this system cannot draw `material`: the shell then paints an opaque tint instead.
 bool ApplyWindowMaterial(views::Widget* widget, Material material);
 
+// The app's icon on the window and the taskbar, where the system does not take it from the executable by itself.
+void ApplyWindowIcon(views::Widget* widget);
+
 }  // namespace melon
 
 #endif  // MELON_DESKTOP_SHELL_PLATFORM_MATERIAL_H_

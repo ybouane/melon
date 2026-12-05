@@ -1,5 +1,6 @@
 #include <windows.h>
 
+#include <commctrl.h>
 #include <dwmapi.h>
 
 #include "base/win/windows_version.h"
@@ -8,6 +9,37 @@
 #include "ui/views/win/hwnd_util.h"
 
 namespace melon {
+namespace {
+
+// Views answers WM_NCACTIVATE itself for a window without a system frame, so DWM never hears that the window is active
+// and paints the backdrop's flat fallback. This tells it, without letting it repaint a frame (lParam -1).
+LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
+                                        UINT message,
+                                        WPARAM w_param,
+                                        LPARAM l_param,
+                                        UINT_PTR id,
+                                        DWORD_PTR) {
+  if (message == WM_NCACTIVATE) {
+    ::DefWindowProcW(hwnd, message, w_param, -1);
+  } else if (message == WM_NCDESTROY) {
+    ::RemoveWindowSubclass(hwnd, &TellDwmAboutActivation, id);
+  }
+  return ::DefSubclassProc(hwnd, message, w_param, l_param);
+}
+
+}  // namespace
+
+void ApplyWindowIcon(views::Widget* widget) {
+  HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
+  // 101 is the icon in resources/melon.rc.
+  for (WPARAM which : {ICON_SMALL, ICON_BIG}) {
+    const int size =
+        ::GetSystemMetrics(which == ICON_BIG ? SM_CXICON : SM_CXSMICON);
+    HANDLE icon = ::LoadImageW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101),
+                               IMAGE_ICON, size, size, LR_SHARED);
+    ::SendMessageW(hwnd, WM_SETICON, which, reinterpret_cast<LPARAM>(icon));
+  }
+}
 
 bool ApplyWindowMaterial(views::Widget* widget, Material material) {
   // System backdrops arrived with Windows 11 22H2.
@@ -20,8 +52,9 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
       material == Material::kMica      ? DWMSBT_MAINWINDOW
       : material == Material::kMicaAlt ? DWMSBT_TABBEDWINDOW
                                        : DWMSBT_TRANSIENTWINDOW;
-  // The backdrop shows through the window's transparent pixels as it is. Extending the frame over the whole window
-  // (DwmExtendFrameIntoClientArea) would also have DWM draw its own caption buttons under the shell's.
+  ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, 0);
+  ::DefWindowProcW(hwnd, WM_NCACTIVATE, ::GetForegroundWindow() == hwnd, -1);
+  // No frame extension: it would add the system's caption buttons over the shell's own.
   return SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
                                            &type, sizeof(type)));
 }

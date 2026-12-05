@@ -34,7 +34,10 @@ executable("melon_shell_poc") {
       "//content:sandbox_helper_win",
       "//sandbox",
     ]
-    libs = [ "dwmapi.lib" ]
+    libs = [
+      "comctl32.lib",
+      "dwmapi.lib",
+    ]
     configs += [ "//build/config/win:windowed" ]
     configs -= [ "//build/config/win:console" ]
   } else {
@@ -73,6 +76,7 @@ executable("melon_shell") {
     "//build/win:default_exe_manifest",
     "//components/input",
     "//content",
+    "//services/network/public/mojom:mojom",
     "//skia",
     "//third_party/blink/public:blink_headers",
     "//ui/aura",
@@ -80,6 +84,7 @@ executable("melon_shell") {
     "//ui/compositor",
     "//ui/events",
     "//ui/gfx",
+    "//ui/gfx/codec",
     "//ui/views",
     "//ui/views/controls/webview",
     "//ui/views/examples:copy_content_resources",
@@ -87,12 +92,16 @@ executable("melon_shell") {
     "//url",
   ]
   if (is_win) {
+    sources += [ "resources/melon.rc" ]
     sources += [ "platform/windows/material_win.cc" ]
     deps += [
       "//content:sandbox_helper_win",
       "//sandbox",
     ]
-    libs = [ "dwmapi.lib" ]
+    libs = [
+      "comctl32.lib",
+      "dwmapi.lib",
+    ]
     configs += [ "//build/config/win:windowed" ]
     configs -= [ "//build/config/win:console" ]
   } else {
