@@ -1,7 +1,8 @@
 # Porting Melon to Windows and Linux
 
 Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline and toolchain are in place.
-Nothing in Chromium has been built for these platforms yet.
+`base_unittests`, the Views example browser and the first proof of concept
+(`engine/overlay/melon/desktop_shell/poc`) cross-build for Windows x64; none has run on a suitable test machine yet.
 
 ## Target architecture
 
@@ -37,6 +38,10 @@ These are assumptions, not facts. Wholesale UI migration waits until each is ans
 5. **Window model:** whether to extend the embedder's own hosting or build on Chrome's `Browser`/`BrowserView`
    machinery, which already handles tab dragging, focus and accessibility on both platforms but brings Chrome's UI.
 6. **UI surface budget:** how many persistent WebUI surfaces (sidebar, overlay, panel) are needed, and their memory.
+
+The proof of concept (`melon_shell_poc`, Ctrl+K toggles the command bar) exercises 1 to 4: a frameless translucent
+window, a web sidebar, two pages in a resizable split, and a command bar over both with a compositor blur behind it and
+rounded surfaces. Its pages are inline HTML; React arrives with the WebUI hosting.
 
 ## Build and test setup
 

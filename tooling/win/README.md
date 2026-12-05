@@ -52,7 +52,13 @@ If the checkout is on a case-sensitive volume, the scripts link the unpacked too
 
 Results land in `engine/build/out/win-run/<name>/<time>/`.
 
-Validation order: `base_unittests` → `views_examples_with_content` (Views + Aura + a page) → Melon's Phase 1 shell.
+Validation order: `base_unittests` → `views_examples_with_content` (Views + Aura + a page) → Melon's Phase 1 shell:
+
+```bash
+tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --command-bar   # --material=mica|mica-alt|acrylic|none
+```
+
+`build.sh` copies `engine/overlay/melon/desktop_shell` into the checkout; edit it in the repository.
 
 ## Things to know
 
