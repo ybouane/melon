@@ -1,0 +1,52 @@
+# Input and screenshot helpers for test scenarios, dot-sourced in the desktop session by run.sh.
+# A scenario sees $p (the started process), and uses these. All coordinates are physical pixels relative to its window.
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+Add-Type -Name N -Namespace Drive -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.IntPtr extra);
+[DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+[DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int cmd);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
+public struct RECT { public int Left, Top, Right, Bottom; }
+'@
+[void][Drive.N]::SetProcessDPIAware()
+
+function Note($text) { "$text" | Out-File -Append -Encoding utf8 "$run/scenario.log" }
+function Handle { $p.Refresh(); $p.MainWindowHandle }
+function Rect { $r = New-Object Drive.N+RECT; [void][Drive.N]::GetWindowRect((Handle), [ref]$r); $r }
+function State($label) {
+  $r = Rect
+  Note ("{0}: running={1} rect={2},{3} {4}x{5} zoomed={6} iconic={7} foreground={8} dpi={9}" -f $label, (-not $p.HasExited),
+    $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), [Drive.N]::IsZoomed((Handle)), [Drive.N]::IsIconic((Handle)),
+    ([Drive.N]::GetForegroundWindow() -eq (Handle)), [Drive.N]::GetDpiForWindow((Handle)))
+}
+function Move-To($x, $y) { $r = Rect; [void][Drive.N]::SetCursorPos($r.Left + $x, $r.Top + $y); Start-Sleep -Milliseconds 80 }
+function Click($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 400 }
+function DoubleClick($x, $y) { Move-To $x $y; foreach ($i in 1..2) { [Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 600 }
+# Press at (x, y), move by (dx, dy) in steps, release. The rect is read once: the window itself may be what moves.
+function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
+  $r = Rect; $sx = $r.Left + $x; $sy = $r.Top + $y
+  [void][Drive.N]::SetCursorPos($sx, $sy); Start-Sleep -Milliseconds 150
+  [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 120
+  foreach ($i in 1..12) { [void][Drive.N]::SetCursorPos($sx + [int]($dx * $i / 12), $sy + [int]($dy * $i / 12)); [Drive.N]::mouse_event(1, 0, 0, 0, 0); Start-Sleep -Milliseconds 40 }
+  [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 600
+}
+# SendKeys syntax: ^k is Ctrl+K, {ESC}.
+function Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 500 }
+function Shot($name) {
+  $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save("$run/shot-$name.png"); $g.Dispose(); $bmp.Dispose()
+}
+# Minimize windows that stay on top (Task Manager) so clicks and screenshots reach the program under test.
+function Clear-Overlays {
+  Get-Process Taskmgr -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } |
+    ForEach-Object { Note "minimize taskmgr: $([Drive.N]::ShowWindow($_.MainWindowHandle, 6))" }
+  Start-Sleep -Milliseconds 600
+}

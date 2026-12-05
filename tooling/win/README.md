@@ -68,6 +68,8 @@ tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --c
 - Use `--enable-logging` to log into the run's `chrome.log`; `--enable-logging=stderr` opens a console over the window.
 - `patches/` holds the Chromium changes the Windows checkout needs; `build.sh` applies them. The one so far lets an ARM64
   build be configured on a Mac.
+- `MELON_WIN_SCENARIO=tooling/win/scenarios/poc.ps1` drives the window after the wait, with the helpers in `drive.ps1`;
+  its log and screenshots come back with the results.
 - A program started over plain SSH has no desktop. `run.sh` uses a scheduled task with `/IT`, so someone must be signed
   in on the Windows console.
 - Documented cross-build limits: no `.asm` (so Crashpad reports no crashes), no 32-bit builds from a Mac, no
