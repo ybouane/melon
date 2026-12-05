@@ -1,0 +1,136 @@
+# Porting Melon to Windows and Linux
+
+Status: **Phase 0** (audit and extraction). Nothing in Chromium has been built for these platforms yet.
+
+## Target architecture
+
+- **One shared shell for Windows and Linux** built on Chromium Views + Aura, with Chromium's compositor (Viz/Skia).
+  Chromium owns the window and the composition hierarchy; pages are native `WebContents`.
+- **UI in React + TypeScript**, hosted in trusted internal WebUI, reused on macOS over time. No Electron, Qt, WinUI or
+  Avalonia.
+- **The same engine and the same Core.** Platform code stays behind narrow interfaces.
+- **macOS keeps its Swift/AppKit shell** and adopts shared pieces only where nothing is lost.
+
+Proposed layout (new folders next to the existing ones, no reorganisation):
+
+| Path | What |
+|---|---|
+| `core/` | shared business logic (exists) |
+| `packages/`, `apps/browser-chrome/` | React UI, themes, design system (exist; the shell UI grows here) |
+| `packages/bridge/` | typed commands, events, state and capabilities between React, the shell and the Core |
+| `engine/overlay/melon/desktop_shell/` | shared Windows/Linux Views shell, with `platform/{windows,linux}/` |
+| `packaging/` | per-platform installers |
+
+## Hypotheses the proof of concept must settle
+
+These are assumptions, not facts. Wholesale UI migration waits until each is answered.
+
+1. **Overlay above pages without extra OS windows:** an overlay `ui::Layer` with a transparent WebUI surface composes
+   above sibling `WebContents`, takes input where drawn and passes it through elsewhere.
+2. **Blur across surfaces:** a compositor backdrop filter on that layer samples the page surfaces below it. CSS
+   `backdrop-filter` inside one document cannot do this.
+3. **Rounded clipping** of page surfaces with layer rounded corners, without a readback.
+4. **Behind-window materials:** Windows DWM Mica/Acrylic with a translucent Views window; on Linux which compositors
+   offer a blur protocol that Ozone can drive (support differs between KDE, GNOME and X11, and some offer none). The
+   fallback is a tinted opaque material.
+5. **Window model:** whether to extend the embedder's own hosting or build on Chrome's `Browser`/`BrowserView`
+   machinery, which already handles tab dragging, focus and accessibility on both platforms but brings Chrome's UI.
+6. **UI surface budget:** how many persistent WebUI surfaces (sidebar, overlay, panel) are needed, and their memory.
+
+## Build requirements (Phase 1 prerequisite)
+
+Chromium needs far more than a typical VM: plan on at least 16 GB RAM (32 GB or more is comfortable), 8+ cores and
+200 GB of free disk per platform tree. Official host support is x86-64 Linux and x86-64 Windows. A build machine of that
+size is required before any Views code can be compiled or validated.
+
+## Core audit
+
+The Core already ran on Linux as the Melon Server. Running its tests on Windows 11 (x64) found and led to these fixes
+(`core/src/platform.ts`, tested on every platform branch):
+
+| Area | Problem on Windows | State |
+|---|---|---|
+| Data folder | macOS path everywhere | fixed: `%APPDATA%\Melon`, `$XDG_DATA_HOME/melon` |
+| Terminal | default shell `/bin/zsh`, no terminal could start | fixed: PowerShell 7 or Windows PowerShell, `MELON_SHELL` override |
+| Space paths | `/` assumed for containment and relative paths | fixed |
+| Search | backslash paths in results | fixed |
+| Git "which repo" | cut the path at `/` | fixed |
+| Turn checkpoints | `core.autocrlf` rewrote restored files | fixed: bytes are stored and restored as they are |
+| Folder download | no `zip` command | fixed: Windows `tar` |
+
+Still open:
+
+| Area | What is needed |
+|---|---|
+| Local transport | the shell talks to the Core over a Unix socket with file modes. Windows needs a named pipe with a current-user ACL (or AF_UNIX); decide together with the engine side |
+| File permissions | `0600`/`0700` mean nothing on Windows; secret and identity files need ACLs |
+| Secrets master key | macOS Keychain today; Windows Credential Manager/DPAPI, Linux Secret Service with a file fallback |
+| Agent CLIs | detection looks in Unix locations and asks a login shell; add Windows locations and `PATH`/`PATHEXT` lookup |
+| SSH | uses `ssh` from `PATH`; askpass and `-tt` behaviour need checking with Windows OpenSSH |
+| Services | systemd/launchd/Windows definitions exist; Windows self-update is not implemented |
+| zstd | compressed Codex rollouts need Node 22.15+; the stated minimum is 22.13 |
+| Tests | many use a `#!` fake `ssh`, `sleep`, `unzip`, `plutil`, `/bin/sh` or Unix sockets, so they cannot run on Windows. Make the fakes portable so Windows CI means something |
+
+CI runs the Core on Linux and macOS for every push; the Windows runtime workflow runs only on demand. Add Windows to the
+push matrix once the test fakes are portable.
+
+## Swift shell audit
+
+About 50k lines in `macos/Sources/Melon`, grouped by what has to happen to them.
+
+### Shared logic (move to the Core or a shared package; no UI)
+
+`Browser/TabModel` (model half), `Browser/PaneLayout`, `Browser/ArchiveStore`, `Browser/FavoritesOrder`,
+`Browser/PinnedOrder`, `Browser/LinkCleaner`, `Browser/OpenSearch`, `Browser/ArcSpaceIcons`, `Browser/ChromeSessions`,
+`Browser/ProfileImport*`, `Browser/FaviconStore`, `Browser/FaviconCache` (storage), `Browser/Shortcuts` (rules),
+`UI/OmniRanking`, `UI/AppModel*` (state), `UI/ConnectionsModel`, `Cloud/*` (sync, vault, space location, account),
+`RPC/Protocol` (the Core already defines it in `packages/rpc-protocol`).
+
+Order: pure functions with tests first (ordering, pane tree, omnibox ranking, link cleaning), then the tab and Space
+model, then sync. Sync is already specified and has a TypeScript reference for the vault (`core/src/secure/vault.ts`).
+
+### Shared React UI
+
+| Swift | Notes |
+|---|---|
+| `UI/SidebarView`, `UI/SplitTabs`, `UI/SidebarSelection` | tabs, Spaces, folders, favorites, drag and drop |
+| `UI/ContentTopBar`, `UI/BrowserControls`, `UI/CommandBar`, `UI/TabSwitcher` | needs the overlay surface (hypothesis 1) |
+| `UI/SettingsDialog`, `*Settings`, `UI/SpaceEditor`, `UI/BackgroundPicker`, `UI/ImportSheet`, `UI/Onboarding` | plain forms, the safest first migration, usable on macOS too |
+| `UI/VaultViews`, `UI/RemoteApprovals`, `UI/RemoteHostSetup`, `UI/SpaceLocationDialogs`, `UI/SpaceDeleteDialog`, `Diagnostics/FeedbackWindow` | dialogs |
+| `UI/DownloadsPopover`, `UI/AgentsPanel`, `UI/ArchivePopover`, `UI/NowPlayingCard`, `UI/PermissionPrompt`, `UI/HoverTip`, `UI/FilePicker`, `UI/QuickAsk`, `UI/LittleArc` | overlays and floating panels |
+| `Browser/PasswordSaveBanner`, `Browser/PromptCard`, `Browser/AutofillPrompts`, `UI/ExtensionsUI` | prompts that sit above pages |
+| `UI/Theme`, `UI/ChromeLook`, `UI/Brand`, `UI/DialogStyle` | become design tokens (`packages/ui`) |
+
+The web tools (terminal, editor, files, git, agents, notes) are already React and move unchanged.
+
+### Browser integration (becomes the shared C++ shell)
+
+`MainWindowController`, `Browser/TabHostView`, `Browser/ContentContainerView`, `Browser/EngineBridge`,
+`Browser/EngineWebTab`, `Browser/MelonScheme`, `Browser/PageClose`, `Browser/MemoryRelief`,
+`Browser/DownloadsManager`, `Browser/WebExtensions`, `UI/ExtensionPopupWindow`, `UI/SidePanelWindow`,
+`UI/FindController`, `UI/ChooserPanel`, `CoreProcess`.
+
+The engine overlay's main file (`melon_engine.mm`) is Objective-C++ around `NSView`; its portable logic has to be split
+from the AppKit hosting before the shell can call it.
+
+### Platform adapters (one per OS)
+
+| Capability | macOS today | Windows | Linux |
+|---|---|---|---|
+| Window material | `NSVisualEffectView` | DWM Mica / Acrylic | compositor blur, tinted fallback |
+| Secrets | Keychain (`Keychain`, `PasswordStore`, `VaultKeyStore`) | Credential Manager / DPAPI | Secret Service |
+| Notifications, badges | `Notifier`, `UI/DockBadge` | toast, taskbar badge | desktop notifications |
+| Screen capture and recording | ScreenCaptureKit (`Browser/Screen*`, `Camera*`, `UI/Recording*`, `UI/ScreenshotStudio`) | Chromium desktop capture | PipeWire portal |
+| Updates | `Update/Updater` | installer with signature check | package manager or AppImage update |
+| Form autofill from the OS | `Browser/WebAutoFill`, `AutoFillOverlay` | no equivalent planned | none |
+| Translation | Apple translation (`PageTranslator`) | web translation only | web translation only |
+| iCloud Passwords | `ICloudPasswordsGuard` | not applicable | not applicable |
+| Menus, shortcuts, file dialogs | `AppDelegate`, `UI/MenuValidation`, `NSOpenPanel` | Views menus, system dialogs | Views menus, desktop portals |
+| Privacy permissions pane | `UI/MacPrivacy` | OS settings links | portals |
+
+## Feature parity checklist
+
+Tracked per platform once Phase 3 starts: sidebar, Spaces, tabs, folders, favorites · navigation, profiles, downloads,
+find, permissions, extensions · splits and tab management · command bar, overlays, hover cards, menus · terminal,
+editor, files, git, agents, notes · remote servers, SSH, sync · settings, onboarding, import · passwords and autofill ·
+updates.
