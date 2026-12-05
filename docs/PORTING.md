@@ -2,8 +2,8 @@
 
 Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline and toolchain are in place.
 `base_unittests`, the Views example browser and the first proof of concept
-(`engine/overlay/melon/desktop_shell/poc`) cross-build for Windows x64 and ARM64. The ARM64 `base_unittests` runs on Windows 11 ARM64; the
-two windowed programs have not been run yet.
+(`engine/overlay/melon/desktop_shell/poc`) cross-build for Windows x64 and ARM64. On Windows 11 ARM64 (a virtual machine), ARM64 `base_unittests` passes 8,964 of 8,971 and both windowed
+programs run.
 
 ## Target architecture
 
@@ -43,6 +43,22 @@ These are assumptions, not facts. Wholesale UI migration waits until each is ans
 The proof of concept (`melon_shell_poc`, Ctrl+K toggles the command bar) exercises 1 to 4: a frameless translucent
 window, a web sidebar, two pages in a resizable split, and a command bar over both with a compositor blur behind it and
 rounded surfaces. Its pages are inline HTML; React arrives with the WebUI hosting.
+
+### First results (Windows 11 24H2 ARM64, virtual GPU, screenshots)
+
+| Hypothesis | Result |
+|---|---|
+| 1 overlay above pages | works: the command bar composites over both pages. Its input has not been tried |
+| 2 blur across surfaces | works: one backdrop blur samples both page surfaces |
+| 3 rounded clipping | works on page, sidebar and overlay surfaces. The frameless window itself has square corners |
+| 4 materials | not settled: DWM accepts Mica and Acrylic and the tint changes, but nothing behind showed through, possibly because the window is never active when started by the test script |
+| 5, 6 | not examined |
+
+Still untried: keyboard and mouse input, focus, dragging, resizing, the split divider, animation smoothness, x64, Linux.
+
+Two things learned: pages must be created after the window exists, and the window contents must come from the
+`WidgetDelegate`. Open problem: started by the test script, the pages stay white unless native window occlusion
+detection is off (`--disable-features=CalculateNativeWinOcclusion`); whether a normal launch does the same is unknown.
 
 ## Build and test setup
 

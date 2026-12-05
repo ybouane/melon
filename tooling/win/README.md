@@ -58,13 +58,14 @@ Results land in `engine/build/out/win-run/<name>/<time>/`.
 Validation order: `base_unittests` → `views_examples_with_content` (Views + Aura + a page) → Melon's Phase 1 shell:
 
 ```bash
-tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --command-bar   # --material=mica|mica-alt|acrylic|none
+tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --command-bar --disable-features=CalculateNativeWinOcclusion   # --material=mica|mica-alt|acrylic|none
 ```
 
 `build.sh` copies `engine/overlay/melon/desktop_shell` into the checkout; edit it in the repository.
 
 ## Things to know
 
+- Use `--enable-logging` to log into the run's `chrome.log`; `--enable-logging=stderr` opens a console over the window.
 - `patches/` holds the Chromium changes the Windows checkout needs; `build.sh` applies them. The one so far lets an ARM64
   build be configured on a Mac.
 - A program started over plain SSH has no desktop. `run.sh` uses a scheduled task with `/IT`, so someone must be signed

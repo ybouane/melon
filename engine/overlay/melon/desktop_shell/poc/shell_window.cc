@@ -69,17 +69,14 @@ class ShellFrameView : public views::FrameView {
     return p.y() < kTitleBar && p.x() < width() - 3 * kButton ? HTCAPTION
                                                               : HTCLIENT;
   }
-  void Layout(PassKey) override {
-    LayoutSuperclass<views::FrameView>(this);
-    if (GetWidget() && GetWidget()->client_view()) {
-      GetWidget()->client_view()->SetBoundsRect(GetLocalBounds());
-    }
-  }
 };
 
 class ShellView : public views::View, public views::ResizeAreaDelegate {
  public:
-  ShellView(content::BrowserContext* context, const ShellOptions& options) {
+  ShellView() = default;
+
+  // Called once the view is in its window: a WebView created and loaded before that never showed its page.
+  void Populate(content::BrowserContext* context, const ShellOptions& options) {
     sidebar_ = AddWeb(context, SidebarPage(), /*transparent=*/true);
     left_ = AddWeb(context,
                    options.left.is_valid() ? options.left : ContentPage(0),
@@ -168,6 +165,9 @@ class ShellView : public views::View, public views::ResizeAreaDelegate {
   }
 
   void Layout(PassKey) override {
+    if (!sidebar_) {
+      return;
+    }
     const int body = std::max(0, height() - kTitleBar - kGap);
     sidebar_->SetBounds(0, kTitleBar, kSidebar, body);
     const int space = std::max(0, width() - kSidebar - 2 * kGap);
@@ -250,7 +250,7 @@ struct ShellWindow {
   base::OnceClosure on_closed;
 
   void Close(views::Widget::ClosedReason) {
-    // Not from inside the widget's own call stack.
+      // Not from inside the widget's own call stack.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](ShellWindow* self) {
@@ -273,6 +273,11 @@ void ShowShellWindow(content::BrowserContext* browser_context,
   window->widget = std::make_unique<views::Widget>();
   window->on_closed = std::move(on_closed);
 
+  // The contents go through the delegate: Widget::SetContentsView would replace the frame hierarchy of a window that
+  // has one, leaving it dangling.
+  ShellView* view =
+      window->delegate->SetContentsView(std::make_unique<ShellView>());
+
   views::Widget::InitParams params(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   params.delegate = window->delegate.get();
@@ -283,8 +288,7 @@ void ShowShellWindow(content::BrowserContext* browser_context,
   window->widget->MakeCloseSynchronous(
       base::BindOnce(&ShellWindow::Close, base::Unretained(window)));
 
-  ShellView* view = window->widget->SetContentsView(
-      std::make_unique<ShellView>(browser_context, options));
+  view->Populate(browser_context, options);
   view->SetFallbackTint(
       !ApplyWindowMaterial(window->widget.get(), options.material));
   window->widget->Show();
