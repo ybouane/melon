@@ -70,6 +70,31 @@ Constraints learned:
 - No web view may reach a window edge: its child HWND takes the mouse there and the edge stops resizing.
 - The custom maximize button does not offer Windows 11 snap layouts (it would need to hit-test as `HTMAXBUTTON`).
 
+## The Windows shell so far
+
+`melon_shell` (`engine/overlay/melon/desktop_shell/shell/`) hosts the React shell UI (`apps/shell-ui`) in
+`chrome://melon-shell` and places web pages from the typed bridge (`packages/bridge`). Tab, split and ordering logic is
+`packages/shell-model`.
+
+**Window model (decided):** Melon owns the window and hosts pages itself, as the macOS engine does, with a hidden
+Chrome `Browser` per profile behind it once the shell is built on `//chrome`. Chrome's own window UI is not used.
+
+**One UI surface:** the UI fills the window under the pages; while an overlay is up it is raised above them, with a
+compositor blur behind the overlay. Tab state therefore lives in one place.
+
+Verified on Windows 11 ARM64: opening and loading sites from the command bar (also over a page), switching tabs, split
+and divider drag, titles, restored tabs, window drag, resize, maximize, minimize and close.
+
+Not there yet: `//chrome` (so no profiles per Space, extensions, downloads, permissions, password manager or Chrome's
+resources), the Core and the web tools, favicons, find, context menus, drag and drop in the sidebar, folders and
+favorites in the UI, and an installer. `window.open` becomes a plain new tab, which breaks sign-in popups. The shell
+is a development program built on the minimal Views embedder; only a few string packs are added to it by hand.
+
+More constraints learned:
+
+- The UI's web view must not take the mouse over the title strip (an event targeter), or the window cannot be dragged.
+- Something must hold keyboard focus after a restore, or shortcuts do nothing.
+
 ## Build and test setup
 
 **Windows** is cross-compiled for x64 on an Apple Silicon Mac, which Chromium supports; a Windows machine only runs and

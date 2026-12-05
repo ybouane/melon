@@ -74,6 +74,8 @@ class ShellView : public views::View, public views::WidgetObserver {
   raw_ptr<views::View> glass_ = nullptr;
   std::map<std::string, std::unique_ptr<Page>> pages_;
   std::string focused_page_;
+  // The UI has sent a command, so its script is listening.
+  bool ui_ready_ = false;
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 

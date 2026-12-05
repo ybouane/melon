@@ -42,6 +42,21 @@ executable("melon_shell_poc") {
   }
 }
 
+# Strings the engine asks for that the minimal embedder's packs lack (video controls, permission elements): without
+# them a page with a <video> ends its renderer. Chrome's resources replace this once the shell is built on //chrome.
+copy("shell_strings") {
+  testonly = true
+  sources = [
+    "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
+    "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
+  ]
+  outputs = [ "$root_out_dir/{{source_file_part}}" ]
+  deps = [
+    "//third_party/blink/public/strings",
+    "//third_party/blink/public/strings:permission_element_strings",
+  ]
+}
+
 executable("melon_shell") {
   testonly = true
   data = [ "$root_out_dir/shell_ui/" ]
@@ -53,6 +68,7 @@ executable("melon_shell") {
     "shell/shell_view.h",
   ]
   deps = [
+    ":shell_strings",
     "//base",
     "//build/win:default_exe_manifest",
     "//components/input",

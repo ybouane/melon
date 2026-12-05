@@ -2,10 +2,14 @@
 #include <string>
 #include <utility>
 
+#include "base/base_paths.h"
 #include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/path_service.h"
 #include "base/functional/bind.h"
 #include "build/build_config.h"
 #include "content/public/browser/browser_context.h"
+#include "ui/base/resource/resource_bundle.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 #include "ui/views_content_client/views_content_client.h"
 
@@ -34,7 +38,19 @@ void Show(ui::ViewsContentClient* client,
                          std::move(client->quit_closure()));
 }
 
+// Runs in every process: renderers need these.
+void LoadStrings() {
+  base::FilePath dir;
+  CHECK(base::PathService::Get(base::DIR_ASSETS, &dir));
+  for (const char* pak : {"blink_strings_en-US.pak",
+                          "permission_element_strings_en-US.pak"}) {
+    ui::ResourceBundle::GetSharedInstance().AddDataPackFromPath(
+        dir.AppendASCII(pak), ui::kScaleFactorNone);
+  }
+}
+
 int Run(ui::ViewsContentClient& client) {
+  client.set_on_resources_loaded_callback(base::BindOnce(&LoadStrings));
   client.set_on_pre_main_message_loop_run_callback(
       base::BindOnce(&Show, base::Unretained(&client)));
   return client.RunMain();

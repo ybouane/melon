@@ -18,6 +18,8 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/window.h"
+#include "ui/aura/window_targeter.h"
+#include "ui/events/event.h"
 #include "ui/base/hit_test.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/compositor/layer.h"
@@ -25,6 +27,7 @@
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/window/frame_view.h"
@@ -59,6 +62,25 @@ std::string String(const base::DictValue& d, const char* key) {
 base::DictValue EventOf(const char* type) {
   return base::DictValue().Set("type", type);
 }
+
+// The shell UI covers the title strip but must not take the mouse there: the click has to reach the window, which
+// drags and maximizes from it. The window buttons the UI draws at its right end stay the UI's.
+class TitleStripTargeter : public aura::WindowTargeter {
+ public:
+  bool SubtreeShouldBeExploredForEvent(
+      aura::Window* window,
+      const ui::LocatedEvent& event) override {
+    gfx::Point point = event.location();
+    if (window->parent()) {
+      aura::Window::ConvertPointToTarget(window->parent(), window, &point);
+    }
+    if (point.y() < kTitleBar &&
+        point.x() < window->bounds().width() - kWindowButtons) {
+      return false;
+    }
+    return aura::WindowTargeter::SubtreeShouldBeExploredForEvent(window, event);
+  }
+};
 
 }  // namespace
 
@@ -200,6 +222,8 @@ void ShellView::Populate() {
   ui_->SetWebContents(ui_contents_.get());
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
+  ui_contents_->GetNativeView()->SetEventTargeter(
+      std::make_unique<TitleStripTargeter>());
 
   glass_ = AddChildView(std::make_unique<views::View>());
   glass_->SetPaintToLayer();
@@ -224,10 +248,11 @@ void ShellView::Attach(content::WebUI* web_ui) {
   // A reloaded UI starts over: its pages are asked for again.
   pages_.clear();
   focused_page_.clear();
+  ui_ready_ = false;
 }
 
 void ShellView::SendEvent(base::DictValue event) {
-  if (web_ui_ && ui_contents_->GetWebUI() == web_ui_) {
+  if (ui_ready_ && web_ui_ && ui_contents_->GetWebUI() == web_ui_) {
     web_ui_->CallJavascriptFunctionUnsafe("melonEvent",
                                           base::Value(std::move(event)));
   }
@@ -243,6 +268,7 @@ Page* ShellView::Find(const base::DictValue& command) {
 }
 
 void ShellView::HandleCommand(const base::DictValue& command) {
+  ui_ready_ = true;
   const std::string type = String(command, "type");
   views::Widget* widget = GetWidget();
   if (type == "page.create") {
@@ -329,6 +355,11 @@ void ShellView::SetFrames(const base::DictValue& command) {
     pages_[only]->contents()->Focus();
   }
   focused_page_ = only;
+  // Something must have the keyboard, or no shortcut works: nothing does after a start that restored a split.
+  if (!GetWidget()->GetFocusManager()->GetFocusedView()) {
+    ui_->RequestFocus();
+    ui_contents_->Focus();
+  }
   SendWindowState();
 }
 
@@ -354,6 +385,8 @@ void ShellView::SetOverlay(const base::DictValue& command) {
   auto it = pages_.find(focused_page_);
   if (it != pages_.end()) {
     it->second->contents()->Focus();
+  } else {
+    ui_contents_->Focus();
   }
 }
 
