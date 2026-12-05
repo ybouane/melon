@@ -19,6 +19,7 @@
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/common/url_constants.h"
 #include "melon/desktop_shell/shell/shell_view.h"
+#include "services/network/public/mojom/content_security_policy.mojom.h"
 
 namespace melon {
 namespace {
@@ -54,6 +55,9 @@ class ShellUI : public content::WebUIController {
       : content::WebUIController(web_ui), view_(view) {
     content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
         web_ui->GetWebContents()->GetBrowserContext(), kHost);
+    source->OverrideContentSecurityPolicy(
+        network::mojom::CSPDirectiveName::ImgSrc,
+        "img-src 'self' data:;");
     source->SetRequestFilter(base::BindRepeating(&IsFile),
                              base::BindRepeating(&Serve));
     // Commands only come from the window's own UI, never from this address opened anywhere else.

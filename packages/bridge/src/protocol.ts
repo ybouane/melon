@@ -33,6 +33,7 @@ export interface PageState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** A data: URL, fetched by the native side so the shell UI never loads anything from the web itself. */
   favicon?: string;
 }
 

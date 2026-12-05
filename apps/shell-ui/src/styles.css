@@ -61,11 +61,15 @@ input:focus-visible {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .titlebar {
-  grid-column: 1 / -1;
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   justify-content: flex-end;
 }
 .window-buttons button {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: top;
   width: 46px;
   height: 40px;
   border-radius: 0;
@@ -74,36 +78,89 @@ input:focus-visible {
   background: #c42b1c;
   color: white;
 }
+.shell.collapsed {
+  grid-template-columns: 0 1fr;
+}
+.shell.collapsed main {
+  grid-column: 1 / -1;
+}
+.toggle {
+  position: fixed;
+  left: 6px;
+  top: 6px;
+  width: 30px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+main {
+  grid-column: 2;
+  grid-row: 2;
+}
 .sidebar {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  /* The window drags by its top strip, which the controls sit below. */
+  padding: 40px 6px 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-height: 0;
-  padding: 0 0 4px 4px;
 }
 .controls {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+}
+.controls span {
+  flex: 1;
 }
 .controls button {
-  width: 32px;
+  width: 30px;
   height: 28px;
-  font-size: 15px;
+  display: grid;
+  place-items: center;
 }
 .address,
 .row {
-  height: 34px;
+  min-height: 34px;
   flex: none;
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 0 10px;
   white-space: nowrap;
   overflow: hidden;
   text-align: left;
+  border-radius: 9px;
 }
 .address {
   background: var(--hover);
   color: var(--soft);
+}
+.favorites {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.tile {
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.tile.selected {
+  background: var(--chosen);
+}
+h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0 10px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--hover);
 }
 .new {
   color: var(--soft);
@@ -116,7 +173,6 @@ ul {
   list-style: none;
 }
 li.row {
-  border-radius: 8px;
   padding-right: 4px;
 }
 li.row:hover {
@@ -129,16 +185,32 @@ li.row.selected {
 .title {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  text-align: left;
+}
+.title span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-align: left;
+}
+.title small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--soft);
+  font-size: 11px;
 }
 li button:hover {
   background: none !important;
 }
 .x {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
   visibility: hidden;
 }
 li:hover .x {
@@ -152,19 +224,28 @@ footer {
   gap: 4px;
 }
 .space {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  width: 32px;
+  height: 32px;
+  font-size: 15px;
 }
 .space.selected {
   background: var(--chosen);
 }
-.space i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+.menu {
+  position: fixed;
+  left: 20px;
+  width: 200px;
+  padding: 4px;
+  border-radius: 9px;
+  background: var(--bar);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 28%);
+}
+.menu button {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  text-align: left;
 }
 /* No page may reach a window edge: its own native window would take the mouse there and the edge stops resizing. */
 main {

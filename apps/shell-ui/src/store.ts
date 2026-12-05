@@ -6,11 +6,12 @@ export interface Space {
   id: string;
   name: string;
   color: string;
+  icon: string;
 }
 
 export const SPACES: readonly Space[] = [
-  { id: "personal", name: "Personal", color: "#7c6cf0" },
-  { id: "work", name: "Work", color: "#2f9e8f" },
+  { id: "personal", name: "Personal", color: "#7c6cf0", icon: "🍉" },
+  { id: "work", name: "Work", color: "#2f9e8f", icon: "💼" },
 ];
 
 const KEY = "melon.shell.tabs";
@@ -59,7 +60,7 @@ export function useShell(host: Host) {
         if (event.type === "page.state") {
           const { type: _, page, ...state } = event;
           setPages((all) => ({ ...all, [page]: { ...all[page], ...state } }));
-          dispatch({ type: "update", id: page, url: state.url, title: state.title });
+          dispatch({ type: "update", id: page, url: state.url, title: state.title, icon: state.favicon });
         } else if (event.type === "page.open") {
           dispatch({ type: "open", id: crypto.randomUUID(), url: event.url, background: event.background });
         } else if (event.type === "page.closed") {

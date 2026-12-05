@@ -9,6 +9,10 @@ export interface Tab {
   space: string;
   url: string;
   title: string;
+  /** A Favorite shows as a tile above the Space's tabs and stays when closed. */
+  favorite?: boolean;
+  /** The page's icon as a data: URL. */
+  icon?: string;
 }
 
 export interface TabsState {
@@ -25,7 +29,8 @@ export type TabsAction =
   | { type: "close"; id: string }
   | { type: "select"; id: string }
   | { type: "space"; space: string }
-  | { type: "update"; id: string; url?: string; title?: string }
+  | { type: "update"; id: string; url?: string; title?: string; icon?: string }
+  | { type: "favorite"; id: string; favorite: boolean }
   | { type: "split"; id: string; target: string; edge: PaneEdge }
   | { type: "resize"; path: readonly number[]; delta: number };
 
@@ -86,8 +91,20 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return {
         ...state,
         tabs: state.tabs.map((t) =>
-          t.id === action.id ? { ...t, url: action.url ?? t.url, title: action.title ?? t.title } : t,
+          t.id === action.id
+            ? {
+                ...t,
+                url: action.url ?? t.url,
+                title: action.title ?? t.title,
+                icon: action.icon ?? t.icon,
+              }
+            : t,
         ),
+      };
+    case "favorite":
+      return {
+        ...state,
+        tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, favorite: action.favorite } : t)),
       };
     case "resize": {
       const shown = onScreen(state);

@@ -1,10 +1,12 @@
 #include "melon/desktop_shell/shell/shell_view.h"
 
 #include <algorithm>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
 
+#include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
@@ -16,6 +18,10 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_ui.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/size.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_targeter.h"
@@ -38,6 +44,8 @@ namespace {
 
 constexpr int kTitleBar = 40;
 constexpr int kWindowButtons = 3 * 46;
+// The sidebar toggle at the start of the strip, which is a button and not a place to drag by.
+constexpr int kLeadingButtons = 44;
 constexpr char kShellURL[] = "chrome://melon-shell/";
 
 // What a page may be sent to. Never the shell's own origin or any other privileged one.
@@ -74,7 +82,7 @@ class TitleStripTargeter : public aura::WindowTargeter {
     if (window->parent()) {
       aura::Window::ConvertPointToTarget(window->parent(), window, &point);
     }
-    if (point.y() < kTitleBar &&
+    if (point.y() < kTitleBar && point.x() >= kLeadingButtons &&
         point.x() < window->bounds().width() - kWindowButtons) {
       return false;
     }
@@ -119,6 +127,23 @@ class Page : public content::WebContentsDelegate,
   void DidStartLoading() override { SendState(); }
   void DidStopLoading() override { SendState(); }
   void TitleWasSet(content::NavigationEntry*) override { SendState(); }
+  // The icon is fetched here, with the page's own context, and handed over as bytes: the shell UI loads nothing from
+  // the web.
+  void DidUpdateFaviconURL(
+      content::RenderFrameHost*,
+      const std::vector<blink::mojom::FaviconURLPtr>& candidates,
+      blink::mojom::FaviconUpdateReason) override {
+    for (const auto& candidate : candidates) {
+      if (candidate->icon_type != blink::mojom::FaviconIconType::kFavicon) {
+        continue;
+      }
+      contents_->DownloadImage(
+          candidate->icon_url, /*is_favicon=*/true, gfx::Size(32, 32),
+          /*max_bitmap_size=*/64, /*bypass_cache=*/false,
+          base::BindOnce(&Page::OnIcon, weak_factory_.GetWeakPtr()));
+      return;
+    }
+  }
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
     if (event.GetType() == blink::WebInputEvent::Type::kMouseDown) {
       shell_->SendEvent(EventOf("page.focused").Set("page", id_));
@@ -188,6 +213,24 @@ class Page : public content::WebContentsDelegate,
   }
 
  private:
+  void OnIcon(int,
+              int,
+              const GURL&,
+              const std::vector<SkBitmap>& bitmaps,
+              const std::vector<gfx::Size>&) {
+    if (bitmaps.empty()) {
+      return;
+    }
+    std::optional<std::vector<uint8_t>> png =
+        gfx::PNGCodec::EncodeBGRASkBitmap(bitmaps.front(), false);
+    if (png) {
+      shell_->SendEvent(
+          EventOf("page.state")
+              .Set("page", id_)
+              .Set("favicon", "data:image/png;base64," + base::Base64Encode(*png)));
+    }
+  }
+
   void SendState() {
     content::NavigationController& history = contents_->GetController();
     base::DictValue event = EventOf("page.state");
@@ -451,6 +494,7 @@ class ShellFrameView : public views::FrameView {
     }
     // The title strip drags the window, except under the UI's window buttons.
     return p.y() < kResizeBorder + kTitleBar &&
+                   p.x() >= kResizeBorder + kLeadingButtons &&
                    p.x() < width() - kResizeBorder - kWindowButtons
                ? HTCAPTION
                : HTCLIENT;
@@ -521,6 +565,7 @@ void ShowShellWindow(content::BrowserContext* browser_context,
     view->SetBackground(
         views::CreateSolidBackground(SkColorSetRGB(236, 234, 244)));
   }
+  ApplyWindowIcon(window->widget.get());
   window->widget->Show();
 }
 

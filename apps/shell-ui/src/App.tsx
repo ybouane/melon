@@ -1,6 +1,8 @@
 import type { Host } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./icons.js";
+import { Sidebar } from "./Sidebar.js";
 import { SPACES, useShell } from "./store.js";
 
 const GAP = 8;
@@ -13,6 +15,7 @@ type Bar = { target: "new" | "current"; text: string } | null;
 export function App({ host }: { host: Host }) {
   const { tabs, pages, maximized, dispatch, command } = useShell(host);
   const [bar, setBar] = useState<Bar>(null);
+  const [collapsed, setCollapsed] = useState(false);
   const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
   const barBox = useRef<HTMLFormElement>(null);
@@ -112,83 +115,42 @@ export function App({ host }: { host: Host }) {
   };
 
   return (
-    <div className="shell" style={{ "--accent": space.color } as React.CSSProperties}>
+    <div className={collapsed ? "shell collapsed" : "shell"} style={{ "--accent": space.color } as React.CSSProperties}>
       <header className="titlebar">
+        <button
+          className="toggle"
+          aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <Icon name="sidebar.left" />
+        </button>
         <div className="window-buttons">
           <button aria-label="Minimize" onClick={() => command({ type: "window.minimize" })}>
-            —
+            <Icon name="window.minimize" />
           </button>
           <button
             aria-label={maximized ? "Restore" : "Maximize"}
             onClick={() => command({ type: "window.toggleMaximize" })}
           >
-            {maximized ? "❐" : "□"}
+            <Icon name={maximized ? "window.restore" : "window.maximize"} />
           </button>
           <button aria-label="Close" className="close" onClick={() => command({ type: "window.close" })}>
-            ×
+            <Icon name="xmark" />
           </button>
         </div>
       </header>
-      <nav className="sidebar">
-        <div className="controls">
-          <button
-            aria-label="Back"
-            disabled={!page?.canGoBack}
-            onClick={() => command({ type: "page.back", page: activeId! })}
-          >
-            ←
-          </button>
-          <button
-            aria-label="Forward"
-            disabled={!page?.canGoForward}
-            onClick={() => command({ type: "page.forward", page: activeId! })}
-          >
-            →
-          </button>
-          <button
-            aria-label={page?.loading ? "Stop" : "Reload"}
-            disabled={!activeId}
-            onClick={() => command({ type: page?.loading ? "page.stop" : "page.reload", page: activeId! })}
-          >
-            {page?.loading ? "×" : "↻"}
-          </button>
-          <button aria-label="Split with another tab" disabled={!activeId} onClick={splitWithPrevious}>
-            ◫
-          </button>
-        </div>
-        <button className="address" onClick={() => run(active ? "location" : "newTab")}>
-          {active?.url.replace(/^https?:\/\//, "") || "Search or enter address"}
-        </button>
-        <button className="row new" onClick={newTab}>
-          + New Tab
-        </button>
-        <ul>
-          {tabs.tabs
-            .filter((t) => t.space === tabs.space)
-            .map((t) => (
-              <li key={t.id} className={t.id === activeId ? "row selected" : "row"}>
-                <button className="title" onClick={() => dispatch({ type: "select", id: t.id })}>
-                  {t.title || t.url}
-                </button>
-                <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
-                  ×
-                </button>
-              </li>
-            ))}
-        </ul>
-        <footer>
-          {SPACES.map((s) => (
-            <button
-              key={s.id}
-              className={s.id === space.id ? "space selected" : "space"}
-              onClick={() => dispatch({ type: "space", space: s.id })}
-            >
-              <i style={{ background: s.color }} />
-              {s.name}
-            </button>
-          ))}
-        </footer>
-      </nav>
+      {!collapsed && (
+        <Sidebar
+          tabs={tabs}
+          space={space}
+          page={page}
+          dispatch={dispatch}
+          newTab={newTab}
+          editAddress={() => run(active ? "location" : "newTab")}
+          navigate={(type) => activeId && command({ type, page: activeId })}
+          split={splitWithPrevious}
+        />
+      )}
       <main ref={content}>{!shown && <p>Press Ctrl+T to open a tab</p>}</main>
       {layout.dividers.map((d) => (
         <div

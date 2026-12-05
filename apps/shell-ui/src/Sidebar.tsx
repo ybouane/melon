@@ -1,0 +1,164 @@
+import type { PageState } from "@melon/bridge";
+import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { useEffect, useState } from "react";
+import { Favicon, Icon } from "./icons.js";
+import { SPACES, type Space } from "./store.js";
+
+interface Props {
+  tabs: TabsState;
+  space: Space;
+  page?: Partial<PageState>;
+  dispatch(action: TabsAction): void;
+  newTab(): void;
+  editAddress(): void;
+  navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
+  split(): void;
+}
+
+/** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
+export function Sidebar(props: Props) {
+  const { tabs, space, page, dispatch } = props;
+  const [menu, setMenu] = useState<{ tab: Tab; y: number } | null>(null);
+  const activeId = tabs.active[tabs.space];
+  const active = tabs.tabs.find((t) => t.id === activeId);
+  const here = tabs.tabs.filter((t) => t.space === tabs.space);
+  const favorites = here.filter((t) => t.favorite);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [menu]);
+
+  const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    setMenu({ tab, y: e.clientY });
+  };
+
+  // A split shows as one row, as on macOS.
+  const rows: Tab[][] = [];
+  const placed = new Set<string>();
+  for (const tab of here) {
+    if (tab.favorite || placed.has(tab.id)) continue;
+    const split = tabs.splits.find((s) => leaves(s).includes(tab.id));
+    const group = split ? leaves(split).flatMap((id) => here.find((t) => t.id === id) ?? []) : [tab];
+    group.forEach((t) => placed.add(t.id));
+    rows.push(group);
+  }
+
+  return (
+    <nav className="sidebar">
+      <div className="controls">
+        <span />
+        <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
+          <Icon name="chevron.left" />
+        </button>
+        <button aria-label="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
+          <Icon name="chevron.right" />
+        </button>
+        <button
+          aria-label={page?.loading ? "Stop" : "Reload"}
+          disabled={!activeId}
+          onClick={() => props.navigate(page?.loading ? "page.stop" : "page.reload")}
+        >
+          <Icon name={page?.loading ? "xmark" : "arrow.clockwise"} />
+        </button>
+        <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
+          <Icon name="rectangle.split.2x1" />
+        </button>
+      </div>
+      <button className="address" onClick={props.editAddress}>
+        {active?.url.replace(/^https?:\/\/(www\.)?/, "") || "Search or enter address"}
+      </button>
+      {favorites.length > 0 && (
+        <div className="favorites">
+          {favorites.map((t) => (
+            <button
+              key={t.id}
+              title={t.title || t.url}
+              className={t.id === activeId ? "tile selected" : "tile"}
+              onClick={() => dispatch({ type: "select", id: t.id })}
+              onContextMenu={openMenu(t)}
+            >
+              <Favicon src={t.icon} size={18} />
+            </button>
+          ))}
+        </div>
+      )}
+      <h1>
+        <span>{space.icon}</span>
+        {space.name}
+      </h1>
+      <button className="row new" onClick={props.newTab}>
+        <Icon name="plus" size={14} />
+        New Tab
+      </button>
+      <ul>
+        {rows.map((group) => {
+          const main = group.find((t) => t.id === activeId) ?? group[0]!;
+          const others = group.filter((t) => t !== main);
+          return (
+            <li
+              key={group[0]!.id}
+              className={group.some((t) => t.id === activeId) ? "row selected" : "row"}
+              onContextMenu={openMenu(main)}
+            >
+              <button className="title" onClick={() => dispatch({ type: "select", id: main.id })}>
+                {group.map((t) => (
+                  <Favicon key={t.id} src={t.icon} />
+                ))}
+                <span>
+                  {main.title || main.url}
+                  {others.length > 0 && <small>with {others.map((t) => t.title || t.url).join(", ")}</small>}
+                </span>
+              </button>
+              <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: main.id })}>
+                <Icon name="xmark" size={11} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <footer>
+        {SPACES.map((s) => (
+          <button
+            key={s.id}
+            title={s.name}
+            className={s.id === space.id ? "space selected" : "space"}
+            onClick={() => dispatch({ type: "space", space: s.id })}
+          >
+            {s.icon}
+          </button>
+        ))}
+      </footer>
+      {menu && (
+        <div
+          className="menu"
+          role="menu"
+          style={{ top: Math.min(menu.y, window.innerHeight - 90) }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            role="menuitem"
+            onClick={() => {
+              dispatch({ type: "favorite", id: menu.tab.id, favorite: !menu.tab.favorite });
+              setMenu(null);
+            }}
+          >
+            {menu.tab.favorite ? "Remove from Favorites" : "Add to Favorites"}
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              dispatch({ type: "close", id: menu.tab.id });
+              setMenu(null);
+            }}
+          >
+            Close Tab
+          </button>
+        </div>
+      )}
+    </nav>
+  );
+}

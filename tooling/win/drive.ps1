@@ -26,6 +26,7 @@ function State($label) {
 }
 function Move-To($x, $y) { $r = Rect; [void][Drive.N]::SetCursorPos($r.Left + $x, $r.Top + $y); Start-Sleep -Milliseconds 80 }
 function Click($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 400 }
+function RightClick($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(8, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(16, 0, 0, 0, 0); Start-Sleep -Milliseconds 500 }
 function DoubleClick($x, $y) { Move-To $x $y; foreach ($i in 1..2) { [Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 600 }
 # Press at (x, y), move by (dx, dy) in steps, release. The rect is read once: the window itself may be what moves.
 function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
