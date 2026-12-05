@@ -1,0 +1,3 @@
+/** Logic of the browser shell that has no UI and no platform: shared by the Windows and Linux shell and its React UI. */
+export * from "./panes.js";
+export { cleanLink } from "./links.js";

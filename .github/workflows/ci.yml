@@ -29,8 +29,8 @@ jobs:
         run: pnpm format:check
       - name: Build workspace packages
         run: pnpm build:packages
-      - name: Layout tests
-        run: pnpm --filter @melon/layout test
+      - name: Shell model tests
+        run: pnpm --filter @melon/shell-model test
       - name: Core build
         run: pnpm --filter @melon/core build
       - name: Core tests
