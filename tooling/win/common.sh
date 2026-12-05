@@ -15,18 +15,39 @@ die() { echo "error: $*" >&2; exit 1; }
 
 # depot_tools and its caches stay beside the checkout, off the system disk.
 tool_env() {
-  export PATH="${MELON_DEPOT_TOOLS:-$REPO/engine/.depot_tools}:$PATH"
+  # The checkout's own depot_tools once it is there (bootstrapped by setup.sh); the engine's one for the first sync.
+  local tools="$SRC/third_party/depot_tools"
+  [ -f "$tools/python3_bin_reldir.txt" ] || tools="$REPO/engine/.depot_tools"
+  export PATH="${MELON_DEPOT_TOOLS:-$tools}:$PATH"
   export DEPOT_TOOLS_UPDATE=0
   export CIPD_CACHE_DIR="$WIN_ROOT/cache/cipd" VPYTHON_VIRTUALENV_ROOT="$WIN_ROOT/cache/vpython" XDG_CACHE_HOME="$WIN_ROOT/cache/xdg"
 }
 
+# Windows SDK includes only resolve on a case-insensitive file system. On a case-sensitive checkout volume, the folder
+# depot_tools unpacks the toolchain into becomes a link to one on a case-insensitive volume (the system disk by
+# default; MELON_WIN_TOOLCHAIN_FS to choose). About 5 GB.
+link_toolchain_dir() {
+  local parent="$SRC/third_party/depot_tools/win_toolchain"
+  local dir="$parent/vs_files" store="${MELON_WIN_TOOLCHAIN_FS:-$HOME/Library/Caches/melon-win-toolchain}"
+  [ -d "$parent" ] || die "the checkout is not synced: run tooling/win/setup.sh"
+  [ -L "$dir" ] && return 0
+  printf x > "$WIN_ROOT/.CaseProbe"
+  [ -e "$WIN_ROOT/.caseprobe" ] && return 0
+  mkdir -p "$store"
+  printf x > "$store/.CaseProbe"
+  [ -e "$store/.caseprobe" ] || die "$store is case-sensitive too; set MELON_WIN_TOOLCHAIN_FS"
+  [ ! -d "$dir" ] || rmdir "$dir" || die "$dir already has files; move it away"
+  ln -s "$store" "$dir"
+}
+
 # The packaged MSVC/SDK toolchain (docs/win_cross.md): <hash>.zip in $WIN_ROOT/toolchain.
 toolchain_env() {
+  link_toolchain_dir
   local want zip
   want=$(sed -n "s/^TOOLCHAIN_HASH = '\([0-9a-f]*\)'.*/\1/p" "$SRC/build/vs_toolchain.py")
   [ -n "$want" ] || die "no TOOLCHAIN_HASH in $SRC/build/vs_toolchain.py (is the checkout synced?)"
-  zip=$(ls "$WIN_ROOT/toolchain"/*.zip 2>/dev/null | head -1 || true)
-  [ -n "$zip" ] || die "no toolchain zip in $WIN_ROOT/toolchain; make one with tooling/win/package-toolchain.ps1 on Windows"
+  zip=$(ls -t "$WIN_ROOT/toolchain"/*.zip 2>/dev/null | head -1 || true)
+  [ -n "$zip" ] || die "no toolchain zip in $WIN_ROOT/toolchain; see tooling/win/README.md"
   export DEPOT_TOOLS_WIN_TOOLCHAIN=1
   export DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL="$WIN_ROOT/toolchain"
   export "GYP_MSVS_HASH_${want}=$(basename "$zip" .zip)"

@@ -19,9 +19,11 @@ if [ "${1:-}" != "--hooks" ]; then
   # No hooks here: the win_toolchain hook needs the packaged toolchain.
   DEPOT_TOOLS_WIN_TOOLCHAIN=0 gclient sync --nohooks --no-history --shallow -r "src@refs/tags/$VERSION" -j8
 fi
+[ -f "$SRC/third_party/depot_tools/python3_bin_reldir.txt" ] || "$SRC/third_party/depot_tools/ensure_bootstrap"
+tool_env
 if ls "$WIN_ROOT/toolchain"/*.zip >/dev/null 2>&1; then
   toolchain_env
   gclient runhooks
 else
-  echo "Synced. Hooks wait for the toolchain zip in $WIN_ROOT/toolchain (tooling/win/package-toolchain.ps1)."
+  echo "Synced. Hooks wait for the toolchain zip in $WIN_ROOT/toolchain (see tooling/win/README.md)."
 fi
