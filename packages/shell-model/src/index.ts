@@ -2,3 +2,5 @@
 export * from "./panes.js";
 export { cleanLink } from "./links.js";
 export * from "./order.js";
+export * from "./frames.js";
+export * from "./tabs.js";

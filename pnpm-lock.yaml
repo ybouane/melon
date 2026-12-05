@@ -280,6 +280,22 @@ importers:
         specifier: ^5.5.4
         version: 5.9.3
 
+  packages/bridge:
+    dependencies:
+      '@melon/shell-model':
+        specifier: workspace:*
+        version: link:../shell-model
+    devDependencies:
+      '@types/node':
+        specifier: ^20.14.0
+        version: 20.19.41
+      tsx:
+        specifier: ^4.16.0
+        version: 4.22.4
+      typescript:
+        specifier: ^5.5.4
+        version: 5.9.3
+
   packages/client:
     dependencies:
       '@melon/rpc-protocol':

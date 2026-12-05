@@ -1,0 +1,105 @@
+/**
+ * The tabs of one window: which exist in which Space, what is on screen, and splits. Pure: `reduce` returns the next
+ * state, and what the native shell must do follows from comparing the two.
+ */
+import { leaf, leaves, removing, splitInserting, type PaneEdge, type PaneNode } from "./panes.js";
+
+export interface Tab {
+  id: string;
+  space: string;
+  url: string;
+  title: string;
+}
+
+export interface TabsState {
+  tabs: readonly Tab[];
+  space: string;
+  /** The focused tab of each Space. */
+  active: Readonly<Record<string, string>>;
+  /** Splits; a tab is in at most one, and its Space's. */
+  splits: readonly PaneNode[];
+}
+
+export type TabsAction =
+  | { type: "open"; id: string; url: string; background?: boolean; space?: string }
+  | { type: "close"; id: string }
+  | { type: "select"; id: string }
+  | { type: "space"; space: string }
+  | { type: "update"; id: string; url?: string; title?: string }
+  | { type: "split"; id: string; target: string; edge: PaneEdge };
+
+export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [] });
+
+const splitOf = (state: TabsState, id: string) => state.splits.find((s) => leaves(s).includes(id));
+
+/** What the window shows: the active tab's split, or the tab alone. */
+export function onScreen(state: TabsState): PaneNode | undefined {
+  const id = state.active[state.space];
+  return id === undefined ? undefined : (splitOf(state, id) ?? leaf(id));
+}
+
+function withoutFromSplits(splits: readonly PaneNode[], id: string): PaneNode[] {
+  return splits.flatMap((s) => {
+    const rest = removing(s, id);
+    // A split of one is no split.
+    return rest && !("tab" in rest) ? [rest] : [];
+  });
+}
+
+export function reduce(state: TabsState, action: TabsAction): TabsState {
+  switch (action.type) {
+    case "open": {
+      if (state.tabs.some((t) => t.id === action.id)) return state;
+      const space = action.space ?? state.space;
+      const tabs = [...state.tabs, { id: action.id, space, url: action.url, title: "" }];
+      const takesFocus = !action.background || state.active[space] === undefined;
+      return { ...state, tabs, active: takesFocus ? { ...state.active, [space]: action.id } : state.active };
+    }
+    case "close": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab) return state;
+      const peers = state.tabs.filter((t) => t.space === tab.space);
+      const index = peers.indexOf(tab);
+      const mate = splitOf(state, tab.id);
+      const next = mate ? leaves(mate).find((id) => id !== tab.id) : (peers[index + 1] ?? peers[index - 1])?.id;
+      const active = { ...state.active };
+      if (active[tab.space] === tab.id) {
+        if (next === undefined) delete active[tab.space];
+        else active[tab.space] = next;
+      }
+      return {
+        ...state,
+        tabs: state.tabs.filter((t) => t !== tab),
+        active,
+        splits: withoutFromSplits(state.splits, tab.id),
+      };
+    }
+    case "select": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab) return state;
+      return { ...state, space: tab.space, active: { ...state.active, [tab.space]: tab.id } };
+    }
+    case "space":
+      return { ...state, space: action.space };
+    case "update":
+      return {
+        ...state,
+        tabs: state.tabs.map((t) =>
+          t.id === action.id ? { ...t, url: action.url ?? t.url, title: action.title ?? t.title } : t,
+        ),
+      };
+    case "split": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      const target = state.tabs.find((t) => t.id === action.target);
+      if (!tab || !target || tab === target || tab.space !== target.space) return state;
+      const splits = withoutFromSplits(state.splits, tab.id);
+      const existing = splits.find((s) => leaves(s).includes(target.id));
+      const grown = splitInserting(existing ?? leaf(target.id), target.id, tab.id, action.edge);
+      return {
+        ...state,
+        splits: [...splits.filter((s) => s !== existing), grown],
+        active: { ...state.active, [tab.space]: tab.id },
+      };
+    }
+  }
+}

@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { leaves } from "../src/panes.js";
+import { emptyTabs, onScreen, reduce, type TabsAction } from "../src/tabs.js";
+
+const run = (...actions: TabsAction[]) => actions.reduce(reduce, emptyTabs("s"));
+const open = (id: string, extra: object = {}): TabsAction => ({ type: "open", id, url: "u", ...extra });
+const shown = (state: ReturnType<typeof run>) => {
+  const tree = onScreen(state);
+  return tree ? leaves(tree).join("") : "";
+};
+
+test("closing picks the next tab, then the previous", () => {
+  const state = run(open("a"), open("b"), open("c"), { type: "select", id: "b" });
+  const closed = reduce(state, { type: "close", id: "b" });
+  assert.equal(shown(closed), "c");
+  assert.equal(shown(reduce(closed, { type: "close", id: "c" })), "a");
+  assert.equal(shown(run(open("a"), { type: "close", id: "a" })), "");
+});
+
+test("background tabs keep the focus where it is, and Spaces keep their own", () => {
+  const state = run(open("a"), open("b", { background: true }), open("x", { space: "t" }));
+  assert.equal(shown(state), "a");
+  assert.equal(shown(reduce(state, { type: "space", space: "t" })), "x");
+  assert.equal(reduce(state, { type: "select", id: "x" }).space, "t");
+});
+
+test("splits show together and dissolve when one tab is left", () => {
+  const state = run(open("a"), open("b"), { type: "split", id: "b", target: "a", edge: "right" });
+  assert.equal(shown(state), "ab");
+  const closed = reduce(state, { type: "close", id: "b" });
+  assert.equal(shown(closed), "a");
+  assert.equal(closed.splits.length, 0);
+  const other = run(open("a"), open("x", { space: "t" }), { type: "split", id: "x", target: "a", edge: "left" });
+  assert.equal(other.splits.length, 0);
+});
