@@ -9,3 +9,4 @@ blink_symbol_level = 0
 v8_symbol_level = 0
 dcheck_always_on = false
 use_remoteexec = false      # RBE does not work from a Mac host (crbug.com/446124900)
+root_extra_deps = [ "//melon/desktop_shell:melon_shell_poc" ]

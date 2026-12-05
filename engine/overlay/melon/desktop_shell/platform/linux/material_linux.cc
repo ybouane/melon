@@ -1,0 +1,10 @@
+#include "melon/desktop_shell/platform/material.h"
+
+namespace melon {
+
+// No blur protocol is driven yet (docs/PORTING.md, hypothesis 4).
+bool ApplyWindowMaterial(views::Widget*, Material) {
+  return false;
+}
+
+}  // namespace melon

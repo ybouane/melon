@@ -1,0 +1,42 @@
+# Melon's desktop shell for Windows and Linux (docs/PORTING.md). Only the Phase 1 proof of concept for now.
+assert(is_win || is_linux)
+
+executable("melon_shell_poc") {
+  testonly = true
+  sources = [
+    "platform/material.h",
+    "poc/main.cc",
+    "poc/pages.cc",
+    "poc/pages.h",
+    "poc/shell_window.cc",
+    "poc/shell_window.h",
+  ]
+  deps = [
+    "//base",
+    "//build/win:default_exe_manifest",
+    "//content",
+    "//skia",
+    "//ui/aura",
+    "//ui/base",
+    "//ui/compositor",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//ui/views/examples:copy_content_resources",
+    "//ui/views_content_client",
+    "//url",
+  ]
+  if (is_win) {
+    sources += [ "platform/windows/material_win.cc" ]
+    deps += [
+      "//content:sandbox_helper_win",
+      "//sandbox",
+    ]
+    libs = [ "dwmapi.lib" ]
+    configs += [ "//build/config/win:windowed" ]
+    configs -= [ "//build/config/win:console" ]
+  } else {
+    sources += [ "platform/linux/material_linux.cc" ]
+  }
+}
