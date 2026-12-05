@@ -2,6 +2,7 @@
 # build:win — cross-compile Windows targets (MELON_WIN_ARCH=x64|arm64) on this Mac.   tooling/win/build.sh [target ...]
 source "$(dirname "$0")/common.sh"
 [ -d "$SRC/chrome" ] || die "no checkout at $SRC; run tooling/win/setup.sh"
+[ -f "$SRC/.melon_prepared" ] || die "the checkout does not have the Chromium patches yet; run tooling/win/prepare.sh"
 tool_env
 toolchain_env
 TARGETS=("$@")

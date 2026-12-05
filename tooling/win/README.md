@@ -89,3 +89,9 @@ tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --c
 
 `tooling/package-core.mjs` does not yet assemble a Windows runtime from a Mac; it needs those packages and the Node
 zip, which it already knows how to download and verify.
+
+## The product's Chromium changes
+
+Run `tooling/win/prepare.sh` once after `setup.sh`: it applies ungoogled-chromium's patches and domain substitution and
+Melon's cross-platform patches, the same changes the macOS engine builds with. `build.sh` adds the Windows-only ones in
+`patches/`. `args.gn` carries ungoogled-chromium's GN flags.
