@@ -44,21 +44,31 @@ The proof of concept (`melon_shell_poc`, Ctrl+K toggles the command bar) exercis
 window, a web sidebar, two pages in a resizable split, and a command bar over both with a compositor blur behind it and
 rounded surfaces. Its pages are inline HTML; React arrives with the WebUI hosting.
 
-### First results (Windows 11 24H2 ARM64, virtual GPU, screenshots)
+### First results (Windows 11 24H2 ARM64, virtual GPU)
+
+Driven by `tooling/win/scenarios/poc.ps1` (synthetic mouse and keyboard, window state, screenshots).
 
 | Hypothesis | Result |
 |---|---|
-| 1 overlay above pages | works: the command bar composites over both pages. Its input has not been tried |
+| 1 overlay above pages | works: the command bar composites over both pages, takes typing, opens with Ctrl+K and closes with Esc |
 | 2 blur across surfaces | works: one backdrop blur samples both page surfaces |
-| 3 rounded clipping | works on page, sidebar and overlay surfaces. The frameless window itself has square corners |
-| 4 materials | not settled: DWM accepts Mica and Acrylic and the tint changes, but nothing behind showed through, possibly because the window is never active when started by the test script |
+| 3 rounded clipping | works on page, sidebar and overlay surfaces; the window has the system's rounded corners and shadow |
+| 4 materials | not settled: DWM accepts Mica, Mica Alt and Acrylic and the tint differs, but see-through blur is not visible on the VM |
 | 5, 6 | not examined |
 
-Still untried: keyboard and mouse input, focus, dragging, resizing, the split divider, animation smoothness, x64, Linux.
+Also working: focus moving between sidebar, pages and command bar; the split divider; title bar drag; double-click and
+button maximize and restore; minimize; close; resizing from the left, right, bottom and a corner. Still untried: how
+smooth animation and live resizing look (screenshots cannot show it), display scaling above 100%, touch, IME, drag and
+drop, x64, Linux.
 
-Two things learned: pages must be created after the window exists, and the window contents must come from the
-`WidgetDelegate`. Open problem: started by the test script, the pages stay white unless native window occlusion
-detection is off (`--disable-features=CalculateNativeWinOcclusion`); whether a normal launch does the same is unknown.
+Constraints learned:
+
+- Pages must be created after the window exists, and the window contents must come from the `WidgetDelegate`.
+- The window must not be `kTranslucent` on Windows: Views then gives it no sizing frame and no maximize, and pages
+  stayed white unless occlusion detection was off. A normal window already composites transparency over the backdrop.
+- Do not extend the DWM frame over the client area: DWM draws its own caption buttons under the shell's.
+- No web view may reach a window edge: its child HWND takes the mouse there and the edge stops resizing.
+- The custom maximize button does not offer Windows 11 snap layouts (it would need to hit-test as `HTMAXBUTTON`).
 
 ## Build and test setup
 
