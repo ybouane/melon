@@ -2,7 +2,8 @@
 
 Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline and toolchain are in place.
 `base_unittests`, the Views example browser and the first proof of concept
-(`engine/overlay/melon/desktop_shell/poc`) cross-build for Windows x64; none has run on a suitable test machine yet.
+(`engine/overlay/melon/desktop_shell/poc`) cross-build for Windows x64 and ARM64. The ARM64 `base_unittests` runs on Windows 11 ARM64; the
+two windowed programs have not been run yet.
 
 ## Target architecture
 

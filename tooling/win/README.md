@@ -10,7 +10,9 @@ Windows machine (or VM) only runs and tests.
 
    ```bash
    MELON_WIN_HOST="user@address"          # reachable over SSH with a key
-   MELON_WIN_KEY="$HOME/.ssh/key"
+   MELON_WIN_KEY="$HOME/.ssh/key"       # or MELON_WIN_PASSWORD="…" (this file only, never commit it)
+   MELON_WIN_SHELL="cmd"                 # the server's SSH default shell: cmd (OpenSSH's default) or powershell
+   MELON_WIN_ARCH="x64"                  # or arm64: what build, stage and dev target
    MELON_WIN_ROOT="/path/to/chromium-win" # an independent checkout, ~100 GB; the macOS tree is not touched
    MELON_WIN_REMOTE="C:/melon-dev"
    ```
@@ -32,9 +34,10 @@ Either on Windows, with `package-toolchain.ps1` (see its header for what must be
      --cache <cache> --dest <vs> --keep-unpack --skip-patch
    ```
 3. Get the SDK's x64 Debugging Tools, which that download does not include: `winsdksetup.exe` (in the cache) carries a
-   manifest naming `X64 Debuggers And Tools-x64_en-us.msi`, its cabinets, their hashes and the download address.
-   Unpack the MSI with `msiextract`. Not scripted here.
-4. `python3 -I tooling/win/package-toolchain-mac.py --vs <vs> --debuggers "<msi>/Windows Kits/10/Debuggers" --out $MELON_WIN_ROOT/toolchain`
+   manifest naming the debugger installers, their cabinets, hashes and download address. Unpack
+   `X64 Debuggers And Tools-x64_en-us.msi` (x64) and `SDK Debuggers-x86_en-us.msi` (has the ARM64 ones) with
+   `msiextract`. Not scripted here.
+4. `python3 -I tooling/win/package-toolchain-mac.py --vs <vs> --debuggers "<x64>/Windows Kits/10/Debuggers" --debuggers "<sdk>/Program Files/Windows Kits/10/Debuggers" --out $MELON_WIN_ROOT/toolchain`
 
 If the checkout is on a case-sensitive volume, the scripts link the unpacked toolchain to a folder on the system disk
 (`MELON_WIN_TOOLCHAIN_FS` to choose another).
@@ -43,7 +46,7 @@ If the checkout is on a case-sensitive volume, the scripts link the unpacked too
 
 | Command | Script | Does |
 |---|---|---|
-| `build:win` | `build.sh [target]` | `gn gen` (args from `args.gn`) and `autoninja` in `out/win-x64` |
+| `build:win` | `build.sh [target]` | `gn gen` (args from `args.gn`) and `autoninja` in `out/win-<arch>` |
 | (stage) | `stage.sh <gn label> <name>` | collects the target's runtime files from `gn desc runtime_deps` |
 | `deploy:win` | `deploy.sh <folder> <name>` | sends only the files whose SHA-256 differs |
 | `run:win` | `run.sh <name> <program> [args]` | starts it in the signed-in desktop session; returns logs, open window titles and a screenshot |
@@ -62,11 +65,14 @@ tooling/win/dev.sh //melon/desktop_shell:melon_shell_poc melon_shell_poc.exe --c
 
 ## Things to know
 
+- `patches/` holds the Chromium changes the Windows checkout needs; `build.sh` applies them. The one so far lets an ARM64
+  build be configured on a Mac.
 - A program started over plain SSH has no desktop. `run.sh` uses a scheduled task with `/IT`, so someone must be signed
   in on the Windows console.
 - Documented cross-build limits: no `.asm` (so Crashpad reports no crashes), no 32-bit builds from a Mac, no
   `js2gtest`, no remote execution from a Mac host.
-- A test machine on ARM64 Windows runs the x64 build under emulation: good for behaviour, not for performance.
+- On ARM64 Windows build `arm64` (native). An x64 build runs there only under emulation: good for behaviour, not for
+  performance.
 - A VM without a 3D-capable GPU renders in software, and the DWM materials (Mica, Acrylic) need Windows 11 22H2
   (build 22621) or newer. Judge visuals and frame rates on real hardware.
 

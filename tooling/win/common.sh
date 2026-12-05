@@ -7,7 +7,9 @@ REPO="$(cd "$WIN_TOOLS/../.." && pwd)"
 [ -f "$WIN_TOOLS/vm.env" ] && . "$WIN_TOOLS/vm.env"
 WIN_ROOT="${MELON_WIN_ROOT:-$(dirname "$REPO")/chromium-win}"
 SRC="$WIN_ROOT/src"
-OUT_NAME="${MELON_WIN_OUT:-out/win-x64}"
+# The target CPU of build, stage and dev: x64 or arm64.
+ARCH="${MELON_WIN_ARCH:-x64}"
+OUT_NAME="${MELON_WIN_OUT:-out/win-$ARCH}"
 OUT="$SRC/$OUT_NAME"
 REMOTE="${MELON_WIN_REMOTE:-C:/melon-dev}"
 
@@ -53,18 +55,29 @@ toolchain_env() {
   export "GYP_MSVS_HASH_${want}=$(basename "$zip" .zip)"
 }
 
+# Key login by default. With MELON_WIN_PASSWORD (kept in vm.env only), ssh asks askpass.sh for it.
+if [ -n "${MELON_WIN_PASSWORD:-}" ]; then
+  export MELON_WIN_PASSWORD SSH_ASKPASS="$WIN_TOOLS/askpass.sh" SSH_ASKPASS_REQUIRE=force
+  SSH_OPTS=(-o ConnectTimeout=20 -o LogLevel=ERROR -o PubkeyAuthentication=no -o NumberOfPasswordPrompts=1)
+else
+  SSH_OPTS=(-o ConnectTimeout=20 -o LogLevel=ERROR -o BatchMode=yes)
+fi
+
 win_ssh() {
   [ -n "${MELON_WIN_HOST:-}" ] || die "set MELON_WIN_HOST in tooling/win/vm.env"
-  ssh -o BatchMode=yes -o ConnectTimeout=20 ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$MELON_WIN_HOST" "$@"
+  ssh "${SSH_OPTS[@]}" ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$MELON_WIN_HOST" "$@"
 }
 win_scp() {
-  scp -q -o BatchMode=yes -o ConnectTimeout=20 ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$@"
+  scp -q "${SSH_OPTS[@]}" ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$@"
 }
 # Run PowerShell source on the test machine without any quoting games.
 win_ps() {
   local b64
   b64=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; $1" | iconv -f utf-8 -t utf-16le | base64 | tr -d '\n')
-  win_ssh "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64; exit \$LASTEXITCODE" 2> >(grep -v -e CLIXML -e '^<Objs' >&2)
+  # OpenSSH's default shell on Windows is cmd, which passes the exit code on. A server set to use PowerShell does not.
+  local tail=""
+  [ "${MELON_WIN_SHELL:-cmd}" = powershell ] && tail='; exit $LASTEXITCODE'
+  win_ssh "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64$tail" 2> >(grep -v -e CLIXML -e '^<Objs' >&2)
 }
 # A PowerShell single-quoted literal. (sed: macOS's bash 3.2 keeps the backslashes of a quoted ${x//'/''}.)
 psq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }

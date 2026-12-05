@@ -4,7 +4,7 @@
 Same file layout and hash as depot_tools' win_toolchain/package_from_installed.py (x64 host tools; x64 target, plus the ARM64
 files Chromium's gn insists on when the build machine is ARM64), from:
   --vs         a Visual Studio tree downloaded with msvc-wine's vsdownload.py (--dest, with --skip-patch)
-  --debuggers  the "Debuggers" folder extracted from the SDK's debugging tools installers
+  --debuggers  a "Debuggers" folder extracted from the SDK's debugging tools installers (repeatable)
   --out        where <hash>.zip is written
 
   python3 -I tooling/win/package-toolchain-mac.py --vs DIR --debuggers DIR --out DIR
@@ -134,7 +134,8 @@ def collect(vs, debuggers):
         if lower.startswith(("include/", "lib/", "source/", "bin/")) and SDK not in lower:
             continue
         files.add(f"Windows Kits/10/{rel}", full)
-    files.tree(debuggers, "Windows Kits/10/Debuggers")
+    for folder in debuggers:
+        files.tree(folder, "Windows Kits/10/Debuggers")
 
     for cpu, targets in (("x86", ("Windows Kits/10/bin/x86", "sys32")),
                          ("x64", ("VC/bin/amd64_x86", "VC/bin/amd64", "Windows Kits/10/bin/x64", "sys64"))):
@@ -148,7 +149,7 @@ def collect(vs, debuggers):
         files.add(f"Windows Kits/10/bin/SetEnv.{cpu}.json", data)
     files.add("VS_VERSION", f"{VS_VERSION}\n".encode())
 
-    for needed in ("windows kits/10/debuggers/x64/dbghelp.dll", f"windows kits/10/include/{SDK}/um/windows.h",
+    for needed in ("windows kits/10/debuggers/x64/dbghelp.dll", "windows kits/10/debuggers/arm64/dbghelp.dll", f"windows kits/10/include/{SDK}/um/windows.h",
                    f"{vc_tools}/bin/hostx64/x64/cl.exe".lower(),
                    f"{vc_tools}/bin/hostx64/arm64/cl.exe".lower(), "dia sdk/bin/amd64/msdia140.dll"):
         if needed not in files.entries:
@@ -159,11 +160,11 @@ def collect(vs, debuggers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--vs", required=True)
-    parser.add_argument("--debuggers", required=True)
+    parser.add_argument("--debuggers", required=True, action="append")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    files = collect(os.path.abspath(args.vs), os.path.abspath(args.debuggers))
+    files = collect(os.path.abspath(args.vs), [os.path.abspath(d) for d in args.debuggers])
     os.makedirs(args.out, exist_ok=True)
     partial = os.path.join(args.out, "toolchain.partial")
     digest = hashlib.sha1()
