@@ -1,0 +1,58 @@
+# Shared settings of the Windows cross-build scripts (sourced). See tooling/win/README.md.
+set -euo pipefail
+WIN_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$WIN_TOOLS/../.." && pwd)"
+# Machine settings, never committed: MELON_WIN_HOST (user@address), MELON_WIN_KEY, MELON_WIN_ROOT (the Windows
+# checkout on this Mac), MELON_WIN_REMOTE (a folder on the test machine).
+[ -f "$WIN_TOOLS/vm.env" ] && . "$WIN_TOOLS/vm.env"
+WIN_ROOT="${MELON_WIN_ROOT:-$(dirname "$REPO")/chromium-win}"
+SRC="$WIN_ROOT/src"
+OUT_NAME="${MELON_WIN_OUT:-out/win-x64}"
+OUT="$SRC/$OUT_NAME"
+REMOTE="${MELON_WIN_REMOTE:-C:/melon-dev}"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+# depot_tools and its caches stay beside the checkout, off the system disk.
+tool_env() {
+  export PATH="${MELON_DEPOT_TOOLS:-$REPO/engine/.depot_tools}:$PATH"
+  export DEPOT_TOOLS_UPDATE=0
+  export CIPD_CACHE_DIR="$WIN_ROOT/cache/cipd" VPYTHON_VIRTUALENV_ROOT="$WIN_ROOT/cache/vpython" XDG_CACHE_HOME="$WIN_ROOT/cache/xdg"
+}
+
+# The packaged MSVC/SDK toolchain (docs/win_cross.md): <hash>.zip in $WIN_ROOT/toolchain.
+toolchain_env() {
+  local want zip
+  want=$(sed -n "s/^TOOLCHAIN_HASH = '\([0-9a-f]*\)'.*/\1/p" "$SRC/build/vs_toolchain.py")
+  [ -n "$want" ] || die "no TOOLCHAIN_HASH in $SRC/build/vs_toolchain.py (is the checkout synced?)"
+  zip=$(ls "$WIN_ROOT/toolchain"/*.zip 2>/dev/null | head -1 || true)
+  [ -n "$zip" ] || die "no toolchain zip in $WIN_ROOT/toolchain; make one with tooling/win/package-toolchain.ps1 on Windows"
+  export DEPOT_TOOLS_WIN_TOOLCHAIN=1
+  export DEPOT_TOOLS_WIN_TOOLCHAIN_BASE_URL="$WIN_ROOT/toolchain"
+  export "GYP_MSVS_HASH_${want}=$(basename "$zip" .zip)"
+}
+
+win_ssh() {
+  [ -n "${MELON_WIN_HOST:-}" ] || die "set MELON_WIN_HOST in tooling/win/vm.env"
+  ssh -o BatchMode=yes -o ConnectTimeout=20 ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$MELON_WIN_HOST" "$@"
+}
+win_scp() {
+  scp -q -o BatchMode=yes -o ConnectTimeout=20 ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$@"
+}
+# Run PowerShell source on the test machine without any quoting games.
+win_ps() {
+  local b64
+  b64=$(printf '%s' "\$ProgressPreference='SilentlyContinue'; $1" | iconv -f utf-8 -t utf-16le | base64 | tr -d '\n')
+  win_ssh "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64; exit \$LASTEXITCODE" 2> >(grep -v -e CLIXML -e '^<Objs' >&2)
+}
+# A PowerShell single-quoted literal. (sed: macOS's bash 3.2 keeps the backslashes of a quoted ${x//'/''}.)
+psq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g")"; }
+# A program argument for Start-Process -ArgumentList, which joins them with spaces and quotes nothing itself.
+winarg() { printf '"%s"' "$(printf '%s' "$1" | sed 's/"/\\"/g')"; }
+
+# A new folder for one run's logs and screenshot (nothing is ever cleared).
+results_dir() {
+  local d="${MELON_WIN_RESULTS:-$REPO/engine/build/out/win-run}/$1/$(date +%Y%m%d-%H%M%S)-$$"
+  mkdir -p "$d"
+  echo "$d"
+}

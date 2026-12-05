@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Collect what a built target needs to run into $OUT/stage/<name> and print that folder.
+#   tooling/win/stage.sh <gn label> <name>
+source "$(dirname "$0")/common.sh"
+[ $# -eq 2 ] || die "usage: stage.sh <gn label, e.g. //base:base_unittests> <name>"
+tool_env
+toolchain_env
+LABEL="$1"; DEST="$OUT/stage/$2"
+mkdir -p "$DEST"
+cd "$SRC"
+# GN lists runtime files relative to the out folder; files from the source tree (../../x) keep their path.
+gn desc "$OUT_NAME" "$LABEL" runtime_deps | while read -r dep; do
+  [ -n "$dep" ] || continue
+  case "$dep" in
+    *.pdb) continue ;;
+    ../../*) to="$DEST/${dep#../../}" ;;
+    *) to="$DEST/${dep#./}" ;;
+  esac
+  mkdir -p "$(dirname "$to")"
+  rsync -a "$OUT/${dep%/}" "$(dirname "$to")/"
+done
+echo "$DEST"

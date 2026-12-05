@@ -1,6 +1,7 @@
 # Porting Melon to Windows and Linux
 
-Status: **Phase 0** (audit and extraction). Nothing in Chromium has been built for these platforms yet.
+Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline is in place, waiting for the toolchain.
+Nothing in Chromium has been built for these platforms yet.
 
 ## Target architecture
 
@@ -37,11 +38,13 @@ These are assumptions, not facts. Wholesale UI migration waits until each is ans
    machinery, which already handles tab dragging, focus and accessibility on both platforms but brings Chrome's UI.
 6. **UI surface budget:** how many persistent WebUI surfaces (sidebar, overlay, panel) are needed, and their memory.
 
-## Build requirements (Phase 1 prerequisite)
+## Build and test setup
 
-Chromium needs far more than a typical VM: plan on at least 16 GB RAM (32 GB or more is comfortable), 8+ cores and
-200 GB of free disk per platform tree. Official host support is x86-64 Linux and x86-64 Windows. A build machine of that
-size is required before any Views code can be compiled or validated.
+**Windows** is cross-compiled for x64 on an Apple Silicon Mac, which Chromium supports; a Windows machine only runs and
+tests it. Scripts and details: `tooling/win/README.md`. It needs, once, a toolchain zip packaged on Windows (Visual
+Studio 2026, Windows SDK 10.0.28000, Debugging Tools), which takes roughly 20 GB of free disk on that machine.
+
+**Linux** builds need a Linux host (Chromium's supported one is x86-64); not set up yet.
 
 ## Core audit
 

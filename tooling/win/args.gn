@@ -1,0 +1,11 @@
+# Windows development build, cross-compiled from Apple Silicon (docs/win_cross.md). Copied into the out folder once;
+# edit the copy to experiment.
+target_os = "win"
+target_cpu = "x64"
+is_debug = false
+is_component_build = true   # small links: fast incremental builds
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+dcheck_always_on = false
+use_remoteexec = false      # RBE does not work from a Mac host (crbug.com/446124900)
