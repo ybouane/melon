@@ -1,4 +1,5 @@
-# Melon's desktop shell for Windows and Linux (docs/PORTING.md). Only the Phase 1 proof of concept for now.
+# Melon's desktop shell for Windows and Linux (docs/PORTING.md). melon_shell hosts the React shell UI (apps/shell-ui);
+# melon_shell_poc is the composition proof of concept.
 assert(is_win || is_linux)
 
 executable("melon_shell_poc") {
@@ -16,6 +17,48 @@ executable("melon_shell_poc") {
     "//build/win:default_exe_manifest",
     "//content",
     "//skia",
+    "//ui/aura",
+    "//ui/base",
+    "//ui/compositor",
+    "//ui/events",
+    "//ui/gfx",
+    "//ui/views",
+    "//ui/views/controls/webview",
+    "//ui/views/examples:copy_content_resources",
+    "//ui/views_content_client",
+    "//url",
+  ]
+  if (is_win) {
+    sources += [ "platform/windows/material_win.cc" ]
+    deps += [
+      "//content:sandbox_helper_win",
+      "//sandbox",
+    ]
+    libs = [ "dwmapi.lib" ]
+    configs += [ "//build/config/win:windowed" ]
+    configs -= [ "//build/config/win:console" ]
+  } else {
+    sources += [ "platform/linux/material_linux.cc" ]
+  }
+}
+
+executable("melon_shell") {
+  testonly = true
+  data = [ "$root_out_dir/shell_ui/" ]
+  sources = [
+    "platform/material.h",
+    "shell/main.cc",
+    "shell/shell_ui.cc",
+    "shell/shell_view.cc",
+    "shell/shell_view.h",
+  ]
+  deps = [
+    "//base",
+    "//build/win:default_exe_manifest",
+    "//components/input",
+    "//content",
+    "//skia",
+    "//third_party/blink/public:blink_headers",
     "//ui/aura",
     "//ui/base",
     "//ui/compositor",

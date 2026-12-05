@@ -1,0 +1,102 @@
+// chrome://melon-shell: the shell UI's files (shell_ui/ next to the program) and its message channel.
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/base_paths.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/path_service.h"
+#include "base/task/thread_pool.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_controller.h"
+#include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/webui_config.h"
+#include "content/public/browser/webui_config_map.h"
+#include "content/public/common/url_constants.h"
+#include "melon/desktop_shell/shell/shell_view.h"
+
+namespace melon {
+namespace {
+
+constexpr char kHost[] = "melon-shell";
+
+bool IsFile(const std::string& path) {
+  return path.empty() || path == "index.html" || path == "shell.js" ||
+         path == "shell.css";
+}
+
+scoped_refptr<base::RefCountedMemory> ReadUIFile(const std::string& name) {
+  base::FilePath dir;
+  std::string contents;
+  if (base::PathService::Get(base::DIR_ASSETS, &dir)) {
+    base::ReadFileToString(
+        dir.AppendASCII("shell_ui").AppendASCII(name), &contents);
+  }
+  return base::MakeRefCounted<base::RefCountedString>(std::move(contents));
+}
+
+void Serve(const std::string& path,
+           content::WebUIDataSource::GotDataCallback done) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()},
+      base::BindOnce(&ReadUIFile, path.empty() ? "index.html" : path),
+      std::move(done));
+}
+
+class ShellUI : public content::WebUIController {
+ public:
+  ShellUI(content::WebUI* web_ui, ShellView* view)
+      : content::WebUIController(web_ui), view_(view) {
+    content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
+        web_ui->GetWebContents()->GetBrowserContext(), kHost);
+    source->SetRequestFilter(base::BindRepeating(&IsFile),
+                             base::BindRepeating(&Serve));
+    // Commands only come from the window's own UI, never from this address opened anywhere else.
+    if (!view_->IsShellContents(web_ui->GetWebContents())) {
+      return;
+    }
+    view_->Attach(web_ui);
+    web_ui->RegisterMessageCallback(
+        "melon", base::BindRepeating(&ShellUI::OnMessage,
+                                     base::Unretained(this)));
+  }
+
+ private:
+  void OnMessage(const base::ListValue& args) {
+    if (args.size() == 1 && args[0].is_dict()) {
+      view_->HandleCommand(args[0].GetDict());
+    }
+  }
+
+  raw_ptr<ShellView> view_;
+};
+
+class ShellUIConfig : public content::WebUIConfig {
+ public:
+  explicit ShellUIConfig(ShellView* view)
+      : content::WebUIConfig(content::kChromeUIScheme, kHost), view_(view) {}
+
+  std::unique_ptr<content::WebUIController> CreateWebUIController(
+      content::WebUI* web_ui,
+      const GURL&) override {
+    return std::make_unique<ShellUI>(web_ui, view_);
+  }
+
+ private:
+  // One window for now, which lives as long as the program.
+  raw_ptr<ShellView, DisableDanglingPtrDetection> view_;
+};
+
+}  // namespace
+
+void RegisterShellUI(ShellView* view) {
+  content::WebUIConfigMap::GetInstance().AddWebUIConfig(
+      std::make_unique<ShellUIConfig>(view));
+}
+
+}  // namespace melon

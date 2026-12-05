@@ -79,7 +79,7 @@ input:focus-visible {
   flex-direction: column;
   gap: 4px;
   min-height: 0;
-  padding: 0 0 8px 8px;
+  padding: 0 0 4px 4px;
 }
 .controls {
   display: flex;
@@ -168,7 +168,7 @@ footer {
 }
 /* No page may reach a window edge: its own native window would take the mouse there and the edge stops resizing. */
 main {
-  margin: 0 8px 8px;
+  margin: 0 4px 4px;
   display: grid;
   place-items: center;
   color: var(--soft);

@@ -1,0 +1,494 @@
+#include "melon/desktop_shell/shell/shell_view.h"
+
+#include <algorithm>
+#include <set>
+#include <utility>
+#include <vector>
+
+#include "base/functional/bind.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_ui.h"
+#include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "ui/aura/window.h"
+#include "ui/base/hit_test.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/compositor/layer.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/background.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
+#include "ui/views/window/frame_view.h"
+#include "url/gurl.h"
+
+namespace melon {
+namespace {
+
+constexpr int kTitleBar = 40;
+constexpr int kWindowButtons = 3 * 46;
+constexpr char kShellURL[] = "chrome://melon-shell/";
+
+// What a page may be sent to. Never the shell's own origin or any other privileged one.
+bool IsPageURL(const GURL& url) {
+  return url.is_valid() &&
+         (url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
+          url.SchemeIs("data") || url.IsAboutBlank());
+}
+
+gfx::Rect RectFrom(const base::DictValue& d) {
+  return gfx::Rect(d.FindInt("x").value_or(0) + kResizeBorder,
+                   d.FindInt("y").value_or(0) + kResizeBorder,
+                   std::max(0, d.FindInt("width").value_or(0)),
+                   std::max(0, d.FindInt("height").value_or(0)));
+}
+
+std::string String(const base::DictValue& d, const char* key) {
+  const std::string* value = d.FindString(key);
+  return value ? *value : std::string();
+}
+
+base::DictValue EventOf(const char* type) {
+  return base::DictValue().Set("type", type);
+}
+
+}  // namespace
+
+// One web page: its contents, the view showing it, and what it tells the UI.
+class Page : public content::WebContentsDelegate,
+             public content::WebContentsObserver {
+ public:
+  Page(ShellView* shell,
+       std::string id,
+       content::BrowserContext* browser_context,
+       views::WebView* view)
+      : shell_(shell), id_(std::move(id)), view_(view) {
+    contents_ = content::WebContents::Create(
+        content::WebContents::CreateParams(browser_context));
+    contents_->SetDelegate(this);
+    Observe(contents_.get());
+    view_->SetWebContents(contents_.get());
+  }
+
+  ~Page() override {
+    Observe(nullptr);
+    contents_->SetDelegate(nullptr);
+    view_->SetWebContents(nullptr);
+  }
+
+  views::WebView* view() { return view_; }
+  content::WebContents* contents() { return contents_.get(); }
+
+  void Load(const GURL& url) {
+    contents_->GetController().LoadURL(url, content::Referrer(),
+                                       ui::PAGE_TRANSITION_TYPED, std::string());
+  }
+
+  // content::WebContentsObserver:
+  void DidFinishNavigation(content::NavigationHandle*) override { SendState(); }
+  void DidStartLoading() override { SendState(); }
+  void DidStopLoading() override { SendState(); }
+  void TitleWasSet(content::NavigationEntry*) override { SendState(); }
+  void DidGetUserInteraction(const blink::WebInputEvent& event) override {
+    if (event.GetType() == blink::WebInputEvent::Type::kMouseDown) {
+      shell_->SendEvent(EventOf("page.focused").Set("page", id_));
+    }
+  }
+
+  // content::WebContentsDelegate:
+  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
+      content::WebContents*,
+      const input::NativeWebKeyboardEvent& event) override {
+    if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
+        !(event.GetModifiers() & blink::WebInputEvent::kControlKey) ||
+        (event.GetModifiers() & blink::WebInputEvent::kAltKey)) {
+      return content::KeyboardEventProcessingResult::NOT_HANDLED;
+    }
+    const char* name = nullptr;
+    switch (event.windows_key_code) {
+      case ui::VKEY_T:
+      case ui::VKEY_K:
+        name = "newTab";
+        break;
+      case ui::VKEY_L:
+        name = "location";
+        break;
+      case ui::VKEY_W:
+        name = "closeTab";
+        break;
+      case ui::VKEY_R:
+        name = "reload";
+        break;
+      default:
+        return content::KeyboardEventProcessingResult::NOT_HANDLED;
+    }
+    shell_->SendEvent(EventOf("shortcut").Set("name", name));
+    return content::KeyboardEventProcessingResult::HANDLED;
+  }
+
+  // New windows become tabs. The opener relationship is lost (sign-in popups need it): see docs/PORTING.md.
+  bool IsWebContentsCreationOverridden(
+      content::RenderFrameHost*,
+      content::SiteInstance*,
+      content::mojom::WindowContainerType,
+      const GURL&,
+      const std::string&,
+      const GURL& target_url) override {
+    if (IsPageURL(target_url)) {
+      shell_->SendEvent(EventOf("page.open")
+                            .Set("opener", id_)
+                            .Set("url", target_url.spec())
+                            .Set("background", false));
+    }
+    return true;
+  }
+
+  void CloseContents(content::WebContents*) override {
+    // Not from inside the contents' own call.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<Page> page) {
+              if (page) {
+                page->shell_->SendEvent(
+                    EventOf("page.closed").Set("page", page->id_));
+              }
+            },
+            weak_factory_.GetWeakPtr()));
+  }
+
+ private:
+  void SendState() {
+    content::NavigationController& history = contents_->GetController();
+    base::DictValue event = EventOf("page.state");
+    event.Set("page", id_);
+    event.Set("title", base::Value(contents_->GetTitle()));
+    event.Set("loading", contents_->IsLoading());
+    event.Set("canGoBack", history.CanGoBack());
+    event.Set("canGoForward", history.CanGoForward());
+    const GURL& url = contents_->GetVisibleURL();
+    if (url.is_valid()) {
+      event.Set("url", url.spec());
+    }
+    shell_->SendEvent(std::move(event));
+  }
+
+  raw_ptr<ShellView> shell_;
+  const std::string id_;
+  raw_ptr<views::WebView> view_;
+  std::unique_ptr<content::WebContents> contents_;
+  base::WeakPtrFactory<Page> weak_factory_{this};
+};
+
+ShellView::ShellView(content::BrowserContext* browser_context)
+    : browser_context_(browser_context) {}
+
+ShellView::~ShellView() = default;
+
+void ShellView::Populate() {
+  ui_contents_ = content::WebContents::Create(
+      content::WebContents::CreateParams(browser_context_));
+  ui_ = AddChildView(std::make_unique<views::WebView>(browser_context_));
+  ui_->SetWebContents(ui_contents_.get());
+  ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
+  ui_contents_->GetNativeView()->SetTransparent(true);
+
+  glass_ = AddChildView(std::make_unique<views::View>());
+  glass_->SetPaintToLayer();
+  glass_->layer()->SetFillsBoundsOpaquely(false);
+  glass_->layer()->SetBackgroundBlur(30);
+  glass_->SetVisible(false);
+
+  RegisterShellUI(this);
+  ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
+                                        ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                                        std::string());
+  GetWidget()->AddObserver(this);
+  InvalidateLayout();
+}
+
+bool ShellView::IsShellContents(content::WebContents* contents) const {
+  return contents && contents == ui_contents_.get();
+}
+
+void ShellView::Attach(content::WebUI* web_ui) {
+  web_ui_ = web_ui;
+  // A reloaded UI starts over: its pages are asked for again.
+  pages_.clear();
+  focused_page_.clear();
+}
+
+void ShellView::SendEvent(base::DictValue event) {
+  if (web_ui_ && ui_contents_->GetWebUI() == web_ui_) {
+    web_ui_->CallJavascriptFunctionUnsafe("melonEvent",
+                                          base::Value(std::move(event)));
+  }
+}
+
+void ShellView::ForgetPage(const std::string& id) {
+  pages_.erase(id);
+}
+
+Page* ShellView::Find(const base::DictValue& command) {
+  auto it = pages_.find(String(command, "page"));
+  return it == pages_.end() ? nullptr : it->second.get();
+}
+
+void ShellView::HandleCommand(const base::DictValue& command) {
+  const std::string type = String(command, "type");
+  views::Widget* widget = GetWidget();
+  if (type == "page.create") {
+    CreatePage(command);
+  } else if (type == "page.close") {
+    Page* page = Find(command);
+    if (page) {
+      views::WebView* view = page->view();
+      ForgetPage(String(command, "page"));
+      RemoveChildViewT(view);
+    }
+  } else if (type == "layout.set") {
+    SetFrames(command);
+  } else if (type == "overlay.set") {
+    SetOverlay(command);
+  } else if (type == "window.minimize") {
+    widget->Minimize();
+  } else if (type == "window.toggleMaximize") {
+    widget->IsMaximized() ? widget->Restore() : widget->Maximize();
+  } else if (type == "window.close") {
+    widget->Close();
+  } else if (Page* page = Find(command)) {
+    content::NavigationController& history = page->contents()->GetController();
+    if (type == "page.navigate") {
+      const GURL url(String(command, "url"));
+      if (IsPageURL(url)) {
+        page->Load(url);
+        page->contents()->Focus();
+      }
+    } else if (type == "page.back" && history.CanGoBack()) {
+      history.GoBack();
+    } else if (type == "page.forward" && history.CanGoForward()) {
+      history.GoForward();
+    } else if (type == "page.reload") {
+      history.Reload(content::ReloadType::NORMAL, true);
+    } else if (type == "page.stop") {
+      page->contents()->Stop();
+    } else if (type == "page.focus") {
+      page->contents()->Focus();
+    }
+  }
+}
+
+void ShellView::CreatePage(const base::DictValue& command) {
+  const std::string id = String(command, "page");
+  const GURL url(String(command, "url"));
+  if (id.empty() || pages_.contains(id)) {
+    return;
+  }
+  // Added after the UI, so it is drawn over it. Profiles per Space come with Chrome's profile support.
+  auto* view = AddChildView(std::make_unique<views::WebView>(browser_context_));
+  view->SetVisible(false);
+  auto page = std::make_unique<Page>(this, id, browser_context_, view);
+  page->Load(IsPageURL(url) ? url : GURL("about:blank"));
+  pages_[id] = std::move(page);
+}
+
+void ShellView::SetFrames(const base::DictValue& command) {
+  const base::ListValue* frames = command.FindList("frames");
+  if (!frames) {
+    return;
+  }
+  std::set<std::string> shown;
+  for (const base::Value& value : *frames) {
+    const base::DictValue* frame = value.GetIfDict();
+    Page* page = frame ? Find(*frame) : nullptr;
+    if (!page) {
+      continue;
+    }
+    shown.insert(String(*frame, "page"));
+    page->view()->SetBoundsRect(RectFrom(*frame));
+    page->view()->holder()->SetNativeViewCornerRadii(
+        gfx::RoundedCornersF(frame->FindInt("radius").value_or(0)));
+    page->view()->SetVisible(true);
+  }
+  for (auto& [id, page] : pages_) {
+    if (!shown.contains(id)) {
+      page->view()->SetVisible(false);
+    }
+  }
+  // A page that has just come on screen alone takes the keyboard.
+  const std::string only = shown.size() == 1 ? *shown.begin() : std::string();
+  if (!only.empty() && only != focused_page_ && !glass_->GetVisible()) {
+    pages_[only]->contents()->Focus();
+  }
+  focused_page_ = only;
+  SendWindowState();
+}
+
+// While the overlay is up the UI is drawn above the pages (its page is clear where they are), with the pages blurred
+// behind the overlay's rect by a layer between the two.
+void ShellView::SetOverlay(const base::DictValue& command) {
+  const base::DictValue* rect = command.FindDict("rect");
+  if (rect) {
+    glass_->SetBoundsRect(RectFrom(*rect));
+    glass_->layer()->SetRoundedCornerRadius(
+        gfx::RoundedCornersF(rect->FindInt("radius").value_or(0)));
+    glass_->SetVisible(true);
+    ReorderChildView(glass_, children().size());
+    ReorderChildView(ui_, children().size());
+    ui_contents_->Focus();
+    return;
+  }
+  if (!glass_->GetVisible()) {
+    return;
+  }
+  glass_->SetVisible(false);
+  ReorderChildView(ui_, 0);
+  auto it = pages_.find(focused_page_);
+  if (it != pages_.end()) {
+    it->second->contents()->Focus();
+  }
+}
+
+void ShellView::Layout(PassKey) {
+  if (!ui_) {
+    return;
+  }
+  gfx::Rect bounds = GetLocalBounds();
+  bounds.Inset(kResizeBorder);
+  ui_->SetBoundsRect(bounds);
+}
+
+void ShellView::SendWindowState() {
+  views::Widget* widget = GetWidget();
+  if (!widget) {
+    return;
+  }
+  SendEvent(EventOf("window.state")
+                .Set("width", width())
+                .Set("height", height())
+                .Set("maximized", widget->IsMaximized())
+                .Set("active", widget->IsActive()));
+}
+
+void ShellView::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
+  SendWindowState();
+}
+
+void ShellView::OnWidgetActivationChanged(views::Widget*, bool) {
+  SendWindowState();
+}
+
+void ShellView::OnWidgetDestroying(views::Widget* widget) {
+  widget->RemoveObserver(this);
+  web_ui_ = nullptr;
+}
+
+namespace {
+
+// The whole window is client area. This only says where it can be dragged and resized.
+class ShellFrameView : public views::FrameView {
+ public:
+  gfx::Rect GetBoundsForClientView() const override { return bounds(); }
+  gfx::Rect GetWindowBoundsForClientBounds(
+      const gfx::Rect& client_bounds) const override {
+    return client_bounds;
+  }
+  int NonClientHitTest(const gfx::Point& p) override {
+    if (!GetWidget()->IsMaximized()) {
+      const bool left = p.x() < kResizeBorder;
+      const bool right = p.x() >= width() - kResizeBorder;
+      const bool top = p.y() < kResizeBorder;
+      const bool bottom = p.y() >= height() - kResizeBorder;
+      if (top && left) return HTTOPLEFT;
+      if (top && right) return HTTOPRIGHT;
+      if (bottom && left) return HTBOTTOMLEFT;
+      if (bottom && right) return HTBOTTOMRIGHT;
+      if (left) return HTLEFT;
+      if (right) return HTRIGHT;
+      if (top) return HTTOP;
+      if (bottom) return HTBOTTOM;
+    }
+    // The title strip drags the window, except under the UI's window buttons.
+    return p.y() < kResizeBorder + kTitleBar &&
+                   p.x() < width() - kResizeBorder - kWindowButtons
+               ? HTCAPTION
+               : HTCLIENT;
+  }
+};
+
+class ShellDelegate : public views::WidgetDelegate {
+ public:
+  ShellDelegate() {
+    SetCanResize(true);
+    SetCanMaximize(true);
+    SetCanMinimize(true);
+    SetTitle(u"Melon");
+  }
+  std::unique_ptr<views::FrameView> CreateFrameView(views::Widget*) override {
+    return std::make_unique<ShellFrameView>();
+  }
+};
+
+struct ShellWindow {
+  std::unique_ptr<ShellDelegate> delegate;
+  std::unique_ptr<views::Widget> widget;
+  base::OnceClosure on_closed;
+
+  void Close(views::Widget::ClosedReason) {
+    // Not from inside the widget's own call stack.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](ShellWindow* self) {
+                         self->widget.reset();
+                         base::OnceClosure done = std::move(self->on_closed);
+                         delete self;
+                         std::move(done).Run();
+                       },
+                       this));
+  }
+};
+
+}  // namespace
+
+void ShowShellWindow(content::BrowserContext* browser_context,
+                     Material material,
+                     base::OnceClosure on_closed) {
+  auto* window = new ShellWindow;
+  window->delegate = std::make_unique<ShellDelegate>();
+  window->widget = std::make_unique<views::Widget>();
+  window->on_closed = std::move(on_closed);
+
+  // The contents go through the delegate (Widget::SetContentsView would drop the frame view).
+  ShellView* view = window->delegate->SetContentsView(
+      std::make_unique<ShellView>(browser_context));
+
+  views::Widget::InitParams params(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  params.delegate = window->delegate.get();
+  params.bounds = gfx::Rect(80, 60, 1200, 760);
+  params.remove_standard_frame = true;
+#if !BUILDFLAG(IS_WIN)
+  // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.
+  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+#endif
+  window->widget->Init(std::move(params));
+  window->widget->MakeCloseSynchronous(
+      base::BindOnce(&ShellWindow::Close, base::Unretained(window)));
+
+  view->Populate();
+  if (!ApplyWindowMaterial(window->widget.get(), material)) {
+    view->SetBackground(
+        views::CreateSolidBackground(SkColorSetRGB(236, 234, 244)));
+  }
+  window->widget->Show();
+}
+
+}  // namespace melon
