@@ -16,8 +16,28 @@ Windows machine (or VM) only runs and tests.
    ```
 
 2. `tooling/win/setup.sh` syncs that checkout at the pinned Chromium version with `target_os = ["win"]`.
-3. Make the toolchain zip on Windows with `package-toolchain.ps1` (see its header for what must be installed), put it in
-   `$MELON_WIN_ROOT/toolchain/`, then run `tooling/win/setup.sh --hooks`.
+3. Make the toolchain zip (below), put it in `$MELON_WIN_ROOT/toolchain/`, then run `tooling/win/setup.sh --hooks`.
+
+## Toolchain zip
+
+Either on Windows, with `package-toolchain.ps1` (see its header for what must be installed), or entirely on the Mac:
+
+1. `brew install msitools`.
+2. Download MSVC and the Windows SDK with [msvc-wine](https://github.com/mstorsjo/msvc-wine)'s `vsdownload.py`, which
+   asks you to accept Microsoft's license:
+
+   ```bash
+   python3 -I msvc-wine/vsdownload.py --major 18 --sdk-version 10.0.28000 --architecture x64 arm64 --host-arch x64 \
+     --with-atl yes --with-mfc yes --with-dia yes --with-msbuild no \
+     --cache <cache> --dest <vs> --keep-unpack --skip-patch
+   ```
+3. Get the SDK's x64 Debugging Tools, which that download does not include: `winsdksetup.exe` (in the cache) carries a
+   manifest naming `X64 Debuggers And Tools-x64_en-us.msi`, its cabinets, their hashes and the download address.
+   Unpack the MSI with `msiextract`. Not scripted here.
+4. `python3 -I tooling/win/package-toolchain-mac.py --vs <vs> --debuggers "<msi>/Windows Kits/10/Debuggers" --out $MELON_WIN_ROOT/toolchain`
+
+If the checkout is on a case-sensitive volume, the scripts link the unpacked toolchain to a folder on the system disk
+(`MELON_WIN_TOOLCHAIN_FS` to choose another).
 
 ## Every day
 

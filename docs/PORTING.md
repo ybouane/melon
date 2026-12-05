@@ -1,6 +1,6 @@
 # Porting Melon to Windows and Linux
 
-Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline is in place, waiting for the toolchain.
+Status: **Phase 0** (audit and extraction); the Windows cross-build pipeline and toolchain are in place.
 Nothing in Chromium has been built for these platforms yet.
 
 ## Target architecture
@@ -41,8 +41,8 @@ These are assumptions, not facts. Wholesale UI migration waits until each is ans
 ## Build and test setup
 
 **Windows** is cross-compiled for x64 on an Apple Silicon Mac, which Chromium supports; a Windows machine only runs and
-tests it. Scripts and details: `tooling/win/README.md`. It needs, once, a toolchain zip packaged on Windows (Visual
-Studio 2026, Windows SDK 10.0.28000, Debugging Tools), which takes roughly 20 GB of free disk on that machine.
+tests it. Scripts and details: `tooling/win/README.md`. It needs, once, a toolchain zip (Visual
+Studio 2026, Windows SDK 10.0.28000, Debugging Tools), which can be assembled on the Mac itself.
 
 **Linux** builds need a Linux host (Chromium's supported one is x86-64); not set up yet.
 

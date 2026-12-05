@@ -3,6 +3,7 @@
 #
 # Install first (docs/windows_build_instructions.md at the pinned revision):
 #   * Visual Studio 2026 (Build Tools is enough): "Desktop development with C++" + "MFC/ATL support"
+#     and the ARM64 compilers and MFC ("MSVC ... ARM64 build tools", "C++ MFC for ARM64")
 #   * Windows 11 SDK 10.0.28000.x, with "Debugging Tools for Windows" 10.0.26100.3323 or newer.
 #     On ARM64 Windows the x64 debuggers are NOT installed: copy "Windows Kits\10\Debuggers\x64" from an x64 machine, or
 #     extract the SDK's "X64 Debuggers And Tools-x64_en-us.msi" with: msiexec /a <msi> /qn TARGETDIR=<folder>
@@ -31,7 +32,7 @@ if ($problems) { $problems | ForEach-Object { Write-Output "missing: $_" }; exit
 
 New-Item -ItemType Directory -Force $Out | Out-Null
 Set-Location $Out
-# --noarm: only the x64 target is built. --allow_multiple_vs_installs: an older VS may sit beside 2026.
-python "$DepotToolsWinToolchain\package_from_installed.py" $VsVersion -w $SdkVersion --noarm --allow_multiple_vs_installs
+# ARM64 stays in: gn on an ARM64 build machine loads that toolchain too. --allow_multiple_vs_installs: an older VS may sit beside 2026.
+python "$DepotToolsWinToolchain\package_from_installed.py" $VsVersion -w $SdkVersion --allow_multiple_vs_installs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 Write-Output "Copy the <hash>.zip from $Out into the Mac's <windows checkout>/toolchain/, then run tooling/win/setup.sh --hooks"
