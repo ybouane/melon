@@ -10,6 +10,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "content/public/browser/web_contents.h"
 #include "melon/desktop_shell/poc/pages.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -169,7 +170,8 @@ class ShellView : public views::View, public views::ResizeAreaDelegate {
       return;
     }
     const int body = std::max(0, height() - kTitleBar - kGap);
-    sidebar_->SetBounds(0, kTitleBar, kSidebar, body);
+    // No web view may reach a window edge: its own child HWND takes the mouse there, and the edge stops resizing.
+    sidebar_->SetBounds(kGap, kTitleBar, kSidebar - 2 * kGap, body);
     const int space = std::max(0, width() - kSidebar - 2 * kGap);
     const int first = static_cast<int>(space * split_);
     left_->SetBounds(kSidebar, kTitleBar, first, body);
@@ -283,7 +285,11 @@ void ShowShellWindow(content::BrowserContext* browser_context,
   params.delegate = window->delegate.get();
   params.bounds = gfx::Rect(80, 60, 1200, 760);
   params.remove_standard_frame = true;
+#if !BUILDFLAG(IS_WIN)
+  // Windows must not get this: Views gives a translucent window no sizing frame and no maximize. Its desktop windows
+  // already composite transparent contents over the DWM backdrop.
   params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+#endif
   window->widget->Init(std::move(params));
   window->widget->MakeCloseSynchronous(
       base::BindOnce(&ShellWindow::Close, base::Unretained(window)));

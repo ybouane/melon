@@ -20,9 +20,9 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
       material == Material::kMica      ? DWMSBT_MAINWINDOW
       : material == Material::kMicaAlt ? DWMSBT_TABBEDWINDOW
                                        : DWMSBT_TRANSIENTWINDOW;
-  const MARGINS whole_window = {-1, -1, -1, -1};
-  return SUCCEEDED(::DwmExtendFrameIntoClientArea(hwnd, &whole_window)) &&
-         SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
+  // The backdrop shows through the window's transparent pixels as it is. Extending the frame over the whole window
+  // (DwmExtendFrameIntoClientArea) would also have DWM draw its own caption buttons under the shell's.
+  return SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
                                            &type, sizeof(type)));
 }
 
