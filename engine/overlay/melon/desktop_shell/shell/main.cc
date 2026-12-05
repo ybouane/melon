@@ -25,12 +25,13 @@ void Show(ui::ViewsContentClient* client,
           content::BrowserContext* browser_context,
           gfx::NativeWindow) {
   const base::CommandLine& line = *base::CommandLine::ForCurrentProcess();
-  melon::Material material = melon::Material::kMica;
+  // Acrylic is the glass the macOS app has: what is behind the window shows through, blurred.
+  melon::Material material = melon::Material::kAcrylic;
   const std::string name = line.GetSwitchValueASCII("material");
-  if (name == "mica-alt") {
+  if (name == "mica") {
+    material = melon::Material::kMica;
+  } else if (name == "mica-alt") {
     material = melon::Material::kMicaAlt;
-  } else if (name == "acrylic") {
-    material = melon::Material::kAcrylic;
   } else if (name == "none") {
     material = melon::Material::kNone;
   }
@@ -50,6 +51,12 @@ void LoadStrings() {
 }
 
 int Run(ui::ViewsContentClient& client) {
+  // Without a redirection surface the system backdrop shows through the window's transparent pixels. With one, DWM
+  // draws it only behind a frame, and the material is a flat tint.
+  base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+  if (!line->HasSwitch("enable-features")) {
+    line->AppendSwitchASCII("enable-features", "RemoveRedirectionBitmap");
+  }
   client.set_on_resources_loaded_callback(base::BindOnce(&LoadStrings));
   client.set_on_pre_main_message_loop_run_callback(
       base::BindOnce(&Show, base::Unretained(&client)));

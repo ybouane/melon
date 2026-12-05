@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Give the Windows checkout the same Chromium changes the macOS engine builds with (engine/build/20-apply.sh):
 # ungoogled-chromium's patches and domain substitution, then Melon's cross-platform patches. Run once, after setup.sh.
-# macOS-only patches are left out. Binaries are not pruned: ungoogled's list also covers files a cross-build runs.
+# macOS-only patches are left out. ungoogled-chromium-windows' patches come last. Binaries are not pruned: ungoogled's list also covers files a cross-build runs.
 source "$(dirname "$0")/common.sh"
 UC="$REPO/engine/ungoogled-chromium-macos/ungoogled-chromium"
 [ -d "$SRC/chrome" ] || die "no checkout at $SRC; run tooling/win/setup.sh"
@@ -15,5 +15,17 @@ for patch in melon/0003 melon/0006 melon/0007 melon/0008 melon/0009 melon/0012 m
   patch -d "$SRC" -p1 -f --dry-run -i "${file[0]}" </dev/null >/dev/null || die "${file[0]} does not apply"
   patch -d "$SRC" -p1 -f -i "${file[0]}" </dev/null
 done
+# ungoogled-chromium-windows' fixes for building the de-Googled tree for Windows. Those left out only matter when the
+# build machine runs Windows (they do not apply to a Mac cross-build's checkout).
+UC_WIN="$WIN_ROOT/uc-windows"
+VERSION=$(cat "$UC/chromium_version.txt")
+[ -d "$UC_WIN" ] || git clone -q --depth 1 -b "$VERSION-1.1" \
+  https://github.com/ungoogled-software/ungoogled-chromium-windows.git "$UC_WIN"
+while read -r patch; do
+  case "$patch" in
+    ''|'#'*|*windows-fix-building-gn*|*windows-fix-building-with-rust*|*windows-fix-unsupported-llvm-flags*|*windows-fix-typescript-lib-dom*) continue ;;
+  esac
+  patch -d "$SRC" -p1 -f -i "$UC_WIN/patches/$patch" </dev/null
+done < "$UC_WIN/patches/series"
 touch "$SRC/.melon_prepared"
 echo "prepared $SRC"
