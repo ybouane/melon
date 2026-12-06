@@ -278,7 +278,7 @@ main {
   background: var(--bar);
   border: 1px solid var(--hover);
 }
-.command-bar input {
+.command-bar input:not([type="checkbox"]) {
   width: 100%;
   font:
     16px "Segoe UI",
@@ -329,4 +329,13 @@ main {
 .space {
   display: inline-grid;
   place-items: center;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 4px 0;
+}
+.check input {
+  accent-color: var(--accent);
 }

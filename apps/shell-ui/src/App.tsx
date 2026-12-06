@@ -12,7 +12,7 @@ const PAGE_RADIUS = 10;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
-type Bar = { target: "new" | "current"; text: string } | { target: "space"; text: string; folder: string } | null;
+type Bar = { target: "new" | "current"; text: string } | { target: "space"; text: string; folder: string; ownProfile: boolean } | null;
 
 export function App({ host }: { host: Host }) {
   const { spaces, create } = useSpaces(host);
@@ -103,7 +103,7 @@ export function App({ host }: { host: Host }) {
   const submit = () => {
     if (!bar?.text.trim()) return;
     if (bar.target === "space") {
-      create(bar.text.trim(), bar.folder.trim()).then(
+      create(bar.text.trim(), bar.folder.trim(), bar.ownProfile).then(
         (made) => dispatch({ type: "space", space: made.id }),
         (error) => console.error(error),
       );
@@ -167,7 +167,7 @@ export function App({ host }: { host: Host }) {
           tabs={tabs}
           spaces={spaces}
           space={space}
-          newSpace={() => setBar({ target: "space", text: "", folder: "" })}
+          newSpace={() => setBar({ target: "space", text: "", folder: "", ownProfile: false })}
           page={page}
           dispatch={dispatch}
           newTab={newTab}
@@ -210,6 +210,14 @@ export function App({ host }: { host: Host }) {
                   placeholder="Project folder (optional), e.g. C:\Projects\app"
                   onChange={(e) => setBar({ ...bar, folder: e.target.value })}
                 />
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={bar.ownProfile}
+                    onChange={(e) => setBar({ ...bar, ownProfile: e.target.checked })}
+                  />
+                  Separate cookies and logins
+                </label>
                 <button type="submit" className="primary">
                   Create Space
                 </button>

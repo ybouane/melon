@@ -39,11 +39,13 @@ export function useSpaces(host: Host) {
   }, [host]);
 
   const create = useCallback(
-    async (name: string, folder: string) => {
+    async (name: string, folder: string, ownProfile: boolean) => {
       const space = await callCore<Space>(host, "spaces.create", {
         name,
         accent: COLOR,
         folder: folder ? { path: folder } : undefined,
+        // Without one the Space shares the default profile's cookies, logins and extensions.
+        profileId: ownProfile ? "__own__" : undefined,
       });
       setSpaces((all) => [...all, space]);
       return space;
