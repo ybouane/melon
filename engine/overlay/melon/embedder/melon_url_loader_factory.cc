@@ -48,6 +48,7 @@
 #include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
+#include "base/byte_size.h"
 #include "services/network/public/cpp/resource_request_body.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
@@ -406,6 +407,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
                                           MOJO_WRITE_DATA_FLAG_NONE, written);
       if (r == MOJO_RESULT_OK) {
         if (written == 0) break;
+        body_written_ += written;
         outbox_.erase(0, written);
       } else if (r == MOJO_RESULT_SHOULD_WAIT) {
         reading_paused_ = true;
@@ -433,14 +435,16 @@ class MelonURLLoader : public network::mojom::URLLoader {
   void Finish(int net_error) {
     if (finished_) return;
     finished_ = true;
-    if (client_ && net_error != net::OK) {
-      client_->OnComplete(network::URLLoaderCompletionStatus(net_error));
-    } else if (client_) {
-      client_->OnComplete(network::URLLoaderCompletionStatus(net::OK));
+    if (client_) {
+      network::URLLoaderCompletionStatus status(net_error);
+      // SimpleURLLoader checks the length it received against this.
+      status.decoded_body_length = base::ByteSize(body_written_);
+      client_->OnComplete(status);
     }
     delete this;
   }
 
+  uint64_t body_written_ = 0;
   mojo::Receiver<network::mojom::URLLoader> receiver_;
   mojo::Remote<network::mojom::URLLoaderClient> client_;
   std::unique_ptr<CoreSocket> socket_;
