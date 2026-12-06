@@ -446,6 +446,9 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
     case ui::VKEY_TAB:
       name = shift ? "prevTab" : "nextTab";
       break;
+    case ui::VKEY_OEM_COMMA:
+      name = "settings";
+      break;
     default:
       if (key >= ui::VKEY_1 && key <= ui::VKEY_9) {
         name = "tab" + base::NumberToString(key - ui::VKEY_0);
@@ -482,6 +485,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     widget->Minimize();
   } else if (type == "window.toggleMaximize") {
     widget->IsMaximized() ? widget->Restore() : widget->Maximize();
+  } else if (type == "window.material") {
+    const std::string name = String(command, "material");
+    const Material material = name == "mica"       ? Material::kMica
+                              : name == "mica-alt" ? Material::kMicaAlt
+                              : name == "none"     ? Material::kNone
+                                                   : Material::kAcrylic;
+    ApplyWindowMaterial(widget, material);
   } else if (type == "window.close") {
     widget->Close();
   } else if (Page* page = Find(command)) {

@@ -59,8 +59,8 @@ input:focus-visible {
   clip-path: var(--hole, none);
   background: linear-gradient(
     160deg,
-    color-mix(in srgb, var(--accent) 78%, transparent),
-    color-mix(in srgb, var(--accent2) 82%, transparent)
+    color-mix(in srgb, var(--accent) var(--tint, 78%), transparent),
+    color-mix(in srgb, var(--accent2) var(--tint, 82%), transparent)
   );
 }
 .titlebar {
@@ -684,4 +684,87 @@ li.row[data-over] {
   color: var(--soft);
   border: 1px dashed var(--soft);
   border-radius: 10px;
+}
+.settings {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  translate: -50% 0;
+  width: 520px;
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
+  padding: 16px 20px 20px;
+  border-radius: 14px;
+  background: var(--bar);
+  box-shadow: 0 14px 44px rgb(0 0 0 / 45%);
+}
+.settings header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.settings h3 {
+  margin: 0;
+}
+.settings h4 {
+  margin: 18px 0 8px;
+  color: var(--soft);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.settings .materials {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.settings .materials button {
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--hover);
+}
+.settings .materials button.on {
+  outline: 2px solid var(--accent);
+}
+.settings .materials small {
+  display: block;
+  color: var(--soft);
+  margin-top: 2px;
+}
+.settings .slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.settings .slider input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.settings select {
+  font: inherit;
+  color: inherit;
+  background: var(--hover);
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.settings select option {
+  color: #111;
+}
+.settings .links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings .links button {
+  padding: 9px 12px;
+  text-align: left;
+  background: var(--hover);
+}
+.settings header button {
+  padding: 4px 8px;
+}
+.shell.solid::before {
+  background-color: #17161f;
 }

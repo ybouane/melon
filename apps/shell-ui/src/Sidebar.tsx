@@ -11,6 +11,7 @@ interface Props {
   space?: Space;
   newSpace(): void;
   editSpace(id: string): void;
+  openSettings(): void;
   page?: Partial<PageState>;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
@@ -202,6 +203,9 @@ export function Sidebar(props: Props) {
           <Icon name="plus" size={14} />
         </button>
         <span className="grow" />
+        <button aria-label="Settings" title="Settings (Ctrl+,)" className="space" onClick={props.openSettings}>
+          <Icon name="gear" size={15} />
+        </button>
         {props.downloads.length > 0 && (
           <button
             aria-label="Downloads"

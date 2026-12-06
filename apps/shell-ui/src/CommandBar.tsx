@@ -38,6 +38,8 @@ interface Props {
   /** The text the bar opens with, selected: the current address when it edits one. */
   initial: string;
   tabs: readonly Tab[];
+  /** The search address, `%s` for the query. */
+  search: string;
   openURL(url: string, how: "here" | "tab" | "background" | "split"): void;
   openTool(kind: ToolKind, how: "tab" | "split"): void;
   select(id: string): void;
@@ -54,8 +56,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     const out: Row[] = [];
     const q = query.toLowerCase();
     if (query && query !== props.initial.trim()) {
-      const url = resolveInput(query);
-      const search = url.startsWith("https://duckduckgo.com/?q=");
+      const url = resolveInput(query, props.search);
+      const search = url.startsWith(props.search.split("%s")[0]!);
       out.push({
         key: "go",
         icon: search ? "magnifyingglass" : "globe",
@@ -105,7 +107,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
   const run = (row: Row | undefined, event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
     if (!row) return;
     if (row.key === "go") {
-      const url = resolveInput(query);
+      const url = resolveInput(query, props.search);
       props.openURL(url, event.altKey ? "split" : event.ctrlKey || event.metaKey ? "background" : "here");
     } else if (row.key.startsWith("chrome://")) {
       props.openURL(row.key, event.altKey ? "split" : "tab");

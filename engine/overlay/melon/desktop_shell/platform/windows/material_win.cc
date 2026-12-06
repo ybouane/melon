@@ -53,11 +53,16 @@ void ApplyWindowIcon(views::Widget* widget) {
 
 bool ApplyWindowMaterial(views::Widget* widget, Material material) {
   // System backdrops arrived with Windows 11 22H2.
-  if (material == Material::kNone ||
-      base::win::GetVersion() < base::win::Version::WIN11_22H2) {
+  if (base::win::GetVersion() < base::win::Version::WIN11_22H2) {
     return false;
   }
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
+  if (material == Material::kNone) {
+    const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
+    ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none,
+                            sizeof(none));
+    return false;
+  }
   const DWM_SYSTEMBACKDROP_TYPE type =
       material == Material::kMica      ? DWMSBT_MAINWINDOW
       : material == Material::kMicaAlt ? DWMSBT_TABBEDWINDOW

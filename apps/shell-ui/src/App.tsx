@@ -1,4 +1,4 @@
-import type { Host } from "@melon/bridge";
+import type { Host, Material } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
@@ -6,6 +6,8 @@ import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, isLight, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
+import { SettingsPanel } from "./SettingsPanel.js";
+import { searchURL, useSettings } from "./settings.js";
 import { SpaceEditor } from "./SpaceEditor.js";
 import { Downloads } from "./Downloads.js";
 import { FindBar } from "./FindBar.js";
@@ -26,6 +28,9 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?:
 export function App({ host }: { host: Host }) {
   const { spaces, create, update, remove } = useSpaces(host);
   const [preview, setPreview] = useState<string>();
+  const [showSettings, setShowSettings] = useState(false);
+  const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
+  const { settings, change } = useSettings(applyMaterial);
   const { tabs, pages, maximized, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
@@ -76,7 +81,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, finding, area]);
+  }, [command, barOpen, askId, showDownloads, finding, showSettings, area]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -92,7 +97,8 @@ export function App({ host }: { host: Host }) {
       else if (name === "dismiss") {
         setBar(null);
         setShowDownloads(false);
-      }
+        setShowSettings(false);
+      } else if (name === "settings") setShowSettings(true);
       else if (name === "closeTab" && activeId) dispatch({ type: "close", id: activeId });
       else if (name === "reload" && activeId) command({ type: "page.reload", page: activeId });
       else if (name === "find" && activeId) setFinding(true);
@@ -119,7 +125,9 @@ export function App({ host }: { host: Host }) {
       const name =
         key === "escape"
           ? "dismiss"
-          : e.ctrlKey &&
+          : e.ctrlKey && e.key === ","
+            ? "settings"
+            : e.ctrlKey &&
             (e.shiftKey && key === "t"
               ? "reopenTab"
               : e.key === "Tab"
@@ -166,13 +174,14 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) ? " light" : ""}`}
+      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) ? " light" : ""}${settings.material === "none" ? " solid" : ""}`}
       style={
         {
           "--accent": preview ?? accentOf(space),
           "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
           // A card over the page leaves the page itself as it is.
-          "--hole": (ask || showDownloads || finding) && !bar && area.width ? holeOf(area) : "none",
+          "--tint": `${settings.tint}%`,
+          "--hole": (ask || showDownloads || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
     >
@@ -206,6 +215,7 @@ export function App({ host }: { host: Host }) {
           space={space}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
+          openSettings={() => setShowSettings(true)}
           page={page}
           dispatch={dispatch}
           newTab={newTab}
@@ -242,6 +252,21 @@ export function App({ host }: { host: Host }) {
           onPointerDown={dragDivider(d)}
         />
       ))}
+      {showSettings && !bar && (
+        <>
+          <div className="scrim" onPointerDown={() => setShowSettings(false)} />
+          <SettingsPanel
+            ref={card}
+            settings={settings}
+            change={change}
+            close={() => setShowSettings(false)}
+            open={(url) => {
+              setShowSettings(false);
+              openTab(url, "tab");
+            }}
+          />
+        </>
+      )}
       {showDownloads && !bar && (
         <>
           <div className="scrim" onPointerDown={() => setShowDownloads(false)} />
@@ -264,7 +289,7 @@ export function App({ host }: { host: Host }) {
           }}
         />
       )}
-      {ask && !bar && !showDownloads && !finding && (
+      {ask && !bar && !showDownloads && !finding && !showSettings && (
         <div ref={card} className="permission" role="dialog">
           <p className="who">{new URL(ask.origin).host || ask.origin}</p>
           <p>wants to</p>
@@ -318,6 +343,7 @@ export function App({ host }: { host: Host }) {
             <CommandBar
               ref={barPanel}
               initial={bar.text}
+              search={searchURL(settings)}
               tabs={tabs.tabs.filter((t) => t.space === tabs.space)}
               close={() => setBar(null)}
               select={(id) => dispatch({ type: "select", id })}
