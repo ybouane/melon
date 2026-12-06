@@ -1152,3 +1152,100 @@ li.row.asleep {
   white-space: nowrap;
   font-size: 12px;
 }
+
+.connections .servers {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.connections li,
+.connections .pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+}
+.connections .what {
+  flex: 1;
+  min-width: 0;
+}
+.connections strong,
+.connections small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connections small {
+  color: var(--soft);
+}
+.connections .warn {
+  color: #f0b060;
+  white-space: normal;
+}
+.connections .state {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--soft);
+  flex: none;
+}
+.connections .state.on {
+  background: #4cc38a;
+}
+.connections .state.bad {
+  background: #e5534b;
+}
+.connections button {
+  padding: 5px 10px;
+  background: var(--hover);
+}
+.connections .danger {
+  color: #ff8a80;
+}
+.connections .add-row {
+  display: flex;
+  gap: 8px;
+  margin: 6px 0;
+}
+.connections .add-row input,
+.connections .invite input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  border: 0;
+}
+.connections .invite {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin: 8px 0;
+}
+.connections .invite img {
+  width: 150px;
+  height: 150px;
+  background: #fff;
+  border-radius: 8px;
+}
+.connections .error {
+  color: #ff8a80;
+}
+.connections .note {
+  color: var(--soft);
+  margin: 4px 0 8px;
+}
+
+.sidebar h1 .remote {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 10px;
+  background: var(--hover);
+  color: var(--soft);
+}
+.sidebar h1 .remote.connected {
+  color: #4cc38a;
+}

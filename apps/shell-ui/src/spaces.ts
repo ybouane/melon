@@ -10,8 +10,12 @@ export interface Space {
   accent?: string;
   accent2?: string | null;
   profileId: string;
-  folder?: { path?: string };
+  folder?: { path?: string; environmentId?: string; ssh?: string };
 }
+
+/** The folder binding of an editor's input. */
+export const folderOf = (input: Pick<SpaceInput, "folder" | "server">) =>
+  input.folder ? { path: input.folder, ...(input.server ? { environmentId: input.server.environmentId, ssh: input.server.ssh } : {}) } : undefined;
 
 const COLOR = "#2f5fd0";
 
@@ -20,6 +24,8 @@ export interface SpaceInput {
   icon: string;
   accent: string;
   folder: string;
+  /** A server (a Melon environment) the folder is on; absent: this computer. */
+  server?: { environmentId: string; ssh?: string };
   ownProfile: boolean;
 }
 
@@ -66,7 +72,7 @@ export function useSpaces(host: Host) {
         name: input.name,
         icon: input.icon,
         accent: input.accent,
-        folder: input.folder ? { path: input.folder } : undefined,
+        folder: folderOf(input),
         // Without one the Space shares the default profile's cookies, logins and extensions.
         profileId: input.ownProfile ? "__own__" : undefined,
       });

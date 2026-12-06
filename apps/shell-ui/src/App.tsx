@@ -5,7 +5,8 @@ import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
-import { accent2Of, accentOf, isLight, useSpaces } from "./spaces.js";
+import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
+import { callCore } from "./core.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel } from "./SettingsPanel.js";
@@ -55,6 +56,24 @@ export function App({ host }: { host: Host }) {
   const card = useRef<HTMLDivElement>(null);
 
   const space = spaces.find((s) => s.id === tabs.space);
+  // A Space on a server is brought online when it is opened, and its state is shown in the sidebar.
+  const [connection, setConnection] = useState<{ state: string; detail?: string } | null>(null);
+  const remoteId = space?.folder?.environmentId ? space.id : undefined;
+  useEffect(() => {
+    setConnection(null);
+    if (!remoteId) return;
+    let gone = false;
+    const poll = async () => {
+      const all = await callCore<{ spaceId: string; state: string; detail?: string }[]>(host, "remote.spaceStatus", {}, 5000).catch(() => []);
+      if (!gone) setConnection(all.find((c) => c.spaceId === remoteId) ?? null);
+    };
+    void callCore(host, "remote.connectSpace", { spaceId: remoteId }, 90_000).catch(() => {}).then(poll);
+    const timer = setInterval(() => void poll(), 4000);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [host, remoteId]);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
   const page = activeId ? pages[activeId] : undefined;
@@ -270,6 +289,8 @@ export function App({ host }: { host: Host }) {
           tabs={tabs}
           spaces={spaces}
           space={space}
+          connection={connection}
+          setConnected={(on) => remoteId && void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: remoteId }, 90_000).catch(() => {})}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
           openSettings={() => setShowSettings(true)}
@@ -375,6 +396,7 @@ export function App({ host }: { host: Host }) {
           <div className="scrim" onPointerDown={() => setShowSettings(false)} />
           <SettingsPanel
             ref={card}
+            host={host}
             settings={settings}
             change={change}
             spaces={spaces}
@@ -485,6 +507,7 @@ export function App({ host }: { host: Host }) {
           {bar.target === "space" ? (
             <SpaceEditor
               ref={barBox}
+              host={host}
               space={spaces.find((x) => x.id === bar.id)}
               preview={setPreview}
               cancel={() => {
@@ -493,7 +516,7 @@ export function App({ host }: { host: Host }) {
               }}
               save={(input) => {
                 const done = bar.id
-                  ? update(bar.id, { name: input.name, icon: input.icon, accent: input.accent, folder: input.folder ? { path: input.folder } : undefined })
+                  ? update(bar.id, { name: input.name, icon: input.icon, accent: input.accent, folder: folderOf(input) })
                   : create(input).then((made) => dispatch({ type: "space", space: made.id }));
                 done.catch((error) => console.error(error));
                 setPreview(undefined);

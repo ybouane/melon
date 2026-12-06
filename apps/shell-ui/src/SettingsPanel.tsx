@@ -1,4 +1,5 @@
-import type { Material } from "@melon/bridge";
+import type { Host, Material } from "@melon/bridge";
+import { Connections } from "./Connections.js";
 import { forwardRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { ENGINES, type Settings } from "./settings.js";
@@ -32,6 +33,7 @@ const SECTIONS = [
   { id: "general", name: "General", icon: "gear" },
   { id: "appearance", name: "Appearance", icon: "sparkles" },
   { id: "spaces", name: "Spaces", icon: "folder" },
+  { id: "connections", name: "Connections", icon: "globe" },
   { id: "shortcuts", name: "Shortcuts", icon: "terminal" },
   { id: "privacy", name: "Privacy", icon: "lock" },
   { id: "about", name: "About Melon", icon: "globe" },
@@ -40,6 +42,7 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number]["id"];
 
 interface Props {
+  host: Host;
   settings: Settings;
   change(patch: Partial<Settings>): void;
   spaces: readonly Space[];
@@ -61,7 +64,7 @@ const Link = ({ label, note, run }: { label: string; note?: string; run(): void 
 
 /** Melon's own settings, grouped as on macOS. What Chrome already does is one click away on its own pages. */
 export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel(
-  { settings, change, spaces, newSpace, editSpace, open, close },
+  { host, settings, change, spaces, newSpace, editSpace, open, close },
   ref,
 ) {
   const [section, setSection] = useState<Section>("general");
@@ -137,6 +140,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
             </button>
           </>
         )}
+        {section === "connections" && <Connections host={host} />}
         {section === "shortcuts" && (
           <table>
             <tbody>

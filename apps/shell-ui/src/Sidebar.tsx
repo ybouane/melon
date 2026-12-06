@@ -10,6 +10,8 @@ interface Props {
   tabs: TabsState;
   spaces: readonly Space[];
   space?: Space;
+  connection?: { state: string; detail?: string } | null;
+  setConnected(on: boolean): void;
   newSpace(): void;
   editSpace(id: string): void;
   openSettings(): void;
@@ -274,6 +276,15 @@ export function Sidebar(props: Props) {
       <h1>
         <span>{space?.icon}</span>
         {space?.name}
+        {space?.folder?.environmentId && (
+          <button
+            className={`remote ${props.connection?.state ?? "offline"}`}
+            title={props.connection?.detail ?? props.connection?.state ?? "Not connected"}
+            onClick={() => props.setConnected(props.connection?.state === "disconnected" || props.connection?.state === "offline" || !props.connection)}
+          >
+            {props.connection?.state === "connected" ? "Connected" : props.connection?.state === "connecting" || props.connection?.state === "reconnecting" ? "Connecting…" : "Connect"}
+          </button>
+        )}
       </h1>
       {(pinned.length > 0 || folders.length > 0 || dragging) && (
         <ul className="pinned" {...drop("pinned", false, undefined, true)}>

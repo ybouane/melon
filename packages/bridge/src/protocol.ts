@@ -15,7 +15,8 @@ export interface Rect {
 
 export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "blur";
 
-export type CoreMethod = "spaces.list" | "spaces.create" | "spaces.update" | "spaces.delete" | "spaces.reorder";
+/** The Core methods the shell UI may call: Spaces, the remote environments, device pairing and the cloud account. */
+export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud"}.${string}`;
 
 export interface PageContext {
   spaceId: string;
@@ -47,7 +48,7 @@ export type Command =
   | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
-  /** One Core call; the native side allows only the Space methods and answers with core.result. */
+  /** One Core call; the native side allows only those groups of methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }

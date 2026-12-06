@@ -803,9 +803,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
 void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
-  if (method != "spaces.list" && method != "spaces.create" &&
-      method != "spaces.update" && method != "spaces.delete" &&
-      method != "spaces.reorder") {
+  // The shell UI is the only caller; the Core still gates each method by this origin.
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "pairing.", "devices.", "cloud."};
+  bool allowed = false;
+  for (std::string_view prefix : kPrefixes) {
+    allowed = allowed || method.starts_with(prefix);
+  }
+  if (!allowed) {
     return;
   }
   const base::DictValue* params = command.FindDict("params");

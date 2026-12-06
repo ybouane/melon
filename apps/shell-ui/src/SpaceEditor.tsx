@@ -1,4 +1,7 @@
-import { forwardRef, useState } from "react";
+import type { Host } from "@melon/bridge";
+import { forwardRef, useEffect, useState } from "react";
+import { callCore } from "./core.js";
+import type { Environment } from "./Connections.js";
 import type { Space, SpaceInput } from "./spaces.js";
 
 const EMOJIS = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙", "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏗️"];
@@ -10,6 +13,7 @@ export const COLORS = [
 ];
 
 interface Props {
+  host: Host;
   /** The Space being edited; absent when making a new one. */
   space?: Space;
   /** Shows the new look while the choices are made. */
@@ -26,13 +30,26 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [accent, setAccent] = useState(space?.accent ?? COLORS[12]!);
   const [folder, setFolder] = useState(space?.folder?.path ?? "");
   const [own, setOwn] = useState(false);
+  const [servers, setServers] = useState<readonly Environment[]>([]);
+  const [serverId, setServerId] = useState(space?.folder?.environmentId ?? "");
+  useEffect(() => {
+    callCore<Environment[]>(props.host, "remote.environments", {}, 4000).then(setServers, () => {});
+  }, [props.host]);
+  const server = servers.find((e) => e.environmentId === serverId);
   return (
     <form
       ref={ref}
       className="command-bar form editor"
       onSubmit={(e) => {
         e.preventDefault();
-        if (name.trim()) props.save({ name: name.trim(), icon, accent, folder: folder.trim(), ownProfile: own });
+        if (name.trim()) props.save({
+            name: name.trim(),
+            icon,
+            accent,
+            folder: folder.trim(),
+            server: serverId ? { environmentId: serverId, ssh: server?.sshHost ?? space?.folder?.ssh } : undefined,
+            ownProfile: own,
+          });
       }}
       onKeyDown={(e) => e.key === "Escape" && props.cancel()}
     >
@@ -63,7 +80,21 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           />
         ))}
       </div>
-      <input value={folder} placeholder="Project folder (optional), e.g. C:\Projects\app" onChange={(e) => setFolder(e.target.value)} />
+      {(servers.length > 0 || serverId) && (
+        <select value={serverId} onChange={(e) => setServerId(e.target.value)} aria-label="Where the project is">
+          <option value="">On this computer</option>
+          {servers.map((e) => (
+            <option key={e.environmentId} value={e.environmentId}>
+              On {e.name}
+            </option>
+          ))}
+        </select>
+      )}
+      <input
+        value={folder}
+        placeholder={serverId ? "Project folder on the server, e.g. /home/me/app" : "Project folder (optional), e.g. C:\\Projects\\app"}
+        onChange={(e) => setFolder(e.target.value)}
+      />
       {!space && (
         <label className="check">
           <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} />
