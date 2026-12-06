@@ -22,12 +22,12 @@
   },
   "peerDependencies": {
     "dockview": ">=4",
-    "react": "^18.3.1"
+    "react": "^19.3.1"
   },
   "devDependencies": {
-    "@types/react": "^18.3.3",
+    "@types/react": "^19.3.3",
     "dockview": "^4.4.0",
-    "react": "^18.3.1",
+    "react": "^19.3.1",
     "typescript": "^5.5.4"
   }
 }
