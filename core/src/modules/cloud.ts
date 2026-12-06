@@ -1,0 +1,122 @@
+/**
+ * Melon Cloud module (docs/CLOUD-CORE.md): account, devices, the end-to-end vault and sync, as RPC for the shell and the
+ * settings origin. Event `cloud.remote` carries remote changes for the shell to apply; `cloud.status` says something changed.
+ * Capability gating (capabilities.ts): only the trusted shell and the `settings` origin may call `cloud.*`; its events go to
+ * the shell only (they carry tab addresses).
+ */
+import { RpcError } from "@melon/rpc-protocol";
+import type { CoreContext } from "../ctx.js";
+import type { RemoteChange, SyncSnapshot } from "../cloud/host.js";
+import { CloudService, type CloudServiceOptions } from "../cloud/service.js";
+import { VaultFailure, type VaultIdentity } from "../cloud/vault.js";
+import { RecoveryWordsError } from "../cloud/bip39.js";
+import { loadOrCreateDevice } from "../remote/device.js";
+import type { CoreModule, Handlers } from "./module.js";
+
+export interface CloudModuleOptions {
+  /** This device's keys: the remote runtime's device identity, else the Core creates its own on first use. */
+  identity?: () => VaultIdentity | undefined;
+  /** Overrides for tests: HTTP client configuration, timers. */
+  service?: Partial<Pick<CloudServiceOptions, "client" | "sync" | "profile">>;
+  /** Revoke a removed device's access on the servers of the account. */
+  deviceRemoved?: (edPub: string) => Promise<void> | void;
+  /** Called with the service once built (tests). */
+  onService?: (s: CloudService) => void;
+}
+
+type P = Record<string, unknown>;
+
+/** Maps the failures the shell should show as such to typed RPC errors. */
+function wrap<T>(f: () => Promise<T> | T): Promise<T> {
+  return Promise.resolve()
+    .then(f)
+    .catch((e: unknown) => {
+      if (e instanceof RecoveryWordsError) throw new RpcError("invalid_params", e.message, { reason: e.kind });
+      if (e instanceof VaultFailure) throw new RpcError("conflict", e.message);
+      throw e;
+    });
+}
+
+const str = (v: unknown, what: string): string => {
+  if (typeof v !== "string" || !v) throw new RpcError("invalid_params", `${what} required`);
+  return v;
+};
+
+export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): CoreModule & { service: CloudService } {
+  let deviceKeys: VaultIdentity | undefined;
+  const identity = (): VaultIdentity => {
+    const given = opts.identity?.();
+    if (given) return given;
+    // No remote runtime identity (a Core without Melon Server): this Core's own device keys, created on first use.
+    deviceKeys ??= lazyDevice(ctx.config.home);
+    return deviceKeys;
+  };
+  const service = new CloudService({
+    home: ctx.config.home,
+    identity,
+    host: {
+      applyRemote: (changes: RemoteChange[]) => ctx.bus.emit("cloud.remote" as never, { changes } as never),
+      statusChanged: () => ctx.bus.emit("cloud.status" as never, service.status() as never),
+    },
+    deviceRemoved: opts.deviceRemoved,
+    ...opts.service,
+  });
+  opts.onService?.(service);
+  const on = <T>(f: () => Promise<T> | T) => wrap(() => (service.need(), f()));
+
+  const handlers = {
+    "cloud.status": () => service.status(),
+
+    // ── account ──
+    "cloud.signIn.start": (p: P) => on(() => service.account.start(str(p.email, "email"))),
+    "cloud.signIn.verify": (p: P) => on(async () => (await service.account.verify(str(p.code, "code")), service.status())),
+    "cloud.signIn.cancel": () => (service.account.cancelSignIn(), service.status()),
+    "cloud.signOut": () => on(async () => (await service.account.signOut(), service.status())),
+    "cloud.devices": () => on(async () => ({ devices: await service.devices() })),
+    "cloud.removeDevice": (p: P) => on(async () => (await service.removeDevice(str(p.id, "id")), { devices: await service.devices() })),
+    "cloud.deleteAccount": (p: P) => on(async () => (await service.deleteAccount(typeof p.confirm === "string" ? p.confirm : undefined), service.status())),
+    "cloud.approveDevice": (p: P) => on(async () => (await service.account.approveDevice(str(p.userCode, "userCode")), {})),
+
+    // ── vault ──
+    "cloud.vault.state": () => service.vaultState(),
+    /** The recovery words of the vault about to be created (shown to the person before `cloud.vault.setup`). */
+    "cloud.vault.setup.prepare": () => on(async () => (service.vault.phase === "setup" || (await service.sync.syncNow()), service.vault.prepareSetup())),
+    "cloud.vault.setup": (p: P) => on(async () => ({ ...(await service.vault.createVault(p.saved === true)), state: service.vaultState() })),
+    "cloud.vault.recover": (p: P) => on(async () => (await service.vault.recover(str(p.words, "words")), service.vaultState())),
+    "cloud.vault.approve": (p: P) => on(async () => (await service.vault.approve(str(p.deviceId, "deviceId")), service.vaultState())),
+    "cloud.vault.decline": (p: P) => on(async () => (await service.vault.decline(str(p.deviceId, "deviceId")), service.vaultState())),
+    "cloud.vault.askAgain": () => on(() => (service.vault.askAgain(), service.vaultState())),
+    "cloud.vault.reset": (p: P) => on(async () => (await service.vault.resetSync(str(p.email, "email")), service.vaultState())),
+    "cloud.vault.recoveryKey": () => on(() => ({ words: service.vault.pendingRecoveryWords() })),
+    "cloud.vault.confirmRecovery": () => on(() => (service.vault.confirmRecoverySaved(), service.vaultState())),
+    "cloud.vault.newRecoveryKey.prepare": () => on(() => service.vault.prepareNewRecoveryKey()),
+    "cloud.vault.newRecoveryKey.commit": () => on(async () => (await service.vault.commitNewRecoveryKey(), service.vaultState())),
+
+    // ── sync ──
+    /** The shell's current state (spaces, folders, tabs, tool tabs, splits): see docs/CLOUD-CORE.md. */
+    "cloud.snapshot": (p: P) => on(() => service.sync.setSnapshot(p as unknown as SyncSnapshot)),
+    "cloud.sync.snapshot": (p: P) => on(() => service.sync.setSnapshot(p as unknown as SyncSnapshot)),
+    "cloud.sync.status": () => service.sync.getStatus(),
+    "cloud.sync.pause": (p: P) => on(() => (service.sync.setPaused(p.paused !== false), service.sync.getStatus())),
+    "cloud.sync.now": () => on(async () => (await service.sync.syncNow(), service.sync.getStatus())),
+    /** Remote changes the shell hasn't acknowledged (read after a restart; also re-sent as `cloud.remote` events). */
+    "cloud.sync.pending": () => ({ changes: service.sync.pendingChanges() }),
+    "cloud.sync.redeliver": () => ({ count: service.sync.redeliver() }),
+    "cloud.sync.ack": (p: P) => {
+      const items = Array.isArray(p.changes) ? (p.changes as { collection: string; id: string; hlc: string }[]) : [];
+      return { acked: service.sync.ack(items.filter((i) => i && typeof i.collection === "string" && typeof i.id === "string" && typeof i.hlc === "string")) };
+    },
+  };
+
+  return {
+    name: "cloud",
+    service,
+    handlers: handlers as unknown as Handlers,
+    init: () => service.start(),
+    dispose: () => service.dispose(),
+  };
+}
+
+function lazyDevice(home: string): VaultIdentity {
+  return loadOrCreateDevice(home);
+}

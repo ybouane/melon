@@ -8,11 +8,14 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { assertSecretName, deleteSecret, getSecret, listSecretNames, setSecret } from "../secrets-store.js";
 
+/** Melon's own keys and tokens (`melon.*`: device keys, the cloud session and account key) are never readable or writable over RPC. */
+const internal = (name: unknown): boolean => typeof name === "string" && name.startsWith("melon.");
+
 export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
   name: "secrets",
   handlers: {
-    "secrets.list": () => ({ names: listSecretNames(ctx.config.home) }),
-    "secrets.get": ({ name }) => ({ value: getSecret(ctx.config.home, name) }),
+    "secrets.list": () => ({ names: listSecretNames(ctx.config.home).filter((n) => !internal(n)) }),
+    "secrets.get": ({ name }) => ({ value: internal(name) ? null : getSecret(ctx.config.home, name) }),
     "secrets.set": ({ name, value }) => {
       assertSecretName(name);
       if (typeof value !== "string" || value.length > 1024 * 1024) throw new Error("invalid secret value");

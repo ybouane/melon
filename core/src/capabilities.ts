@@ -43,6 +43,8 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   logs: [/^fs\./, "activity.snapshot"],
   preview: [/^fs\./, "pty.create"],
   browser: [],
+  // Settings ▸ Account & Sync (docs/CLOUD-CORE.md): the account, vault and sync calls. Never a workspace tool.
+  settings: [/^cloud\./],
   // The studios edit pixels the shell hands them; they need nothing beyond the common Space context.
   screenshot: [],
   videostudio: [],
