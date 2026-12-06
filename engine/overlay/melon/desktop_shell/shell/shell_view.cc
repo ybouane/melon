@@ -338,6 +338,68 @@ void ShellView::OnPermissionRequest(const std::string& id,
                 .Set("kinds", kinds));
 }
 
+namespace {
+
+// Hands the chosen item (or nothing, when the menu is dismissed) back to the shell UI.
+class MenuDelegate : public ui::SimpleMenuModel::Delegate {
+ public:
+  explicit MenuDelegate(base::RepeatingCallback<void(int)> picked)
+      : picked_(std::move(picked)) {}
+  void ExecuteCommand(int command_id, int event_flags) override {
+    picked_.Run(command_id);
+  }
+
+ private:
+  base::RepeatingCallback<void(int)> picked_;
+};
+
+}  // namespace
+
+// The UI asks for a context menu at a point; Windows draws it, so it looks and behaves like every other menu.
+void ShellView::ShowMenu(const base::DictValue& command) {
+  const base::ListValue* items = command.FindList("items");
+  if (!items || !GetWidget()) {
+    return;
+  }
+  const std::string token = String(command, "token");
+  menu_runner_.reset();
+  menu_delegate_ = std::make_unique<MenuDelegate>(base::BindRepeating(
+      [](base::WeakPtr<ShellView> self, std::string token, int index) {
+        if (self) {
+          self->SendEvent(
+              EventOf("menu.picked").Set("token", token).Set("index", index));
+        }
+      },
+      weak_factory_.GetWeakPtr(), token));
+  menu_model_ = std::make_unique<ui::SimpleMenuModel>(menu_delegate_.get());
+  int index = 0;
+  for (const base::Value& value : *items) {
+    const base::DictValue* item = value.GetIfDict();
+    if (!item) {
+      index++;
+      continue;
+    }
+    if (item->FindBool("separator").value_or(false)) {
+      menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+    } else {
+      menu_model_->AddItem(index, base::UTF8ToUTF16(String(*item, "label")));
+      if (item->FindBool("disabled").value_or(false)) {
+        menu_model_->SetEnabledAt(menu_model_->GetItemCount() - 1, false);
+      }
+    }
+    index++;
+  }
+  menu_runner_ = std::make_unique<views::MenuRunner>(
+      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
+  const gfx::Point at =
+      ui_->GetBoundsInScreen().origin() +
+      gfx::Vector2d(command.FindInt("x").value_or(0),
+                    command.FindInt("y").value_or(0));
+  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(at, gfx::Size()),
+                          views::MenuAnchorPosition::kTopLeft,
+                          ui::mojom::MenuSourceType::kMouse);
+}
+
 void ShellView::CheckPasswordPrompts() {
   for (auto& [id, page] : pages_) {
     content::WebContents* contents = page->contents();
@@ -523,6 +585,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "menu.show") {
+    ShowMenu(command);
   } else if (type == "password.act") {
     PasswordAction(command);
   } else if (type == "download.act") {

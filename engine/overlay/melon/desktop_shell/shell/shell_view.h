@@ -12,6 +12,9 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
+#include "ui/base/mojom/menu_source_type.mojom.h"
+#include "ui/menus/simple_menu_model.h"
+#include "ui/views/controls/menu/menu_runner.h"
 #include "base/values.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "melon/desktop_shell/shell/downloads.h"
@@ -100,6 +103,7 @@ class ShellView : public views::View,
   void ClosePage(const std::string& id);
   void Activate(content::WebContents* contents);
   void CreatePage(const base::DictValue& command);
+  void ShowMenu(const base::DictValue& command);
   void CheckPasswordPrompts();
   void PasswordAction(const base::DictValue& command);
   void CallFromUI(const base::DictValue& command);
@@ -126,6 +130,10 @@ class ShellView : public views::View,
   // Pages that have been asked about saving a password, with what they were asked.
   std::map<std::string, std::string> password_asked_;
   base::RepeatingTimer password_timer_;
+  // The native context menu being shown, if any.
+  std::unique_ptr<ui::SimpleMenuModel> menu_model_;
+  std::unique_ptr<ui::SimpleMenuModel::Delegate> menu_delegate_;
+  std::unique_ptr<views::MenuRunner> menu_runner_;
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 

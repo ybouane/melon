@@ -27,6 +27,11 @@ export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { 
 export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
   | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  /**
+   * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position in
+   * `items` (separators count), or does not come if the menu is dismissed.
+   */
+  | { type: "menu.show"; token: string; x: number; y: number; items: readonly MenuItem[] }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
@@ -83,6 +88,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
+  | { type: "menu.picked"; token: string; index: number }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
   /** `matches` and `active` (1-based) are -1 until the page has answered. */
@@ -101,3 +107,6 @@ export interface Host {
   /** Returns the function that stops listening. */
   listen(listener: (event: Event) => void): () => void;
 }
+
+/** One row of a native context menu. */
+export type MenuItem = { label: string; disabled?: boolean } | { separator: true };

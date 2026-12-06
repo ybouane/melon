@@ -1,7 +1,8 @@
 import type { DownloadState, PageState } from "@melon/bridge";
 import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Favicon, Icon } from "./icons.js";
+import type { MenuEntry } from "./menu.js";
 import type { Space } from "./spaces.js";
 import { isToolURL, toolFor } from "./tools.js";
 
@@ -19,6 +20,7 @@ interface Props {
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   split(): void;
+  menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
   downloads: readonly DownloadState[];
   showDownloads(): void;
 }
@@ -34,19 +36,11 @@ function TabIcon({ tab, size }: { tab: Tab; size?: number }) {
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
 export function Sidebar(props: Props) {
   const { tabs, space, page, dispatch } = props;
-  const [menu, setMenu] = useState<{ tab: Tab; y: number } | null>(null);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
   const favorites = here.filter((t) => t.favorite);
   const pinned = here.filter((t) => t.pinned && !t.favorite);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener("pointerdown", close);
-    return () => window.removeEventListener("pointerdown", close);
-  }, [menu]);
 
   // Drag and drop: a row or tile dropped on another goes before it; the tiles' area makes a Favorite; a Space button
   // takes the tab there.
@@ -78,14 +72,30 @@ export function Sidebar(props: Props) {
     },
   });
 
-  const item = (run: () => void) => {
-    run();
-    setMenu(null);
-  };
-
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
-    setMenu({ tab, y: e.clientY });
+    const entries: MenuEntry[] = [
+      { label: tab.favorite ? "Remove from Favorites" : "Add to Favorites", run: () => dispatch({ type: "favorite", id: tab.id, favorite: !tab.favorite }) },
+      { label: tab.pinned ? "Unpin Tab" : "Pin Tab", run: () => dispatch({ type: "pin", id: tab.id, pinned: !tab.pinned }) },
+    ];
+    if (!toolFor(tab.url)) {
+      entries.push(
+        { label: "Reload", run: () => props.reload(tab.id) },
+        { label: "Duplicate", run: () => dispatch({ type: "open", id: crypto.randomUUID(), url: tab.url }) },
+        { label: "Copy Link", run: () => void navigator.clipboard?.writeText(tab.url) },
+      );
+    }
+    const elsewhere = props.spaces.filter((s) => s.id !== tab.space);
+    if (elsewhere.length) entries.push(null);
+    for (const s of elsewhere) entries.push({ label: `Move to ${s.name}`, run: () => dispatch({ type: "move", id: tab.id, space: s.id }) });
+    entries.push(null, { label: "Close Tab", run: () => dispatch({ type: "close", id: tab.id, force: true }) });
+    if (here.length > 1) {
+      entries.push({
+        label: "Close Other Tabs",
+        run: () => here.filter((t) => t.id !== tab.id && !t.favorite && !t.pinned).forEach((t) => dispatch({ type: "close", id: t.id, force: true })),
+      });
+    }
+    props.menu(e, entries);
   };
 
   // A split shows as one row, as on macOS.
@@ -243,60 +253,6 @@ export function Sidebar(props: Props) {
           </button>
         )}
       </footer>
-      {menu && (
-        <div
-          className="menu"
-          role="menu"
-          style={{ top: Math.min(menu.y, window.innerHeight - 280) }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            role="menuitem"
-            onClick={() => {
-              dispatch({ type: "favorite", id: menu.tab.id, favorite: !menu.tab.favorite });
-              setMenu(null);
-            }}
-          >
-            {menu.tab.favorite ? "Remove from Favorites" : "Add to Favorites"}
-          </button>
-          <button role="menuitem" onClick={() => item(() => dispatch({ type: "pin", id: menu.tab.id, pinned: !menu.tab.pinned }))}>
-            {menu.tab.pinned ? "Unpin Tab" : "Pin Tab"}
-          </button>
-          {!toolFor(menu.tab.url) && (
-            <>
-              <button role="menuitem" onClick={() => item(() => props.reload(menu.tab.id))}>
-                Reload
-              </button>
-              <button role="menuitem" onClick={() => item(() => dispatch({ type: "open", id: crypto.randomUUID(), url: menu.tab.url }))}>
-                Duplicate
-              </button>
-              <button role="menuitem" onClick={() => item(() => void navigator.clipboard?.writeText(menu.tab.url))}>
-                Copy Link
-              </button>
-            </>
-          )}
-          {props.spaces.length > 1 && <div className="sep" />}
-          {props.spaces
-            .filter((s) => s.id !== menu.tab.space)
-            .map((s) => (
-              <button key={s.id} role="menuitem" onClick={() => item(() => dispatch({ type: "move", id: menu.tab.id, space: s.id }))}>
-                Move to {s.name}
-              </button>
-            ))}
-          <div className="sep" />
-          <button role="menuitem" onClick={() => item(() => dispatch({ type: "close", id: menu.tab.id, force: true }))}>
-            Close Tab
-          </button>
-          {here.length > 1 && (
-            <button
-              role="menuitem"
-              onClick={() => item(() => here.filter((t) => t.id !== menu.tab.id && !t.favorite && !t.pinned).forEach((t) => dispatch({ type: "close", id: t.id })))}
-            >
-              Close Other Tabs
-            </button>
-          )}
-        </div>
-      )}
     </nav>
   );
 }

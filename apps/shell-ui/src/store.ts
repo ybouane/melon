@@ -3,6 +3,7 @@ import { emptyTabs, leaves, onScreen, reduce, type TabsAction, type TabsState } 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
+import { picked } from "./menu.js";
 import { isToolURL } from "./tools.js";
 
 const KEY = "melon.shell.tabs";
@@ -109,6 +110,8 @@ export function useShell(host: Host, spaces: readonly Space[]) {
           setDownloads((all) => all.filter((d) => d.id !== event.id));
         } else if (event.type === "permission.request") {
           setPermissions((all) => [...all, { ...event, kinds: event.kinds.split(",").filter(Boolean) }]);
+        } else if (event.type === "menu.picked") {
+          picked(event.token, event.index);
         } else if (event.type === "password.save") {
           const { type: _, ...ask } = event;
           setPasswords((all) => [...all.filter((p) => p.page !== ask.page), ask]);

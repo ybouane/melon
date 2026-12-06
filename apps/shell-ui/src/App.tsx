@@ -1,3 +1,4 @@
+import { showMenu } from "./menu.js";
 import type { Host, Material } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -217,6 +218,7 @@ export function App({ host }: { host: Host }) {
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
           openSettings={() => setShowSettings(true)}
+          menu={(at, entries) => showMenu(command, at, entries)}
           page={page}
           dispatch={dispatch}
           newTab={newTab}
