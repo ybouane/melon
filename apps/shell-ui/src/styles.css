@@ -805,3 +805,43 @@ li.row.asleep {
     transform: rotate(360deg);
   }
 }
+.pane-header {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 0 10px;
+  border-radius: 10px 10px 0 0;
+  color: var(--soft);
+  font-size: 12px;
+  background: var(--hover);
+}
+.pane-header.current {
+  color: var(--text);
+}
+.pane-header span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-header button {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: inherit;
+}
+.pane-header button:hover {
+  background: var(--hover);
+}
+.edge {
+  position: fixed;
+  border-radius: 10px;
+}
+.edge.hot {
+  background: rgb(255 255 255 / 28%);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

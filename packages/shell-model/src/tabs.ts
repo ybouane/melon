@@ -43,6 +43,8 @@ export type TabsAction =
   /** Takes a tab to another Space; it leaves any split, and is shown there. */
   | { type: "move"; id: string; space: string }
   | { type: "split"; id: string; target: string; edge: PaneEdge }
+  /** Takes a tab out of its split; it stays open. */
+  | { type: "unsplit"; id: string }
   | { type: "resize"; path: readonly number[]; delta: number };
 
 export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [] });
@@ -169,6 +171,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const next = resizing(current, action.path, action.delta);
       return { ...state, splits: state.splits.map((s) => (s === current ? next : s)) };
     }
+    case "unsplit":
+      return { ...state, splits: withoutFromSplits(state.splits, action.id) };
     case "split": {
       const tab = state.tabs.find((t) => t.id === action.id);
       const target = state.tabs.find((t) => t.id === action.target);

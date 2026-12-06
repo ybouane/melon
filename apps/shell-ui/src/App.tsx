@@ -1,3 +1,4 @@
+import type { PaneEdge } from "@melon/shell-model";
 import { showMenu } from "./menu.js";
 import type { Host, Material } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
@@ -21,6 +22,8 @@ const GAP = 8;
 const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
   `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
 const PAGE_RADIUS = 10;
+/** The strip above each pane of a split: its tab's name, and closing it. */
+const HEADER = 28;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
@@ -37,6 +40,8 @@ export function App({ host }: { host: Host }) {
   const [showDownloads, setShowDownloads] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [dragTab, setDragTab] = useState(false);
+  const [edge, setEdge] = useState<{ tab: string; edge: PaneEdge } | null>(null);
   const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
   const barBox = useRef<HTMLFormElement>(null);
@@ -62,7 +67,16 @@ export function App({ host }: { host: Host }) {
     return () => observer.disconnect();
   }, []);
 
-  const frames = JSON.stringify(layout.panes.map(({ tab, ...box }) => ({ page: tab, ...box, radius: PAGE_RADIUS })));
+  const split = layout.panes.length > 1;
+  const frames = JSON.stringify(
+    layout.panes.map(({ tab, ...box }) => ({
+      page: tab,
+      ...box,
+      y: split ? box.y + HEADER : box.y,
+      height: split ? box.height - HEADER : box.height,
+      radius: PAGE_RADIUS,
+    })),
+  );
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
 
   const ask = permissions.find((p) => p.page === activeId);
@@ -70,7 +84,7 @@ export function App({ host }: { host: Host }) {
   const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
   const barOpen = bar?.target;
   useLayoutEffect(() => {
-    const box = barOpen ? (barBox.current ?? barPanel.current) : card.current;
+    const box = barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : card.current;
     if (!box) return command({ type: "overlay.set", rect: null });
     const { x, y, width, height } = box.getBoundingClientRect();
     command({
@@ -83,7 +97,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, finding, showSettings, area]);
+  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -219,6 +233,7 @@ export function App({ host }: { host: Host }) {
           editSpace={(id) => setBar({ target: "space", id })}
           openSettings={() => setShowSettings(true)}
           pages={pages}
+          dragging={setDragTab}
           mute={(id, muted) => command({ type: "page.mute", page: id, muted })}
           menu={(at, entries) => showMenu(command, at, entries)}
           page={page}
@@ -249,6 +264,56 @@ export function App({ host }: { host: Host }) {
           </div>
         )}
       </main>
+      {split &&
+        !dragTab &&
+        layout.panes.map((p) => {
+          const tab = tabs.tabs.find((t) => t.id === p.tab);
+          return (
+            <div
+              key={p.tab}
+              className={p.tab === activeId ? "pane-header current" : "pane-header"}
+              style={{ left: p.x, top: p.y, width: p.width, height: HEADER }}
+              onPointerDown={() => dispatch({ type: "select", id: p.tab })}
+            >
+              <span>{tab ? (tab.title || tab.url) : ""}</span>
+              <button aria-label="Move out of the split" title="Move out of the split" onClick={() => dispatch({ type: "unsplit", id: p.tab })}>
+                <Icon name="rectangle.split.2x1" size={12} />
+              </button>
+              <button aria-label="Close tab" onClick={() => dispatch({ type: "close", id: p.tab })}>
+                <Icon name="xmark" size={11} />
+              </button>
+            </div>
+          );
+        })}
+      {dragTab &&
+        (layout.panes.length ? layout.panes : activeId ? [{ tab: activeId, ...area, x: area.x, y: area.y }] : []).map((p) =>
+          (["left", "right", "top", "bottom"] as const).map((side) => {
+            const w = side === "left" || side === "right" ? Math.round(p.width / 3) : p.width;
+            const h = side === "top" || side === "bottom" ? Math.round(p.height / 3) : p.height;
+            const x = side === "right" ? p.x + p.width - w : p.x;
+            const y = side === "bottom" ? p.y + p.height - h : p.y;
+            const hot = edge?.tab === p.tab && edge.edge === side;
+            return (
+              <div
+                key={`${p.tab}${side}`}
+                className={hot ? "edge hot" : "edge"}
+                style={{ left: x, top: y, width: w, height: h }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setEdge({ tab: p.tab, edge: side });
+                }}
+                onDragLeave={() => setEdge((now) => (now?.tab === p.tab && now.edge === side ? null : now))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const id = e.dataTransfer.getData("text/melon-tab");
+                  setEdge(null);
+                  setDragTab(false);
+                  if (id && id !== p.tab) dispatch({ type: "split", id, target: p.tab, edge: side });
+                }}
+              />
+            );
+          }),
+        )}
       {layout.dividers.map((d) => (
         <div
           key={d.path.join(".")}

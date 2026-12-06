@@ -1,6 +1,6 @@
 import type { DownloadState, PageState } from "@melon/bridge";
 import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import type { Space } from "./spaces.js";
@@ -16,6 +16,7 @@ interface Props {
   page?: Partial<PageState>;
   pages: Record<string, Partial<PageState>>;
   mute(id: string, muted: boolean): void;
+  dragging(on: boolean): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
   newTab(): void;
@@ -49,13 +50,31 @@ export function Sidebar(props: Props) {
   // takes the tab there.
   const [over, setOver] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The row that started a drag may be gone (or moved) when it ends, so the end is watched on the window.
+  useEffect(() => {
+    const end = () => {
+      setDragging(false);
+      props.dragging(false);
+    };
+    window.addEventListener("dragend", end);
+    window.addEventListener("drop", end);
+    return () => {
+      window.removeEventListener("dragend", end);
+      window.removeEventListener("drop", end);
+    };
+  }, [props.dragging]);
   const drag = (id: string) => ({
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
       e.dataTransfer.setData("text/melon-tab", id);
       setDragging(true);
+      // The pages sit above the UI; the UI comes forward so its edges can take the drop.
+      setTimeout(() => props.dragging(true));
     },
-    onDragEnd: () => setDragging(false),
+    onDragEnd: () => {
+      setDragging(false);
+      props.dragging(false);
+    },
   });
   const drop = (key: string, favorite: boolean, before?: string, pin = false) => ({
     onDragOver: (e: React.DragEvent) => {
