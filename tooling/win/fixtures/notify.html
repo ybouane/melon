@@ -1,0 +1,9 @@
+<!doctype html><title>Notify</title>
+<body style="font:18px sans-serif;padding:30px" onclick="go()">Click to show a notification
+<script>
+async function go() {
+  const p = await Notification.requestPermission();
+  document.title = "perm " + p;
+  if (p === "granted") new Notification("Hello from Melon", { body: "A web notification" });
+}
+</script>

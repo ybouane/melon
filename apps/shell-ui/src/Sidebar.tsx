@@ -34,6 +34,9 @@ interface Props {
 /** A tool's address is never shown. */
 const label = (tab: Tab) => tab.title || (toolFor(tab.url)?.name ?? tab.url);
 
+/** What a tab shows when the pointer rests on it: its name, and where it is. */
+const hover = (tab: Tab) => (isToolURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
+
 function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: boolean }) {
   if (loading) return <span className="spinner" style={{ width: size ?? 16, height: size ?? 16 }} />;
   const tool = toolFor(tab.url);
@@ -221,7 +224,7 @@ export function Sidebar(props: Props) {
               className={(t.id === activeId ? "row selected" : "row") + (t.asleep ? " asleep" : "")}
               onContextMenu={openMenu(t)}
             >
-              <button className="title" onClick={() => dispatch({ type: "select", id: t.id })}>
+              <button className="title" title={hover(t)} onClick={() => dispatch({ type: "select", id: t.id })}>
                 <TabIcon tab={t} loading={props.pages[t.id]?.loading} />
                 <span>{label(t)}</span>
               </button>
@@ -252,7 +255,7 @@ export function Sidebar(props: Props) {
               className={group.some((t) => t.id === activeId) ? "row selected" : "row"}
               onContextMenu={openMenu(main)}
             >
-              <button className="title" onClick={() => dispatch({ type: "select", id: main.id })}>
+              <button className="title" title={hover(main)} onClick={() => dispatch({ type: "select", id: main.id })}>
                 {group.map((t) => (
                   <TabIcon key={t.id} tab={t} loading={props.pages[t.id]?.loading} />
                 ))}

@@ -4,7 +4,8 @@ $l.Prefixes.Add("http://127.0.0.1:8099/")
 $l.Start()
 while ($true) {
   $c = $l.GetContext()
-  $b = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot "login.html"))
+  $name = $c.Request.Url.AbsolutePath.TrimStart("/"); if ($name -notmatch "^[a-z]+\.html$" -or -not (Test-Path (Join-Path $PSScriptRoot $name))) { $name = "login.html" }
+  $b = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $name))
   $c.Response.ContentType = "text/html"
   $c.Response.OutputStream.Write($b, 0, $b.Length)
   $c.Response.Close()
