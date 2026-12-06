@@ -240,5 +240,9 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
   (`core_process.cc`) with a DPAPI-sealed key.
 - Packaging: `tooling/win/package.sh` makes a zip with `install.ps1` (per-user install and Start menu shortcut).
 
-Not done yet: Linux shell, x64 build, internal `melon://start|history|bookmarks` pages, Little Melon and Quick Ask,
-sync/remote/account UI, import from other browsers, hover cards, auto-update, toasts for notifications.
+- Little Melon: Shift or Alt on a link opens it in a small window (`little_melon.cc`), with "Open as tab"; Quick Ask rows
+  in the command bar (Claude, ChatGPT, Perplexity) open it too. Import from other browsers uses Chrome's importer.
+  Notifications use Chrome's message center. The host browser knows its native window (`SetNativeWindow`, shared with macOS).
+
+Not done yet: Linux shell, x64 build (in progress), internal `melon://start|history|bookmarks` pages, sidebar folders,
+Task Manager window, DevTools docking, sync/remote/account UI, hover cards, auto-update.
