@@ -1,6 +1,7 @@
 import type { Command, Event, Host, PageState } from "@melon/bridge";
 import { emptyTabs, leaves, onScreen, reduce, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
 import { isToolURL } from "./tools.js";
 
@@ -24,6 +25,7 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   const [tabs, setTabs] = useState(restore);
   const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
   const [maximized, setMaximized] = useState(false);
+  const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
   const dispatch = useCallback((action: TabsAction) => setTabs((state) => reduce(state, action)), []);
 
@@ -69,6 +71,10 @@ export function useShell(host: Host, spaces: readonly Space[]) {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.focused") {
           dispatch({ type: "select", id: event.page });
+        } else if (event.type === "permission.request") {
+          setPermissions((all) => [...all, { ...event, kinds: event.kinds.split(",").filter(Boolean) }]);
+        } else if (event.type === "permission.canceled") {
+          setPermissions((all) => all.filter((p) => p.id !== event.id));
         } else if (event.type === "window.state") {
           setMaximized(event.maximized);
         }
@@ -77,5 +83,12 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   );
 
   const command = useCallback((c: Command) => host.send(c), [host]);
-  return { tabs, pages, maximized, dispatch, command };
+  const answer = useCallback(
+    (id: string, allow: boolean) => {
+      host.send({ type: "permission.respond", id, allow });
+      setPermissions((all) => all.filter((p) => p.id !== id));
+    },
+    [host],
+  );
+  return { tabs, pages, maximized, permissions, answer, dispatch, command };
 }

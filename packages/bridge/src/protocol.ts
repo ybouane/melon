@@ -27,6 +27,8 @@ export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { 
 export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
   | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  /** The answer to a permission.request. */
+  | { type: "permission.respond"; id: string; allow: boolean }
   /** One Core call; the native side allows only the Space methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
@@ -60,6 +62,10 @@ export type Event =
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }
+  /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
+  | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
+  /** The request is gone: the page left or the tab closed. */
+  | { type: "permission.canceled"; id: string }
   /** `reply` is absent when the Core could not be reached. */
   | { type: "core.result"; id: string; reply?: CoreReply }
   | { type: "shortcut"; name: string }

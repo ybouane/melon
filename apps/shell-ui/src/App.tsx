@@ -3,11 +3,17 @@ import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
-import { accentOf, useSpaces } from "./spaces.js";
+import { accent2Of, accentOf, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
-import { isToolURL, TOOLS, toolURL } from "./tools.js";
+import { CommandBar } from "./CommandBar.js";
+import { describe } from "./permissions.js";
+import { isToolURL, toolURL } from "./tools.js";
 
 const GAP = 8;
+
+/** The window's outline with the page area cut out, as a clip-path. */
+const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
+  `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
 const PAGE_RADIUS = 10;
 const BAR_RADIUS = 12;
 
@@ -16,12 +22,14 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; text
 
 export function App({ host }: { host: Host }) {
   const { spaces, create } = useSpaces(host);
-  const { tabs, pages, maximized, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, maximized, permissions, answer, dispatch, command } = useShell(host, spaces);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
   const barBox = useRef<HTMLFormElement>(null);
+  const barPanel = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
 
   const space = spaces.find((s) => s.id === tabs.space);
   const activeId = tabs.active[tabs.space];
@@ -45,10 +53,13 @@ export function App({ host }: { host: Host }) {
   const frames = JSON.stringify(layout.panes.map(({ tab, ...box }) => ({ page: tab, ...box, radius: PAGE_RADIUS })));
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
 
+  const ask = permissions.find((p) => p.page === activeId);
+  const askId = ask?.id;
   const barOpen = bar?.target;
   useLayoutEffect(() => {
-    if (!barOpen) return command({ type: "overlay.set", rect: null });
-    const { x, y, width, height } = barBox.current!.getBoundingClientRect();
+    const box = barOpen ? (barBox.current ?? barPanel.current) : card.current;
+    if (!box) return command({ type: "overlay.set", rect: null });
+    const { x, y, width, height } = box.getBoundingClientRect();
     command({
       type: "overlay.set",
       rect: {
@@ -59,7 +70,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, area]);
+  }, [command, barOpen, askId, area]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -95,25 +106,19 @@ export function App({ host }: { host: Host }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [run]);
 
-  const open = (url: string) => {
-    dispatch({ type: "open", id: crypto.randomUUID(), url });
-    setBar(null);
+  // A new tab, in front, behind the current one, or split with it.
+  const openTab = (url: string, how: "here" | "tab" | "background" | "split") => {
+    const id = crypto.randomUUID();
+    dispatch({ type: "open", id, url, background: how === "background" });
+    if (how === "split" && activeId) dispatch({ type: "split", id, target: activeId, edge: "right" });
   };
 
   const submit = () => {
-    if (!bar?.text.trim()) return;
-    if (bar.target === "space") {
-      create(bar.text.trim(), bar.folder.trim(), bar.ownProfile).then(
-        (made) => dispatch({ type: "space", space: made.id }),
-        (error) => console.error(error),
-      );
-      return setBar(null);
-    }
-    const url = resolveInput(bar.text);
-    // Tool pages are only opened by their own buttons, never typed.
-    if (isToolURL(url)) return;
-    if (bar.target === "current" && activeId) command({ type: "page.navigate", page: activeId, url });
-    else return open(url);
+    if (bar?.target !== "space" || !bar.text.trim()) return;
+    create(bar.text.trim(), bar.folder.trim(), bar.ownProfile).then(
+      (made) => dispatch({ type: "space", space: made.id }),
+      (error) => console.error(error),
+    );
     setBar(null);
   };
 
@@ -138,7 +143,17 @@ export function App({ host }: { host: Host }) {
   };
 
   return (
-    <div className={collapsed ? "shell collapsed" : "shell"} style={{ "--accent": accentOf(space) } as React.CSSProperties}>
+    <div
+      className={collapsed ? "shell collapsed" : "shell"}
+      style={
+        {
+          "--accent": accentOf(space),
+          "--accent2": accent2Of(space),
+          // A card over the page leaves the page itself as it is.
+          "--hole": ask && !bar && area.width ? holeOf(area) : "none",
+        } as React.CSSProperties
+      }
+    >
       <header className="titlebar">
         <button
           className="toggle"
@@ -176,7 +191,23 @@ export function App({ host }: { host: Host }) {
           split={splitWithPrevious}
         />
       )}
-      <main ref={content}>{!shown && <p>Press Ctrl+T to open a tab</p>}</main>
+      <main ref={content}>
+        {!shown && (
+          <div className="start">
+            <div className="logo">🍉</div>
+            <h2>Melon</h2>
+            <p>Your project-centric, AI-first browser.</p>
+            <div className="chips">
+              <span>
+                <kbd>Ctrl T</kbd>Go somewhere
+              </span>
+              <span>
+                <kbd>Ctrl L</kbd>Type a URL
+              </span>
+            </div>
+          </div>
+        )}
+      </main>
       {layout.dividers.map((d) => (
         <div
           key={d.path.join(".")}
@@ -185,59 +216,79 @@ export function App({ host }: { host: Host }) {
           onPointerDown={dragDivider(d)}
         />
       ))}
+      {ask && !bar && (
+        <div ref={card} className="permission" role="dialog">
+          <p className="who">{new URL(ask.origin).host || ask.origin}</p>
+          <p>wants to</p>
+          <ul>
+            {ask.kinds.map((kind) => (
+              <li key={kind}>
+                <Icon name={describe(kind).icon} size={16} />
+                {describe(kind).ask}
+              </li>
+            ))}
+          </ul>
+          <div className="buttons">
+            <button onClick={() => answer(ask.id, false)}>Block</button>
+            <button className="primary" onClick={() => answer(ask.id, true)}>
+              Allow
+            </button>
+          </div>
+        </div>
+      )}
       {bar && (
         <>
           <div className="scrim" onPointerDown={() => setBar(null)} />
-          <form
-            ref={barBox}
-            className="command-bar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submit();
-            }}
-          >
-            <input
-              autoFocus
-              value={bar.text}
-              placeholder={bar.target === "space" ? "Space name" : "Search or enter address"}
-              onFocus={(e) => e.target.select()}
-              onChange={(e) => setBar({ ...bar, text: e.target.value })}
-            />
-            {bar.target === "space" ? (
-              <>
+          {bar.target === "space" ? (
+            <form
+              ref={barBox}
+              className="command-bar form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit();
+              }}
+            >
+              <input
+                autoFocus
+                value={bar.text}
+                placeholder="Space name"
+                onChange={(e) => setBar({ ...bar, text: e.target.value })}
+              />
+              <input
+                value={bar.folder}
+                placeholder="Project folder (optional), e.g. C:\Projects\app"
+                onChange={(e) => setBar({ ...bar, folder: e.target.value })}
+              />
+              <label className="check">
                 <input
-                  value={bar.folder}
-                  placeholder="Project folder (optional), e.g. C:\Projects\app"
-                  onChange={(e) => setBar({ ...bar, folder: e.target.value })}
+                  type="checkbox"
+                  checked={bar.ownProfile}
+                  onChange={(e) => setBar({ ...bar, ownProfile: e.target.checked })}
                 />
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={bar.ownProfile}
-                    onChange={(e) => setBar({ ...bar, ownProfile: e.target.checked })}
-                  />
-                  Separate cookies and logins
-                </label>
-                <button type="submit" className="primary">
-                  Create Space
-                </button>
-              </>
-            ) : (
-              <>
-                <p>{bar.text.trim() ? resolveInput(bar.text) : "Enter opens, Esc closes"}</p>
-                {bar.target === "new" && (
-                  <div className="tools">
-                    {TOOLS.map((tool) => (
-                      <button key={tool.kind} type="button" onClick={() => open(toolURL(tool.kind))}>
-                        <Icon name={tool.icon} size={18} />
-                        {tool.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </form>
+                Separate cookies and logins
+              </label>
+              <button type="submit" className="primary">
+                Create Space
+              </button>
+            </form>
+          ) : (
+            <CommandBar
+              ref={barPanel}
+              initial={bar.text}
+              tabs={tabs.tabs.filter((t) => t.space === tabs.space)}
+              close={() => setBar(null)}
+              select={(id) => dispatch({ type: "select", id })}
+              openURL={(url, how) => {
+                if (isToolURL(url)) return;
+                if (how === "here" && bar.target === "current" && activeId) {
+                  command({ type: "page.navigate", page: activeId, url });
+                } else {
+                  openTab(url, how);
+                }
+              }}
+              openTool={(kind, how) => openTab(toolURL(kind), how)}
+            />
+          )}
         </>
       )}
     </div>

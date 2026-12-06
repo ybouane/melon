@@ -13,6 +13,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "melon/desktop_shell/shell/host_browser.h"
+#include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/platform/material.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
@@ -40,7 +41,8 @@ class Page;
 
 class ShellView : public views::View,
                   public views::WidgetObserver,
-                  public HostBrowser::Delegate {
+                  public HostBrowser::Delegate,
+                  public PermissionObserver {
  public:
   explicit ShellView(Profile* profile);
   ShellView(const ShellView&) = delete;
@@ -64,6 +66,13 @@ class ShellView : public views::View,
   content::KeyboardEventProcessingResult OnPageKey(
       content::WebContents* contents,
       const input::NativeWebKeyboardEvent& event) override;
+
+  // PermissionObserver:
+  void OnPermissionRequest(const std::string& id,
+                           content::WebContents* contents,
+                           const std::string& origin,
+                           const std::string& kinds) override;
+  void OnPermissionCanceled(const std::string& id) override;
 
   // views::View:
   void Layout(PassKey) override;

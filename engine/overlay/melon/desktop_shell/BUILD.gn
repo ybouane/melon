@@ -73,6 +73,8 @@ source_set("melon_desktop") {
     "shell/core_process.cc",
     "shell/core_process.h",
     "shell/host_browser.cc",
+    "shell/permissions.cc",
+    "shell/permissions.h",
     "shell/host_browser.h",
     "shell/shell_ui.cc",
     "shell/shell_view.cc",

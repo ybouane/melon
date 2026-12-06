@@ -15,6 +15,7 @@
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "melon/desktop_shell/shell/core_process.h"
+#include "melon/desktop_shell/shell/permissions.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
@@ -202,7 +203,9 @@ class Page : public content::WebContentsObserver {
 
 ShellView::ShellView(Profile* profile) : profile_(profile) {}
 
-ShellView::~ShellView() = default;
+ShellView::~ShellView() {
+  SetPermissionObserver(nullptr);
+}
 
 void ShellView::Populate() {
   ui_contents_ = content::WebContents::Create(
@@ -221,6 +224,7 @@ void ShellView::Populate() {
   glass_->SetVisible(false);
 
   RegisterShellUI(this);
+  SetPermissionObserver(this);
   ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                         std::string());
@@ -269,6 +273,22 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
       std::make_unique<views::WebView>(contents->GetBrowserContext()));
   view->SetVisible(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
+  InstallPermissionPrompts(contents);
+}
+
+void ShellView::OnPermissionRequest(const std::string& id,
+                                    content::WebContents* contents,
+                                    const std::string& origin,
+                                    const std::string& kinds) {
+  SendEvent(EventOf("permission.request")
+                .Set("id", id)
+                .Set("page", IdOf(contents))
+                .Set("origin", origin)
+                .Set("kinds", kinds));
+}
+
+void ShellView::OnPermissionCanceled(const std::string& id) {
+  SendEvent(EventOf("permission.canceled").Set("id", id));
 }
 
 void ShellView::RemovePage(const std::string& id) {
@@ -353,6 +373,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "permission.respond") {
+    RespondToPermission(String(command, "id"),
+                        command.FindBool("allow").value_or(false));
   } else if (type == "core.call") {
     CallFromUI(command);
   } else if (type == "layout.set") {

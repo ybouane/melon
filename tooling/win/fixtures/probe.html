@@ -1,0 +1,8 @@
+<!doctype html><title>Probe</title>
+<body style="font:20px sans-serif;padding:20px">
+<h1>Probe</h1><p>select me please</p>
+<button onclick="navigator.geolocation.getCurrentPosition(()=>document.title='geo-ok',()=>document.title='geo-denied')">geo</button>
+<button onclick="alert('hello from page')">alert</button>
+<button onclick="Notification.requestPermission().then(r=>document.title='notif-'+r)">notify</button>
+<a download="x.txt" href="data:text/plain,hi">download</a>
+<input placeholder="type here">

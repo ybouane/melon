@@ -8,11 +8,16 @@ export interface Space {
   name: string;
   icon?: string;
   accent?: string;
+  accent2?: string | null;
   profileId: string;
   folder?: { path?: string };
 }
 
-const COLOR = "#7c6cf0";
+const COLOR = "#2f5fd0";
+
+/** The gradient's far end: the Space's own, else a deeper teal-leaning mix of its accent. */
+export const accent2Of = (space: Space | undefined) =>
+  space?.accent2 ?? `color-mix(in srgb, ${accentOf(space)} 45%, #0f6f6a)`;
 
 export const accentOf = (space: Space | undefined) => space?.accent ?? COLOR;
 
