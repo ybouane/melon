@@ -344,7 +344,7 @@ main {
   top: 110px;
   left: 50%;
   width: min(1000px, calc(100% - 48px));
-  max-width: 700px;
+  max-width: 760px;
   translate: -50% 0;
   border-radius: 12px;
   overflow: hidden;
@@ -398,6 +398,17 @@ main {
 .bar-row.selected {
   background: rgb(255 255 255 / 26%);
   color: white;
+}
+.bar-section {
+  padding: 6px 12px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--soft);
+  list-style: none;
+}
+.bar-row .act {
+  font-size: 13px;
+  opacity: 0.85;
 }
 .bar-row .ret {
   font-style: normal;
@@ -1729,4 +1740,7 @@ li.row.asleep {
 .side-toolbar .extensions {
   display: flex;
   order: 3;
+}
+.bar-row:not(.selected) .ret {
+  display: none;
 }

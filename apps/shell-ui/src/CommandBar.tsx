@@ -1,5 +1,5 @@
 import { resolveInput, type Tab } from "@melon/shell-model";
-import { forwardRef, useMemo, useState } from "react";
+import { Fragment, forwardRef, useMemo, useState } from "react";
 import { Favicon, Icon, type IconName } from "./icons.js";
 import { TOOLS, toolFor, toolURL, type ToolKind } from "./tools.js";
 
@@ -159,20 +159,31 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       </div>
       <ul className="bar-rows" role="listbox">
         {rows.map((row, i) => (
-          <li
-            key={row.key}
-            role="option"
-            aria-selected={i === index}
-            className={i === index ? "bar-row selected" : "bar-row"}
-            onPointerMove={() => setPicked(i)}
-            onClick={(e) => run(row, e)}
-          >
-            {row.favicon ? <Favicon src={row.favicon} size={18} /> : <Icon name={row.icon} size={18} />}
-            <span>{row.title}</span>
-            <em className="ret">↩</em>
-          </li>
+          <Fragment key={row.key}>
+            {row.hint === "Run" && rows[i - 1]?.hint !== "Run" && <li className="bar-section" role="presentation">Commands</li>}
+            <li
+              role="option"
+              aria-selected={i === index}
+              className={i === index ? "bar-row selected" : "bar-row"}
+              onPointerMove={() => setPicked(i)}
+              onClick={(e) => run(row, e)}
+            >
+              {row.favicon ? <Favicon src={row.favicon} size={18} /> : <Icon name={row.icon} size={18} />}
+              <span>{row.title}</span>
+              {i === index && <small className="act">{row.hint}</small>}
+              <em className="ret">↩</em>
+            </li>
+          </Fragment>
         ))}
       </ul>
+      <div className="bar-hints">
+        <span>↩ {rows[index]?.hint ?? "Run"}</span>
+        <span>⌥ Split</span>
+        <span>Ctrl New Tab</span>
+        <span className="esc">
+          <kbd>esc</kbd> Close
+        </span>
+      </div>
     </div>
   );
 });
