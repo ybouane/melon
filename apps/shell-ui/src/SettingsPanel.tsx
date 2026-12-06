@@ -95,6 +95,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
               <Link label="Startup, languages, downloads" note="Chrome's settings" run={() => open("chrome://settings")} />
               <Link label="Downloads location" run={() => open("chrome://settings/downloads")} />
               <Link label="Languages and spelling" run={() => open("chrome://settings/languages")} />
+              <Link label="Import from another browser" note="Bookmarks, history, passwords" run={() => open("chrome://settings/importData")} />
               <Link label="Extensions" run={() => open("chrome://extensions")} />
               <Link label="History" run={() => open("chrome://history")} />
             </div>
