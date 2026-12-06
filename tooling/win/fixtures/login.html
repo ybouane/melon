@@ -1,0 +1,7 @@
+<!doctype html><title>Login</title>
+<body style="font:18px sans-serif;padding:30px">
+<form id=f onsubmit="event.preventDefault(); history.pushState({}, '', '/welcome'); document.title='submitted'; document.body.innerHTML='<h2>Welcome back</h2>'; return false;">
+<p><input id=u name=username autocomplete=username placeholder=username></p>
+<p><input id=p type=password name=password autocomplete=current-password placeholder=password></p>
+<p><button>Sign in</button></p>
+</form>
