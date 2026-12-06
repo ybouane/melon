@@ -12,6 +12,8 @@ mkdir -p "$OUT"
 mkdir -p "$SRC/melon/desktop_shell" "$SRC/melon/embedder"
 rsync -a --checksum --delete "$REPO/engine/overlay/melon/desktop_shell/" "$SRC/melon/desktop_shell/"
 rsync -a --checksum --exclude BUILD.gn "$REPO/engine/overlay/melon/embedder/" "$SRC/melon/embedder/"
+# The program, its documents and its taskbar entry carry the Melon icon.
+for ico in chromium.ico chromium_doc.ico; do cp "$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico" "$SRC/chrome/app/theme/chromium/win/$ico"; done
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
 # The shell UI, served from the folder beside the program.
