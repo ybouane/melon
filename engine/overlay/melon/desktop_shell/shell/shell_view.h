@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -18,6 +19,7 @@
 #include "ui/views/widget/widget_observer.h"
 
 class Profile;
+class ScopedProfileKeepAlive;
 
 namespace content {
 class WebContents;
@@ -76,6 +78,10 @@ class ShellView : public views::View,
   std::string IdOf(content::WebContents* contents) const;
   void AddPage(const std::string& id, content::WebContents* contents);
   void RemovePage(const std::string& id);
+  // The host browser of a Space's profile, loading the profile on first use. Null if it can't be loaded.
+  HostBrowser* HostFor(const std::string& profile_id);
+  void ClosePage(const std::string& id);
+  void Activate(content::WebContents* contents);
   void CreatePage(const base::DictValue& command);
   void CallFromUI(const base::DictValue& command);
   void OnCoreReply(const std::string& id, std::optional<base::DictValue> reply);
@@ -83,8 +89,11 @@ class ShellView : public views::View,
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
 
+  // The profile the shell UI itself runs in.
   raw_ptr<Profile> profile_;
-  std::unique_ptr<HostBrowser> host_;
+  // One per profile in use. The keep-alives outlive the browsers: declared first, destroyed last.
+  std::vector<std::unique_ptr<ScopedProfileKeepAlive>> profile_keep_alives_;
+  std::map<Profile*, std::unique_ptr<HostBrowser>> hosts_;
   raw_ptr<content::WebUI> web_ui_ = nullptr;
   std::unique_ptr<content::WebContents> ui_contents_;
   raw_ptr<views::WebView> ui_ = nullptr;

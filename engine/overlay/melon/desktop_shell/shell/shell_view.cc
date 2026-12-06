@@ -9,6 +9,11 @@
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
+#include "base/strings/string_util.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/profile_manager.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
@@ -215,7 +220,6 @@ void ShellView::Populate() {
   glass_->layer()->SetBackgroundBlur(30);
   glass_->SetVisible(false);
 
-  host_ = std::make_unique<HostBrowser>(profile_, this);
   RegisterShellUI(this);
   ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
@@ -232,9 +236,7 @@ void ShellView::Attach(content::WebUI* web_ui) {
   web_ui_ = web_ui;
   // A reloaded UI starts over: its pages are asked for again.
   while (!pages_.empty()) {
-    content::WebContents* contents = pages_.begin()->second->contents();
-    RemovePage(pages_.begin()->first);
-    host_->Close(contents);
+    ClosePage(pages_.begin()->first);
   }
   focused_page_.clear();
   ui_ready_ = false;
@@ -263,7 +265,8 @@ std::string ShellView::IdOf(content::WebContents* contents) const {
 
 void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   // Added after the UI, so it is drawn over it.
-  auto* view = AddChildView(std::make_unique<views::WebView>(profile_));
+  auto* view = AddChildView(
+      std::make_unique<views::WebView>(contents->GetBrowserContext()));
   view->SetVisible(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
 }
@@ -349,11 +352,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   if (type == "page.create") {
     CreatePage(command);
   } else if (type == "page.close") {
-    if (Page* page = Find(command)) {
-      content::WebContents* contents = page->contents();
-      RemovePage(String(command, "page"));
-      host_->Close(contents);
-    }
+    ClosePage(String(command, "page"));
   } else if (type == "core.call") {
     CallFromUI(command);
   } else if (type == "layout.set") {
@@ -384,7 +383,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       page->contents()->Stop();
     } else if (type == "page.focus") {
       page->contents()->Focus();
-      host_->Activate(page->contents());
+      Activate(page->contents());
     }
   }
 }
@@ -413,13 +412,58 @@ void ShellView::OnCoreReply(const std::string& id,
   SendEvent(std::move(event));
 }
 
+// Each Space's profile is its own directory, named as on macOS (melon_engine.mm, MelonSanitizeProfileDirName), so
+// cookies, storage and extensions are the Space's.
+HostBrowser* ShellView::HostFor(const std::string& profile_id) {
+  Profile* profile = profile_;
+  if (!profile_id.empty() && profile_id != "default") {
+    std::string name = "melon-";
+    for (char c : profile_id) {
+      name += base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ? c : '_';
+    }
+    ProfileManager* manager = g_browser_process->profile_manager();
+    profile = manager->GetProfile(manager->user_data_dir().AppendASCII(name));
+  }
+  if (!profile) {
+    return nullptr;
+  }
+  std::unique_ptr<HostBrowser>& host = hosts_[profile];
+  if (!host) {
+    profile_keep_alives_.push_back(std::make_unique<ScopedProfileKeepAlive>(
+        profile, ProfileKeepAliveOrigin::kBrowserWindow));
+    host = std::make_unique<HostBrowser>(profile, this);
+  }
+  return host.get();
+}
+
+void ShellView::Activate(content::WebContents* contents) {
+  auto it = hosts_.find(Profile::FromBrowserContext(contents->GetBrowserContext()));
+  if (it != hosts_.end()) {
+    it->second->Activate(contents);
+  }
+}
+
+void ShellView::ClosePage(const std::string& id) {
+  auto page = pages_.find(id);
+  if (page == pages_.end()) {
+    return;
+  }
+  content::WebContents* contents = page->second->contents();
+  auto host = hosts_.find(Profile::FromBrowserContext(contents->GetBrowserContext()));
+  RemovePage(id);
+  if (host != hosts_.end()) {
+    host->second->Close(contents);
+  }
+}
+
 void ShellView::CreatePage(const base::DictValue& command) {
   const std::string id = String(command, "page");
   const GURL url(String(command, "url"));
   if (id.empty() || pages_.contains(id)) {
     return;
   }
-  content::WebContents* contents = host_->AddTab();
+  HostBrowser* host = HostFor(String(command, "profile"));
+  content::WebContents* contents = host ? host->AddTab() : nullptr;
   if (!contents) {
     return;
   }
@@ -460,7 +504,7 @@ void ShellView::SetFrames(const base::DictValue& command) {
   const std::string only = shown.size() == 1 ? *shown.begin() : std::string();
   if (!only.empty() && only != focused_page_ && !glass_->GetVisible()) {
     pages_[only]->contents()->Focus();
-    host_->Activate(pages_[only]->contents());
+    Activate(pages_[only]->contents());
   }
   focused_page_ = only;
   // Something must have the keyboard, or no shortcut works: nothing does after a start that restored a split.
@@ -533,7 +577,9 @@ void ShellView::OnWidgetDestroying(views::Widget* widget) {
   while (!pages_.empty()) {
     RemovePage(pages_.begin()->first);
   }
-  host_->CloseAll();
+  for (auto& [profile, host] : hosts_) {
+    host->CloseAll();
+  }
 }
 
 namespace {
