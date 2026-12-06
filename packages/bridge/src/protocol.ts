@@ -40,6 +40,9 @@ export type Command =
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
   | { type: "page.peek"; page: PageId; url: string }
   | { type: "page.mute"; page: PageId; muted: boolean }
+  | { type: "page.zoom"; page: PageId; action: "in" | "out" | "reset" | "refresh" }
+  | { type: "page.print"; page: PageId }
+  | { type: "page.permission"; page: PageId; kind: string; value: "ask" | "allow" | "block" }
   | { type: "page.devtools"; page: PageId }
   | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
@@ -74,6 +77,12 @@ export interface PageState {
   /** Playing sound now, and whether the person has muted the tab. */
   audible?: boolean;
   muted?: boolean;
+  /** The page is served over https. */
+  secure?: boolean;
+  /** Zoom in percent. */
+  zoom?: number;
+  /** What the site may do: camera, microphone, location, notifications, clipboard. */
+  permissions?: Record<string, "ask" | "allow" | "block">;
   /** A data: URL, fetched by the native side so the shell UI never loads anything from the web itself. */
   favicon?: string;
 }

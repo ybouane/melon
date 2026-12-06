@@ -32,6 +32,7 @@ interface Props {
   extensions: readonly { id: string; name: string; icon: string }[];
   runExtension(id: string, at: DOMRect): void;
   openExtensions(): void;
+  showControls(): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
   devtools(id: string): void;
@@ -294,6 +295,9 @@ export function Sidebar(props: Props) {
           </button>
         </div>
       )}
+      <button aria-label="Page controls" title="Page controls" disabled={!activeId} onClick={props.showControls}>
+        <Icon name="sliders" size={17} />
+      </button>
       </>, props.slot)}
       {(pinned.length > 0 || folders.length > 0 || dragging) && (
         <ul className="pinned" {...drop("pinned", false, undefined, true)}>

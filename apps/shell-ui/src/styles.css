@@ -651,63 +651,6 @@ footer .grow {
   --hover: rgb(0 0 0 / 7%);
   --chosen: rgb(255 255 255 / 70%);
 }
-.editor h3 {
-  margin: 2px 4px 10px;
-}
-.editor .name-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.editor .big-icon {
-  font-size: 30px;
-  width: 44px;
-  text-align: center;
-}
-.editor .emojis {
-  display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 2px;
-  margin: 10px 0;
-}
-.editor .emojis button {
-  height: 32px;
-  font-size: 18px;
-}
-.editor .on {
-  outline: 2px solid var(--text);
-}
-.editor .swatches {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 8px;
-  margin: 4px 4px 12px;
-}
-.editor .swatches button {
-  height: 26px;
-  border-radius: 50%;
-}
-.editor .actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 14px;
-}
-.editor .actions .grow {
-  flex: 1;
-}
-.editor .actions button {
-  padding: 8px 14px;
-  background: var(--hover);
-}
-.editor .actions .primary {
-  margin: 0;
-  background: var(--accent);
-  color: white;
-}
-.editor .danger {
-  color: #ff6b6b;
-}
 /* Cards are dark whatever the Space's tint. */
 .command-bar,
 .permission,
@@ -729,17 +672,6 @@ footer .grow {
   border-radius: 8px;
   padding: 9px 12px;
   outline: 0;
-}
-.editor .name-row input {
-  flex: 1;
-  font-size: 16px;
-}
-.editor .swatches {
-  grid-template-columns: repeat(8, 26px);
-  justify-content: space-between;
-}
-.editor .swatches button {
-  width: 26px;
 }
 .menu .sep {
   height: 1px;
@@ -1341,3 +1273,295 @@ li.row.asleep {
 .account form.row { display: flex; gap: 8px; margin: 8px 0; }
 .account form.row input { flex: 1; }
 .account .words { font-family: ui-monospace, Consolas, monospace; padding: 10px 12px; border-radius: 8px; background: var(--hover, rgba(0, 0, 0, 0.06)); line-height: 1.6; user-select: text; white-space: normal; overflow-wrap: anywhere; }
+
+/* The Space editor, as on macOS: a large icon, then Icon, Color, Profile and the project directory. */
+.editor {
+  top: 20px;
+  width: 460px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 26px 24px 0;
+  font-size: 14px;
+}
+.editor .hero {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.editor .big-icon {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  font-size: 34px;
+  box-shadow: 0 0 40px color-mix(in srgb, currentColor 0%, transparent), 0 8px 24px rgb(0 0 0 / 35%);
+}
+.editor .hero input {
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  width: 100%;
+}
+.editor .hero input::placeholder {
+  color: rgb(255 255 255 / 45%);
+}
+.editor h5 {
+  margin: 16px 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.editor .emojis {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 6px;
+}
+.editor .emojis button {
+  height: 36px;
+  font-size: 19px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 6%);
+}
+.editor .emojis .on {
+  outline: 2px solid #8fb4d9;
+}
+.editor .more {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.editor .more button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 5%);
+}
+.editor .swatches {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.editor .swatches button {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  padding: 0;
+}
+.editor .swatches .on {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.editor .custom {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--soft);
+  position: relative;
+  cursor: pointer;
+}
+.editor .custom input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.editor select,
+.editor .dir-body input,
+.editor .more input {
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text);
+  background: rgb(255 255 255 / 8%);
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 12px;
+  outline: 0;
+}
+.editor select option {
+  background: #1d1c26;
+}
+.editor .note {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  color: var(--soft);
+}
+.editor .dir {
+  margin-top: 18px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 4%);
+}
+.editor .dir-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+}
+.editor .dir-head span {
+  flex: 1;
+  display: grid;
+}
+.editor .dir-head small {
+  color: var(--soft);
+  font-size: 13px;
+}
+.editor .dir-body {
+  display: grid;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+.editor .actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 22px -24px 0;
+  padding: 14px 24px;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  position: sticky;
+  bottom: 0;
+  background: inherit;
+}
+.editor .actions .grow {
+  flex: 1;
+}
+.editor .actions button {
+  padding: 9px 20px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 10%);
+  font-weight: 600;
+}
+.editor .actions .primary {
+  margin: 0;
+  background: #f4f3fa;
+  color: #15141b;
+}
+.editor .danger {
+  color: #ff6b6b;
+}
+
+/* The page controls popover: quick actions, extensions, zoom, site permissions. */
+.controls-pop {
+  position: fixed;
+  top: 54px;
+  right: 12px;
+  width: 300px;
+  padding: 12px 6px 6px;
+  border-radius: 16px;
+  background: var(--bar);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 40%);
+  font-size: 14px;
+  color: var(--text);
+}
+.controls-pop .quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+.controls-pop .quick button {
+  height: 38px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgb(255 255 255 / 9%);
+}
+.controls-pop h6 {
+  margin: 8px 14px 4px;
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.controls-pop hr {
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+  margin: 6px 0;
+}
+.controls-pop .line,
+.controls-pop .item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 14px;
+  width: 100%;
+  border-radius: 8px;
+}
+.controls-pop .item {
+  justify-content: flex-start;
+}
+.controls-pop .item:hover:not(:disabled) {
+  background: rgb(255 255 255 / 9%);
+}
+.controls-pop .item:disabled {
+  opacity: 0.4;
+}
+.controls-pop .line > span,
+.controls-pop .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.controls-pop .soft {
+  color: var(--soft);
+}
+.controls-pop .ext {
+  display: inline-flex;
+  gap: 4px;
+}
+.controls-pop .ext img {
+  width: 18px;
+  height: 18px;
+}
+.controls-pop .aa {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--soft);
+}
+.controls-pop .zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgb(255 255 255 / 8%);
+  border-radius: 8px;
+}
+.controls-pop .zoom button {
+  width: 30px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+}
+.controls-pop .zoom .pct {
+  width: 52px;
+  font-size: 13px;
+}
+.controls-pop select {
+  font: inherit;
+  font-size: 13px;
+  color: var(--soft);
+  background: none;
+  border: 0;
+  outline: 0;
+  text-align: right;
+}
+.controls-pop select option {
+  background: #1d1c26;
+}
+.controls-pop .secure .warn {
+  color: #f0a132;
+}

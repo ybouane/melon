@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <cmath>
 #include "base/no_destructor.h"
 #include "base/base64.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
@@ -21,6 +22,13 @@
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "components/zoom/page_zoom.h"
+#include "components/zoom/zoom_controller.h"
+#include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "chrome/browser/printing/print_view_manager_common.h"
+#include "chrome/browser/profiles/profile.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "content/public/common/page_zoom.h"
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
@@ -100,6 +108,10 @@ bool IsPageURL(const GURL& url) {
     return std::ranges::any_of(
         kHosts, [&](const char* host) { return url.host() == host; });
   }
+  // The source of a web page.
+  if (url.SchemeIs("view-source")) {
+    return GURL(url.GetContent()).SchemeIsHTTPOrHTTPS();
+  }
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
          url.SchemeIs("data") || url.IsAboutBlank();
 }
@@ -123,6 +135,18 @@ std::string String(const base::DictValue& d, const char* key) {
 
 base::DictValue EventOf(const char* type) {
   return base::DictValue().Set("type", type);
+}
+
+// The site permissions the page controls list, with Chrome's content settings behind them.
+const std::vector<std::pair<std::string, ContentSettingsType>>& PermissionKinds() {
+  static const base::NoDestructor<std::vector<std::pair<std::string, ContentSettingsType>>> kinds(
+      std::vector<std::pair<std::string, ContentSettingsType>>{
+          {"camera", ContentSettingsType::MEDIASTREAM_CAMERA},
+          {"microphone", ContentSettingsType::MEDIASTREAM_MIC},
+          {"location", ContentSettingsType::GEOLOCATION},
+          {"notifications", ContentSettingsType::NOTIFICATIONS},
+          {"clipboard", ContentSettingsType::CLIPBOARD_READ_WRITE}});
+  return *kinds;
 }
 
 // Where the UI has buttons and fields in the title strip (client DIPs), reported by the UI: the rest of the strip drags the window.
@@ -281,6 +305,23 @@ class Page : public content::WebContentsObserver {
     const GURL& url = contents()->GetVisibleURL();
     if (url.is_valid()) {
       event.Set("url", url.spec());
+      event.Set("secure", url.SchemeIs("https"));
+    }
+    if (auto* zoom = zoom::ZoomController::FromWebContents(contents())) {
+      event.Set("zoom", static_cast<int>(std::lround(zoom->GetZoomPercent())));
+    }
+    // What the site may do, as the page controls show it: "ask", "allow" or "block".
+    if (url.SchemeIsHTTPOrHTTPS()) {
+      auto* settings = HostContentSettingsMapFactory::GetForProfile(
+          Profile::FromBrowserContext(contents()->GetBrowserContext()));
+      base::DictValue perms;
+      for (const auto& [name, type] : PermissionKinds()) {
+        const ContentSetting setting = settings->GetContentSetting(url, url, type);
+        perms.Set(name, setting == CONTENT_SETTING_ALLOW   ? "allow"
+                        : setting == CONTENT_SETTING_BLOCK ? "block"
+                                                           : "ask");
+      }
+      event.Set("permissions", std::move(perms));
     }
     shell_->SendEvent(std::move(event));
   }
@@ -785,6 +826,36 @@ void ShellView::HandleCommand(const base::DictValue& command) {
           session->DidReceiveAction(media_session::mojom::MediaSessionAction::kPreviousTrack);
         }
       }
+    } else if (type == "page.zoom") {
+      const std::string action = String(command, "action");
+      if (action == "in") {
+        zoom::PageZoom::Zoom(page->contents(), content::PAGE_ZOOM_IN);
+      } else if (action == "out") {
+        zoom::PageZoom::Zoom(page->contents(), content::PAGE_ZOOM_OUT);
+      } else if (action == "reset") {
+        zoom::PageZoom::Zoom(page->contents(), content::PAGE_ZOOM_RESET);
+      }
+      page->SendStateNow();
+    } else if (type == "page.print") {
+      printing::StartPrint(page->contents(), /*print_preview_disabled=*/false, /*has_selection=*/false);
+    } else if (type == "page.permission") {
+      const GURL url = page->contents()->GetLastCommittedURL();
+      const std::string kind = String(command, "kind");
+      const std::string value = String(command, "value");
+      if (url.SchemeIsHTTPOrHTTPS()) {
+        auto* settings = HostContentSettingsMapFactory::GetForProfile(
+            Profile::FromBrowserContext(page->contents()->GetBrowserContext()));
+        for (const auto& [name, type] : PermissionKinds()) {
+          if (name == kind) {
+            settings->SetContentSettingDefaultScope(
+                url, url, type,
+                value == "allow"   ? CONTENT_SETTING_ALLOW
+                : value == "block" ? CONTENT_SETTING_BLOCK
+                                   : CONTENT_SETTING_DEFAULT);
+          }
+        }
+      }
+      page->SendStateNow();
     } else if (type == "page.mute") {
       page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
       page->SendStateNow();

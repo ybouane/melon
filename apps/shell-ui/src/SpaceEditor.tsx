@@ -2,6 +2,7 @@ import type { Host } from "@melon/bridge";
 import { forwardRef, useEffect, useState } from "react";
 import { callCore } from "./core.js";
 import type { Environment } from "./Connections.js";
+import { Icon } from "./icons.js";
 import type { Space, SpaceInput } from "./spaces.js";
 
 const EMOJIS = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙", "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏗️"];
@@ -30,6 +31,8 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [accent, setAccent] = useState(space?.accent ?? COLORS[12]!);
   const [folder, setFolder] = useState(space?.folder?.path ?? "");
   const [own, setOwn] = useState(false);
+  const [more, setMore] = useState(false);
+  const [dir, setDir] = useState(false);
   const [servers, setServers] = useState<readonly Environment[]>([]);
   const [serverId, setServerId] = useState(space?.folder?.environmentId ?? "");
   useEffect(() => {
@@ -53,11 +56,11 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       }}
       onKeyDown={(e) => e.key === "Escape" && props.cancel()}
     >
-      <h3>{space ? "Edit Space" : "New Space"}</h3>
-      <div className="name-row">
-        <span className="big-icon">{icon}</span>
-        <input autoFocus value={name} placeholder="Space name" onChange={(e) => setName(e.target.value)} />
+      <div className="hero">
+        <span className="big-icon" style={{ background: accent }}>{icon}</span>
+        <input autoFocus value={name} placeholder="Name your space" onChange={(e) => setName(e.target.value)} />
       </div>
+      <h5>Icon</h5>
       <div className="emojis">
         {EMOJIS.map((e) => (
           <button type="button" key={e} className={e === icon ? "on" : ""} onClick={() => setIcon(e)}>
@@ -65,8 +68,22 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           </button>
         ))}
       </div>
+      <div className="more">
+        <button type="button" onClick={() => setMore(!more)}>
+          <Icon name="sparkles" size={15} /> More Emoji
+        </button>
+        {more && (
+          <input
+            autoFocus
+            maxLength={8}
+            placeholder="Type or paste an emoji (Win + .)"
+            onChange={(e) => e.target.value.trim() && setIcon(e.target.value.trim())}
+          />
+        )}
+      </div>
+      <h5>Color</h5>
       <div className="swatches">
-        {COLORS.map((c) => (
+        {COLORS.slice(0, 12).map((c) => (
           <button
             type="button"
             key={c}
@@ -79,28 +96,57 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
             }}
           />
         ))}
-      </div>
-      {(servers.length > 0 || serverId) && (
-        <select value={serverId} onChange={(e) => setServerId(e.target.value)} aria-label="Where the project is">
-          <option value="">On this computer</option>
-          {servers.map((e) => (
-            <option key={e.environmentId} value={e.environmentId}>
-              On {e.name}
-            </option>
-          ))}
-        </select>
-      )}
-      <input
-        value={folder}
-        placeholder={serverId ? "Project folder on the server, e.g. /home/me/app" : "Project folder (optional), e.g. C:\\Projects\\app"}
-        onChange={(e) => setFolder(e.target.value)}
-      />
-      {!space && (
-        <label className="check">
-          <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} />
-          Separate cookies and logins
+        <label className="custom">
+          Custom <Icon name="chevron.right" size={11} />
+          <input
+            type="color"
+            value={/^#[0-9a-f]{6}$/i.test(accent) ? accent : "#2f5fd0"}
+            onChange={(e) => {
+              setAccent(e.target.value);
+              props.preview(e.target.value);
+            }}
+          />
         </label>
+      </div>
+      {!space && (
+        <>
+          <h5>Profile</h5>
+          <select value={own ? "own" : "default"} onChange={(e) => setOwn(e.target.value === "own")} aria-label="Profile">
+            <option value="default">Default</option>
+            <option value="own">Its own profile</option>
+          </select>
+          <p className="note">Spaces on the same profile share cookies, logins, history &amp; extensions.</p>
+        </>
       )}
+      <div className="dir">
+        <button type="button" className="dir-head" onClick={() => setDir(!dir)}>
+          <Icon name="folder" size={18} />
+          <span>
+            <strong>Project Directory</strong>
+            <small>{folder ? folder : "Optional — scope terminal/agents to a project"}</small>
+          </span>
+          <Icon name={dir ? "chevron.down" : "chevron.right"} size={13} />
+        </button>
+        {(dir || folder || serverId) && (
+          <div className="dir-body">
+            {(servers.length > 0 || serverId) && (
+              <select value={serverId} onChange={(e) => setServerId(e.target.value)} aria-label="Where the project is">
+                <option value="">On this computer</option>
+                {servers.map((e) => (
+                  <option key={e.environmentId} value={e.environmentId}>
+                    On {e.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <input
+              value={folder}
+              placeholder={serverId ? "Project folder on the server, e.g. /home/me/app" : "Project folder, e.g. C:\\Projects\\app"}
+              onChange={(e) => setFolder(e.target.value)}
+            />
+          </div>
+        )}
+      </div>
       <div className="actions">
         {props.remove && (
           <button type="button" className="danger" onClick={props.remove}>

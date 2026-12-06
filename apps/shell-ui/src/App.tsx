@@ -7,6 +7,7 @@ import { Favicon, Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
 import { callCore } from "./core.js";
+import { PageControls } from "./PageControls.js";
 import { useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
@@ -46,6 +47,7 @@ export function App({ host }: { host: Host }) {
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
+  const [showControls, setShowControls] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   // The title strip drags the window except where there are buttons and the address field.
@@ -133,7 +135,7 @@ export function App({ host }: { host: Host }) {
   );
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
 
-  const panel = showDownloads || showArchive;
+  const panel = showDownloads || showArchive || showControls;
   const ask = permissions.find((p) => p.page === activeId);
   const save = passwords.find((p) => p.page === activeId);
   const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
@@ -345,6 +347,10 @@ export function App({ host }: { host: Host }) {
           downloads={downloads}
           showDownloads={() => setShowDownloads((open) => !open)}
           showArchive={() => setShowArchive((open) => !open)}
+          showControls={() => {
+            if (activeId) command({ type: "page.zoom", page: activeId, action: "refresh" });
+            setShowControls((open) => !open);
+          }}
           media={(id, action) => command({ type: "page.media", page: id, action })}
         />
       )}
@@ -458,6 +464,39 @@ export function App({ host }: { host: Host }) {
             ref={card}
             items={downloads}
             act={(id, action) => host.send({ type: "download.act", id, action })}
+          />
+        </>
+      )}
+      {showControls && !bar && activeId && (
+        <>
+          <div className="scrim" onPointerDown={() => setShowControls(false)} />
+          <PageControls
+            ref={card}
+            page={page ?? {}}
+            extensions={(activeId && extensions[activeId]) || []}
+            runExtension={(id, rect) => command({ type: "extension.act", page: activeId, id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
+            openExtensions={() => {
+              setShowControls(false);
+              openTab("chrome://extensions", "tab");
+            }}
+            zoom={(action) => command({ type: "page.zoom", page: activeId, action })}
+            viewSource={() => {
+              setShowControls(false);
+              if (page?.url) openTab(`view-source:${page.url}`, "tab");
+            }}
+            print={() => {
+              setShowControls(false);
+              command({ type: "page.print", page: activeId });
+            }}
+            copyLink={() => {
+              if (page?.url) void navigator.clipboard.writeText(page.url).catch(() => {});
+              setShowControls(false);
+            }}
+            devtools={() => {
+              setShowControls(false);
+              command({ type: "page.devtools", page: activeId });
+            }}
+            permission={(kind, value) => command({ type: "page.permission", page: activeId, kind, value })}
           />
         </>
       )}
