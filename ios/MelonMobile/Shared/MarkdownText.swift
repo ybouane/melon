@@ -113,7 +113,7 @@ struct MarkdownText: View, Equatable {
 }
 
 /// One Markdown block; equal blocks skip their redraw.
-private struct MarkdownBlockView: View, Equatable {
+struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
 
     var body: some View {

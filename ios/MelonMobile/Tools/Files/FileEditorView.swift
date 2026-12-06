@@ -39,6 +39,9 @@ struct FileEditorView: View {
     @State private var exportURL: IdentifiedURL?
     @State private var shareURL: IdentifiedURL?
     @State private var downloadTask: Task<Void, Never>?
+    /// A Markdown file shows its source instead of the rendered document (the preview is the default; editing shows
+    /// the source either way).
+    @State private var markdownSource = false
     @AppStorage("files.wrapLines") private var wraps = true
     @AppStorage("files.lineNumbers") private var lineNumbers = true
 
@@ -47,6 +50,8 @@ struct FileEditorView: View {
 
     private var name: String { (path as NSString).lastPathComponent }
     private var language: SyntaxLanguage { if case .text(let l) = kind { l } else { .plain } }
+    private var isMarkdown: Bool { language == .markdown }
+    private var showsMarkdownPreview: Bool { isMarkdown && !markdownSource && !editing }
 
     var body: some View {
         Group {
@@ -55,6 +60,8 @@ struct FileEditorView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let why):
                 StateView(symbol: "doc.questionmark", title: "Can't Open File", message: why, actionTitle: "Try Again") { Task { await load() } }
+            case .text where showsMarkdownPreview:
+                MarkdownPreview(source: content, ctx: ctx, path: path)
             case .text:
                 CodeEditorView(content: content, contentID: contentID, language: language, editable: editing, wraps: wraps,
                                lineNumbers: lineNumbers, controller: controller)
@@ -112,20 +119,44 @@ struct FileEditorView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if phase == .text {
+            if isMarkdown && !editing {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        markdownSource.toggle()
+                    } label: {
+                        Image(systemName: markdownSource ? "doc.richtext" : "doc.plaintext")
+                    }
+                    .accessibilityLabel(markdownSource ? "Show Preview" : "Show Source")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if saving { ProgressView() }
                 else if editing {
                     Button("Save") { Task { await save(force: false) } }.disabled(!controller.isDirty)
                 } else {
-                    Button("Edit") { editing = true; controller.beginEditing() }
+                    Button("Edit") {
+                        let fromPreview = showsMarkdownPreview
+                        editing = true
+                        // From a Markdown preview the editor appears first: focus it once it's there.
+                        if fromPreview {
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(80))
+                                controller.beginEditing()
+                            }
+                        } else {
+                            controller.beginEditing()
+                        }
+                    }
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Find", systemImage: "magnifyingglass") { controller.find() }
-                    Toggle(isOn: $wraps) { Label("Wrap Lines", systemImage: "text.word.spacing") }
-                    Toggle(isOn: $lineNumbers) { Label("Line Numbers", systemImage: "list.number") }
-                    Divider()
+                    if !showsMarkdownPreview {
+                        Button("Find", systemImage: "magnifyingglass") { controller.find() }
+                        Toggle(isOn: $wraps) { Label("Wrap Lines", systemImage: "text.word.spacing") }
+                        Toggle(isOn: $lineNumbers) { Label("Line Numbers", systemImage: "list.number") }
+                        Divider()
+                    }
                     Button("Save to Files", systemImage: "folder") { exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     Button("Share", systemImage: "square.and.arrow.up") { shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if editing, controller.isDirty {

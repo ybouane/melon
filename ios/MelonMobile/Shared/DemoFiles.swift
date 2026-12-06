@@ -152,15 +152,35 @@ nonisolated enum DemoFiles {
     static let readme = """
     # Melon
 
-    An **AI-first**, project-centric browser. Each *Space* has tabs and tools:
+    An **AI-first**, project-centric browser. Each *Space* has tabs and tools,
+    and this paragraph is wrapped in the file the way most READMEs are, so the
+    preview joins its lines into one.
+
+    ![The Melon logo](logo.png)
+
+    ## Tools
 
     - Terminal, Agent, Git, Files
     - Notes with `[[links]]`
+      - nested under Notes
+
+    - [x] Drawer
+    - [ ] Widgets
+
+    > Spaces keep each project's tabs, tools and agents together.
+
+    | Tool | Mobile |
+    | :--- | :----: |
+    | Terminal | Yes |
+    | Agent | Yes |
 
     ```sh
     npm run build
     ```
 
+    ---
+
+    See [the docs](https://melon.surf) for more.
 
     """
 }
