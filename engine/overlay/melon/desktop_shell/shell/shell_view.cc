@@ -7,6 +7,11 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "base/files/file_util.h"
+#include "base/json/json_reader.h"
+#include "base/path_service.h"
+#include "chrome/common/chrome_paths.h"
+#include "ui/display/screen.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "components/zoom/page_zoom.h"
 #include "content/public/common/page_zoom.h"
@@ -708,7 +713,58 @@ void ShellView::OnWidgetActivationChanged(views::Widget*, bool) {
   SendWindowState();
 }
 
+namespace {
+
+base::FilePath WindowStateFile() {
+  base::FilePath dir;
+  base::PathService::Get(chrome::DIR_USER_DATA, &dir);
+  return dir.AppendASCII("melon-window.json");
+}
+
+// Where the window was left: its restored bounds, and whether it was maximized.
+void SaveWindowState(views::Widget* widget) {
+  const gfx::Rect bounds = widget->GetRestoredBounds();
+  std::optional<std::string> json = base::WriteJson(
+      base::DictValue()
+          .Set("x", bounds.x())
+          .Set("y", bounds.y())
+          .Set("width", bounds.width())
+          .Set("height", bounds.height())
+          .Set("maximized", widget->IsMaximized()));
+  if (json) {
+    base::WriteFile(WindowStateFile(), *json);
+  }
+}
+
+// The saved bounds, if they still land on a screen.
+std::optional<gfx::Rect> LoadWindowBounds(bool* maximized) {
+  std::string text;
+  if (!base::ReadFileToString(WindowStateFile(), &text)) {
+    return std::nullopt;
+  }
+  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!dict) {
+    return std::nullopt;
+  }
+  gfx::Rect bounds(dict->FindInt("x").value_or(0), dict->FindInt("y").value_or(0),
+                   dict->FindInt("width").value_or(0),
+                   dict->FindInt("height").value_or(0));
+  *maximized = dict->FindBool("maximized").value_or(false);
+  if (bounds.width() < 400 || bounds.height() < 300) {
+    return std::nullopt;
+  }
+  const display::Display display =
+      display::Screen::Get()->GetDisplayMatching(bounds);
+  if (!display.work_area().Intersects(bounds)) {
+    return std::nullopt;
+  }
+  return bounds;
+}
+
+}  // namespace
+
 void ShellView::OnWidgetDestroying(views::Widget* widget) {
+  SaveWindowState(widget);
   widget->RemoveObserver(this);
   web_ui_ = nullptr;
   while (!pages_.empty()) {
@@ -802,7 +858,9 @@ void ShowShellWindow(Profile* profile,
   views::Widget::InitParams params(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   params.delegate = window->delegate.get();
-  params.bounds = gfx::Rect(80, 60, 1200, 760);
+  bool maximized = false;
+  params.bounds =
+      LoadWindowBounds(&maximized).value_or(gfx::Rect(80, 60, 1200, 760));
   params.remove_standard_frame = true;
 #if !BUILDFLAG(IS_WIN)
   // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.
@@ -819,6 +877,9 @@ void ShowShellWindow(Profile* profile,
   }
   ApplyWindowIcon(window->widget.get());
   window->widget->Show();
+  if (maximized) {
+    window->widget->Maximize();
+  }
 }
 
 }  // namespace melon
