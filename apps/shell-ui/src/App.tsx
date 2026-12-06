@@ -7,6 +7,7 @@ import { accent2Of, accentOf, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
 import { Downloads } from "./Downloads.js";
+import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
 import { isToolURL, toolURL } from "./tools.js";
 
@@ -23,7 +24,8 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; text
 
 export function App({ host }: { host: Host }) {
   const { spaces, create } = useSpaces(host);
-  const { tabs, pages, maximized, permissions, downloads, answer, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, maximized, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
+  const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -72,7 +74,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, area]);
+  }, [command, barOpen, askId, showDownloads, finding, area]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -85,11 +87,27 @@ export function App({ host }: { host: Host }) {
       if (name === "newTab") newTab();
       else if (name === "location")
         setBar({ target: "current", text: active && !isToolURL(active.url) ? active.url : "" });
-      else if (name === "dismiss") setBar(null);
+      else if (name === "dismiss") {
+        setBar(null);
+        setShowDownloads(false);
+      }
       else if (name === "closeTab" && activeId) dispatch({ type: "close", id: activeId });
       else if (name === "reload" && activeId) command({ type: "page.reload", page: activeId });
+      else if (name === "find" && activeId) setFinding(true);
+      else if (name === "reopenTab") dispatch({ type: "reopen" });
+      else if (name === "nextTab" || name === "prevTab" || /^tab\d$/.test(name)) {
+        const here = tabs.tabs.filter((t) => t.space === tabs.space);
+        const at = here.findIndex((t) => t.id === activeId);
+        const step = name === "nextTab" ? 1 : -1;
+        const target = /^tab\d$/.test(name)
+          ? name === "tab9"
+            ? here[here.length - 1]
+            : here[Number(name.slice(3)) - 1]
+          : here[(at + step + here.length) % here.length];
+        if (target) dispatch({ type: "select", id: target.id });
+      }
     },
-    [activeId, active, command, dispatch, newTab],
+    [activeId, active, command, dispatch, newTab, tabs],
   );
   useEffect(() => host.listen((e) => e.type === "shortcut" && run(e.name)), [host, run]);
   // The same shortcuts while the UI itself has the keyboard; pages pass theirs through the native shell.
@@ -99,7 +117,16 @@ export function App({ host }: { host: Host }) {
       const name =
         key === "escape"
           ? "dismiss"
-          : e.ctrlKey && ({ t: "newTab", k: "newTab", l: "location", w: "closeTab", r: "reload" } as const)[key as "t"];
+          : e.ctrlKey &&
+            (e.shiftKey && key === "t"
+              ? "reopenTab"
+              : e.key === "Tab"
+                ? e.shiftKey
+                  ? "prevTab"
+                  : "nextTab"
+                : /^[1-9]$/.test(key)
+                  ? `tab${key}`
+                  : ({ t: "newTab", k: "newTab", l: "location", w: "closeTab", r: "reload", f: "find" } as const)[key as "t"]);
       if (!name) return;
       e.preventDefault();
       run(name);
@@ -152,7 +179,7 @@ export function App({ host }: { host: Host }) {
           "--accent": accentOf(space),
           "--accent2": accent2Of(space),
           // A card over the page leaves the page itself as it is.
-          "--hole": (ask || showDownloads) && !bar && area.width ? holeOf(area) : "none",
+          "--hole": (ask || showDownloads || finding) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
     >
@@ -230,7 +257,19 @@ export function App({ host }: { host: Host }) {
           />
         </>
       )}
-      {ask && !bar && !showDownloads && (
+      {finding && !bar && activeId && (
+        <FindBar
+          ref={card}
+          matches={found?.page === activeId ? found.matches : -1}
+          active={found?.page === activeId ? found.active : 0}
+          search={(text, forward) => command({ type: "find.start", page: activeId, text, forward })}
+          close={() => {
+            command({ type: "find.stop", page: activeId });
+            setFinding(false);
+          }}
+        />
+      )}
+      {ask && !bar && !showDownloads && !finding && (
         <div ref={card} className="permission" role="dialog">
           <p className="who">{new URL(ask.origin).host || ask.origin}</p>
           <p>wants to</p>

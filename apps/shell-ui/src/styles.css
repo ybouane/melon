@@ -539,3 +539,36 @@ footer .grow {
   border-radius: 2px;
   background: var(--accent);
 }
+.findbar {
+  position: fixed;
+  top: 52px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: var(--bar);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 38%);
+}
+.findbar input {
+  width: 200px;
+  font: inherit;
+  color: inherit;
+  background: var(--hover);
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 8px;
+  outline: 0;
+}
+.findbar .count {
+  min-width: 64px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.findbar button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+}

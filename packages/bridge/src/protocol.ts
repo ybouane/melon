@@ -35,6 +35,9 @@ export type Command =
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }
+  /** Search the page; the same text again moves to the next match. */
+  | { type: "find.start"; page: PageId; text: string; forward: boolean }
+  | { type: "find.stop"; page: PageId }
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus"; page: PageId }
   /** The pages on screen, all of them: a page not listed is hidden. */
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
@@ -78,6 +81,8 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
+  /** `matches` and `active` (1-based) are -1 until the page has answered. */
+  | { type: "find.result"; page: PageId; matches: number; active: number }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */

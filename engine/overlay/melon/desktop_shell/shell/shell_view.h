@@ -12,6 +12,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "components/find_in_page/find_result_observer.h"
 #include "melon/desktop_shell/shell/downloads.h"
 #include "melon/desktop_shell/shell/host_browser.h"
 #include "melon/desktop_shell/shell/permissions.h"
@@ -43,7 +44,8 @@ class Page;
 class ShellView : public views::View,
                   public views::WidgetObserver,
                   public HostBrowser::Delegate,
-                  public PermissionObserver {
+                  public PermissionObserver,
+                  public find_in_page::FindResultObserver {
  public:
   explicit ShellView(Profile* profile);
   ShellView(const ShellView&) = delete;
@@ -67,6 +69,10 @@ class ShellView : public views::View,
   content::KeyboardEventProcessingResult OnPageKey(
       content::WebContents* contents,
       const input::NativeWebKeyboardEvent& event) override;
+
+  // find_in_page::FindResultObserver:
+  void OnFindResultAvailable(content::WebContents* contents) override;
+  void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
 
   // PermissionObserver:
   void OnPermissionRequest(const std::string& id,

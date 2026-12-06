@@ -27,6 +27,8 @@ const PATHS = {
   clipboard: "M5 3.500h6v2H5zM4 4.500h-.5v9h9v-9H12",
   lock: "M4 7.500h8v6H4zM5.500 7.500V5.500a2.500 2.500 0 0 1 5 0v2",
   "arrow.down": "M8 2.500v8.500M4.500 7.500 8 11l3.500-3.500M3 13.500h10",
+  "chevron.up": "M3.500 10 8 5.500l4.500 4.500",
+  "chevron.down": "M3.500 6 8 10.500 12.500 6",
   "window.minimize": "M3 8h10",
   "window.maximize": "M3.500 3.500h9v9h-9z",
   "window.restore": "M3.500 5.500h7v7h-7zM5.500 5.500v-2h7v7h-2",

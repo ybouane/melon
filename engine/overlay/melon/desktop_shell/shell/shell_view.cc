@@ -7,6 +7,12 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "chrome/browser/devtools/devtools_window.h"
+#include "components/zoom/page_zoom.h"
+#include "content/public/common/page_zoom.h"
+#include "components/find_in_page/find_notification_details.h"
+#include "components/find_in_page/find_tab_helper.h"
+#include "components/find_in_page/find_types.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
@@ -19,6 +25,7 @@
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "base/task/sequenced_task_runner.h"
@@ -275,6 +282,25 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   view->SetVisible(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
   InstallPermissionPrompts(contents);
+  if (auto* helper = find_in_page::FindTabHelper::FromWebContents(contents)) {
+    helper->AddObserver(this);
+  }
+}
+
+void ShellView::OnFindResultAvailable(content::WebContents* contents) {
+  auto* helper = find_in_page::FindTabHelper::FromWebContents(contents);
+  if (!helper) {
+    return;
+  }
+  const auto& result = helper->find_result();
+  SendEvent(EventOf("find.result")
+                .Set("page", IdOf(contents))
+                .Set("matches", result.number_of_matches())
+                .Set("active", result.active_match_ordinal()));
+}
+
+void ShellView::OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) {
+  helper->RemoveObserver(this);
 }
 
 void ShellView::OnPermissionRequest(const std::string& id,
@@ -298,6 +324,10 @@ void ShellView::RemovePage(const std::string& id) {
     return;
   }
   views::WebView* view = it->second->view();
+  if (auto* helper = find_in_page::FindTabHelper::FromWebContents(
+          it->second->contents())) {
+    helper->RemoveObserver(this);
+  }
   pages_.erase(it);
   RemoveChildViewT(view);
 }
@@ -333,20 +363,53 @@ void ShellView::OnTabRemoved(content::WebContents* contents) {
 content::KeyboardEventProcessingResult ShellView::OnPageKey(
     content::WebContents* contents,
     const input::NativeWebKeyboardEvent& event) {
-  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
-      !(event.GetModifiers() & blink::WebInputEvent::kControlKey) ||
-      (event.GetModifiers() & blink::WebInputEvent::kAltKey)) {
-    return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  using Result = content::KeyboardEventProcessingResult;
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
+    return Result::NOT_HANDLED;
   }
-  // A terminal's Ctrl keys are the shell's (Ctrl+W, Ctrl+R, Ctrl+L...).
-  if (contents && contents->GetLastCommittedURL().SchemeIs("melon") &&
-      contents->GetLastCommittedURL().host() == "terminal" &&
-      event.windows_key_code != ui::VKEY_T) {
-    return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  const int modifiers = event.GetModifiers();
+  const bool ctrl = modifiers & blink::WebInputEvent::kControlKey;
+  const bool shift = modifiers & blink::WebInputEvent::kShiftKey;
+  const bool alt = modifiers & blink::WebInputEvent::kAltKey;
+  const int key = event.windows_key_code;
+  const bool is_tool = contents && contents->GetLastCommittedURL().SchemeIs("melon");
+  const bool terminal =
+      is_tool && contents->GetLastCommittedURL().host() == "terminal";
+
+  // Developer tools.
+  if (contents && !is_tool &&
+      (key == ui::VKEY_F12 || (ctrl && shift && key == ui::VKEY_I))) {
+    DevToolsWindow::OpenDevToolsWindow(
+        contents, DevToolsOpenedByAction::kMainMenuOrMainShortcut);
+    return Result::HANDLED;
   }
-  const char* name = nullptr;
-  switch (event.windows_key_code) {
+  if (!ctrl || alt) {
+    return Result::NOT_HANDLED;
+  }
+  // A terminal's Ctrl keys are its own (Ctrl+W, Ctrl+R, Ctrl+L...), except the ones that open and switch tabs.
+  if (terminal && key != ui::VKEY_T && key != ui::VKEY_TAB) {
+    return Result::NOT_HANDLED;
+  }
+  // Zoom: Chrome does it from its toolbar's accelerators, which this window doesn't have.
+  if (contents && !is_tool && !shift) {
+    if (key == ui::VKEY_OEM_PLUS || key == ui::VKEY_ADD) {
+      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_IN);
+      return Result::HANDLED;
+    }
+    if (key == ui::VKEY_OEM_MINUS || key == ui::VKEY_SUBTRACT) {
+      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_OUT);
+      return Result::HANDLED;
+    }
+    if (key == ui::VKEY_0 || key == ui::VKEY_NUMPAD0) {
+      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_RESET);
+      return Result::HANDLED;
+    }
+  }
+  std::string name;
+  switch (key) {
     case ui::VKEY_T:
+      name = shift ? "reopenTab" : "newTab";
+      break;
     case ui::VKEY_K:
       name = "newTab";
       break;
@@ -359,11 +422,21 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
     case ui::VKEY_R:
       name = "reload";
       break;
+    case ui::VKEY_F:
+      name = "find";
+      break;
+    case ui::VKEY_TAB:
+      name = shift ? "prevTab" : "nextTab";
+      break;
     default:
-      return content::KeyboardEventProcessingResult::NOT_HANDLED;
+      if (key >= ui::VKEY_1 && key <= ui::VKEY_9) {
+        name = "tab" + base::NumberToString(key - ui::VKEY_0);
+        break;
+      }
+      return Result::NOT_HANDLED;
   }
   SendEvent(EventOf("shortcut").Set("name", name));
-  return content::KeyboardEventProcessingResult::HANDLED;
+  return Result::HANDLED;
 }
 
 void ShellView::HandleCommand(const base::DictValue& command) {
@@ -409,6 +482,23 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       history.Reload(content::ReloadType::NORMAL, true);
     } else if (type == "page.stop") {
       page->contents()->Stop();
+    } else if (type == "find.start") {
+      const std::string text = String(command, "text");
+      auto* helper =
+          find_in_page::FindTabHelper::FromWebContents(page->contents());
+      if (helper && !text.empty()) {
+        helper->StartFinding(base::UTF8ToUTF16(text),
+                             command.FindBool("forward").value_or(true),
+                             /*case_sensitive=*/false, /*find_match=*/true);
+      } else if (helper) {
+        helper->StopFinding(find_in_page::SelectionAction::kClear);
+      }
+    } else if (type == "find.stop") {
+      if (auto* helper =
+              find_in_page::FindTabHelper::FromWebContents(page->contents())) {
+        helper->StopFinding(find_in_page::SelectionAction::kClear);
+      }
+      page->contents()->Focus();
     } else if (type == "page.focus") {
       page->contents()->Focus();
       Activate(page->contents());

@@ -26,9 +26,24 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
   const [maximized, setMaximized] = useState(false);
   const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
+  const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
-  const dispatch = useCallback((action: TabsAction) => setTabs((state) => reduce(state, action)), []);
+  const closed = useRef<{ url: string; space: string }[]>([]);
+  const dispatch = useCallback((action: TabsAction | { type: "reopen" }) => {
+    setTabs((state) => {
+      if (action.type === "reopen") {
+        const last = closed.current.pop();
+        return last ? reduce(state, { type: "open", id: crypto.randomUUID(), url: last.url, space: last.space }) : state;
+      }
+      if (action.type === "close") {
+        const tab = state.tabs.find((t) => t.id === action.id);
+        // A tool tab is not brought back: its session is gone with it.
+        if (tab && tab.url && !tab.url.startsWith("melon:")) closed.current.push({ url: tab.url, space: tab.space });
+      }
+      return reduce(state, action);
+    });
+  }, []);
 
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(tabs)), [tabs]);
 
@@ -72,6 +87,8 @@ export function useShell(host: Host, spaces: readonly Space[]) {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.focused") {
           dispatch({ type: "select", id: event.page });
+        } else if (event.type === "find.result") {
+          setFound({ page: event.page, matches: event.matches, active: event.active });
         } else if (event.type === "download.state") {
           const { type: _, ...item } = event;
           setDownloads((all) =>
@@ -98,5 +115,5 @@ export function useShell(host: Host, spaces: readonly Space[]) {
     },
     [host],
   );
-  return { tabs, pages, maximized, permissions, downloads, answer, dispatch, command };
+  return { tabs, pages, maximized, permissions, downloads, found, answer, dispatch, command };
 }
