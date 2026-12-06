@@ -668,3 +668,8 @@ footer .grow {
 .editor .swatches button {
   width: 26px;
 }
+.menu .sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hover);
+}

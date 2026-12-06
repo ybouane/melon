@@ -212,6 +212,7 @@ export function App({ host }: { host: Host }) {
           editAddress={() => run(active ? "location" : "newTab")}
           navigate={(type) => activeId && command({ type, page: activeId })}
           split={splitWithPrevious}
+          reload={(id) => command({ type: "page.reload", page: id })}
           downloads={downloads}
           showDownloads={() => setShowDownloads((open) => !open)}
         />

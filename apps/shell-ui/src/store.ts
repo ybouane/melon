@@ -29,9 +29,12 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
+  const moving = useRef<(id: string) => void>(() => {});
   const closed = useRef<{ url: string; space: string }[]>([]);
   const dispatch = useCallback((action: TabsAction | { type: "reopen" }) => {
     setTabs((state) => {
+      // Another Space is another profile: the page is made again there.
+      if (action.type === "move") moving.current(action.id);
       if (action.type === "reopen") {
         const last = closed.current.pop();
         return last ? reduce(state, { type: "open", id: crypto.randomUUID(), url: last.url, space: last.space }) : state;
@@ -44,6 +47,13 @@ export function useShell(host: Host, spaces: readonly Space[]) {
       return reduce(state, action);
     });
   }, []);
+
+  useEffect(() => {
+    moving.current = (id) => {
+      if (!created.current.delete(id)) return;
+      host.send({ type: "page.close", page: id });
+    };
+  }, [host]);
 
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(tabs)), [tabs]);
 

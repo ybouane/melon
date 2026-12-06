@@ -31,6 +31,8 @@ export type TabsAction =
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
+  /** Takes a tab to another Space; it leaves any split, and is shown there. */
+  | { type: "move"; id: string; space: string }
   | { type: "split"; id: string; target: string; edge: PaneEdge }
   | { type: "resize"; path: readonly number[]; delta: number };
 
@@ -101,6 +103,23 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
             : t,
         ),
       };
+    case "move": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab || tab.space === action.space) return state;
+      const fromActive = state.active[tab.space] === tab.id;
+      const peers = state.tabs.filter((t) => t.space === tab.space && t.id !== tab.id);
+      const active = { ...state.active, [action.space]: tab.id };
+      if (fromActive) {
+        if (peers[0]) active[tab.space] = peers[0].id;
+        else delete active[tab.space];
+      }
+      return {
+        ...state,
+        tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, space: action.space } : t)),
+        active,
+        splits: withoutFromSplits(state.splits, tab.id),
+      };
+    }
     case "favorite":
       return {
         ...state,

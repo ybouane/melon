@@ -12,7 +12,8 @@ interface Props {
   newSpace(): void;
   editSpace(id: string): void;
   page?: Partial<PageState>;
-  dispatch(action: TabsAction): void;
+  dispatch(action: TabsAction | { type: "reopen" }): void;
+  reload(id: string): void;
   newTab(): void;
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
@@ -44,6 +45,11 @@ export function Sidebar(props: Props) {
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
+
+  const item = (run: () => void) => {
+    run();
+    setMenu(null);
+  };
 
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
@@ -170,7 +176,7 @@ export function Sidebar(props: Props) {
         <div
           className="menu"
           role="menu"
-          style={{ top: Math.min(menu.y, window.innerHeight - 90) }}
+          style={{ top: Math.min(menu.y, window.innerHeight - 280) }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <button
@@ -182,15 +188,39 @@ export function Sidebar(props: Props) {
           >
             {menu.tab.favorite ? "Remove from Favorites" : "Add to Favorites"}
           </button>
-          <button
-            role="menuitem"
-            onClick={() => {
-              dispatch({ type: "close", id: menu.tab.id });
-              setMenu(null);
-            }}
-          >
+          {!toolFor(menu.tab.url) && (
+            <>
+              <button role="menuitem" onClick={() => item(() => props.reload(menu.tab.id))}>
+                Reload
+              </button>
+              <button role="menuitem" onClick={() => item(() => dispatch({ type: "open", id: crypto.randomUUID(), url: menu.tab.url }))}>
+                Duplicate
+              </button>
+              <button role="menuitem" onClick={() => item(() => void navigator.clipboard?.writeText(menu.tab.url))}>
+                Copy Link
+              </button>
+            </>
+          )}
+          {props.spaces.length > 1 && <div className="sep" />}
+          {props.spaces
+            .filter((s) => s.id !== menu.tab.space)
+            .map((s) => (
+              <button key={s.id} role="menuitem" onClick={() => item(() => dispatch({ type: "move", id: menu.tab.id, space: s.id }))}>
+                Move to {s.name}
+              </button>
+            ))}
+          <div className="sep" />
+          <button role="menuitem" onClick={() => item(() => dispatch({ type: "close", id: menu.tab.id }))}>
             Close Tab
           </button>
+          {here.length > 1 && (
+            <button
+              role="menuitem"
+              onClick={() => item(() => here.filter((t) => t.id !== menu.tab.id && !t.favorite).forEach((t) => dispatch({ type: "close", id: t.id })))}
+            >
+              Close Other Tabs
+            </button>
+          )}
         </div>
       )}
     </nav>
