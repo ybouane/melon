@@ -29,4 +29,4 @@ google_default_client_secret = ""
 use_official_google_api_keys = false
 proprietary_codecs = true
 ffmpeg_branding = "Chrome"
-root_extra_deps = [ "//melon/desktop_shell:melon_shell", "//melon/desktop_shell:melon_shell_poc" ]
+root_extra_deps = [ "//melon/desktop_shell:melon_shell_poc" ]

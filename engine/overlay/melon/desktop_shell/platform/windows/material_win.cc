@@ -3,6 +3,9 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 
+#include "base/base_paths.h"
+#include "base/files/file_path.h"
+#include "base/path_service.h"
 #include "base/win/windows_version.h"
 #include "melon/desktop_shell/platform/material.h"
 #include "ui/views/widget/widget.h"
@@ -31,13 +34,20 @@ LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
 
 void ApplyWindowIcon(views::Widget* widget) {
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
-  // 101 is the icon in resources/melon.rc.
+  base::FilePath dir;
+  if (!base::PathService::Get(base::DIR_ASSETS, &dir)) {
+    return;
+  }
+  // A file beside the shell UI: a resource would take icon numbers Chrome's own resources use.
+  const base::FilePath file =
+      dir.AppendASCII("shell_ui").AppendASCII("melon.ico");
   for (WPARAM which : {ICON_SMALL, ICON_BIG}) {
     const int size =
         ::GetSystemMetrics(which == ICON_BIG ? SM_CXICON : SM_CXSMICON);
-    HANDLE icon = ::LoadImageW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101),
-                               IMAGE_ICON, size, size, LR_SHARED);
-    ::SendMessageW(hwnd, WM_SETICON, which, reinterpret_cast<LPARAM>(icon));
+    if (HANDLE icon = ::LoadImageW(nullptr, file.value().c_str(), IMAGE_ICON,
+                                   size, size, LR_LOADFROMFILE)) {
+      ::SendMessageW(hwnd, WM_SETICON, which, reinterpret_cast<LPARAM>(icon));
+    }
   }
 }
 

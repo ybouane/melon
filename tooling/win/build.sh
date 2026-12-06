@@ -8,15 +8,17 @@ toolchain_env
 TARGETS=("$@")
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(base_unittests)
 mkdir -p "$OUT"
-# Melon's Windows/Linux shell is copied into the checkout, as the macOS build does with the embedder.
-mkdir -p "$SRC/melon/desktop_shell"
-rsync -a --checksum "$REPO/engine/overlay/melon/desktop_shell/" "$SRC/melon/desktop_shell/"
+# Melon's Windows/Linux shell, and the engine code it shares with macOS, are copied into the checkout.
+mkdir -p "$SRC/melon/desktop_shell" "$SRC/melon/embedder"
+rsync -a --checksum --delete "$REPO/engine/overlay/melon/desktop_shell/" "$SRC/melon/desktop_shell/"
+rsync -a --checksum --exclude BUILD.gn "$REPO/engine/overlay/melon/embedder/" "$SRC/melon/embedder/"
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
-# The shell UI, served by melon_shell from the folder beside it.
+# The shell UI, served from the folder beside the program.
 if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   mkdir -p "$OUT/shell_ui"
   rsync -a --checksum "$REPO/apps/shell-ui/dist/" "$OUT/shell_ui/"
+  cp "$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico" "$OUT/shell_ui/"
 fi
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.

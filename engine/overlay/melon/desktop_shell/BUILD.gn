@@ -1,5 +1,5 @@
-# Melon's desktop shell for Windows and Linux (docs/PORTING.md). melon_shell hosts the React shell UI (apps/shell-ui);
-# melon_shell_poc is the composition proof of concept.
+# Melon's desktop shell for Windows and Linux (docs/PORTING.md). melon_desktop is linked into chrome.dll and replaces
+# Chrome's windows with the shell's; melon_shell_poc is the composition proof of concept.
 assert(is_win || is_linux)
 
 executable("melon_shell_poc") {
@@ -47,38 +47,53 @@ executable("melon_shell_poc") {
 
 # Strings the engine asks for that the minimal embedder's packs lack (video controls, permission elements): without
 # them a page with a <video> ends its renderer. Chrome's resources replace this once the shell is built on //chrome.
-copy("shell_strings") {
-  testonly = true
-  sources = [
-    "$root_gen_dir/third_party/blink/public/strings/blink_strings_en-US.pak",
-    "$root_gen_dir/third_party/blink/public/strings/permission_element_strings_en-US.pak",
-  ]
-  outputs = [ "$root_out_dir/{{source_file_part}}" ]
-  deps = [
-    "//third_party/blink/public/strings",
-    "//third_party/blink/public/strings:permission_element_strings",
-  ]
-}
 
-executable("melon_shell") {
-  testonly = true
-  data = [ "$root_out_dir/shell_ui/" ]
+source_set("melon_desktop") {
   sources = [
+    "../embedder/melon_blocklist.cc",
+    "../embedder/melon_blocklist.h",
+    "../embedder/melon_content_browser_client.cc",
+    "../embedder/melon_content_browser_client.h",
+    "../embedder/melon_content_client.cc",
+    "../embedder/melon_content_client.h",
+    "../embedder/melon_content_renderer_client.cc",
+    "../embedder/melon_content_renderer_client.h",
+    "../embedder/melon_stub_browser_window.cc",
+    "../embedder/melon_stub_browser_window.h",
+    "../embedder/melon_url_loader_factory.cc",
+    "../embedder/melon_url_loader_factory.h",
+    "chrome/melon_desktop_delegate.cc",
+    "chrome/melon_desktop_delegate.h",
     "platform/material.h",
-    "shell/main.cc",
+    "shell/host_browser.cc",
+    "shell/host_browser.h",
     "shell/shell_ui.cc",
     "shell/shell_view.cc",
     "shell/shell_view.h",
   ]
+  data = [ "$root_out_dir/shell_ui/" ]
   deps = [
-    ":shell_strings",
     "//base",
-    "//build/win:default_exe_manifest",
+    "//build:branding_buildflags",
+    "//chrome/browser",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common",
+    "//chrome/common:buildflags",
+    "//chrome/renderer",
     "//components/input",
-    "//content",
-    "//services/network/public/mojom:mojom",
+    "//components/keep_alive_registry",
+    "//content/public/app",
+    "//content/public/browser",
+    "//content/public/common",
+    "//extensions/buildflags",
+    "//net",
+    "//net/traffic_annotation",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
     "//skia",
     "//third_party/blink/public:blink_headers",
+    "//third_party/blink/public/common",
     "//ui/aura",
     "//ui/base",
     "//ui/compositor",
@@ -87,23 +102,18 @@ executable("melon_shell") {
     "//ui/gfx/codec",
     "//ui/views",
     "//ui/views/controls/webview",
-    "//ui/views/examples:copy_content_resources",
-    "//ui/views_content_client",
     "//url",
   ]
   if (is_win) {
-    sources += [ "resources/melon.rc" ]
-    sources += [ "platform/windows/material_win.cc" ]
-    deps += [
-      "//content:sandbox_helper_win",
-      "//sandbox",
+    sources += [
+      "../embedder/core_pipe_client_win.cc",
+      "../embedder/core_pipe_client_win.h",
+      "platform/windows/material_win.cc",
     ]
     libs = [
       "comctl32.lib",
       "dwmapi.lib",
     ]
-    configs += [ "//build/config/win:windowed" ]
-    configs -= [ "//build/config/win:console" ]
   } else {
     sources += [ "platform/linux/material_linux.cc" ]
   }

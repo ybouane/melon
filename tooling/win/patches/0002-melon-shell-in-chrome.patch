@@ -1,0 +1,32 @@
+--- a/chrome/BUILD.gn	2026-12-05 19:35:51
++++ b/chrome/BUILD.gn	2026-12-05 19:35:51
+@@ -413,6 +413,7 @@
+       "//chrome/install_static:install_static_util",
+       "//chrome/install_static:secondary_module",
+       "//components/crash/core/app",
++      "//melon/desktop_shell:melon_desktop",
+       "//components/memory_system",
+       "//components/policy:generated",
+       "//components/webapps/isolated_web_apps:scheme",
+--- a/chrome/app/chrome_main.cc	2026-12-05 19:35:51
++++ b/chrome/app/chrome_main.cc	2026-12-05 19:35:51
+@@ -21,7 +21,10 @@
+ #include "build/build_config.h"
+ #if !defined(BUILDING_CHROME_RENDERER)
+ #include "chrome/app/chrome_main_delegate.h"
++#if BUILDFLAG(IS_WIN)
++#include "melon/desktop_shell/chrome/melon_desktop_delegate.h"
+ #endif
++#endif
+ #include "chrome/app/startup_timestamps.h"
+ #include "chrome/browser/headless/headless_mode_init.h"
+ #include "chrome/common/buildflags.h"
+@@ -129,7 +132,7 @@
+       base::TimeTicks::FromInternalValue(exe_entry_point_ticks),
+       base::TimeTicks::FromInternalValue(preread_begin_ticks),
+       base::TimeTicks::FromInternalValue(preread_end_ticks)};
+-  ChromeMainDelegate chrome_main_delegate(timestamps);
++  melon::DesktopMainDelegate chrome_main_delegate(timestamps);
+ #else  // BUILDFLAG(IS_WIN)
+   ChromeMainDelegate chrome_main_delegate(
+       {.exe_entry_point_ticks = base::TimeTicks::Now()});

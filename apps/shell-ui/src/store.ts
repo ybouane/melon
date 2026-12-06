@@ -63,6 +63,10 @@ export function useShell(host: Host) {
           dispatch({ type: "update", id: page, url: state.url, title: state.title, icon: state.favicon });
         } else if (event.type === "page.open") {
           dispatch({ type: "open", id: crypto.randomUUID(), url: event.url, background: event.background });
+        } else if (event.type === "page.adopted") {
+          // The page exists already: its tab takes the page's id, and no create is sent for it.
+          created.current.add(event.page);
+          dispatch({ type: "open", id: event.page, url: event.url, background: event.background });
         } else if (event.type === "page.closed") {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.focused") {

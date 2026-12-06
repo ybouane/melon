@@ -8,13 +8,15 @@
 
 #include "base/base64.h"
 #include "base/functional/bind.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/time/time.h"
+#include "chrome/browser/profiles/profile.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_ui.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -92,34 +94,29 @@ class TitleStripTargeter : public aura::WindowTargeter {
 
 }  // namespace
 
-// One web page: its contents, the view showing it, and what it tells the UI.
-class Page : public content::WebContentsDelegate,
-             public content::WebContentsObserver {
+// One web page: a tab of the host browser, the view showing it, and what it tells the UI.
+class Page : public content::WebContentsObserver {
  public:
   Page(ShellView* shell,
        std::string id,
-       content::BrowserContext* browser_context,
+       content::WebContents* contents,
        views::WebView* view)
-      : shell_(shell), id_(std::move(id)), view_(view) {
-    contents_ = content::WebContents::Create(
-        content::WebContents::CreateParams(browser_context));
-    contents_->SetDelegate(this);
-    Observe(contents_.get());
-    view_->SetWebContents(contents_.get());
+      : content::WebContentsObserver(contents),
+        shell_(shell),
+        id_(std::move(id)),
+        view_(view) {
+    view_->SetWebContents(contents);
   }
 
-  ~Page() override {
-    Observe(nullptr);
-    contents_->SetDelegate(nullptr);
-    view_->SetWebContents(nullptr);
-  }
+  ~Page() override { view_->SetWebContents(nullptr); }
 
   views::WebView* view() { return view_; }
-  content::WebContents* contents() { return contents_.get(); }
+  content::WebContents* contents() { return web_contents(); }
 
   void Load(const GURL& url) {
-    contents_->GetController().LoadURL(url, content::Referrer(),
-                                       ui::PAGE_TRANSITION_TYPED, std::string());
+    contents()->GetController().LoadURL(url, content::Referrer(),
+                                        ui::PAGE_TRANSITION_TYPED,
+                                        std::string());
   }
 
   // content::WebContentsObserver:
@@ -137,7 +134,7 @@ class Page : public content::WebContentsDelegate,
       if (candidate->icon_type != blink::mojom::FaviconIconType::kFavicon) {
         continue;
       }
-      contents_->DownloadImage(
+      contents()->DownloadImage(
           candidate->icon_url, /*is_favicon=*/true, gfx::Size(32, 32),
           /*max_bitmap_size=*/64, /*bypass_cache=*/false,
           base::BindOnce(&Page::OnIcon, weak_factory_.GetWeakPtr()));
@@ -148,68 +145,6 @@ class Page : public content::WebContentsDelegate,
     if (event.GetType() == blink::WebInputEvent::Type::kMouseDown) {
       shell_->SendEvent(EventOf("page.focused").Set("page", id_));
     }
-  }
-
-  // content::WebContentsDelegate:
-  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
-      content::WebContents*,
-      const input::NativeWebKeyboardEvent& event) override {
-    if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
-        !(event.GetModifiers() & blink::WebInputEvent::kControlKey) ||
-        (event.GetModifiers() & blink::WebInputEvent::kAltKey)) {
-      return content::KeyboardEventProcessingResult::NOT_HANDLED;
-    }
-    const char* name = nullptr;
-    switch (event.windows_key_code) {
-      case ui::VKEY_T:
-      case ui::VKEY_K:
-        name = "newTab";
-        break;
-      case ui::VKEY_L:
-        name = "location";
-        break;
-      case ui::VKEY_W:
-        name = "closeTab";
-        break;
-      case ui::VKEY_R:
-        name = "reload";
-        break;
-      default:
-        return content::KeyboardEventProcessingResult::NOT_HANDLED;
-    }
-    shell_->SendEvent(EventOf("shortcut").Set("name", name));
-    return content::KeyboardEventProcessingResult::HANDLED;
-  }
-
-  // New windows become tabs. The opener relationship is lost (sign-in popups need it): see docs/PORTING.md.
-  bool IsWebContentsCreationOverridden(
-      content::RenderFrameHost*,
-      content::SiteInstance*,
-      content::mojom::WindowContainerType,
-      const GURL&,
-      const std::string&,
-      const GURL& target_url) override {
-    if (IsPageURL(target_url)) {
-      shell_->SendEvent(EventOf("page.open")
-                            .Set("opener", id_)
-                            .Set("url", target_url.spec())
-                            .Set("background", false));
-    }
-    return true;
-  }
-
-  void CloseContents(content::WebContents*) override {
-    // Not from inside the contents' own call.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(
-            [](base::WeakPtr<Page> page) {
-              if (page) {
-                page->shell_->SendEvent(
-                    EventOf("page.closed").Set("page", page->id_));
-              }
-            },
-            weak_factory_.GetWeakPtr()));
   }
 
  private:
@@ -232,14 +167,14 @@ class Page : public content::WebContentsDelegate,
   }
 
   void SendState() {
-    content::NavigationController& history = contents_->GetController();
+    content::NavigationController& history = contents()->GetController();
     base::DictValue event = EventOf("page.state");
     event.Set("page", id_);
-    event.Set("title", base::Value(contents_->GetTitle()));
-    event.Set("loading", contents_->IsLoading());
+    event.Set("title", base::Value(contents()->GetTitle()));
+    event.Set("loading", contents()->IsLoading());
     event.Set("canGoBack", history.CanGoBack());
     event.Set("canGoForward", history.CanGoForward());
-    const GURL& url = contents_->GetVisibleURL();
+    const GURL& url = contents()->GetVisibleURL();
     if (url.is_valid()) {
       event.Set("url", url.spec());
     }
@@ -249,19 +184,17 @@ class Page : public content::WebContentsDelegate,
   raw_ptr<ShellView> shell_;
   const std::string id_;
   raw_ptr<views::WebView> view_;
-  std::unique_ptr<content::WebContents> contents_;
   base::WeakPtrFactory<Page> weak_factory_{this};
 };
 
-ShellView::ShellView(content::BrowserContext* browser_context)
-    : browser_context_(browser_context) {}
+ShellView::ShellView(Profile* profile) : profile_(profile) {}
 
 ShellView::~ShellView() = default;
 
 void ShellView::Populate() {
   ui_contents_ = content::WebContents::Create(
-      content::WebContents::CreateParams(browser_context_));
-  ui_ = AddChildView(std::make_unique<views::WebView>(browser_context_));
+      content::WebContents::CreateParams(profile_));
+  ui_ = AddChildView(std::make_unique<views::WebView>(profile_));
   ui_->SetWebContents(ui_contents_.get());
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
@@ -274,6 +207,7 @@ void ShellView::Populate() {
   glass_->layer()->SetBackgroundBlur(30);
   glass_->SetVisible(false);
 
+  host_ = std::make_unique<HostBrowser>(profile_, this);
   RegisterShellUI(this);
   ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
@@ -289,7 +223,11 @@ bool ShellView::IsShellContents(content::WebContents* contents) const {
 void ShellView::Attach(content::WebUI* web_ui) {
   web_ui_ = web_ui;
   // A reloaded UI starts over: its pages are asked for again.
-  pages_.clear();
+  while (!pages_.empty()) {
+    content::WebContents* contents = pages_.begin()->second->contents();
+    RemovePage(pages_.begin()->first);
+    host_->Close(contents);
+  }
   focused_page_.clear();
   ui_ready_ = false;
 }
@@ -301,13 +239,88 @@ void ShellView::SendEvent(base::DictValue event) {
   }
 }
 
-void ShellView::ForgetPage(const std::string& id) {
-  pages_.erase(id);
-}
-
 Page* ShellView::Find(const base::DictValue& command) {
   auto it = pages_.find(String(command, "page"));
   return it == pages_.end() ? nullptr : it->second.get();
+}
+
+std::string ShellView::IdOf(content::WebContents* contents) const {
+  for (const auto& [id, page] : pages_) {
+    if (contents && page->contents() == contents) {
+      return id;
+    }
+  }
+  return std::string();
+}
+
+void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
+  // Added after the UI, so it is drawn over it.
+  auto* view = AddChildView(std::make_unique<views::WebView>(profile_));
+  view->SetVisible(false);
+  pages_[id] = std::make_unique<Page>(this, id, contents, view);
+}
+
+void ShellView::RemovePage(const std::string& id) {
+  auto it = pages_.find(id);
+  if (it == pages_.end()) {
+    return;
+  }
+  views::WebView* view = it->second->view();
+  pages_.erase(it);
+  RemoveChildViewT(view);
+}
+
+void ShellView::OnTabAdopted(content::WebContents* contents,
+                             content::WebContents* opener,
+                             bool foreground) {
+  const std::string id = "adopted-" +
+                         base::NumberToString(base::Time::Now().ToTimeT()) +
+                         "-" + base::NumberToString(++next_adopted_);
+  AddPage(id, contents);
+  base::DictValue event = EventOf("page.adopted");
+  event.Set("page", id);
+  event.Set("opener", IdOf(opener));
+  event.Set("url", contents->GetVisibleURL().spec());
+  event.Set("background", !foreground);
+  SendEvent(std::move(event));
+}
+
+void ShellView::OnTabRemoved(content::WebContents* contents) {
+  const std::string id = IdOf(contents);
+  if (id.empty()) {
+    return;  // Closed on the UI's own request.
+  }
+  RemovePage(id);
+  SendEvent(EventOf("page.closed").Set("page", id));
+}
+
+content::KeyboardEventProcessingResult ShellView::OnPageKey(
+    const input::NativeWebKeyboardEvent& event) {
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
+      !(event.GetModifiers() & blink::WebInputEvent::kControlKey) ||
+      (event.GetModifiers() & blink::WebInputEvent::kAltKey)) {
+    return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  }
+  const char* name = nullptr;
+  switch (event.windows_key_code) {
+    case ui::VKEY_T:
+    case ui::VKEY_K:
+      name = "newTab";
+      break;
+    case ui::VKEY_L:
+      name = "location";
+      break;
+    case ui::VKEY_W:
+      name = "closeTab";
+      break;
+    case ui::VKEY_R:
+      name = "reload";
+      break;
+    default:
+      return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  }
+  SendEvent(EventOf("shortcut").Set("name", name));
+  return content::KeyboardEventProcessingResult::HANDLED;
 }
 
 void ShellView::HandleCommand(const base::DictValue& command) {
@@ -317,11 +330,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   if (type == "page.create") {
     CreatePage(command);
   } else if (type == "page.close") {
-    Page* page = Find(command);
-    if (page) {
-      views::WebView* view = page->view();
-      ForgetPage(String(command, "page"));
-      RemoveChildViewT(view);
+    if (Page* page = Find(command)) {
+      content::WebContents* contents = page->contents();
+      RemovePage(String(command, "page"));
+      host_->Close(contents);
     }
   } else if (type == "layout.set") {
     SetFrames(command);
@@ -351,6 +363,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       page->contents()->Stop();
     } else if (type == "page.focus") {
       page->contents()->Focus();
+      host_->Activate(page->contents());
     }
   }
 }
@@ -361,12 +374,12 @@ void ShellView::CreatePage(const base::DictValue& command) {
   if (id.empty() || pages_.contains(id)) {
     return;
   }
-  // Added after the UI, so it is drawn over it. Profiles per Space come with Chrome's profile support.
-  auto* view = AddChildView(std::make_unique<views::WebView>(browser_context_));
-  view->SetVisible(false);
-  auto page = std::make_unique<Page>(this, id, browser_context_, view);
-  page->Load(IsPageURL(url) ? url : GURL("about:blank"));
-  pages_[id] = std::move(page);
+  content::WebContents* contents = host_->AddTab();
+  if (!contents) {
+    return;
+  }
+  AddPage(id, contents);
+  pages_[id]->Load(IsPageURL(url) ? url : GURL("about:blank"));
 }
 
 void ShellView::SetFrames(const base::DictValue& command) {
@@ -396,6 +409,7 @@ void ShellView::SetFrames(const base::DictValue& command) {
   const std::string only = shown.size() == 1 ? *shown.begin() : std::string();
   if (!only.empty() && only != focused_page_ && !glass_->GetVisible()) {
     pages_[only]->contents()->Focus();
+    host_->Activate(pages_[only]->contents());
   }
   focused_page_ = only;
   // Something must have the keyboard, or no shortcut works: nothing does after a start that restored a split.
@@ -465,6 +479,10 @@ void ShellView::OnWidgetActivationChanged(views::Widget*, bool) {
 void ShellView::OnWidgetDestroying(views::Widget* widget) {
   widget->RemoveObserver(this);
   web_ui_ = nullptr;
+  while (!pages_.empty()) {
+    RemovePage(pages_.begin()->first);
+  }
+  host_->CloseAll();
 }
 
 namespace {
@@ -535,7 +553,7 @@ struct ShellWindow {
 
 }  // namespace
 
-void ShowShellWindow(content::BrowserContext* browser_context,
+void ShowShellWindow(Profile* profile,
                      Material material,
                      base::OnceClosure on_closed) {
   auto* window = new ShellWindow;
@@ -545,7 +563,7 @@ void ShowShellWindow(content::BrowserContext* browser_context,
 
   // The contents go through the delegate (Widget::SetContentsView would drop the frame view).
   ShellView* view = window->delegate->SetContentsView(
-      std::make_unique<ShellView>(browser_context));
+      std::make_unique<ShellView>(profile));
 
   views::Widget::InitParams params(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);

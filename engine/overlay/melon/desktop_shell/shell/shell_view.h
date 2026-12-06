@@ -10,13 +10,15 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "melon/desktop_shell/shell/host_browser.h"
 #include "melon/desktop_shell/platform/material.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget_observer.h"
 
+class Profile;
+
 namespace content {
-class BrowserContext;
 class WebContents;
 class WebUI;
 }  // namespace content
@@ -33,9 +35,11 @@ inline constexpr int kResizeBorder = 4;
 
 class Page;
 
-class ShellView : public views::View, public views::WidgetObserver {
+class ShellView : public views::View,
+                  public views::WidgetObserver,
+                  public HostBrowser::Delegate {
  public:
-  explicit ShellView(content::BrowserContext* browser_context);
+  explicit ShellView(Profile* profile);
   ShellView(const ShellView&) = delete;
   ShellView& operator=(const ShellView&) = delete;
   ~ShellView() override;
@@ -49,8 +53,13 @@ class ShellView : public views::View, public views::WidgetObserver {
 
   void HandleCommand(const base::DictValue& command);
   void SendEvent(base::DictValue event);
-  // A page's keyboard shortcut or its own request to go.
-  void ForgetPage(const std::string& id);
+  // HostBrowser::Delegate:
+  void OnTabAdopted(content::WebContents* contents,
+                    content::WebContents* opener,
+                    bool foreground) override;
+  void OnTabRemoved(content::WebContents* contents) override;
+  content::KeyboardEventProcessingResult OnPageKey(
+      const input::NativeWebKeyboardEvent& event) override;
 
   // views::View:
   void Layout(PassKey) override;
@@ -62,12 +71,16 @@ class ShellView : public views::View, public views::WidgetObserver {
 
  private:
   Page* Find(const base::DictValue& command);
+  std::string IdOf(content::WebContents* contents) const;
+  void AddPage(const std::string& id, content::WebContents* contents);
+  void RemovePage(const std::string& id);
   void CreatePage(const base::DictValue& command);
   void SetFrames(const base::DictValue& command);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
 
-  raw_ptr<content::BrowserContext> browser_context_;
+  raw_ptr<Profile> profile_;
+  std::unique_ptr<HostBrowser> host_;
   raw_ptr<content::WebUI> web_ui_ = nullptr;
   std::unique_ptr<content::WebContents> ui_contents_;
   raw_ptr<views::WebView> ui_ = nullptr;
@@ -76,13 +89,14 @@ class ShellView : public views::View, public views::WidgetObserver {
   std::string focused_page_;
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
+  int next_adopted_ = 0;
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 
 // Registers chrome://melon-shell for the shell UI of `view`.
 void RegisterShellUI(ShellView* view);
 
-void ShowShellWindow(content::BrowserContext* browser_context,
+void ShowShellWindow(Profile* profile,
                      Material material,
                      base::OnceClosure on_closed);
 

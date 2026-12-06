@@ -1,0 +1,137 @@
+#include "melon/desktop_shell/chrome/melon_desktop_delegate.h"
+
+#include <string>
+#include <utility>
+
+#include "base/base_switches.h"
+#include "base/command_line.h"
+#include "base/strings/strcat.h"
+#include "build/build_config.h"
+#include "chrome/app/startup_timestamps.h"
+#include "chrome/browser/chrome_browser_main.h"
+#include "chrome/browser/chrome_browser_main_extra_parts.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/common/chrome_switches.h"
+#include "components/keep_alive_registry/keep_alive_types.h"
+#include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "content/public/common/content_switches.h"
+#include "melon/desktop_shell/shell/shell_view.h"
+#include "melon/embedder/melon_content_browser_client.h"
+#include "melon/embedder/melon_content_client.h"
+#include "melon/embedder/melon_content_renderer_client.h"
+
+namespace melon {
+namespace {
+
+// `--melon-stock-ui` leaves Chrome as it is, to tell a fault of the shell from one of the build.
+bool StockUI() {
+  return base::CommandLine::ForCurrentProcess()->HasSwitch("melon-stock-ui");
+}
+
+Material MaterialFromSwitch() {
+  const std::string name =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("material");
+  if (name == "mica") {
+    return Material::kMica;
+  }
+  if (name == "mica-alt") {
+    return Material::kMicaAlt;
+  }
+  return name == "none" ? Material::kNone : Material::kAcrylic;
+}
+
+// Opens the shell's window once Chrome is up, and keeps the process for as long as it is open.
+class ShellMainParts : public ChromeBrowserMainExtraParts {
+ public:
+  void PostProfileInit(Profile* profile, bool is_initial_profile) override {
+    if (is_initial_profile) {
+      profile_ = profile;
+    }
+  }
+
+  void PostBrowserStart() override {
+    if (!profile_) {
+      return;
+    }
+    keep_alive_ = std::make_unique<ScopedKeepAlive>(
+        KeepAliveOrigin::BROWSER, KeepAliveRestartOption::DISABLED);
+    profile_keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
+        profile_, ProfileKeepAliveOrigin::kBrowserWindow);
+    ShowShellWindow(profile_, MaterialFromSwitch(),
+                    base::BindOnce(&ShellMainParts::OnClosed,
+                                   base::Unretained(this)));
+    profile_ = nullptr;
+  }
+
+ private:
+  void OnClosed() {
+    profile_keep_alive_.reset();
+    keep_alive_.reset();
+  }
+
+  raw_ptr<Profile> profile_ = nullptr;
+  std::unique_ptr<ScopedKeepAlive> keep_alive_;
+  std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
+};
+
+class DesktopBrowserClient : public MelonContentBrowserClient {
+ public:
+  std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
+      bool is_integration_test) override {
+    auto parts = MelonContentBrowserClient::CreateBrowserMainParts(
+        is_integration_test);
+    if (!StockUI()) {
+      static_cast<ChromeBrowserMainParts*>(parts.get())
+          ->AddParts(std::make_unique<ShellMainParts>());
+    }
+    return parts;
+  }
+};
+
+}  // namespace
+
+DesktopMainDelegate::DesktopMainDelegate(const StartupTimestamps& timestamps)
+    : ChromeMainDelegate(timestamps) {}
+
+DesktopMainDelegate::~DesktopMainDelegate() = default;
+
+std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
+  base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+  if (!StockUI() && !line->HasSwitch(switches::kProcessType)) {
+    // No window of Chrome's own: the shell opens one.
+    line->AppendSwitch(switches::kNoStartupWindow);
+#if BUILDFLAG(IS_WIN)
+    // Without a redirection surface the system backdrop shows through the window's transparent pixels.
+    const std::string features =
+        line->GetSwitchValueASCII(switches::kEnableFeatures);
+    line->RemoveSwitch(switches::kEnableFeatures);
+    line->AppendSwitchASCII(
+        switches::kEnableFeatures,
+        features.empty()
+            ? "RemoveRedirectionBitmap"
+            : base::StrCat({features, ",RemoveRedirectionBitmap"}));
+#endif
+  }
+  return ChromeMainDelegate::BasicStartupComplete();
+}
+
+content::ContentClient* DesktopMainDelegate::CreateContentClient() {
+  content_client_ = std::make_unique<MelonContentClient>();
+  return content_client_.get();
+}
+
+content::ContentBrowserClient*
+DesktopMainDelegate::CreateContentBrowserClient() {
+  browser_client_ = std::make_unique<DesktopBrowserClient>();
+  return browser_client_.get();
+}
+
+content::ContentRendererClient*
+DesktopMainDelegate::CreateContentRendererClient() {
+  renderer_client_ = std::make_unique<MelonContentRendererClient>();
+  return renderer_client_.get();
+}
+
+}  // namespace melon

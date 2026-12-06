@@ -42,6 +42,9 @@ export type Event =
   | ({ type: "page.state"; page: PageId } & Partial<PageState>)
   /** A page asked for another (a link opening a tab, window.open). */
   | { type: "page.open"; opener: PageId; url: string; background: boolean }
+  /** The browser opened a page by itself (a popup or a link, keeping its opener): the UI gives it a tab, and does not
+   * create it. `opener` is empty when none is known. */
+  | { type: "page.adopted"; page: PageId; opener: string; url: string; background: boolean }
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }

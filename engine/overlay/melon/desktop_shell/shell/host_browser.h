@@ -1,0 +1,69 @@
+// The hidden Chrome Browser that owns a profile's pages, so that they are real tabs: extensions, downloads,
+// permissions, popups with their opener and chrome:// pages all work. Its window is the stub the macOS engine uses.
+#ifndef MELON_DESKTOP_SHELL_SHELL_HOST_BROWSER_H_
+#define MELON_DESKTOP_SHELL_SHELL_HOST_BROWSER_H_
+
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "content/public/browser/keyboard_event_processing_result.h"
+
+class Browser;
+class Profile;
+
+namespace content {
+class WebContents;
+}
+namespace input {
+struct NativeWebKeyboardEvent;
+}
+
+namespace melon {
+
+class HostBrowser : public TabStripModelObserver {
+ public:
+  class Delegate {
+   public:
+    // Chrome added a tab by itself (a popup, a link in a new tab, an extension).
+    virtual void OnTabAdopted(content::WebContents* contents,
+                              content::WebContents* opener,
+                              bool foreground) = 0;
+    // The tab left the browser; its contents may be about to be destroyed.
+    virtual void OnTabRemoved(content::WebContents* contents) = 0;
+    virtual content::KeyboardEventProcessingResult OnPageKey(
+        const input::NativeWebKeyboardEvent& event) = 0;
+
+   protected:
+    virtual ~Delegate() = default;
+  };
+
+  HostBrowser(Profile* profile, Delegate* delegate);
+  HostBrowser(const HostBrowser&) = delete;
+  HostBrowser& operator=(const HostBrowser&) = delete;
+  ~HostBrowser() override;
+
+  // A new tab with nothing loaded; the browser owns it. Null if the profile allows no window.
+  content::WebContents* AddTab();
+  void Activate(content::WebContents* contents);
+  // Asks the page first (beforeunload); OnTabRemoved says when it went.
+  void Close(content::WebContents* contents);
+  // Closes every tab without asking, for shutdown.
+  void CloseAll();
+
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(TabStripModel* model,
+                              const TabStripModelChange& change,
+                              const TabStripSelectionChange& selection) override;
+
+ private:
+  void KeepOpen();
+
+  raw_ptr<Delegate> delegate_;
+  raw_ptr<Browser> browser_ = nullptr;
+  bool adding_ = false;
+  base::WeakPtrFactory<HostBrowser> weak_factory_{this};
+};
+
+}  // namespace melon
+
+#endif  // MELON_DESKTOP_SHELL_SHELL_HOST_BROWSER_H_
