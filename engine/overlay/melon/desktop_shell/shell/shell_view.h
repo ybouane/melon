@@ -11,6 +11,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "melon/desktop_shell/shell/downloads.h"
@@ -99,6 +100,8 @@ class ShellView : public views::View,
   void ClosePage(const std::string& id);
   void Activate(content::WebContents* contents);
   void CreatePage(const base::DictValue& command);
+  void CheckPasswordPrompts();
+  void PasswordAction(const base::DictValue& command);
   void CallFromUI(const base::DictValue& command);
   void OnCoreReply(const std::string& id, std::optional<base::DictValue> reply);
   void SetFrames(const base::DictValue& command);
@@ -120,6 +123,9 @@ class ShellView : public views::View,
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
   int next_adopted_ = 0;
+  // Pages that have been asked about saving a password, with what they were asked.
+  std::map<std::string, std::string> password_asked_;
+  base::RepeatingTimer password_timer_;
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 

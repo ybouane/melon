@@ -31,7 +31,7 @@ export function App({ host }: { host: Host }) {
   const [showSettings, setShowSettings] = useState(false);
   const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
   const { settings, change } = useSettings(applyMaterial);
-  const { tabs, pages, maximized, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
@@ -65,7 +65,8 @@ export function App({ host }: { host: Host }) {
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
 
   const ask = permissions.find((p) => p.page === activeId);
-  const askId = ask?.id;
+  const save = passwords.find((p) => p.page === activeId);
+  const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
   const barOpen = bar?.target;
   useLayoutEffect(() => {
     const box = barOpen ? (barBox.current ?? barPanel.current) : card.current;
@@ -181,7 +182,7 @@ export function App({ host }: { host: Host }) {
           "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
           // A card over the page leaves the page itself as it is.
           "--tint": `${settings.tint}%`,
-          "--hole": (ask || showDownloads || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
+          "--hole": (ask || save || showDownloads || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
     >
@@ -288,6 +289,21 @@ export function App({ host }: { host: Host }) {
             setFinding(false);
           }}
         />
+      )}
+      {save && !ask && !bar && !showDownloads && !finding && !showSettings && (
+        <div ref={card} className="permission" role="dialog">
+          <p className="who">{save.update ? "Update password?" : "Save password?"}</p>
+          <p>
+            {save.username || "No username"} on {save.site}
+          </p>
+          <div className="buttons" style={{ marginTop: 14 }}>
+            <button onClick={() => passwordAct(save.page, "never")}>Never</button>
+            <button onClick={() => passwordAct(save.page, "dismiss")}>Not now</button>
+            <button className="primary" onClick={() => passwordAct(save.page, "save")}>
+              {save.update ? "Update" : "Save"}
+            </button>
+          </div>
+        </div>
       )}
       {ask && !bar && !showDownloads && !finding && !showSettings && (
         <div ref={card} className="permission" role="dialog">

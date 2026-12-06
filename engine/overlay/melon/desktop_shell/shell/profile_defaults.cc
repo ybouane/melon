@@ -6,6 +6,7 @@
 #include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
+#include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 
@@ -19,6 +20,10 @@ void ApplyProfileDefaults(Profile* profile) {
   }
   if (!prefs->GetUserPrefValue(prefs::kPromptForDownload)) {
     prefs->SetBoolean(prefs::kPromptForDownload, false);
+  }
+  // ungoogled-chromium turns the password manager off by default; it is a core part of Melon.
+  if (!prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService)) {
+    prefs->SetBoolean(password_manager::prefs::kCredentialsEnableService, true);
   }
   prefs->SetDefaultPrefValue(prefs::kWebRTCIPHandlingPolicy,
                              base::Value(blink::kWebRTCIPHandlingDefault));

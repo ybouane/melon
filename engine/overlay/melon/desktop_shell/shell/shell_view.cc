@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
+#include "components/password_manager/core/browser/password_form.h"
+#include "components/password_manager/core/common/password_manager_ui.h"
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
@@ -251,6 +254,9 @@ void ShellView::Populate() {
 
   RegisterShellUI(this);
   SetPermissionObserver(this);
+  // Chrome's password manager decides when to offer saving; its bubble needs a toolbar, so the shell asks instead.
+  password_timer_.Start(FROM_HERE, base::Milliseconds(400), this,
+                        &ShellView::CheckPasswordPrompts);
   ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                         std::string());
@@ -330,6 +336,55 @@ void ShellView::OnPermissionRequest(const std::string& id,
                 .Set("page", IdOf(contents))
                 .Set("origin", origin)
                 .Set("kinds", kinds));
+}
+
+void ShellView::CheckPasswordPrompts() {
+  for (auto& [id, page] : pages_) {
+    content::WebContents* contents = page->contents();
+    auto* controller = ManagePasswordsUIController::FromWebContents(contents);
+    if (!controller) {
+      continue;
+    }
+    const password_manager::ui::State state = controller->GetState();
+    const bool update =
+        state == password_manager::ui::PENDING_PASSWORD_UPDATE_STATE;
+    if (state != password_manager::ui::PENDING_PASSWORD_STATE && !update) {
+      password_asked_.erase(id);
+      continue;
+    }
+    const password_manager::PasswordForm& form = controller->GetPendingPassword();
+    const std::string username = base::UTF16ToUTF8(form.username_value);
+    const std::string key = username + (update ? "|update" : "|new");
+    auto asked = password_asked_.find(id);
+    if (asked != password_asked_.end() && asked->second == key) {
+      continue;
+    }
+    password_asked_[id] = key;
+    SendEvent(EventOf("password.save")
+                  .Set("page", id)
+                  .Set("site", controller->GetOrigin().host())
+                  .Set("username", username)
+                  .Set("update", update));
+  }
+}
+
+void ShellView::PasswordAction(const base::DictValue& command) {
+  Page* page = Find(command);
+  auto* controller =
+      page ? ManagePasswordsUIController::FromWebContents(page->contents())
+           : nullptr;
+  if (!controller) {
+    return;
+  }
+  const std::string action = String(command, "action");
+  if (action == "save") {
+    const password_manager::PasswordForm& form = controller->GetPendingPassword();
+    controller->SavePassword(form.username_value, form.password_value);
+  } else if (action == "never") {
+    controller->NeverSavePassword();
+  } else {
+    controller->OnNoInteraction();
+  }
 }
 
 void ShellView::OnPermissionCanceled(const std::string& id) {
@@ -468,6 +523,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "password.act") {
+    PasswordAction(command);
   } else if (type == "download.act") {
     for (auto& [profile, watcher] : downloads_) {
       watcher->Act(String(command, "id"), String(command, "action"));

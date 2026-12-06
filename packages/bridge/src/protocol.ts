@@ -27,6 +27,8 @@ export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { 
 export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
   | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  /** The answer to a password.save: save it (or the update), never for this site, or not now. */
+  | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
   | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" }
   /** The answer to a permission.request. */
@@ -81,6 +83,8 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
+  /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
+  | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
   /** `matches` and `active` (1-based) are -1 until the page has answered. */
   | { type: "find.result"; page: PageId; matches: number; active: number }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
