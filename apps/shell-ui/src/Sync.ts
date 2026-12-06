@@ -1,9 +1,10 @@
 import type { Host } from "@melon/bridge";
-import type { Folder, Tab, TabsAction, TabsState } from "@melon/shell-model";
+import { fromSaved, leaves, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useRef } from "react";
 import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
 import type { Space } from "./spaces.js";
+import { toolFor, toolURL, type ToolKind } from "./tools.js";
 
 interface Change {
   collection: string;
@@ -13,13 +14,36 @@ interface Change {
 }
 
 const syncable = (t: Tab) => !!t.url && !t.url.startsWith("melon:") && !t.url.startsWith("about:");
+const isTool = (t: Tab) => !!toolFor(t.url);
+/** A split's record id: its smallest pane id, which stays while the split does. */
+const splitIdOf = (node: PaneNode) => [...leaves(node)].sort()[0]!;
 
 /** The browser's state as the records the Core syncs (docs/CLOUD-CORE.md). Tool tabs and splits are left out: not diffed. */
 export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
   const rec = <T,>(list: readonly T[], id: (x: T) => string, data: (x: T, i: number) => object) =>
     Object.fromEntries(list.map((x, i) => [id(x), data(x, i)]));
+  const splitOf = new Map<string, string>();
+  for (const sp of tabs.splits) for (const id of leaves(sp)) splitOf.set(id, splitIdOf(sp));
+  const spaceOfTab = new Map(tabs.tabs.map((t) => [t.id, t.space]));
   return {
     ready: spaces.length > 0,
+    tooltabs: rec(tabs.tabs.filter(isTool), (t) => t.id, (t, order) => {
+      const url = new URL(t.url.replace("melon://", "http://"));
+      return {
+        spaceId: t.space,
+        kind: toolFor(t.url)!.kind,
+        title: t.title,
+        order,
+        folderId: t.folder,
+        listPinned: !!t.pinned,
+        splitId: splitOf.get(t.id),
+        sid: url.searchParams.get("sid") ?? undefined,
+      };
+    }),
+    splits: rec(tabs.splits, splitIdOf, (sp) => {
+      const saved = toSaved(sp);
+      return { spaceId: spaceOfTab.get(leaves(sp)[0]!) ?? "", tree: saved, axisVertical: !!saved.vertical, fractions: saved.fractions };
+    }),
     spaces: rec(spaces, (s) => s.id, (s, order) => ({ name: s.name, icon: s.icon, accent: s.accent, accent2: s.accent2 ?? undefined, order })),
     folders: rec(tabs.folders, (f) => f.id, (f, order) => ({ spaceId: f.space, name: f.name, order, collapsed: !!f.collapsed })),
     tabs: rec(tabs.tabs.filter(syncable), (t) => t.id, (t, order) => ({
@@ -30,6 +54,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
       listPinned: !!t.pinned && !t.favorite,
       folderId: t.folder,
       pinnedURL: t.home,
+      splitId: splitOf.get(t.id),
       order,
     })),
   };
@@ -98,7 +123,35 @@ export function useCloudSync(
             asleep: pinned ? true : undefined,
           };
         });
-        dispatch({ type: "remote", tabs: remoteTabs.filter((t) => t.space), folders: folders.filter((f) => f.space), goneTabs: gone("tabs"), goneFolders: gone("folders") });
+        const toolTabs: Tab[] = up("tooltabs").flatMap((c) => {
+          const d = c.data!;
+          const kind = str(d.kind) as ToolKind | undefined;
+          const space = str(d.spaceId);
+          if (!kind || !space || !toolFor(`melon://${kind}/`)) return [];
+          const sid = str(d.sid);
+          const url = sid && kind === "terminal" ? `melon://terminal/?sid=${sid}` : toolURL(kind);
+          const folder = str(d.folderId);
+          const pinned = !!d.listPinned || !!folder;
+          return [{ id: c.id, space, url, title: str(d.title) ?? "", pinned: pinned || undefined, home: pinned ? url : undefined, folder, asleep: pinned ? true : undefined }];
+        });
+        const nodes: PaneNode[] = up("splits").flatMap((c) => {
+          const live = new Set([...latest.current.tabs.tabs.map((t) => t.id), ...remoteTabs.map((t) => t.id), ...toolTabs.map((t) => t.id)]);
+          const node = c.data!.tree ? fromSaved(c.data!.tree as SavedPane, live) : undefined;
+          return node && "children" in node ? [node] : [];
+        });
+        dispatch({
+          type: "remote",
+          tabs: [...remoteTabs, ...toolTabs].filter((t) => t.space),
+          folders: folders.filter((f) => f.space),
+          goneTabs: [...gone("tabs"), ...gone("tooltabs")],
+          goneFolders: gone("folders"),
+          splits: nodes,
+        });
+        // A split another device took apart: its panes are separated here.
+        for (const id of gone("splits")) {
+          const mine = latest.current.tabs.splits.find((sp) => splitIdOf(sp) === id);
+          if (mine) for (const tab of leaves(mine)) dispatch({ type: "unsplit", id: tab });
+        }
         await callCore(host, "cloud.sync.ack", { changes: changes.map(({ collection, id, hlc }) => ({ collection, id, hlc })) }, 8000);
         // The new state is read after React has applied the change.
         setTimeout(() => void push(), 300);

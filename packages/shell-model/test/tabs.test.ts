@@ -121,3 +121,12 @@ test("changes from another device add, update and remove tabs and folders", () =
   assert.equal(s.tabs[0]!.folder, undefined);
   assert.equal(s.folders.length, 0);
 });
+
+test("a split from another device joins tabs this device has", () => {
+  let s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test" }), { type: "open", id: "t2", url: "https://two.test" });
+  s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: [], goneFolders: [], splits: [{ axis: "horizontal", children: [{ tab: "t1" }, { tab: "t2" }], fractions: [0.5, 0.5] }] });
+  assert.deepEqual(leaves(s.splits[0]!), ["t1", "t2"]);
+  // A split naming a tab this device doesn't have is not taken.
+  s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: [], goneFolders: [], splits: [{ axis: "vertical", children: [{ tab: "t1" }, { tab: "zz" }], fractions: [0.5, 0.5] }] });
+  assert.equal(s.splits.length, 1);
+});

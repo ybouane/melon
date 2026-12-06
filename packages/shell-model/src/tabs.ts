@@ -76,7 +76,7 @@ export type TabsAction =
   /** Archives the tabs left alone for longer than `after` ms. */
   | { type: "sweep"; now: number; after: number }
   /** Changes made on another device: tabs and folders to add or replace (by id), and ones deleted there. */
-  | { type: "remote"; tabs: readonly Tab[]; folders: readonly Folder[]; goneTabs: readonly string[]; goneFolders: readonly string[] }
+  | { type: "remote"; tabs: readonly Tab[]; folders: readonly Folder[]; goneTabs: readonly string[]; goneFolders: readonly string[]; splits?: readonly PaneNode[] }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
@@ -267,6 +267,13 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         tabs: upsert(state.tabs, action.tabs, (old, n) => ({ ...old, ...n, icon: old.icon, seen: old.seen, asleep: n.pinned ? old.asleep : undefined })),
       };
       for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
+      // A split from elsewhere replaces any local one that shares a pane with it; it only keeps the tabs this device has.
+      for (const node of action.splits ?? []) {
+        const mine = new Set(leaves(node));
+        if (leaves(node).every((id) => next.tabs.some((t) => t.id === id))) {
+          next = { ...next, splits: [...next.splits.filter((sp) => !leaves(sp).some((id) => mine.has(id))), node] };
+        }
+      }
       return { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder) ? { ...t, folder: undefined } : t)) };
     }
     case "archive.clear":
