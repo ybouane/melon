@@ -31,6 +31,8 @@ export type TabsAction =
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
+  /** Puts a tab before another (or last when `before` is absent), as a Favorite or not. */
+  | { type: "reorder"; id: string; before?: string; favorite: boolean }
   /** Takes a tab to another Space; it leaves any split, and is shown there. */
   | { type: "move"; id: string; space: string }
   | { type: "split"; id: string; target: string; edge: PaneEdge }
@@ -103,6 +105,15 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
             : t,
         ),
       };
+    case "reorder": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab || action.before === action.id) return state;
+      const rest = state.tabs.filter((t) => t !== tab);
+      const at = action.before === undefined ? -1 : rest.findIndex((t) => t.id === action.before);
+      const moved = { ...tab, favorite: action.favorite || undefined };
+      const tabs = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
+      return { ...state, tabs };
+    }
     case "move": {
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab || tab.space === action.space) return state;

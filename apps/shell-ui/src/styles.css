@@ -673,3 +673,15 @@ footer .grow {
   margin: 4px 6px;
   background: var(--hover);
 }
+li.row[data-over] {
+  box-shadow: 0 -2px 0 var(--text);
+}
+.favorites .hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 12px;
+  text-align: center;
+  color: var(--soft);
+  border: 1px dashed var(--soft);
+  border-radius: 10px;
+}

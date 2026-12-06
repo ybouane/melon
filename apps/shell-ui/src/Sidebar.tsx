@@ -46,6 +46,36 @@ export function Sidebar(props: Props) {
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
 
+  // Drag and drop: a row or tile dropped on another goes before it; the tiles' area makes a Favorite; a Space button
+  // takes the tab there.
+  const [over, setOver] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const drag = (id: string) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData("text/melon-tab", id);
+      setDragging(true);
+    },
+    onDragEnd: () => setDragging(false),
+  });
+  const drop = (key: string, favorite: boolean, before?: string) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!e.dataTransfer.types.includes("text/melon-tab")) return;
+      e.preventDefault();
+      setOver(key);
+    },
+    onDragLeave: () => setOver((now) => (now === key ? null : now)),
+    onDrop: (e: React.DragEvent) => {
+      const id = e.dataTransfer.getData("text/melon-tab");
+      setOver(null);
+      if (id) {
+        e.preventDefault();
+        e.stopPropagation();
+        dispatch({ type: "reorder", id, before, favorite });
+      }
+    },
+  });
+
   const item = (run: () => void) => {
     run();
     setMenu(null);
@@ -93,11 +123,14 @@ export function Sidebar(props: Props) {
           (active && toolFor(active.url)?.name) ||
           "Search or enter address"}
       </button>
-      {favorites.length > 0 && (
-        <div className="favorites">
+      {(favorites.length > 0 || dragging) && (
+        <div className="favorites" {...drop("favorites", true)}>
+          {favorites.length === 0 && <p className="hint">Drop a tab here to make it a Favorite</p>}
           {favorites.map((t) => (
             <button
               key={t.id}
+              {...drag(t.id)}
+              {...drop(`f${t.id}`, true, t.id)}
               title={label(t)}
               className={t.id === activeId ? "tile selected" : "tile"}
               onClick={() => dispatch({ type: "select", id: t.id })}
@@ -116,13 +149,16 @@ export function Sidebar(props: Props) {
         <Icon name="plus" size={14} />
         New Tab
       </button>
-      <ul>
+      <ul {...drop("end", false)}>
         {rows.map((group) => {
           const main = group.find((t) => t.id === activeId) ?? group[0]!;
           const others = group.filter((t) => t !== main);
           return (
             <li
               key={group[0]!.id}
+              {...drag(main.id)}
+              {...drop(`r${main.id}`, false, main.id)}
+              data-over={over === `r${main.id}` || undefined}
               className={group.some((t) => t.id === activeId) ? "row selected" : "row"}
               onContextMenu={openMenu(main)}
             >
@@ -147,6 +183,11 @@ export function Sidebar(props: Props) {
           <button
             key={s.id}
             title={s.name}
+            onDragOver={(e) => e.dataTransfer.types.includes("text/melon-tab") && e.preventDefault()}
+            onDrop={(e) => {
+              const id = e.dataTransfer.getData("text/melon-tab");
+              if (id) dispatch({ type: "move", id, space: s.id });
+            }}
             className={s.id === space?.id ? "space selected" : "space"}
             onClick={() => dispatch({ type: "space", space: s.id })}
             onContextMenu={(e) => {
