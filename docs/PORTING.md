@@ -244,5 +244,13 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
   in the command bar (Claude, ChatGPT, Perplexity) open it too. Import from other browsers uses Chrome's importer.
   Notifications use Chrome's message center. The host browser knows its native window (`SetNativeWindow`, shared with macOS).
 
-Not done yet: Linux shell, x64 build (in progress), internal `melon://start|history|bookmarks` pages, sidebar folders,
-Task Manager window, DevTools docking, sync/remote/account UI, hover cards, auto-update.
+- Also done: docked DevTools (`devtools_dock.cc`), Chrome's Task Manager (Shift+Esc), `melon://history|bookmarks|passwords|downloads`
+  mapped to Chrome's pages, sidebar tab folders, the archive (tabs idle for 12 h), a now-playing card, remote Spaces and
+  Settings ▸ Connections (servers, pairing, tunnel/direct), self-update (`core/src/appupdate`, signed feed, helper started by
+  Task Scheduler so it survives the browser), and Settings ▸ Account & Sync (`Account.tsx`: sign in by emailed code, vault
+  key, devices) with the sync bridge (`Sync.ts`: snapshots of Spaces, folders and tabs, remote changes applied and acked).
+  Verified against a local melon-cloud (sign-in, key creation, "Up to date"); applying another device's changes in the shell
+  is covered by the reducer test and the Core's two-device test, not yet by a two-machine run. Tool tabs and splits don't sync yet.
+
+Not done yet: Linux shell, x64 build (deferred until the arm64 features are done), signed installer and exe icon check,
+official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
