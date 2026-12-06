@@ -12,6 +12,7 @@ import { SettingsPanel } from "./SettingsPanel.js";
 import { searchURL, useSettings } from "./settings.js";
 import { SpaceEditor } from "./SpaceEditor.js";
 import { Downloads } from "./Downloads.js";
+import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
 import { isToolURL, toolFor, toolURL } from "./tools.js";
@@ -41,6 +42,7 @@ export function App({ host }: { host: Host }) {
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [dragTab, setDragTab] = useState(false);
+  const [welcome, setWelcome] = useState(needsOnboarding);
   const [switcher, setSwitcher] = useState<{ list: string[]; at: number } | null>(null);
   const recent = useRef<string[]>([]);
   const [edge, setEdge] = useState<{ tab: string; edge: PaneEdge } | null>(null);
@@ -86,7 +88,7 @@ export function App({ host }: { host: Host }) {
   const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
   const barOpen = bar?.target;
   useLayoutEffect(() => {
-    const box = barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : card.current;
+    const box = welcome ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : card.current;
     if (!box) return command({ type: "overlay.set", rect: null });
     const { x, y, width, height } = box.getBoundingClientRect();
     command({
@@ -99,7 +101,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab, switcher]);
+  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab, switcher, welcome]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -396,6 +398,7 @@ export function App({ host }: { host: Host }) {
           }}
         />
       )}
+      {welcome && <Onboarding ref={card} finish={() => setWelcome(false)} />}
       {switcher && !bar && (
         <div ref={card} className="switcher" role="listbox">
           {switcher.list.map((id, i) => {

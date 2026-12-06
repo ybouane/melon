@@ -221,3 +221,24 @@ Tracked per platform once Phase 3 starts: sidebar, Spaces, tabs, folders, favori
 find, permissions, extensions · splits and tab management · command bar, overlays, hover cards, menus · terminal,
 editor, files, git, agents, notes · remote servers, SSH, sync · settings, onboarding, import · passwords and autofill ·
 updates.
+
+## Windows status
+
+What the Windows shell does today, all verified on a Windows 11 ARM64 machine with screenshots (`tooling/win/scenarios`):
+
+- Window: Chromium Views window with Windows glass (Mica, Mica Alt, Acrylic or none; Settings), the Space gradient, saved
+  position/size/maximized state, one shell UI (`apps/shell-ui`) over native pages.
+- Pages: every Space is a Chrome profile (or shares the Default one); pages are real tabs of a hidden host `Browser`, so
+  `chrome.tabs`, DevTools and `chrome://` pages work. Alerts, downloads (silent, with a panel), find in page, zoom,
+  permission prompts, a save/update password prompt (Chrome's password manager with the shell's own card).
+- Sidebar: Favorites tiles, pinned tabs that sleep when closed, rows with spinner/sound/mute, tab context menus (native
+  Windows menus through `menu.show`), drag to reorder, favorite, pin, or move to a Space, Space editor, split rows.
+- Splits: nested split grid, pane headers, drag a tab to a pane edge to split, move out of a split, dividers.
+- Command bar with tabs, commands, Chrome pages and search; Ctrl+Tab most-recently-used switcher; first-run guide.
+- Extensions: toolbar buttons per profile and popups in a bubble (`extension_actions.cc`).
+- Tools: terminal, editor, files, git and agents are the Core's web apps at `melon://<tool>/`, launched by the shell
+  (`core_process.cc`) with a DPAPI-sealed key.
+- Packaging: `tooling/win/package.sh` makes a zip with `install.ps1` (per-user install and Start menu shortcut).
+
+Not done yet: Linux shell, x64 build, internal `melon://start|history|bookmarks` pages, Little Melon and Quick Ask,
+sync/remote/account UI, import from other browsers, hover cards, auto-update, toasts for notifications.
