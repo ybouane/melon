@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "build/build_config.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/no_destructor.h"
@@ -45,7 +46,6 @@
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_util.h"
-#include "net/socket/unix_domain_client_socket_posix.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/resource_request_body.h"
@@ -54,9 +54,22 @@
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_WIN)
+#include "melon/embedder/core_pipe_client_win.h"
+#else
+#include "net/socket/unix_domain_client_socket_posix.h"
+#endif
+
 namespace melon {
 
 namespace {
+
+// The link to the Core: a unix-domain socket, and a named pipe on Windows.
+#if BUILDFLAG(IS_WIN)
+using CoreSocket = CorePipeClient;
+#else
+using CoreSocket = net::UnixDomainClientSocket;
+#endif
 
 constexpr int kReadSize = 64 * 1024;
 constexpr uint32_t kPipeCapacity = 256 * 1024;
@@ -144,7 +157,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
   }
 
   void StartConnect() {
-    socket_ = std::make_unique<net::UnixDomainClientSocket>(
+    socket_ = std::make_unique<CoreSocket>(
         socket_path_, /*use_abstract_namespace=*/false);
     int rc = socket_->Connect(base::BindOnce(&MelonURLLoader::OnConnect,
                                              weak_factory_.GetWeakPtr()));
@@ -430,7 +443,7 @@ class MelonURLLoader : public network::mojom::URLLoader {
 
   mojo::Receiver<network::mojom::URLLoader> receiver_;
   mojo::Remote<network::mojom::URLLoaderClient> client_;
-  std::unique_ptr<net::UnixDomainClientSocket> socket_;
+  std::unique_ptr<CoreSocket> socket_;
   std::string socket_path_;
   int connect_attempts_ = 0;
   static constexpr int kConnectRetries = 60;

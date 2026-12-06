@@ -49,6 +49,12 @@ source_set("melon_embedder") {
     "melon_url_loader_factory.cc",
     "melon_url_loader_factory.h",
   ]
+  if (is_win) {
+    sources += [
+      "core_pipe_client_win.cc",
+      "core_pipe_client_win.h",
+    ]
+  }
 
   # AppKit for NSView/NSWindow; the rest are the Chromium layers the engine drives.
   frameworks = [
