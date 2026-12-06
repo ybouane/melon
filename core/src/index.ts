@@ -4,6 +4,7 @@
  * or orchestrator; it exists because renderers can't touch the OS. Boots the modules and the
  * state-sync bridge, then waits.
  */
+import { isEntry } from "./platform.js";
 import { EventBus } from "./bus.js";
 import { loadConfig } from "./config.js";
 import { createContext } from "./ctx.js";
@@ -115,7 +116,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 // cli.ts (`melon-service serve` boots through it), and every bundled module there shares the executable's
 // import.meta.url, which would otherwise start a second, desktop-style Core next to the server.
 const isMain =
-  !isCompiled && (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("index.ts"));
+  !isCompiled && (isEntry(import.meta.url, process.argv[1]) || !!process.argv[1]?.endsWith("index.ts"));
 if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   pinCloudBuildFromEnv(); // and the official build's cloud key

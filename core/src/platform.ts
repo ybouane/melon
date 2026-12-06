@@ -5,6 +5,7 @@
  */
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { pathToFileURL } from "node:url";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -93,4 +94,12 @@ export function zipCommands(file: string, items: string[], platform: NodeJS.Plat
  */
 export function isNamedPipe(path: string): boolean {
   return /^\\\\[.?]\\pipe\\/i.test(path);
+}
+
+/**
+ * Whether the module at `moduleUrl` is the program Node was started with (`process.argv[1]`). A Windows path is not
+ * what follows `file://` in its URL, so the path is turned into a URL rather than pasted into one.
+ */
+export function isEntry(moduleUrl: string, argv1: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  return !!argv1 && pathToFileURL(argv1, { windows: platform === "win32" }).href === moduleUrl;
 }

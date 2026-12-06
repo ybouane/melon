@@ -30,7 +30,7 @@
  *   linux   x64 | arm64                    glibc 2.28+  official Node (built on RHEL 8)
  *   linux   x64-glibc217                   glibc 2.17+  unofficial-builds.nodejs.org glibc-217 Node (CentOS 7, AL2)
  *   linux   x64-musl | arm64-musl          musl 1.2.3+  official (x64) / unofficial (arm64) musl Node (Alpine 3.17+)
- *   windows x64 | arm64                    build it on Windows
+ *   windows x64 | arm64                    official Node, node-pty's own prebuilds; from any machine, without symlinks
  * Every Linux target is built from any machine (macOS too): the only native addon left, node-pty, is cross-compiled
  * with a pinned, checksum-verified Zig (zig c++) against glibc 2.17 or musl, so its glibc floor never depends on the
  * build machine. SQLite is Node's built-in node:sqlite. Provider SDK binaries (Claude Code, Codex) are left out: the
@@ -147,7 +147,9 @@ let nodeHome = "";
 if (runtime === "bun") await stageBun();
 else {
   console.log(`==> deploying production dependencies`);
-  run("pnpm", ["--filter", "@melon/core", "deploy", "--prod", join(stage, "app")], { cwd: root });
+  // Windows can't count on unpacking symlinks: a flat node_modules there.
+  const linker = os === "windows" ? ["--config.node-linker=hoisted"] : [];
+  run("pnpm", ["--filter", "@melon/core", ...linker, "deploy", "--prod", join(stage, "app")], { cwd: root });
   // CORE_VERSION is read from the deployed package.json: stamp the release version there.
   const appPkg = join(stage, "app", "package.json");
   writeFileSync(appPkg, JSON.stringify({ ...JSON.parse(readFileSync(appPkg, "utf8")), version }, null, 2));
@@ -172,7 +174,14 @@ else {
     if (musl) bundleMuslLibs(join(stage, "node", "lib"));
     checkLinuxBinaries([join(stage, "node", "bin", "node"), join(stage, "app", "node_modules", "node-pty", "build", "Release", "pty.node")], arch === "x64-glibc217" ? "2.17" : "2.28");
   }
-  if (os === hostOs && cpu === hostArch() && !argv.includes("--with-provider-bins")) {
+  if (os === "windows" && !argv.includes("--with-provider-bins")) {
+    for (const scope of ["@anthropic-ai", "@openai"]) {
+      const dir = join(stage, "app", "node_modules", scope);
+      if (!existsSync(dir)) continue;
+      for (const d of readdirSync(dir))
+        if (/^claude-agent-sdk-[a-z]+-|^codex-(darwin|linux|win32)-/.test(d)) rmSync(join(dir, d), { recursive: true, force: true });
+    }
+  } else if (os === hostOs && cpu === hostArch() && !argv.includes("--with-provider-bins")) {
     // The provider SDKs vendor whole CLIs (Claude Code ≈ 210 MB, Codex ≈ 200 MB). As in T3 Code, the runtime drives the
     // CLIs installed where it runs (detect.ts finds claude/codex, including Codex inside ChatGPT.app), so they're left out.
     const store = join(stage, "app", "node_modules", ".pnpm");
@@ -184,6 +193,8 @@ else {
   writeLauncher("node/lib", `"$DIR/node/bin/node" "$DIR/app/dist/cli.js"`);
 }
 
+// Command links in node_modules/.bin are symlinks, which Windows may refuse to unpack; nothing runs them there.
+if (os === "windows") rmSync(join(stage, "app", "node_modules", ".bin"), { recursive: true, force: true });
 // A non-HFS volume (e.g. an external SSD) keeps xattrs as real `._*` files: they're not part of the runtime.
 run("find", [stage, "-name", "._*", "-delete"]);
 // Links into pruned or workspace-only packages dangle once installed (some still resolve here, into the repo): drop
@@ -377,14 +388,13 @@ function download(url, dest, want) {
 
 /** Building for another OS/CPU than this machine: swap the host's platform packages for the target's. */
 async function crossTarget() {
-  if (os === "windows") throw new Error("cross-building a windows runtime isn't supported; build it on windows");
   if (os === "darwin") throw new Error(`build the darwin/${arch} runtime on a Mac of that architecture`);
   const app = join(stage, "app");
   const store = join(app, "node_modules", ".pnpm");
   const hostTag = `${hostPlatform()}-${hostArch()}`;
   console.log(`==> cross-target ${os}/${arch}: removing ${hostTag} binaries`);
   // Platform packages of the host (provider SDK binaries, ripgrep): drop them and their links.
-  for (const d of readdirSync(store)) if (d.includes(`-${hostPlatform()}-`) || d.includes(`-${hostTag}@`)) rmSync(join(store, d), { recursive: true, force: true });
+  for (const d of existsSync(store) ? readdirSync(store) : []) if (d.includes(`-${hostPlatform()}-`) || d.includes(`-${hostTag}@`)) rmSync(join(store, d), { recursive: true, force: true });
   for (const scope of ["@anthropic-ai", "@openai", "@vscode"]) {
     const dir = join(app, "node_modules", scope);
     if (!existsSync(dir)) continue;
@@ -393,10 +403,11 @@ async function crossTarget() {
   // ripgrep for the target (search): its platform package from the npm registry, checked against the lockfile's
   // integrity. The Linux binaries are static, so the glibc and musl builds share them.
   const rgVer = JSON.parse(readFileSync(realpath(join(app, "node_modules", "@vscode", "ripgrep", "package.json")), "utf8")).version;
-  const rgPkg = `@vscode/ripgrep-${os}-${cpu}`;
+  const rgOs = os === "windows" ? "win32" : os;
+  const rgPkg = `@vscode/ripgrep-${rgOs}-${cpu}`;
   const tgz = join(work, execFileSync("npm", ["pack", `${rgPkg}@${rgVer}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop());
   checkLockIntegrity(`${rgPkg}@${rgVer}`, tgz);
-  const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${os}-${cpu}`);
+  const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${rgOs}-${cpu}`);
   mkdirSync(rgDir, { recursive: true });
   run("tar", ["-xzf", tgz, "-C", rgDir, "--strip-components", "1"]);
 }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe } from "../src/platform.js";
+import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe, isEntry } from "../src/platform.js";
 
 test("platform: the data folder follows each system's convention", () => {
   assert.equal(defaultHome("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/Melon");
@@ -59,4 +59,11 @@ test("a Windows named pipe is told apart from a socket file", () => {
   assert.equal(isNamedPipe("\\\\.\\pipe\\melon-1a2b"), true);
   assert.equal(isNamedPipe("/tmp/melon.sock"), false);
   assert.equal(isNamedPipe("C:\\Users\\me\\melon.sock"), false);
+});
+
+test("the program Node was started with is recognised, whatever its path looks like", () => {
+  assert.equal(isEntry("file:///C:/melon/app/dist/index.js", "C:\\melon\\app\\dist\\index.js", "win32"), true);
+  assert.equal(isEntry("file:///opt/my%20melon/index.js", "/opt/my melon/index.js", "linux"), true);
+  assert.equal(isEntry("file:///opt/melon/index.js", "/opt/melon/cli.js", "linux"), false);
+  assert.equal(isEntry("file:///opt/melon/index.js", undefined, "linux"), false);
 });
