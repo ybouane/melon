@@ -85,6 +85,8 @@ source_set("melon_desktop") {
     "shell/profile_defaults.h",
     "shell/permissions.h",
     "shell/host_browser.h",
+    "shell/devtools_dock.cc",
+    "shell/devtools_dock.h",
     "shell/shell_ui.cc",
     "shell/shell_view.cc",
     "shell/shell_view.h",

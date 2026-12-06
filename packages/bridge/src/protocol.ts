@@ -39,6 +39,8 @@ export type Command =
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
   | { type: "page.peek"; page: PageId; url: string }
   | { type: "page.mute"; page: PageId; muted: boolean }
+  | { type: "page.devtools"; page: PageId }
+  | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
@@ -57,7 +59,7 @@ export type Command =
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
   /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
   | { type: "overlay.set"; rect: (Rect & { radius: number }) | null }
-  | { type: "window.minimize" | "window.toggleMaximize" | "window.close" }
+  | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
   | { type: "window.material"; material: Material };
 
 export interface PageState {

@@ -1,5 +1,5 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { leaves, onScreen, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
@@ -16,12 +16,15 @@ interface Props {
   page?: Partial<PageState>;
   pages: Record<string, Partial<PageState>>;
   mute(id: string, muted: boolean): void;
+  media(id: string, action: "play" | "pause" | "next" | "previous"): void;
+  showArchive(): void;
   dragging(on: boolean): void;
   extensions: readonly { id: string; name: string; icon: string }[];
   runExtension(id: string, at: DOMRect): void;
   openExtensions(): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
+  devtools(id: string): void;
   newTab(): void;
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
@@ -82,7 +85,7 @@ export function Sidebar(props: Props) {
       props.dragging(false);
     },
   });
-  const drop = (key: string, favorite: boolean, before?: string, pin = false) => ({
+  const drop = (key: string, favorite: boolean, before?: string, pin = false, folder?: string) => ({
     onDragOver: (e: React.DragEvent) => {
       if (!e.dataTransfer.types.includes("text/melon-tab")) return;
       e.preventDefault();
@@ -96,26 +99,64 @@ export function Sidebar(props: Props) {
         e.preventDefault();
         e.stopPropagation();
         dispatch({ type: "reorder", id, before, favorite, pinned: pin });
+        if (pin && before) dispatch({ type: "folder.set", id, folder });
       }
     },
   });
+
+  const folders = tabs.folders.filter((f) => f.space === tabs.space);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const newFolder = (tab?: string) => {
+    const id = crypto.randomUUID();
+    dispatch({ type: "folder.new", id, name: "New Folder", tab });
+    setRenaming(id);
+  };
+  const folderMenu = (id: string) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    props.menu(e, [
+      { label: "Rename Folder", run: () => setRenaming(id) },
+      { label: "New Folder", run: () => newFolder() },
+      null,
+      { label: "Delete Folder", run: () => dispatch({ type: "folder.delete", id }) },
+    ]);
+  };
+
+  // The tab that last played sound stays in the now-playing card until it is dismissed.
+  const [media, setMedia] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => {
+    const playing = Object.entries(props.pages).find(([, p]) => p.audible);
+    if (playing) {
+      setMedia(playing[0]);
+      setDismissed(false);
+    }
+  }, [props.pages]);
+  const shownNow = new Set(onScreen(tabs) ? leaves(onScreen(tabs)!) : []);
+  const mediaTab = media && !dismissed && !shownNow.has(media) ? tabs.tabs.find((t) => t.id === media && !t.asleep) : undefined;
+  const mediaState = media ? props.pages[media] : undefined;
 
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
     const entries: MenuEntry[] = [
       { label: tab.favorite ? "Remove from Favorites" : "Add to Favorites", run: () => dispatch({ type: "favorite", id: tab.id, favorite: !tab.favorite }) },
       { label: tab.pinned ? "Unpin Tab" : "Pin Tab", run: () => dispatch({ type: "pin", id: tab.id, pinned: !tab.pinned }) },
+      ...(tab.folder
+        ? [{ label: "Remove from Folder", run: () => dispatch({ type: "folder.set", id: tab.id }) }]
+        : [{ label: "Add to New Folder", run: () => newFolder(tab.id) }]),
+      ...folders.filter((f) => f.id !== tab.folder).map((f) => ({ label: `Move to Folder: ${f.name}`, run: () => dispatch({ type: "folder.set", id: tab.id, folder: f.id }) })),
     ];
     if (!toolFor(tab.url)) {
       entries.push(
         { label: "Reload", run: () => props.reload(tab.id) },
         { label: "Duplicate", run: () => dispatch({ type: "open", id: crypto.randomUUID(), url: tab.url }) },
+        { label: "Inspect", run: () => props.devtools(tab.id) },
         { label: "Copy Link", run: () => void navigator.clipboard?.writeText(tab.url) },
       );
     }
     const elsewhere = props.spaces.filter((s) => s.id !== tab.space);
     if (elsewhere.length) entries.push(null);
     for (const s of elsewhere) entries.push({ label: `Move to ${s.name}`, run: () => dispatch({ type: "move", id: tab.id, space: s.id }) });
+    if (!tab.favorite && !isToolURL(tab.url)) entries.push(null, { label: "Archive Tab", run: () => dispatch({ type: "archive", id: tab.id, at: Date.now() }) });
     entries.push(null, { label: "Close Tab", run: () => dispatch({ type: "close", id: tab.id, force: true }) });
     if (here.length > 1) {
       entries.push({
@@ -140,6 +181,28 @@ export function Sidebar(props: Props) {
       </button>
     );
   };
+
+  const pinnedRow = (t: Tab) => (
+    <li
+      key={t.id}
+      {...drag(t.id)}
+      {...drop(`p${t.id}`, false, t.id, true, t.folder)}
+      data-over={over === `p${t.id}` || undefined}
+      className={(t.id === activeId ? "row selected" : "row") + (t.asleep ? " asleep" : "")}
+      onContextMenu={openMenu(t)}
+    >
+      <button className="title" title={hover(t)} onClick={() => dispatch({ type: "select", id: t.id })}>
+        <TabIcon tab={t} loading={props.pages[t.id]?.loading} />
+        <span>{label(t)}</span>
+      </button>
+      {sound(t.id)}
+      {!t.asleep && (
+        <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
+          <Icon name="xmark" size={11} />
+        </button>
+      )}
+    </li>
+  );
 
   // A split shows as one row, as on macOS.
   const rows: Tab[][] = [];
@@ -212,28 +275,57 @@ export function Sidebar(props: Props) {
         <span>{space?.icon}</span>
         {space?.name}
       </h1>
-      {(pinned.length > 0 || dragging) && (
+      {(pinned.length > 0 || folders.length > 0 || dragging) && (
         <ul className="pinned" {...drop("pinned", false, undefined, true)}>
-          {pinned.length === 0 && <li className="hint">Drop a tab here to pin it</li>}
-          {pinned.map((t) => (
-            <li
-              key={t.id}
-              {...drag(t.id)}
-              {...drop(`p${t.id}`, false, t.id, true)}
-              data-over={over === `p${t.id}` || undefined}
-              className={(t.id === activeId ? "row selected" : "row") + (t.asleep ? " asleep" : "")}
-              onContextMenu={openMenu(t)}
-            >
-              <button className="title" title={hover(t)} onClick={() => dispatch({ type: "select", id: t.id })}>
-                <TabIcon tab={t} loading={props.pages[t.id]?.loading} />
-                <span>{label(t)}</span>
-              </button>
-              {sound(t.id)}
-              {!t.asleep && (
-                <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
-                  <Icon name="xmark" size={11} />
+          {pinned.length === 0 && folders.length === 0 && <li className="hint">Drop a tab here to pin it</li>}
+          {pinned.filter((t) => !t.folder || !folders.some((f) => f.id === t.folder)).map((t) => pinnedRow(t))}
+          {folders.map((f) => (
+            <li key={f.id} className="folder-group">
+              <div
+                className="row folder"
+                data-over={over === `d${f.id}` || undefined}
+                onContextMenu={folderMenu(f.id)}
+                onDragOver={(e) => {
+                  if (!e.dataTransfer.types.includes("text/melon-tab")) return;
+                  e.preventDefault();
+                  setOver(`d${f.id}`);
+                }}
+                onDragLeave={() => setOver((now) => (now === `d${f.id}` ? null : now))}
+                onDrop={(e) => {
+                  const id = e.dataTransfer.getData("text/melon-tab");
+                  setOver(null);
+                  if (id) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    dispatch({ type: "folder.set", id, folder: f.id });
+                  }
+                }}
+              >
+                <button className="title" onClick={() => dispatch({ type: "folder.toggle", id: f.id })} onDoubleClick={() => setRenaming(f.id)}>
+                  <Icon name={f.collapsed ? "chevron.right" : "chevron.down"} size={12} />
+                  <Icon name="folder" size={15} />
+                  {renaming === f.id ? (
+                    <input
+                      autoFocus
+                      defaultValue={f.name}
+                      onFocus={(e) => e.target.select()}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={(e) => {
+                        dispatch({ type: "folder.rename", id: f.id, name: e.target.value.trim() || f.name });
+                        setRenaming(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") e.currentTarget.blur();
+                        if (e.key === "Escape") setRenaming(null);
+                        e.stopPropagation();
+                      }}
+                    />
+                  ) : (
+                    <span>{f.name}</span>
+                  )}
                 </button>
-              )}
+              </div>
+              {!f.collapsed && <ul className="in-folder">{pinned.filter((t) => t.folder === f.id).map((t) => pinnedRow(t))}</ul>}
             </li>
           ))}
         </ul>
@@ -272,6 +364,41 @@ export function Sidebar(props: Props) {
           );
         })}
       </ul>
+      {rows.length > 0 && (pinned.length > 0 || folders.length > 0) && (
+        <button
+          className="clear"
+          title="Archive the tabs above"
+          onClick={() => rows.flat().forEach((t) => !isToolURL(t.url) && dispatch({ type: "archive", id: t.id, at: Date.now() }))}
+        >
+          <Icon name="archivebox" size={12} /> Clear
+        </button>
+      )}
+      {mediaTab && (
+        <div className="nowplaying">
+          <button className="np-title" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
+            <TabIcon tab={mediaTab} size={16} />
+            <span>{label(mediaTab)}</span>
+          </button>
+          <button aria-label="Previous" onClick={() => props.media(mediaTab.id, "previous")}>
+            <Icon name="backward.end" size={13} />
+          </button>
+          <button
+            aria-label={mediaState?.audible ? "Pause" : "Play"}
+            onClick={() => props.media(mediaTab.id, mediaState?.audible ? "pause" : "play")}
+          >
+            <Icon name={mediaState?.audible ? "pause" : "play"} size={14} />
+          </button>
+          <button aria-label="Next" onClick={() => props.media(mediaTab.id, "next")}>
+            <Icon name="forward.end" size={13} />
+          </button>
+          <button aria-label={mediaState?.muted ? "Unmute tab" : "Mute tab"} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
+            <Icon name={mediaState?.muted ? "speaker.slash" : "speaker.wave"} size={13} />
+          </button>
+          <button aria-label="Close player" onClick={() => setDismissed(true)}>
+            <Icon name="xmark" size={11} />
+          </button>
+        </div>
+      )}
       <footer>
         {props.spaces.map((s) => (
           <button
@@ -298,6 +425,9 @@ export function Sidebar(props: Props) {
         <span className="grow" />
         <button aria-label="Settings" title="Settings (Ctrl+,)" className="space" onClick={props.openSettings}>
           <Icon name="gear" size={15} />
+        </button>
+        <button aria-label="Archived tabs" title="Archived tabs" className="space" onClick={props.showArchive}>
+          <Icon name="archivebox" size={15} />
         </button>
         {props.downloads.length > 0 && (
           <button

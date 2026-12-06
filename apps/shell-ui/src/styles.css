@@ -398,8 +398,8 @@ kbd {
   color: var(--soft);
 }
 .start .logo {
-  font-size: 76px;
-  line-height: 1.2;
+  width: 112px;
+  height: 112px;
   filter: drop-shadow(0 6px 10px rgb(0 0 0 / 30%));
 }
 .start h2 {
@@ -1055,4 +1055,100 @@ li.row.asleep {
   background: #fff;
   color: #1b1b24;
   font-weight: 600;
+}
+
+.archive input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 6px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  border: 0;
+}
+.archive ul {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.archive li button.what {
+  background: none;
+  text-align: left;
+  padding: 0;
+}
+.archive li:hover {
+  background: var(--hover);
+  border-radius: 8px;
+}
+.archive .wide {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+  background: var(--hover);
+}
+.folder .title input {
+  flex: 1;
+  min-width: 0;
+  background: var(--hover);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.folder-group {
+  list-style: none;
+}
+.in-folder {
+  margin: 0 0 0 14px;
+  padding: 0;
+  list-style: none;
+  border-left: 1px solid var(--hover);
+}
+.sidebar .clear {
+  align-self: stretch;
+  margin: 2px 8px;
+  padding: 3px 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+  color: var(--soft);
+  font-size: 11px;
+  background: none;
+  border-top: 1px solid var(--hover);
+}
+.sidebar .clear:hover {
+  color: var(--text);
+}
+.nowplaying {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 4px 8px;
+  padding: 5px 6px;
+  border-radius: 12px;
+  background: var(--hover);
+}
+.nowplaying button {
+  background: none;
+  padding: 4px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+}
+.nowplaying button:hover {
+  background: var(--hover);
+}
+.nowplaying .np-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-start;
+}
+.nowplaying .np-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 }

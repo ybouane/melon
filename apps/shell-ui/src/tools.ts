@@ -22,3 +22,17 @@ export const toolFor = (url: string) => TOOLS.find((t) => url.startsWith(`melon:
 /** A new tool tab's address. Each terminal tab is its own shell session. */
 export const toolURL = (kind: ToolKind) =>
   kind === "terminal" ? `melon://terminal/?sid=${crypto.randomUUID()}` : `melon://${kind}/`;
+
+// Melon's own pages are Chrome's pages here (history, bookmarks, the password manager); settings is the shell's panel.
+const INTERNAL: Record<string, string> = {
+  "melon://history": "chrome://history",
+  "melon://bookmarks": "chrome://bookmarks",
+  "melon://passwords": "chrome://password-manager",
+  "melon://downloads": "chrome://downloads",
+};
+export const internalPage = (url: string): string | "settings" | "start" | undefined => {
+  const key = url.replace(/\/+$/, "").toLowerCase();
+  if (key === "melon://settings") return "settings";
+  if (key === "melon://start") return "start";
+  return INTERNAL[key];
+};

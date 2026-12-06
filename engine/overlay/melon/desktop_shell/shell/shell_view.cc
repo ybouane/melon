@@ -16,6 +16,9 @@
 #include "chrome/common/chrome_paths.h"
 #include "ui/display/screen.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "content/public/browser/media_session.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "components/zoom/page_zoom.h"
 #include "content/public/common/page_zoom.h"
 #include "components/find_in_page/find_notification_details.h"
@@ -542,6 +545,8 @@ void ShellView::RemovePage(const std::string& id) {
   if (it == pages_.end()) {
     return;
   }
+  CloseDevTools(id);
+  frames_.erase(id);
   views::WebView* view = it->second->view();
   if (auto* helper = find_in_page::FindTabHelper::FromWebContents(
           it->second->contents())) {
@@ -604,8 +609,11 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
   // Developer tools.
   if (contents && !is_tool &&
       (key == ui::VKEY_F12 || (ctrl && shift && key == ui::VKEY_I))) {
-    DevToolsWindow::OpenDevToolsWindow(
-        contents, DevToolsOpenedByAction::kMainMenuOrMainShortcut);
+    ToggleDevTools(IdOf(contents));
+    return Result::HANDLED;
+  }
+  if (shift && !ctrl && key == ui::VKEY_ESCAPE && !hosts_.empty() && hosts_.begin()->second->browser()) {
+    chrome::OpenTaskManager(hosts_.begin()->second->browser());
     return Result::HANDLED;
   }
   if (!ctrl || alt) {
@@ -710,6 +718,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     SetFrames(command);
   } else if (type == "overlay.set") {
     SetOverlay(command);
+  } else if (type == "window.taskManager") {
+    if (!hosts_.empty() && hosts_.begin()->second->browser()) {
+      chrome::OpenTaskManager(hosts_.begin()->second->browser());
+    }
   } else if (type == "window.minimize") {
     widget->Minimize();
   } else if (type == "window.toggleMaximize") {
@@ -729,6 +741,22 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       const GURL url(String(command, "url"));
       if (url.SchemeIsHTTPOrHTTPS()) {
         PeekAt(String(command, "page"), url);
+      }
+    } else if (type == "page.devtools") {
+      ToggleDevTools(String(command, "page"));
+    } else if (type == "page.media") {
+      // Play, pause, next and previous for whatever the page is playing.
+      const std::string action = String(command, "action");
+      if (auto* session = content::MediaSession::GetIfExists(page->contents())) {
+        if (action == "pause") {
+          session->Suspend(content::MediaSession::SuspendType::kUI);
+        } else if (action == "play") {
+          session->Resume(content::MediaSession::SuspendType::kUI);
+        } else if (action == "next") {
+          session->DidReceiveAction(media_session::mojom::MediaSessionAction::kNextTrack);
+        } else if (action == "previous") {
+          session->DidReceiveAction(media_session::mojom::MediaSessionAction::kPreviousTrack);
+        }
       }
     } else if (type == "page.mute") {
       page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
@@ -869,6 +897,66 @@ void ShellView::CreatePage(const base::DictValue& command) {
   pages_[id]->Load(allowed ? url : GURL("about:blank"));
 }
 
+// A page, with developer tools under it if they are open.
+void ShellView::PlaceFrame(const std::string& id) {
+  auto page = pages_.find(id);
+  auto frame = frames_.find(id);
+  if (page == pages_.end() || frame == frames_.end()) {
+    return;
+  }
+  gfx::Rect rect = frame->second;
+  auto docked = devtools_.find(id);
+  if (docked != devtools_.end()) {
+    const int tools = rect.height() * 2 / 5;
+    docked->second.view->SetBoundsRect(
+        gfx::Rect(rect.x(), rect.bottom() - tools, rect.width(), tools));
+    docked->second.view->SetVisible(true);
+    rect.set_height(rect.height() - tools);
+  }
+  page->second->view()->SetBoundsRect(rect);
+  page->second->view()->SetVisible(true);
+}
+
+void ShellView::ToggleDevTools(const std::string& id) {
+  auto page = pages_.find(id);
+  if (page == pages_.end()) {
+    return;
+  }
+  if (devtools_.contains(id)) {
+    CloseDevTools(id);
+    PlaceFrame(id);
+    return;
+  }
+  auto* view = AddChildView(std::make_unique<views::WebView>(
+      page->second->contents()->GetBrowserContext()));
+  auto dock = DevToolsDock::Create(
+      page->second->contents(), view,
+      base::BindRepeating(
+          [](base::WeakPtr<ShellView> shell, std::string id) {
+            if (shell) {
+              shell->CloseDevTools(id);
+              shell->PlaceFrame(id);
+            }
+          },
+          weak_factory_.GetWeakPtr(), id));
+  if (!dock) {
+    RemoveChildViewT(view);
+    return;
+  }
+  devtools_[id] = {std::move(dock), view};
+  PlaceFrame(id);
+}
+
+void ShellView::CloseDevTools(const std::string& id) {
+  auto docked = devtools_.find(id);
+  if (docked == devtools_.end()) {
+    return;
+  }
+  views::WebView* view = docked->second.view;
+  devtools_.erase(docked);
+  RemoveChildViewT(view);
+}
+
 void ShellView::SetFrames(const base::DictValue& command) {
   const base::ListValue* frames = command.FindList("frames");
   if (!frames) {
@@ -882,7 +970,8 @@ void ShellView::SetFrames(const base::DictValue& command) {
       continue;
     }
     shown.insert(String(*frame, "page"));
-    page->view()->SetBoundsRect(RectFrom(*frame));
+    frames_[String(*frame, "page")] = RectFrom(*frame);
+    PlaceFrame(String(*frame, "page"));
     page->view()->holder()->SetNativeViewCornerRadii(
         gfx::RoundedCornersF(frame->FindInt("radius").value_or(0)));
     page->view()->SetVisible(true);
@@ -890,6 +979,9 @@ void ShellView::SetFrames(const base::DictValue& command) {
   for (auto& [id, page] : pages_) {
     if (!shown.contains(id)) {
       page->view()->SetVisible(false);
+      if (auto docked = devtools_.find(id); docked != devtools_.end()) {
+        docked->second.view->SetVisible(false);
+      }
     }
   }
   // A page that has just come on screen alone takes the keyboard.

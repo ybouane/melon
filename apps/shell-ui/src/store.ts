@@ -11,7 +11,7 @@ const KEY = "melon.shell.tabs";
 function restore(): TabsState {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "") as TabsState;
-    if (Array.isArray(saved.tabs) && saved.space) return saved;
+    if (Array.isArray(saved.tabs) && saved.space) return { ...saved, folders: saved.folders ?? [], archive: saved.archive ?? [] };
   } catch {
     // Nothing saved yet, or not readable: start empty.
   }
@@ -47,9 +47,19 @@ export function useShell(host: Host, spaces: readonly Space[]) {
         // A tool tab is not brought back: its session is gone with it.
         if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) closed.current.push({ url: tab.url, space: tab.space });
       }
+      // What a tab was last used is kept so the ones left alone can be archived.
+      if (action.type === "select" || action.type === "open") return reduce(state, { ...action, at: Date.now() });
       return reduce(state, action);
     });
   }, []);
+
+  // Tabs left alone for twelve hours are put in the archive, as on macOS.
+  useEffect(() => {
+    const sweep = () => dispatch({ type: "sweep", now: Date.now(), after: 12 * 3600_000 });
+    sweep();
+    const timer = setInterval(sweep, 60_000);
+    return () => clearInterval(timer);
+  }, [dispatch]);
 
   useEffect(() => {
     moving.current = (id) => {

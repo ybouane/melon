@@ -3,6 +3,7 @@
 #define MELON_DESKTOP_SHELL_SHELL_SHELL_VIEW_H_
 
 #include <map>
+#include "melon/desktop_shell/shell/devtools_dock.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -115,6 +116,9 @@ class ShellView : public views::View,
   void CallFromUI(const base::DictValue& command);
   void OnCoreReply(const std::string& id, std::optional<base::DictValue> reply);
   void SetFrames(const base::DictValue& command);
+  void PlaceFrame(const std::string& id);
+  void ToggleDevTools(const std::string& id);
+  void CloseDevTools(const std::string& id);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
 
@@ -130,6 +134,13 @@ class ShellView : public views::View,
   raw_ptr<views::View> glass_ = nullptr;
   std::map<std::string, std::unique_ptr<Page>> pages_;
   std::string focused_page_;
+  // Developer tools docked under a page, and where each page was last put.
+  struct Docked {
+    std::unique_ptr<DevToolsDock> dock;
+    raw_ptr<views::WebView> view;
+  };
+  std::map<std::string, Docked> devtools_;
+  std::map<std::string, gfx::Rect> frames_;
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
   int next_adopted_ = 0;

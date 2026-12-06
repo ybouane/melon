@@ -19,7 +19,32 @@ export interface Tab {
   asleep?: boolean;
   /** The page's icon as a data: URL. */
   icon?: string;
+  /** The sidebar folder the tab is grouped under; a tab in a folder is pinned too. */
+  folder?: string;
+  /** When the tab was last in front or opened (ms); a tab left alone for long is archived. */
+  seen?: number;
 }
+
+/** A named, collapsible group of a Space's pinned tabs. */
+export interface Folder {
+  id: string;
+  space: string;
+  name: string;
+  collapsed?: boolean;
+}
+
+/** A tab put away; it can be opened again. */
+export interface Archived {
+  id: string;
+  space: string;
+  url: string;
+  title: string;
+  icon?: string;
+  /** When it was put away (ms). */
+  at: number;
+}
+
+const ARCHIVE_LIMIT = 200;
 
 export interface TabsState {
   tabs: readonly Tab[];
@@ -28,12 +53,28 @@ export interface TabsState {
   active: Readonly<Record<string, string>>;
   /** Splits; a tab is in at most one, and its Space's. */
   splits: readonly PaneNode[];
+  folders: readonly Folder[];
+  archive: readonly Archived[];
 }
 
 export type TabsAction =
-  | { type: "open"; id: string; url: string; background?: boolean; space?: string }
+  | { type: "open"; id: string; url: string; background?: boolean; space?: string; at?: number }
   | { type: "close"; id: string; force?: boolean }
-  | { type: "select"; id: string }
+  | { type: "select"; id: string; at?: number }
+  | { type: "folder.new"; id: string; name: string; tab?: string; space?: string }
+  | { type: "folder.rename"; id: string; name: string }
+  | { type: "folder.toggle"; id: string }
+  /** Removes a folder; its tabs stay pinned. */
+  | { type: "folder.delete"; id: string }
+  /** Puts a tab in a folder (it becomes pinned), or takes it out. */
+  | { type: "folder.set"; id: string; folder?: string }
+  /** Puts a tab away in the archive and closes it. */
+  | { type: "archive"; id: string; at: number }
+  /** Opens an archived tab again, as the tab `tab`, and takes it off the list. */
+  | { type: "unarchive"; id: string; tab: string }
+  | { type: "archive.clear" }
+  /** Archives the tabs left alone for longer than `after` ms. */
+  | { type: "sweep"; now: number; after: number }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
@@ -47,7 +88,7 @@ export type TabsAction =
   | { type: "unsplit"; id: string }
   | { type: "resize"; path: readonly number[]; delta: number };
 
-export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [] });
+export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [], folders: [], archive: [] });
 
 const splitOf = (state: TabsState, id: string) => state.splits.find((s) => leaves(s).includes(id));
 
@@ -70,7 +111,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     case "open": {
       if (state.tabs.some((t) => t.id === action.id)) return state;
       const space = action.space ?? state.space;
-      const tabs = [...state.tabs, { id: action.id, space, url: action.url, title: "" }];
+      const tabs = [...state.tabs, { id: action.id, space, url: action.url, title: "", seen: action.at }];
       const takesFocus = !action.background || state.active[space] === undefined;
       return { ...state, tabs, active: takesFocus ? { ...state.active, [space]: action.id } : state.active };
     }
@@ -101,7 +142,9 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       if (!tab) return state;
       return {
         ...state,
-        tabs: tab.asleep ? state.tabs.map((t) => (t === tab ? { ...t, asleep: undefined } : t)) : state.tabs,
+        tabs: tab.asleep || action.at !== undefined
+          ? state.tabs.map((t) => (t === tab ? { ...t, asleep: undefined, seen: action.at ?? t.seen } : t))
+          : state.tabs,
         space: tab.space,
         active: { ...state.active, [tab.space]: tab.id },
       };
@@ -128,7 +171,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const rest = state.tabs.filter((t) => t !== tab);
       const at = action.before === undefined ? -1 : rest.findIndex((t) => t.id === action.before);
       const pinned = action.favorite ? false : (action.pinned ?? tab.pinned);
-      const moved = { ...tab, favorite: action.favorite || undefined, pinned: pinned || undefined, home: pinned ? (tab.home ?? tab.url) : undefined, asleep: pinned ? tab.asleep : undefined };
+      const moved = { ...tab, favorite: action.favorite || undefined, pinned: pinned || undefined, home: pinned ? (tab.home ?? tab.url) : undefined, asleep: pinned ? tab.asleep : undefined, folder: pinned ? tab.folder : undefined };
       const tabs = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
       return { ...state, tabs };
     }
@@ -154,7 +197,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         ...state,
         tabs: state.tabs.map((t) =>
           t.id === action.id
-            ? { ...t, pinned: action.pinned || undefined, favorite: undefined, home: action.pinned ? t.url : undefined, asleep: undefined }
+            ? { ...t, pinned: action.pinned || undefined, favorite: undefined, home: action.pinned ? t.url : undefined, asleep: undefined, folder: action.pinned ? t.folder : undefined }
             : t,
         ),
       };
@@ -163,6 +206,64 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         ...state,
         tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, favorite: action.favorite } : t)),
       };
+    case "folder.new": {
+      const space = action.space ?? state.space;
+      const folders = [...state.folders, { id: action.id, space, name: action.name }];
+      const next = { ...state, folders };
+      return action.tab ? reduce(next, { type: "folder.set", id: action.tab, folder: action.id }) : next;
+    }
+    case "folder.rename":
+      return { ...state, folders: state.folders.map((f) => (f.id === action.id ? { ...f, name: action.name } : f)) };
+    case "folder.toggle":
+      return { ...state, folders: state.folders.map((f) => (f.id === action.id ? { ...f, collapsed: !f.collapsed || undefined } : f)) };
+    case "folder.delete":
+      return {
+        ...state,
+        folders: state.folders.filter((f) => f.id !== action.id),
+        tabs: state.tabs.map((t) => (t.folder === action.id ? { ...t, folder: undefined } : t)),
+      };
+    case "folder.set": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab) return state;
+      const folder = action.folder && state.folders.some((f) => f.id === action.folder && f.space === tab.space) ? action.folder : undefined;
+      const tabs = state.tabs.map((t) =>
+        t === tab
+          ? folder
+            ? { ...t, folder, pinned: true, favorite: undefined, home: t.home ?? t.url }
+            : { ...t, folder: undefined }
+          : t,
+      );
+      return { ...state, tabs };
+    }
+    case "archive": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab || tab.favorite || !tab.url || tab.url.startsWith("melon:")) return state;
+      const entry: Archived = { id: tab.id, space: tab.space, url: tab.home ?? tab.url, title: tab.title, icon: tab.icon, at: action.at };
+      const archive = [entry, ...state.archive.filter((a) => a.url !== entry.url || a.space !== entry.space)].slice(0, ARCHIVE_LIMIT);
+      return reduce({ ...state, archive }, { type: "close", id: tab.id, force: true });
+    }
+    case "unarchive": {
+      const entry = state.archive.find((a) => a.id === action.id);
+      if (!entry) return state;
+      const opened = reduce({ ...state, archive: state.archive.filter((a) => a !== entry) }, {
+        type: "open",
+        id: action.tab,
+        url: entry.url,
+        space: entry.space,
+      });
+      return { ...opened, tabs: opened.tabs.map((t) => (t.id === action.tab ? { ...t, title: entry.title, icon: entry.icon } : t)) };
+    }
+    case "archive.clear":
+      return { ...state, archive: [] };
+    case "sweep": {
+      const shown = new Set(Object.values(state.active));
+      const stale = state.tabs.filter(
+        (t) =>
+          !t.pinned && !t.favorite && !t.folder && !shown.has(t.id) && !splitOf(state, t.id) && !t.url.startsWith("melon:") &&
+          t.seen !== undefined && action.now - t.seen > action.after,
+      );
+      return stale.reduce((s, t) => reduce(s, { type: "archive", id: t.id, at: action.now }), state);
+    }
     case "resize": {
       const shown = onScreen(state);
       if (!shown || "tab" in shown) return state;

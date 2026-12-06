@@ -65,3 +65,42 @@ test("a pinned tab closed with force is removed", () => {
   const state = reduce(reduce(two(), { type: "pin", id: "b", pinned: true }), { type: "close", id: "b", force: true });
   assert.equal(state.tabs.some((t) => t.id === "b"), false);
 });
+
+test("a tab in a folder is pinned, sleeps when closed, and leaves with the folder", () => {
+  const state = run(open("a"), { type: "folder.new", id: "f", name: "Work", tab: "a" });
+  const tab = state.tabs[0]!;
+  assert.equal(tab.folder, "f");
+  assert.equal(tab.pinned, true);
+  assert.equal(reduce(state, { type: "close", id: "a" }).tabs[0]!.asleep, true);
+  const gone = reduce(state, { type: "folder.delete", id: "f" });
+  assert.equal(gone.folders.length, 0);
+  assert.equal(gone.tabs[0]!.folder, undefined);
+  assert.equal(gone.tabs[0]!.pinned, true);
+  assert.equal(reduce(state, { type: "folder.toggle", id: "f" }).folders[0]!.collapsed, true);
+  assert.equal(reduce(state, { type: "folder.set", id: "a" }).tabs[0]!.folder, undefined);
+});
+
+test("archiving closes a tab and opening it again brings it back", () => {
+  const state = run(open("a", { at: 0 }), open("b"), { type: "archive", id: "a", at: 5 });
+  assert.equal(state.tabs.some((t) => t.id === "a"), false);
+  assert.equal(state.archive[0]!.url, "u");
+  const back = reduce(state, { type: "unarchive", id: "a", tab: "c" });
+  assert.equal(back.archive.length, 0);
+  assert.equal(back.tabs.some((t) => t.id === "c"), true);
+  assert.equal(reduce(state, { type: "archive.clear" }).archive.length, 0);
+});
+
+test("a sweep archives only tabs left alone, never the ones in front, pinned or tools", () => {
+  const state = run(
+    open("a", { at: 0, url: "ua" }),
+    open("b", { at: 0, url: "ub" }),
+    open("p", { at: 0 }),
+    { type: "pin", id: "p", pinned: true },
+    open("t", { at: 0, url: "melon://terminal/" }),
+    open("fresh", { at: 900 }),
+    { type: "select", id: "fresh", at: 900 },
+  );
+  const swept = reduce(state, { type: "sweep", now: 1000, after: 500 });
+  assert.deepEqual(swept.tabs.map((t) => t.id).sort(), ["fresh", "p", "t"]);
+  assert.deepEqual(swept.archive.map((a) => a.id).sort(), ["a", "b"]);
+});

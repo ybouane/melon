@@ -11,11 +11,12 @@ import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel } from "./SettingsPanel.js";
 import { searchURL, useSettings } from "./settings.js";
 import { SpaceEditor } from "./SpaceEditor.js";
+import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
-import { isToolURL, toolFor, toolURL } from "./tools.js";
+import { internalPage, isToolURL, toolFor, toolURL } from "./tools.js";
 
 const GAP = 8;
 
@@ -39,6 +40,7 @@ export function App({ host }: { host: Host }) {
   const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
+  const [showArchive, setShowArchive] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [dragTab, setDragTab] = useState(false);
@@ -84,6 +86,7 @@ export function App({ host }: { host: Host }) {
   );
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
 
+  const panel = showDownloads || showArchive;
   const ask = permissions.find((p) => p.page === activeId);
   const save = passwords.find((p) => p.page === activeId);
   const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
@@ -102,7 +105,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab, switcher, welcome]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -132,6 +135,7 @@ export function App({ host }: { host: Host }) {
         setBar(null);
         setSwitcher(null);
         setShowDownloads(false);
+        setShowArchive(false);
         setShowSettings(false);
       } else if (name === "settings") setShowSettings(true);
       else if (name === "closeTab" && activeId) dispatch({ type: "close", id: activeId });
@@ -234,7 +238,7 @@ export function App({ host }: { host: Host }) {
           "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
           // A card over the page leaves the page itself as it is.
           "--tint": `${settings.tint}%`,
-          "--hole": (ask || save || showDownloads || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
+          "--hole": (ask || save || panel || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
     >
@@ -283,14 +287,17 @@ export function App({ host }: { host: Host }) {
           navigate={(type) => activeId && command({ type, page: activeId })}
           split={splitWithPrevious}
           reload={(id) => command({ type: "page.reload", page: id })}
+          devtools={(id) => command({ type: "page.devtools", page: id })}
           downloads={downloads}
           showDownloads={() => setShowDownloads((open) => !open)}
+          showArchive={() => setShowArchive((open) => !open)}
+          media={(id, action) => command({ type: "page.media", page: id, action })}
         />
       )}
       <main ref={content}>
         {!shown && (
           <div className="start">
-            <div className="logo">🍉</div>
+            <img className="logo" src="logo.png" alt="" />
             <h2>Melon</h2>
             <p>Your project-centric, AI-first browser.</p>
             <div className="chips">
@@ -397,6 +404,20 @@ export function App({ host }: { host: Host }) {
           />
         </>
       )}
+      {showArchive && !bar && (
+        <>
+          <div className="scrim" onPointerDown={() => setShowArchive(false)} />
+          <Archive
+            ref={card}
+            items={tabs.archive}
+            open={(id) => {
+              dispatch({ type: "unarchive", id, tab: crypto.randomUUID() });
+              setShowArchive(false);
+            }}
+            clear={() => dispatch({ type: "archive.clear" })}
+          />
+        </>
+      )}
       {finding && !bar && activeId && (
         <FindBar
           ref={card}
@@ -423,7 +444,7 @@ export function App({ host }: { host: Host }) {
           })}
         </div>
       )}
-      {save && !ask && !bar && !showDownloads && !finding && !showSettings && (
+      {save && !ask && !bar && !panel && !finding && !showSettings && (
         <div ref={card} className="permission" role="dialog">
           <p className="who">{save.update ? "Update password?" : "Save password?"}</p>
           <p>
@@ -438,7 +459,7 @@ export function App({ host }: { host: Host }) {
           </div>
         </div>
       )}
-      {ask && !bar && !showDownloads && !finding && !showSettings && (
+      {ask && !bar && !panel && !finding && !showSettings && (
         <div ref={card} className="permission" role="dialog">
           <p className="who">{new URL(ask.origin).host || ask.origin}</p>
           <p>wants to</p>
@@ -497,7 +518,11 @@ export function App({ host }: { host: Host }) {
               close={() => setBar(null)}
               select={(id) => dispatch({ type: "select", id })}
               openURL={(url, how) => {
-                if (isToolURL(url)) return;
+                const internal = internalPage(url);
+                if (internal === "settings") return setShowSettings(true);
+                if (internal === "start") return;
+                if (internal) url = internal;
+                else if (isToolURL(url)) return;
                 if (how === "here" && bar.target === "current" && activeId) {
                   command({ type: "page.navigate", page: activeId, url });
                 } else {
