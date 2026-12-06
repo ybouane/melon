@@ -109,7 +109,10 @@ provider installed), Search, Notes, Tasks, a restored tool tab after the Core is
 The shared Core also runs on Ubuntu 24.04 ARM64 from its packaged runtime (RPC over the Unix socket, `node-pty`,
 ripgrep). The Linux shell itself has not been built.
 
-Not there yet: profiles per Space, extensions UI, downloads UI, permission, password and autofill prompts, pinned tabs
+Each Space browses in the profile its record names (`melon-<id>`, as on macOS); New Space can ask for a separate
+one.
+
+Not there yet: extensions UI, downloads UI, permission, password and autofill prompts, pinned tabs
 and folders, the Space editor, pane headers, find, context menus, drag and drop, internal `melon://` pages (history,
 bookmarks, settings), settings, onboarding, import, sync and remote Spaces, installer and branding, an x64 build.
 
