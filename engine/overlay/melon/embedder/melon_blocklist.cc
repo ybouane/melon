@@ -89,7 +89,7 @@ class Blocklist {
   friend class base::NoDestructor<Blocklist>;
   Blocklist() : token_(base::HexEncode(base::RandBytesAsVector(16))) {
     const char* p = getenv("MELON_BLOCKLIST_FILE");
-    if (p) path_ = base::FilePath(p);
+    if (p) path_ = base::FilePath::FromUTF8Unsafe(p);
   }
 
   void Refresh() {

@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 
+#include "build/build_config.h"
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/login_delegate.h"
@@ -40,6 +41,7 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
   // Chrome's throttles + Melon's local blocklist (the Safe Browsing replacement).
   void CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) override;
 
+#if BUILDFLAG(IS_MAC)
   // HTTP 401 auth: show a native username/password dialog (defined in melon_engine.mm so it can use
   // AppKit). The default Mode-B path returned nullptr, so basic/digest-protected sites silently failed.
   std::unique_ptr<content::LoginDelegate> CreateLoginDelegate(
@@ -68,6 +70,7 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
   std::unique_ptr<content::HidDelegate> hid_delegate_;
   std::unique_ptr<content::SerialDelegate> serial_delegate_;
   std::unique_ptr<content::BluetoothDelegate> bluetooth_delegate_;
+#endif  // BUILDFLAG(IS_MAC)
 };
 
 }  // namespace melon

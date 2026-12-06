@@ -6,7 +6,6 @@
 #include "melon/embedder/melon_stub_browser_window.h"
 
 #include "base/no_destructor.h"
-#include "melon/embedder/melon_autofill_ui.h"
 
 #include <algorithm>
 #include <utility>
@@ -125,8 +124,10 @@ MelonStubBrowserWindow::MelonStubBrowserWindow() = default;
 
 void MelonStubBrowserWindow::SetHostBrowser(Browser* browser) {
   browser_ = browser;
+#if BUILDFLAG(IS_MAC)
   autofill_handler_ = std::make_unique<melon::MelonAutofillBubbleHandler>();
   if (browser) autofill_handler_->RegisterWith(browser->GetUnownedUserDataHost());
+#endif
 }
 
 MelonStubBrowserWindow::~MelonStubBrowserWindow() = default;
@@ -268,12 +269,20 @@ LocationBar* MelonStubBrowserWindow::GetLocationBar() const {
 
 autofill::AutofillBubbleHandler*
 MelonStubBrowserWindow::GetAutofillBubbleHandler() {
+#if BUILDFLAG(IS_MAC)
   return autofill_handler_.get();
+#else
+  // No card or address prompts yet on this platform.
+  return nullptr;
+#endif
 }
 
 content::KeyboardEventProcessingResult
 MelonStubBrowserWindow::PreHandleKeyboardEvent(
     const input::NativeWebKeyboardEvent& event) {
+  if (key_hook_) {
+    return key_hook_.Run(event);
+  }
   return content::KeyboardEventProcessingResult::NOT_HANDLED;
 }
 
@@ -417,8 +426,48 @@ MelonStubBrowserWindow::GetWebContentsModalDialogHostFor(
 }
 
 ExclusiveAccessContext* MelonStubBrowserWindow::GetExclusiveAccessContext() {
+#if BUILDFLAG(IS_MAC)
   return nullptr;
+#else
+  return &exclusive_access_context_;
+#endif
 }
+
+#if !BUILDFLAG(IS_MAC)
+Profile* MelonStubBrowserWindow::StubExclusiveAccessContext::GetProfile() {
+  return window_->browser_ ? window_->browser_->GetProfile() : nullptr;
+}
+
+bool MelonStubBrowserWindow::StubExclusiveAccessContext::IsFullscreen() const {
+  return fullscreen_;
+}
+
+void MelonStubBrowserWindow::StubExclusiveAccessContext::EnterFullscreen(const url::Origin&,
+                                                                         ExclusiveAccessBubbleType,
+                                                                         FullscreenTabParams) {
+  fullscreen_ = true;
+}
+
+void MelonStubBrowserWindow::StubExclusiveAccessContext::ExitFullscreen() {
+  fullscreen_ = false;
+}
+
+bool MelonStubBrowserWindow::StubExclusiveAccessContext::IsExclusiveAccessBubbleDisplayed() const {
+  return false;
+}
+
+content::WebContents* MelonStubBrowserWindow::StubExclusiveAccessContext::GetWebContentsForExclusiveAccess() {
+  return window_->ActiveContents();
+}
+
+bool MelonStubBrowserWindow::StubExclusiveAccessContext::CanUserEnterFullscreen() const {
+  return true;
+}
+
+bool MelonStubBrowserWindow::StubExclusiveAccessContext::CanUserExitFullscreen() const {
+  return true;
+}
+#endif  // !BUILDFLAG(IS_MAC)
 
 std::string MelonStubBrowserWindow::GetWorkspace() const {
   return workspace_;

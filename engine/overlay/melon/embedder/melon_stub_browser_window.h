@@ -15,15 +15,19 @@
 #include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "chrome/browser/ui/translate/partial_translate_bubble_model.h"
+#if BUILDFLAG(IS_MAC)
 #include "melon/embedder/melon_autofill_ui.h"
+#endif
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
@@ -68,6 +72,11 @@ class MelonStubBrowserWindow : public BrowserWindow {
   // BrowserView in Mode B, so the window's bounds are approximated by the active tab's content bounds
   // (Melon draws the surrounding chrome natively); good enough for chrome.windows consumers.
   void SetHostBrowser(Browser* browser);
+
+  // The shell's own shortcuts, seen before the page does. Used where the host window has no native menu to take them.
+  using KeyHook = base::RepeatingCallback<content::KeyboardEventProcessingResult(
+      const input::NativeWebKeyboardEvent&)>;
+  void SetKeyHook(KeyHook hook) { key_hook_ = std::move(hook); }
 
   // BrowserWindow:
   void Show() override {}
@@ -215,6 +224,35 @@ class MelonStubBrowserWindow : public BrowserWindow {
   void DeleteBrowserWindow() final;
 
  private:
+  KeyHook key_hook_;
+
+#if !BUILDFLAG(IS_MAC)
+  // Browser reports mouse input over a page to this and dereferences it without asking, so there has to be one.
+  class StubExclusiveAccessContext : public ExclusiveAccessContext {
+   public:
+    explicit StubExclusiveAccessContext(MelonStubBrowserWindow* window) : window_(window) {}
+
+    Profile* GetProfile() override;
+    bool IsFullscreen() const override;
+    void EnterFullscreen(const url::Origin& origin,
+                         ExclusiveAccessBubbleType bubble_type,
+                         FullscreenTabParams fullscreen_tab_params) override;
+    void ExitFullscreen() override;
+    void UpdateExclusiveAccessBubble(const ExclusiveAccessBubbleParams& params,
+                                     ExclusiveAccessBubbleHideCallback first_hide_callback) override {}
+    bool IsExclusiveAccessBubbleDisplayed() const override;
+    void OnExclusiveAccessUserInput() override {}
+    content::WebContents* GetWebContentsForExclusiveAccess() override;
+    bool CanUserEnterFullscreen() const override;
+    bool CanUserExitFullscreen() const override;
+
+   private:
+    raw_ptr<MelonStubBrowserWindow> window_;
+    bool fullscreen_ = false;
+  };
+  StubExclusiveAccessContext exclusive_access_context_{this};
+#endif  // !BUILDFLAG(IS_MAC)
+
   // A no-op LocationBar so GetLocationBar() never returns null (some Browser paths assume it exists).
   class StubLocationBar : public LocationBar {
    public:
@@ -291,7 +329,9 @@ class MelonStubBrowserWindow : public BrowserWindow {
   // Non-owning; the Browser outlives its window, so this is valid for the window's whole lifetime.
   raw_ptr<Browser> browser_ = nullptr;
   // Declared after browser_: unregisters from the Browser's UnownedUserDataHost before anything else goes away.
+#if BUILDFLAG(IS_MAC)
   std::unique_ptr<melon::MelonAutofillBubbleHandler> autofill_handler_;
+#endif
   // One modal-dialog host per WebContents that has needed one (the dialog manager keeps the pointer, so
   // it must outlive the call). Tiny; lives for the host Browser's process-lifetime.
   std::map<content::WebContents*, std::unique_ptr<TabModalDialogHost>>

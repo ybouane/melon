@@ -4,13 +4,17 @@
 
 #include "melon/embedder/melon_content_browser_client.h"
 
-#include "components/permissions/bluetooth_delegate_impl.h"
+#include "build/build_config.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_content_client.h"
-#include "melon/embedder/melon_device_chooser.h"
 #include "melon/embedder/melon_url_loader_factory.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "components/permissions/bluetooth_delegate_impl.h"
+#include "melon/embedder/melon_device_chooser.h"
+#endif
 
 namespace melon {
 
@@ -51,6 +55,7 @@ void MelonContentBrowserClient::CreateThrottlesForNavigation(content::Navigation
   MaybeAddBlocklistThrottle(registry);
 }
 
+#if BUILDFLAG(IS_MAC)
 content::UsbDelegate* MelonContentBrowserClient::GetUsbDelegate() {
   if (!usb_delegate_) usb_delegate_ = std::make_unique<MelonUsbDelegate>();
   return usb_delegate_.get();
@@ -73,5 +78,6 @@ content::BluetoothDelegate* MelonContentBrowserClient::GetBluetoothDelegate() {
   }
   return bluetooth_delegate_.get();
 }
+#endif  // BUILDFLAG(IS_MAC)
 
 }  // namespace melon
