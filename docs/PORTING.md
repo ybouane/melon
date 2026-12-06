@@ -252,5 +252,16 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
   Verified against a local melon-cloud (sign-in, key creation, "Up to date"); applying another device's changes in the shell
   is covered by the reducer test and the Core's two-device test, not yet by a two-machine run..
 
-Not done yet: Linux shell, x64 build (deferred until the arm64 features are done), signed installer and exe icon check,
+- Look and feel (compared with fresh macOS captures, 2026-12-06): the toolbar (back, forward, reload, address, split, page
+  controls) sits over the page as on macOS, the Space name leads the sidebar, rows are 38 px with the close button on the
+  selected row, the footer holds the Spaces with "+" at the right, and the page is inset with rounded corners. The title strip
+  drags the window except where the UI reports buttons (`window.noDrag`). Settings ▸ Appearance has the six backgrounds
+  (Flat, Gradient, Aurora, Glass, Midnight, Paper) with previews, Grain, and the address bar above the page or in the sidebar.
+  The Space editor, command bar and start page follow the macOS ones, and the page controls popover (zoom, view source,
+  print, per-site permissions, security) is native-backed (`page.zoom`, `page.print`, `page.permission`).
+  Still different: context menus are native Windows menus (macOS draws its own glass menus), there is no Cast/record/screenshot
+  quick action yet, and Aurora/Glass use CSS approximations of the macOS drawings.
+
+Not done yet: Linux shell, signed installer and exe icon check,
 official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
+The x64 chrome target builds (`out/win-x64`); it is checked on the ARM VM under emulation.
