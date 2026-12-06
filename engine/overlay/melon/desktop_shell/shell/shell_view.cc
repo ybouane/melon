@@ -723,7 +723,12 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     widget->Close();
   } else if (Page* page = Find(command)) {
     content::NavigationController& history = page->contents()->GetController();
-    if (type == "page.mute") {
+    if (type == "page.peek") {
+      const GURL url(String(command, "url"));
+      if (url.SchemeIsHTTPOrHTTPS()) {
+        PeekAt(String(command, "page"), url);
+      }
+    } else if (type == "page.mute") {
       page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
       page->SendStateNow();
     } else if (type == "page.navigate") {

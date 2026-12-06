@@ -43,6 +43,8 @@ interface Props {
   openURL(url: string, how: "here" | "tab" | "background" | "split"): void;
   openTool(kind: ToolKind, how: "tab" | "split"): void;
   select(id: string): void;
+  /** Looks at an address in Little Melon. */
+  peek(url: string): void;
   close(): void;
 }
 
@@ -65,6 +67,17 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         hint: search ? "Search" : "Go",
         run: () => props.openURL(url, "here"),
       });
+    }
+    // A question, rather than a place or a name, can be put to an AI chat that answers in a small window.
+    if (query.split(/\s+/).length >= 3 || query.endsWith("?")) {
+      const ask = encodeURIComponent(query);
+      for (const [name, url] of [
+        ["Claude", `https://claude.ai/new?q=${ask}`],
+        ["ChatGPT", `https://chatgpt.com/?q=${ask}`],
+        ["Perplexity", `https://www.perplexity.ai/search?q=${ask}`],
+      ] as const) {
+        out.push({ key: `ask-${name}`, icon: "sparkles", title: `Ask ${name}`, hint: "Quick Ask", run: () => props.peek(url) });
+      }
     }
     if (query) {
       for (const tab of props.tabs) {

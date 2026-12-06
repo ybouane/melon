@@ -505,6 +505,7 @@ export function App({ host }: { host: Host }) {
                 }
               }}
               openTool={(kind, how) => openTab(toolURL(kind), how)}
+              peek={(url) => activeId && command({ type: "page.peek", page: activeId, url })}
             />
           )}
         </>

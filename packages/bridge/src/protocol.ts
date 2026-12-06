@@ -36,6 +36,8 @@ export type Command =
   | { type: "extensions.query"; page: PageId }
   /** Clicks an extension's action for a page. The rectangle is its button, which a popup opens beside. */
   | { type: "extension.act"; page: PageId; id: string; x: number; y: number; width: number; height: number }
+  /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
+  | { type: "page.peek"; page: PageId; url: string }
   | { type: "page.mute"; page: PageId; muted: boolean }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
