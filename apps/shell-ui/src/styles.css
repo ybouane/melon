@@ -192,6 +192,9 @@ main {
   background: var(--hover);
   color: var(--soft);
 }
+.address .path {
+  opacity: 0.55;
+}
 .favorites {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

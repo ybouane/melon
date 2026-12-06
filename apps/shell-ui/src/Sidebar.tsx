@@ -46,6 +46,13 @@ interface Props {
   showDownloads(): void;
 }
 
+/** The host in full colour, the path dimmed, like the macOS address bar. */
+function AddressText({ url }: { url: string }) {
+  const rest = url.replace(/^https?:\/\/(www\.)?/, "");
+  const i = rest.search(/[/?#]/);
+  return i < 0 ? <>{rest}</> : <>{rest.slice(0, i)}<span className="path">{rest.slice(i)}</span></>;
+}
+
 /** A tool's address is never shown. */
 const label = (tab: Tab) => tab.title || (toolFor(tab.url)?.name ?? tab.url);
 
@@ -280,7 +287,7 @@ export function Sidebar(props: Props) {
         </button>
       </div>
       <button className="address" onClick={props.editAddress}>
-        {(active && !isToolURL(active.url) && active.url.replace(/^https?:\/\/(www\.)?/, "")) ||
+        {(active && !isToolURL(active.url) && <AddressText url={active.url} />) ||
           (active && toolFor(active.url)?.name) ||
           <>
             <Icon name="magnifyingglass" size={14} /> Search or enter address
