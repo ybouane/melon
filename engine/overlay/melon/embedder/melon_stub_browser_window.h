@@ -77,6 +77,8 @@ class MelonStubBrowserWindow : public BrowserWindow {
   using KeyHook = base::RepeatingCallback<content::KeyboardEventProcessingResult(
       const input::NativeWebKeyboardEvent&)>;
   void SetKeyHook(KeyHook hook) { key_hook_ = std::move(hook); }
+  // The window the host draws in, for what Chrome parents to the browser's window (dialogs, the task manager).
+  void SetNativeWindow(gfx::NativeWindow window) { native_window_ = window; }
 
   // BrowserWindow:
   void Show() override {}

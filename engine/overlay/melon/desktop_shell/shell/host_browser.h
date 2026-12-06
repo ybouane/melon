@@ -7,6 +7,7 @@
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
+#include "ui/gfx/native_ui_types.h"
 
 class Browser;
 class Profile;
@@ -19,6 +20,8 @@ struct NativeWebKeyboardEvent;
 }
 
 namespace melon {
+
+class MelonStubBrowserWindow;
 
 class HostBrowser : public TabStripModelObserver {
  public:
@@ -51,6 +54,9 @@ class HostBrowser : public TabStripModelObserver {
   void Close(content::WebContents* contents);
   // Closes every tab without asking, for shutdown.
   void CloseAll();
+  // The window this browser stands for, which Chrome parents its dialogs to.
+  void SetNativeWindow(gfx::NativeWindow window);
+  Browser* browser() const { return browser_; }
 
   // TabStripModelObserver:
   void OnTabStripModelChanged(TabStripModel* model,
@@ -62,6 +68,7 @@ class HostBrowser : public TabStripModelObserver {
 
   raw_ptr<Delegate> delegate_;
   raw_ptr<Browser> browser_ = nullptr;
+  raw_ptr<MelonStubBrowserWindow> window_ = nullptr;
   bool adding_ = false;
   base::WeakPtrFactory<HostBrowser> weak_factory_{this};
 };

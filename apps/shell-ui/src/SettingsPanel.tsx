@@ -24,6 +24,7 @@ const SHORTCUTS: [string, string][] = [
   ["Open in the background", "Ctrl Enter (command bar)"],
   ["Zoom in, out, reset", "Ctrl +  ·  Ctrl −  ·  Ctrl 0"],
   ["Developer tools", "F12  ·  Ctrl Shift I"],
+  ["Look at a link in Little Melon", "Shift or Alt click"],
   ["Settings", "Ctrl ,"],
 ];
 

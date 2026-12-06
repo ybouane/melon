@@ -31,6 +31,8 @@
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/shell/extension_actions.h"
+#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/little_melon.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "content/public/common/isolated_world_ids.h"
@@ -819,6 +821,9 @@ HostBrowser* ShellView::HostFor(const std::string& profile_id) {
     profile_keep_alives_.push_back(std::make_unique<ScopedProfileKeepAlive>(
         profile, ProfileKeepAliveOrigin::kBrowserWindow));
     host = std::make_unique<HostBrowser>(profile, this);
+    if (GetWidget()) {
+      host->SetNativeWindow(GetWidget()->GetNativeWindow());
+    }
   }
   return host.get();
 }

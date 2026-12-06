@@ -30,6 +30,7 @@ HostBrowser::HostBrowser(Profile* profile, Delegate* delegate)
   auto* window = new MelonStubBrowserWindow();
   params.window = window;
   browser_ = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
+  window_ = window;
   window->SetHostBrowser(browser_);
   window->SetKeyHook(base::BindRepeating(
       [](base::WeakPtr<HostBrowser> self,
@@ -68,6 +69,12 @@ content::WebContents* HostBrowser::AddTab() {
   strip->AppendWebContents(std::move(contents), /*foreground=*/strip->empty());
   adding_ = false;
   return raw;
+}
+
+void HostBrowser::SetNativeWindow(gfx::NativeWindow window) {
+  if (window_) {
+    window_->SetNativeWindow(window);
+  }
 }
 
 void HostBrowser::Activate(content::WebContents* contents) {
