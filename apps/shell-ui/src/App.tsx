@@ -3,7 +3,7 @@ import { showMenu } from "./menu.js";
 import type { Host, Material } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "./icons.js";
+import { Favicon, Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, isLight, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
@@ -14,7 +14,7 @@ import { SpaceEditor } from "./SpaceEditor.js";
 import { Downloads } from "./Downloads.js";
 import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
-import { isToolURL, toolURL } from "./tools.js";
+import { isToolURL, toolFor, toolURL } from "./tools.js";
 
 const GAP = 8;
 
@@ -41,6 +41,8 @@ export function App({ host }: { host: Host }) {
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [dragTab, setDragTab] = useState(false);
+  const [switcher, setSwitcher] = useState<{ list: string[]; at: number } | null>(null);
+  const recent = useRef<string[]>([]);
   const [edge, setEdge] = useState<{ tab: string; edge: PaneEdge } | null>(null);
   const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const content = useRef<HTMLDivElement>(null);
@@ -97,12 +99,16 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab]);
+  }, [command, barOpen, askId, showDownloads, finding, showSettings, area, dragTab, switcher]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
     if (activeId && !barOpen) command({ type: "page.focus", page: activeId });
   }, [command, activeId, barOpen]);
+
+  useEffect(() => {
+    if (activeId) recent.current = [activeId, ...recent.current.filter((id) => id !== activeId)].slice(0, 50);
+  }, [activeId]);
 
   const newTab = useCallback(() => setBar({ target: "new", text: "" }), []);
   const run = useCallback(
@@ -112,6 +118,7 @@ export function App({ host }: { host: Host }) {
         setBar({ target: "current", text: active && !isToolURL(active.url) ? active.url : "" });
       else if (name === "dismiss") {
         setBar(null);
+        setSwitcher(null);
         setShowDownloads(false);
         setShowSettings(false);
       } else if (name === "settings") setShowSettings(true);
@@ -119,15 +126,28 @@ export function App({ host }: { host: Host }) {
       else if (name === "reload" && activeId) command({ type: "page.reload", page: activeId });
       else if (name === "find" && activeId) setFinding(true);
       else if (name === "reopenTab") dispatch({ type: "reopen" });
-      else if (name === "nextTab" || name === "prevTab" || /^tab\d$/.test(name)) {
+      else if (name === "nextTab" || name === "prevTab") {
+        // Most recently used first: the first step goes to the tab before this one; holding Ctrl keeps stepping.
+        const here = tabs.tabs.filter((t) => t.space === tabs.space && !t.asleep);
+        const order = [
+          ...recent.current.filter((id) => here.some((t) => t.id === id)),
+          ...here.map((t) => t.id).filter((id) => !recent.current.includes(id)),
+        ];
+        if (order.length < 2) return;
+        setSwitcher((now) => {
+          const list = now?.list ?? order;
+          const at = now ? now.at : 0;
+          const step = name === "nextTab" ? 1 : -1;
+          return { list, at: (at + step + list.length) % list.length };
+        });
+      } else if (name === "ctrlUp") {
+        setSwitcher((now) => {
+          if (now) dispatch({ type: "select", id: now.list[now.at]! });
+          return null;
+        });
+      } else if (/^tab\d$/.test(name)) {
         const here = tabs.tabs.filter((t) => t.space === tabs.space);
-        const at = here.findIndex((t) => t.id === activeId);
-        const step = name === "nextTab" ? 1 : -1;
-        const target = /^tab\d$/.test(name)
-          ? name === "tab9"
-            ? here[here.length - 1]
-            : here[Number(name.slice(3)) - 1]
-          : here[(at + step + here.length) % here.length];
+        const target = name === "tab9" ? here[here.length - 1] : here[Number(name.slice(3)) - 1];
         if (target) dispatch({ type: "select", id: target.id });
       }
     },
@@ -157,8 +177,13 @@ export function App({ host }: { host: Host }) {
       e.preventDefault();
       run(name);
     };
+    const onUp = (e: KeyboardEvent) => e.key === "Control" && run("ctrlUp");
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onUp);
+    };
   }, [run]);
 
   // A new tab, in front, behind the current one, or split with it.
@@ -358,6 +383,19 @@ export function App({ host }: { host: Host }) {
             setFinding(false);
           }}
         />
+      )}
+      {switcher && !bar && (
+        <div ref={card} className="switcher" role="listbox">
+          {switcher.list.map((id, i) => {
+            const t = tabs.tabs.find((x) => x.id === id);
+            return t ? (
+              <div key={id} className={i === switcher.at ? "chosen" : undefined} role="option" aria-selected={i === switcher.at}>
+                <span className="glyph">{toolFor(t.url) ? <Icon name={toolFor(t.url)!.icon} size={22} /> : <Favicon src={t.icon} size={22} />}</span>
+                <span className="name">{t.title || toolFor(t.url)?.name || t.url}</span>
+              </div>
+            ) : null;
+          })}
+        </div>
       )}
       {save && !ask && !bar && !showDownloads && !finding && !showSettings && (
         <div ref={card} className="permission" role="dialog">

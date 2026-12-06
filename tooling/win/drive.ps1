@@ -5,6 +5,7 @@ Add-Type -Name N -Namespace Drive -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.IntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.IntPtr extra);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
 [DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
@@ -37,6 +38,9 @@ function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
   [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 600
 }
 # SendKeys syntax: ^k is Ctrl+K, {ESC}.
+# Presses a key by its virtual-key code and leaves it held, or lets it go.
+function KeyDown([byte]$vk) { [Drive.N]::keybd_event($vk, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 150 }
+function KeyUp([byte]$vk) { [Drive.N]::keybd_event($vk, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 300 }
 function Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 500 }
 function Shot($name) {
   $b = [System.Windows.Forms.SystemInformation]::VirtualScreen

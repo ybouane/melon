@@ -845,3 +845,47 @@ li.row.asleep {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.switcher {
+  position: fixed;
+  top: 40%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  max-width: min(900px, calc(100% - 60px));
+  padding: 12px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bar);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 40%);
+}
+.switcher > div {
+  width: 120px;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 14px 8px 10px;
+  border-radius: 10px;
+  color: var(--soft);
+}
+.switcher > div.chosen {
+  background: var(--hover);
+  outline: 2px solid var(--accent);
+  color: var(--text);
+}
+.switcher .glyph {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--hover);
+}
+.switcher .name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}

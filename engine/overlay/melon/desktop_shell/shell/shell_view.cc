@@ -504,6 +504,12 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
     content::WebContents* contents,
     const input::NativeWebKeyboardEvent& event) {
   using Result = content::KeyboardEventProcessingResult;
+  // Letting go of Ctrl ends a tab switch.
+  if (event.GetType() == blink::WebInputEvent::Type::kKeyUp &&
+      event.windows_key_code == ui::VKEY_CONTROL) {
+    SendEvent(EventOf("shortcut").Set("name", "ctrlUp"));
+    return Result::NOT_HANDLED;
+  }
   if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
     return Result::NOT_HANDLED;
   }
