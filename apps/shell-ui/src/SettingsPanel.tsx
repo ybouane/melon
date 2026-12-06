@@ -1,6 +1,8 @@
 import type { Material } from "@melon/bridge";
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
+import { Icon } from "./icons.js";
 import { ENGINES, type Settings } from "./settings.js";
+import type { Space } from "./spaces.js";
 
 const MATERIALS: { id: Material; name: string; note: string }[] = [
   { id: "acrylic", name: "Acrylic", note: "Frosted glass, blurs the desktop" },
@@ -9,60 +11,169 @@ const MATERIALS: { id: Material; name: string; note: string }[] = [
   { id: "none", name: "Solid", note: "No transparency" },
 ];
 
+const SHORTCUTS: [string, string][] = [
+  ["Go somewhere, search, run a command", "Ctrl T  ·  Ctrl K"],
+  ["Edit the address", "Ctrl L"],
+  ["Close tab", "Ctrl W"],
+  ["Reopen closed tab", "Ctrl Shift T"],
+  ["Switch to a recent tab", "Ctrl Tab"],
+  ["Go to tab 1–8, last tab", "Ctrl 1–8, Ctrl 9"],
+  ["Reload", "Ctrl R"],
+  ["Find in page", "Ctrl F"],
+  ["Open in a split", "Alt Enter (command bar)"],
+  ["Open in the background", "Ctrl Enter (command bar)"],
+  ["Zoom in, out, reset", "Ctrl +  ·  Ctrl −  ·  Ctrl 0"],
+  ["Developer tools", "F12  ·  Ctrl Shift I"],
+  ["Settings", "Ctrl ,"],
+];
+
+const SECTIONS = [
+  { id: "general", name: "General", icon: "gear" },
+  { id: "appearance", name: "Appearance", icon: "sparkles" },
+  { id: "spaces", name: "Spaces", icon: "folder" },
+  { id: "shortcuts", name: "Shortcuts", icon: "terminal" },
+  { id: "privacy", name: "Privacy", icon: "lock" },
+  { id: "about", name: "About Melon", icon: "globe" },
+] as const;
+
+type Section = (typeof SECTIONS)[number]["id"];
+
 interface Props {
   settings: Settings;
   change(patch: Partial<Settings>): void;
+  spaces: readonly Space[];
+  newSpace(): void;
+  editSpace(id: string): void;
   open(url: string): void;
   close(): void;
 }
 
-/** Melon's own settings: how the window looks and where searches go. Everything else is Chrome's settings page. */
-export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel({ settings, change, open, close }, ref) {
+const Link = ({ label, note, run }: { label: string; note?: string; run(): void }) => (
+  <button className="link" onClick={run}>
+    <span>
+      {label}
+      {note && <small>{note}</small>}
+    </span>
+    <Icon name="chevron.right" size={12} />
+  </button>
+);
+
+/** Melon's own settings, grouped as on macOS. What Chrome already does is one click away on its own pages. */
+export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel(
+  { settings, change, spaces, newSpace, editSpace, open, close },
+  ref,
+) {
+  const [section, setSection] = useState<Section>("general");
+  const chromium = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "";
   return (
     <div ref={ref} className="settings" role="dialog" aria-label="Settings">
-      <header>
-        <h3>Melon Settings</h3>
-        <button aria-label="Close" onClick={close}>
-          ✕
-        </button>
-      </header>
-      <section>
-        <h4>Window</h4>
-        <div className="materials">
-          {MATERIALS.map((m) => (
-            <button
-              key={m.id}
-              className={m.id === settings.material ? "on" : ""}
-              onClick={() => change({ material: m.id })}
-              title={m.note}
-            >
-              <strong>{m.name}</strong>
-              <small>{m.note}</small>
+      <nav>
+        {SECTIONS.map((s) => (
+          <button key={s.id} className={s.id === section ? "on" : undefined} onClick={() => setSection(s.id)}>
+            <Icon name={s.icon} size={15} />
+            {s.name}
+          </button>
+        ))}
+      </nav>
+      <div className="pane">
+        <header>
+          <h3>{SECTIONS.find((s) => s.id === section)!.name}</h3>
+          <button aria-label="Close" onClick={close}>
+            ✕
+          </button>
+        </header>
+        {section === "general" && (
+          <>
+            <h4>Search</h4>
+            <select value={settings.engine} onChange={(e) => change({ engine: e.target.value })}>
+              {ENGINES.map((e) => (
+                <option key={e.name}>{e.name}</option>
+              ))}
+            </select>
+            <h4>Browser</h4>
+            <div className="links">
+              <Link label="Startup, languages, downloads" note="Chrome's settings" run={() => open("chrome://settings")} />
+              <Link label="Downloads location" run={() => open("chrome://settings/downloads")} />
+              <Link label="Languages and spelling" run={() => open("chrome://settings/languages")} />
+              <Link label="Extensions" run={() => open("chrome://extensions")} />
+              <Link label="History" run={() => open("chrome://history")} />
+            </div>
+          </>
+        )}
+        {section === "appearance" && (
+          <>
+            <h4>Window</h4>
+            <div className="materials">
+              {MATERIALS.map((m) => (
+                <button key={m.id} className={m.id === settings.material ? "on" : ""} onClick={() => change({ material: m.id })} title={m.note}>
+                  <strong>{m.name}</strong>
+                  <small>{m.note}</small>
+                </button>
+              ))}
+            </div>
+            <label className="slider">
+              Space color
+              <input type="range" min={0} max={100} value={settings.tint} onChange={(e) => change({ tint: Number(e.target.value) })} />
+              <span>{settings.tint}%</span>
+            </label>
+            <h4>Splits</h4>
+            <label className="check">
+              <input type="checkbox" checked={settings.paneHeaders} onChange={(e) => change({ paneHeaders: e.target.checked })} />
+              Show a header above each pane
+            </label>
+          </>
+        )}
+        {section === "spaces" && (
+          <>
+            <div className="links">
+              {spaces.map((s) => (
+                <Link key={s.id} label={`${s.icon ?? ""} ${s.name}`.trim()} note={s.folder?.path ?? "No folder"} run={() => editSpace(s.id)} />
+              ))}
+            </div>
+            <button className="add" onClick={newSpace}>
+              <Icon name="plus" size={13} /> New Space
             </button>
-          ))}
-        </div>
-        <label className="slider">
-          Space color
-          <input type="range" min={0} max={100} value={settings.tint} onChange={(e) => change({ tint: Number(e.target.value) })} />
-          <span>{settings.tint}%</span>
-        </label>
-      </section>
-      <section>
-        <h4>Search</h4>
-        <select value={settings.engine} onChange={(e) => change({ engine: e.target.value })}>
-          {ENGINES.map((e) => (
-            <option key={e.name}>{e.name}</option>
-          ))}
-        </select>
-      </section>
-      <section>
-        <h4>Browser</h4>
-        <div className="links">
-          <button onClick={() => open("chrome://settings")}>Privacy, passwords, languages…</button>
-          <button onClick={() => open("chrome://extensions")}>Extensions</button>
-          <button onClick={() => open("chrome://history")}>History</button>
-        </div>
-      </section>
+          </>
+        )}
+        {section === "shortcuts" && (
+          <table>
+            <tbody>
+              {SHORTCUTS.map(([what, keys]) => (
+                <tr key={what}>
+                  <td>{what}</td>
+                  <td>
+                    <kbd>{keys}</kbd>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {section === "privacy" && (
+          <div className="links">
+            <Link label="Clear browsing data" run={() => open("chrome://settings/clearBrowserData")} />
+            <Link label="Cookies and site data" run={() => open("chrome://settings/cookies")} />
+            <Link label="Site permissions" run={() => open("chrome://settings/content")} />
+            <Link label="Passwords" note="Saved on this computer, encrypted" run={() => open("chrome://password-manager/passwords")} />
+            <Link label="Security" run={() => open("chrome://settings/security")} />
+          </div>
+        )}
+        {section === "about" && (
+          <>
+            <p className="about">
+              <strong>Melon</strong>
+              <br />
+              The browser built around your projects.
+              <br />
+              <small>Chromium {chromium}</small>
+            </p>
+            <div className="links">
+              <Link label="Version details" run={() => open("chrome://version")} />
+              <Link label="Open source licenses" run={() => open("chrome://credits")} />
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 });

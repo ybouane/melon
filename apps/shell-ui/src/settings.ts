@@ -15,10 +15,12 @@ export interface Settings {
   /** How strongly the Space's color covers it, 0 to 100. */
   tint: number;
   engine: string;
+  /** The strip above each pane of a split. */
+  paneHeaders: boolean;
 }
 
 const KEY = "melon.shell.settings";
-const DEFAULTS: Settings = { material: "acrylic", tint: 78, engine: ENGINES[0].name };
+const DEFAULTS: Settings = { material: "acrylic", tint: 78, engine: ENGINES[0].name, paneHeaders: true };
 
 function load(): Settings {
   try {

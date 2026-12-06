@@ -24,7 +24,7 @@ const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
   `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
 const PAGE_RADIUS = 10;
 /** The strip above each pane of a split: its tab's name, and closing it. */
-const HEADER = 28;
+const HEADER_HEIGHT = 28;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
@@ -72,6 +72,7 @@ export function App({ host }: { host: Host }) {
   }, []);
 
   const split = layout.panes.length > 1;
+  const HEADER = settings.paneHeaders ? HEADER_HEIGHT : 0;
   const frames = JSON.stringify(
     layout.panes.map(({ tab, ...box }) => ({
       page: tab,
@@ -304,6 +305,7 @@ export function App({ host }: { host: Host }) {
         )}
       </main>
       {split &&
+        HEADER > 0 &&
         !dragTab &&
         layout.panes.map((p) => {
           const tab = tabs.tabs.find((t) => t.id === p.tab);
@@ -368,6 +370,15 @@ export function App({ host }: { host: Host }) {
             ref={card}
             settings={settings}
             change={change}
+            spaces={spaces}
+            newSpace={() => {
+              setShowSettings(false);
+              setBar({ target: "space" });
+            }}
+            editSpace={(id) => {
+              setShowSettings(false);
+              setBar({ target: "space", id });
+            }}
             close={() => setShowSettings(false)}
             open={(url) => {
               setShowSettings(false);
