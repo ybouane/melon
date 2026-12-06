@@ -15,8 +15,20 @@ export interface Rect {
 
 export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "blur";
 
+export type CoreMethod = "spaces.list" | "spaces.create" | "spaces.update" | "spaces.delete" | "spaces.reorder";
+
+export interface PageContext {
+  spaceId: string;
+  theme: "light" | "dark";
+}
+
+export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { message?: string } };
+
 export type Command =
-  | { type: "page.create"; page: PageId; profile: string; url: string }
+  /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
+  | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  /** One Core call; the native side allows only the Space methods and answers with core.result. */
+  | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus"; page: PageId }
@@ -48,6 +60,8 @@ export type Event =
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }
+  /** `reply` is absent when the Core could not be reached. */
+  | { type: "core.result"; id: string; reply?: CoreReply }
   | { type: "shortcut"; name: string }
   | { type: "window.state"; width: number; height: number; maximized: boolean; active: boolean };
 

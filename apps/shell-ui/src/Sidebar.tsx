@@ -2,17 +2,28 @@ import type { PageState } from "@melon/bridge";
 import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
-import { SPACES, type Space } from "./store.js";
+import type { Space } from "./spaces.js";
+import { isToolURL, toolFor } from "./tools.js";
 
 interface Props {
   tabs: TabsState;
-  space: Space;
+  spaces: readonly Space[];
+  space?: Space;
+  newSpace(): void;
   page?: Partial<PageState>;
   dispatch(action: TabsAction): void;
   newTab(): void;
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   split(): void;
+}
+
+/** A tool's address is never shown. */
+const label = (tab: Tab) => tab.title || (toolFor(tab.url)?.name ?? tab.url);
+
+function TabIcon({ tab, size }: { tab: Tab; size?: number }) {
+  const tool = toolFor(tab.url);
+  return tool ? <Icon name={tool.icon} size={size} /> : <Favicon src={tab.icon} size={size} />;
 }
 
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
@@ -69,26 +80,28 @@ export function Sidebar(props: Props) {
         </button>
       </div>
       <button className="address" onClick={props.editAddress}>
-        {active?.url.replace(/^https?:\/\/(www\.)?/, "") || "Search or enter address"}
+        {(active && !isToolURL(active.url) && active.url.replace(/^https?:\/\/(www\.)?/, "")) ||
+          (active && toolFor(active.url)?.name) ||
+          "Search or enter address"}
       </button>
       {favorites.length > 0 && (
         <div className="favorites">
           {favorites.map((t) => (
             <button
               key={t.id}
-              title={t.title || t.url}
+              title={label(t)}
               className={t.id === activeId ? "tile selected" : "tile"}
               onClick={() => dispatch({ type: "select", id: t.id })}
               onContextMenu={openMenu(t)}
             >
-              <Favicon src={t.icon} size={18} />
+              <TabIcon tab={t} size={18} />
             </button>
           ))}
         </div>
       )}
       <h1>
-        <span>{space.icon}</span>
-        {space.name}
+        <span>{space?.icon}</span>
+        {space?.name}
       </h1>
       <button className="row new" onClick={props.newTab}>
         <Icon name="plus" size={14} />
@@ -106,11 +119,11 @@ export function Sidebar(props: Props) {
             >
               <button className="title" onClick={() => dispatch({ type: "select", id: main.id })}>
                 {group.map((t) => (
-                  <Favicon key={t.id} src={t.icon} />
+                  <TabIcon key={t.id} tab={t} />
                 ))}
                 <span>
-                  {main.title || main.url}
-                  {others.length > 0 && <small>with {others.map((t) => t.title || t.url).join(", ")}</small>}
+                  {label(main)}
+                  {others.length > 0 && <small>with {others.map(label).join(", ")}</small>}
                 </span>
               </button>
               <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: main.id })}>
@@ -121,16 +134,19 @@ export function Sidebar(props: Props) {
         })}
       </ul>
       <footer>
-        {SPACES.map((s) => (
+        {props.spaces.map((s) => (
           <button
             key={s.id}
             title={s.name}
-            className={s.id === space.id ? "space selected" : "space"}
+            className={s.id === space?.id ? "space selected" : "space"}
             onClick={() => dispatch({ type: "space", space: s.id })}
           >
-            {s.icon}
+            {s.icon || s.name.slice(0, 1).toUpperCase()}
           </button>
         ))}
+        <button aria-label="New Space" title="New Space" className="space" onClick={props.newSpace}>
+          <Icon name="plus" size={14} />
+        </button>
       </footer>
       {menu && (
         <div
