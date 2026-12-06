@@ -66,6 +66,11 @@ export function useSpaces(host: Host) {
     return () => void (gone = true);
   }, [host]);
 
+  /** Reads the Spaces again (after another device changed them). */
+  const reload = useCallback(async () => {
+    setSpaces(await callCore<Space[]>(host, "spaces.list", {}, 4000));
+  }, [host]);
+
   const create = useCallback(
     async (input: SpaceInput) => {
       const space = await callCore<Space>(host, "spaces.create", {
@@ -99,5 +104,5 @@ export function useSpaces(host: Host) {
     [host],
   );
 
-  return { spaces, create, update, remove };
+  return { spaces, create, update, remove, reload };
 }

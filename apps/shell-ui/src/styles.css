@@ -1264,3 +1264,7 @@ li.row.asleep {
   font-weight: 400;
   opacity: 0.8;
 }
+
+.account form.row { display: flex; gap: 8px; margin: 8px 0; }
+.account form.row input { flex: 1; }
+.account .words { font-family: ui-monospace, Consolas, monospace; padding: 10px 12px; border-radius: 8px; background: var(--hover, rgba(0, 0, 0, 0.06)); line-height: 1.6; user-select: text; white-space: normal; overflow-wrap: anywhere; }

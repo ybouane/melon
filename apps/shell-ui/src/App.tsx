@@ -7,6 +7,7 @@ import { Favicon, Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
 import { callCore } from "./core.js";
+import { useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
@@ -34,12 +35,13 @@ const BAR_RADIUS = 12;
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
 
 export function App({ host }: { host: Host }) {
-  const { spaces, create, update, remove } = useSpaces(host);
+  const { spaces, create, update, remove, reload } = useSpaces(host);
   const [preview, setPreview] = useState<string>();
   const [showSettings, setShowSettings] = useState(false);
   const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
   const { settings, change } = useSettings(applyMaterial);
   const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
+  useCloudSync(host, tabs, spaces, dispatch, reload);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [showArchive, setShowArchive] = useState(false);

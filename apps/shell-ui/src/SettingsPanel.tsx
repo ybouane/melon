@@ -1,4 +1,5 @@
 import type { Host, Material } from "@melon/bridge";
+import { Account } from "./Account.js";
 import { Connections } from "./Connections.js";
 import { UpdatesSection, type Update } from "./Updates.js";
 import { forwardRef, useState } from "react";
@@ -34,6 +35,7 @@ const SECTIONS = [
   { id: "general", name: "General", icon: "gear" },
   { id: "appearance", name: "Appearance", icon: "sparkles" },
   { id: "spaces", name: "Spaces", icon: "folder" },
+  { id: "account", name: "Account & Sync", icon: "lock" },
   { id: "connections", name: "Connections", icon: "globe" },
   { id: "shortcuts", name: "Shortcuts", icon: "terminal" },
   { id: "privacy", name: "Privacy", icon: "lock" },
@@ -143,6 +145,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
             </button>
           </>
         )}
+        {section === "account" && <Account host={host} />}
         {section === "connections" && <Connections host={host} />}
         {section === "shortcuts" && (
           <table>
