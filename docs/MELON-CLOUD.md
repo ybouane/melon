@@ -20,6 +20,7 @@ Account & Sync section in Settings, no sync, no announcements, no update checks,
     exists on this device.
   * Records are end-to-end encrypted (`Cloud/CloudVault.swift`, spec: [SYNC-E2E.md](SYNC-E2E.md)); nothing is sent or
     applied until this Mac holds the account key.
+* **Core client**: the same account/vault/sync behaviour as a Core module for the Windows/Linux shells: [CLOUD-CORE.md](CLOUD-CORE.md).
 * **Announcements** (`Cloud/CloudMessages.swift`): optional cards in the sidebar and on the new-tab page.
 * **Melon Server discovery**: the hosted service only helps devices find a Melon Server and never carries remote
   traffic. Contract: [REMOTE-PROTOCOL.md](REMOTE-PROTOCOL.md); architecture: [MELON-REMOTE.md](MELON-REMOTE.md).
