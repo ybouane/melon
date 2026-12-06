@@ -264,4 +264,5 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
 
 Not done yet: Linux shell, signed installer and exe icon check,
 official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
-The x64 chrome target builds (`out/win-x64`); it is checked on the ARM VM under emulation.
+The x64 chrome target builds (`out/win-x64`) and starts and shows the shell on the ARM VM under emulation (checked once; the
+first launch of freshly copied files takes minutes). x64 needs its own `core.sh` run and `build.sh chrome` to pick up the current shell UI.
