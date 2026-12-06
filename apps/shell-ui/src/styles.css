@@ -341,7 +341,7 @@ main {
 }
 .command-bar {
   position: fixed;
-  top: 110px;
+  top: 100px;
   left: 50%;
   width: min(1000px, calc(100% - 48px));
   max-width: 760px;
@@ -361,12 +361,12 @@ main {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 16px 20px;
   border-bottom: 1px solid rgb(255 255 255 / 10%);
 }
 .bar-input input {
   flex: 1;
-  font: 18px "Segoe UI", system-ui, sans-serif;
+  font: 22px "Segoe UI", system-ui, sans-serif;
   color: inherit;
   background: none;
   border: 0;
@@ -383,10 +383,10 @@ main {
   display: flex;
   align-items: center;
   gap: 14px;
-  height: 40px;
+  height: 46px;
   padding: 0 12px;
   border-radius: 9px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .bar-row span {
   flex: 1;
