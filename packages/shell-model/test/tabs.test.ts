@@ -104,3 +104,20 @@ test("a sweep archives only tabs left alone, never the ones in front, pinned or 
   assert.deepEqual(swept.tabs.map((t) => t.id).sort(), ["fresh", "p", "t"]);
   assert.deepEqual(swept.archive.map((a) => a.id).sort(), ["a", "b"]);
 });
+
+test("changes from another device add, update and remove tabs and folders", () => {
+  let s = reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test" });
+  s = reduce(s, {
+    type: "remote",
+    tabs: [{ id: "t1", space: "a", url: "https://one.test/x", title: "One" }, { id: "t2", space: "a", url: "https://two.test", title: "Two", pinned: true, folder: "f1", asleep: true }],
+    folders: [{ id: "f1", space: "a", name: "Docs" }],
+    goneTabs: [],
+    goneFolders: [],
+  });
+  assert.deepEqual(s.tabs.map((t) => t.id), ["t1", "t2"]);
+  assert.equal(s.tabs[0]!.url, "https://one.test/x");
+  s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: ["t1"], goneFolders: ["f1"] });
+  assert.deepEqual(s.tabs.map((t) => t.id), ["t2"]);
+  assert.equal(s.tabs[0]!.folder, undefined);
+  assert.equal(s.folders.length, 0);
+});

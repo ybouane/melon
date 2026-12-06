@@ -75,6 +75,8 @@ export type TabsAction =
   | { type: "archive.clear" }
   /** Archives the tabs left alone for longer than `after` ms. */
   | { type: "sweep"; now: number; after: number }
+  /** Changes made on another device: tabs and folders to add or replace (by id), and ones deleted there. */
+  | { type: "remote"; tabs: readonly Tab[]; folders: readonly Folder[]; goneTabs: readonly string[]; goneFolders: readonly string[] }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
@@ -252,6 +254,20 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         space: entry.space,
       });
       return { ...opened, tabs: opened.tabs.map((t) => (t.id === action.tab ? { ...t, title: entry.title, icon: entry.icon } : t)) };
+    }
+    case "remote": {
+      const upsert = <T extends { id: string }>(list: readonly T[], incoming: readonly T[], merge: (old: T, next: T) => T) => {
+        const known = new Set(list.map((x) => x.id));
+        return [...list.map((x) => { const n = incoming.find((i) => i.id === x.id); return n ? merge(x, n) : x; }), ...incoming.filter((i) => !known.has(i.id))];
+      };
+      let next: TabsState = {
+        ...state,
+        folders: upsert(state.folders.filter((f) => !action.goneFolders.includes(f.id)), action.folders, (_, n) => n),
+        // The local page's own state (icon, last use, whether its page is closed) survives an update from elsewhere.
+        tabs: upsert(state.tabs, action.tabs, (old, n) => ({ ...old, ...n, icon: old.icon, seen: old.seen, asleep: n.pinned ? old.asleep : undefined })),
+      };
+      for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
+      return { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder) ? { ...t, folder: undefined } : t)) };
     }
     case "archive.clear":
       return { ...state, archive: [] };
