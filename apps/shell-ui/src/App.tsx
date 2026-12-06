@@ -42,11 +42,35 @@ export function App({ host }: { host: Host }) {
   const { settings, change } = useSettings(applyMaterial);
   const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   useCloudSync(host, tabs, spaces, dispatch, reload);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
+  // The title strip drags the window except where there are buttons and the address field.
+  const noDrag = useRef("");
+  useEffect(() => {
+    const report = () => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      });
+      const key = JSON.stringify(rects);
+      if (key !== noDrag.current) {
+        noDrag.current = key;
+        command({ type: "window.noDrag", rects });
+      }
+    };
+    report();
+    const observer = new MutationObserver(report);
+    observer.observe(document.querySelector(".titlebar")!, { childList: true, subtree: true, attributes: true });
+    window.addEventListener("resize", report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", report);
+    };
+  }, [command, collapsed, slot]);
   const [dragTab, setDragTab] = useState(false);
   const [welcome, setWelcome] = useState(needsOnboarding);
   const [switcher, setSwitcher] = useState<{ list: string[]; at: number } | null>(null);
@@ -266,6 +290,7 @@ export function App({ host }: { host: Host }) {
       }
     >
       <header className="titlebar">
+        <div className="toolbar" ref={setSlot} />
         <button
           className="toggle"
           aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
@@ -288,8 +313,10 @@ export function App({ host }: { host: Host }) {
           </button>
         </div>
       </header>
-      {!collapsed && (
+      {(
         <Sidebar
+          slot={slot}
+          hidden={collapsed}
           tabs={tabs}
           spaces={spaces}
           space={space}

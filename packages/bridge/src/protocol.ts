@@ -60,6 +60,8 @@ export type Command =
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
   /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
   | { type: "overlay.set"; rect: (Rect & { radius: number }) | null }
+  /** Where the UI has buttons in the title strip; the rest of the strip drags the window. */
+  | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
   | { type: "window.material"; material: Material };
 

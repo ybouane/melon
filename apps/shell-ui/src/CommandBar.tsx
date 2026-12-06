@@ -169,18 +169,10 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           >
             {row.favicon ? <Favicon src={row.favicon} size={18} /> : <Icon name={row.icon} size={18} />}
             <span>{row.title}</span>
-            {i === index && <kbd>↵</kbd>}
+            <em className="ret">↩</em>
           </li>
         ))}
       </ul>
-      <footer className="bar-hints">
-        <span>↵ Open</span>
-        <span>Alt+↵ Split</span>
-        <span>Ctrl+↵ Background</span>
-        <span className="esc">
-          <kbd>esc</kbd> Close
-        </span>
-      </footer>
     </div>
   );
 });

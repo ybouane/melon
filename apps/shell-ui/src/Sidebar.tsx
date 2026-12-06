@@ -1,12 +1,17 @@
 import type { DownloadState, PageState } from "@melon/bridge";
 import { leaves, onScreen, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import type { Space } from "./spaces.js";
 import { isToolURL, toolFor } from "./tools.js";
 
 interface Props {
+  /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
+  slot: HTMLElement | null;
+  /** The sidebar is hidden but still owns the toolbar. */
+  hidden?: boolean;
   tabs: TabsState;
   spaces: readonly Space[];
   space?: Space;
@@ -221,43 +226,20 @@ export function Sidebar(props: Props) {
   }
 
   return (
-    <nav className="sidebar">
-      <div className="controls">
-        <span />
-        <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
-          <Icon name="chevron.left" />
-        </button>
-        <button aria-label="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
-          <Icon name="chevron.right" />
-        </button>
-        <button
-          aria-label={page?.loading ? "Stop" : "Reload"}
-          disabled={!activeId}
-          onClick={() => props.navigate(page?.loading ? "page.stop" : "page.reload")}
-        >
-          <Icon name={page?.loading ? "xmark" : "arrow.clockwise"} />
-        </button>
-        <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
-          <Icon name="rectangle.split.2x1" />
-        </button>
-      </div>
-      <button className="address" onClick={props.editAddress}>
-        {(active && !isToolURL(active.url) && active.url.replace(/^https?:\/\/(www\.)?/, "")) ||
-          (active && toolFor(active.url)?.name) ||
-          "Search or enter address"}
-      </button>
-      {props.extensions.length > 0 && (
-        <div className="extensions">
-          {props.extensions.map((x) => (
-            <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
-              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={16} />}
-            </button>
-          ))}
-          <button title="Manage extensions" aria-label="Manage extensions" onClick={props.openExtensions}>
-            <Icon name="puzzle" size={15} />
+    <nav className={props.hidden ? "sidebar hidden" : "sidebar"}>
+      <h1>
+        <span>{space?.icon}</span>
+        {space?.name}
+        {space?.folder?.environmentId && (
+          <button
+            className={`remote ${props.connection?.state ?? "offline"}`}
+            title={props.connection?.detail ?? props.connection?.state ?? "Not connected"}
+            onClick={() => props.setConnected(props.connection?.state === "disconnected" || props.connection?.state === "offline" || !props.connection)}
+          >
+            {props.connection?.state === "connected" ? "Connected" : props.connection?.state === "connecting" || props.connection?.state === "reconnecting" ? "Connecting…" : "Connect"}
           </button>
-        </div>
-      )}
+        )}
+      </h1>
       {(favorites.length > 0 || dragging) && (
         <div className="favorites" {...drop("favorites", true)}>
           {favorites.length === 0 && <p className="hint">Drop a tab here to make it a Favorite</p>}
@@ -276,19 +258,43 @@ export function Sidebar(props: Props) {
           ))}
         </div>
       )}
-      <h1>
-        <span>{space?.icon}</span>
-        {space?.name}
-        {space?.folder?.environmentId && (
-          <button
-            className={`remote ${props.connection?.state ?? "offline"}`}
-            title={props.connection?.detail ?? props.connection?.state ?? "Not connected"}
-            onClick={() => props.setConnected(props.connection?.state === "disconnected" || props.connection?.state === "offline" || !props.connection)}
-          >
-            {props.connection?.state === "connected" ? "Connected" : props.connection?.state === "connecting" || props.connection?.state === "reconnecting" ? "Connecting…" : "Connect"}
+      {props.slot && createPortal(<>
+      <div className="controls">
+        <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
+          <Icon name="chevron.left" />
+        </button>
+        <button aria-label="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
+          <Icon name="chevron.right" />
+        </button>
+        <button
+          aria-label={page?.loading ? "Stop" : "Reload"}
+          disabled={!activeId}
+          onClick={() => props.navigate(page?.loading ? "page.stop" : "page.reload")}
+        >
+          <Icon name={page?.loading ? "xmark" : "arrow.clockwise"} />
+        </button>
+      </div>
+      <button className="address" onClick={props.editAddress}>
+        {(active && !isToolURL(active.url) && active.url.replace(/^https?:\/\/(www\.)?/, "")) ||
+          (active && toolFor(active.url)?.name) ||
+          "Search or enter address"}
+      </button>
+      <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
+        <Icon name="rectangle.split.2x1" />
+      </button>
+      {props.extensions.length > 0 && (
+        <div className="extensions">
+          {props.extensions.map((x) => (
+            <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
+              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={16} />}
+            </button>
+          ))}
+          <button title="Manage extensions" aria-label="Manage extensions" onClick={props.openExtensions}>
+            <Icon name="puzzle" size={15} />
           </button>
-        )}
-      </h1>
+        </div>
+      )}
+      </>, props.slot)}
       {(pinned.length > 0 || folders.length > 0 || dragging) && (
         <ul className="pinned" {...drop("pinned", false, undefined, true)}>
           {pinned.length === 0 && folders.length === 0 && <li className="hint">Drop a tab here to pin it</li>}
@@ -439,9 +445,6 @@ export function Sidebar(props: Props) {
             {s.icon || s.name.slice(0, 1).toUpperCase()}
           </button>
         ))}
-        <button aria-label="New Space" title="New Space" className="space" onClick={props.newSpace}>
-          <Icon name="plus" size={14} />
-        </button>
         <span className="grow" />
         <button aria-label="Settings" title="Settings (Ctrl+,)" className="space" onClick={props.openSettings}>
           <Icon name="gear" size={15} />
@@ -459,6 +462,9 @@ export function Sidebar(props: Props) {
             <Icon name="arrow.down" size={15} />
           </button>
         )}
+        <button aria-label="New Space" title="New Space" className="space add" onClick={props.newSpace}>
+          <Icon name="plus" size={14} />
+        </button>
       </footer>
     </nav>
   );

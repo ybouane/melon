@@ -47,7 +47,7 @@ input:focus-visible {
 }
 .shell {
   display: grid;
-  grid: 40px 1fr / 240px 1fr;
+  grid: 48px 1fr / 240px 1fr;
   /* The native material shows through; the Space's color tints it. */
 }
 /* The Space's color; a card over a page cuts the page out so the page isn't tinted. */
@@ -67,7 +67,55 @@ input:focus-visible {
   grid-column: 2;
   grid-row: 1;
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+}
+/* Back, forward, reload, the address, split and extensions, over the page as on macOS. */
+.toolbar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+}
+.toolbar .controls {
+  display: flex;
+  gap: 0;
+}
+.toolbar .address {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  height: 30px;
+  justify-content: center;
+  text-align: center;
+  border-radius: 10px;
+  color: var(--text);
+}
+.toolbar > button,
+.toolbar .controls button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+}
+.toolbar .extensions {
+  display: flex;
+  gap: 2px;
+}
+.toolbar .extensions button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+}
+.sidebar.hidden {
+  display: none;
+}
+.shell.collapsed .titlebar {
+  grid-column: 1 / -1;
+  padding-left: 44px;
 }
 .window-buttons button {
   display: inline-grid;
@@ -84,13 +132,16 @@ input:focus-visible {
 .shell.collapsed {
   grid-template-columns: 0 1fr;
 }
+.shell.collapsed .toggle {
+  left: 8px;
+}
 .shell.collapsed main {
   grid-column: 1 / -1;
 }
 .toggle {
   position: fixed;
-  left: 6px;
-  top: 6px;
+  left: 204px;
+  top: 9px;
   width: 30px;
   height: 28px;
   display: grid;
@@ -104,7 +155,7 @@ main {
   grid-column: 1;
   grid-row: 1 / -1;
   /* The window drags by its top strip, which the controls sit below. */
-  padding: 40px 6px 4px;
+  padding: 52px 8px 4px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -125,7 +176,8 @@ main {
 }
 .address,
 .row {
-  min-height: 34px;
+  min-height: 38px;
+  font-size: 14px;
   flex: none;
   display: flex;
   align-items: center;
@@ -159,9 +211,9 @@ h1 {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 4px 0 0;
-  padding: 0 10px 8px;
-  font-size: 13px;
+  margin: 10px 0 6px;
+  padding: 0 10px 12px;
+  font-size: 14px;
   font-weight: 600;
   border-bottom: 1px solid var(--hover);
 }
@@ -225,11 +277,23 @@ li:hover .x {
 footer {
   display: flex;
   gap: 4px;
+  align-items: center;
+  margin: 0 -8px;
+  padding: 8px 14px 4px;
+  border-top: 1px solid var(--hover);
 }
 .space {
-  width: 32px;
-  height: 32px;
-  font-size: 15px;
+  width: 38px;
+  height: 36px;
+  font-size: 16px;
+  border-radius: 10px;
+}
+.space.add {
+  margin-left: 4px;
+  width: 34px;
+  height: 34px;
+  background: var(--hover);
+  color: var(--soft);
 }
 .space.selected {
   background: var(--chosen);
@@ -252,7 +316,8 @@ footer {
 }
 /* No page may reach a window edge: its own native window would take the mouse there and the edge stops resizing. */
 main {
-  margin: 0 4px 4px;
+  margin: 0 8px 8px 0;
+  border-radius: 14px;
   display: grid;
   place-items: center;
   color: var(--soft);
@@ -327,8 +392,16 @@ main {
   white-space: nowrap;
 }
 .bar-row.selected {
-  background: #2457cf;
+  background: rgb(255 255 255 / 26%);
   color: white;
+}
+.bar-row .ret {
+  font-style: normal;
+  font-size: 15px;
+  opacity: 0.45;
+}
+.bar-row.selected .ret {
+  opacity: 0.9;
 }
 kbd {
   font: inherit;

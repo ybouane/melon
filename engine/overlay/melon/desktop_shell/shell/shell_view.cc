@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/no_destructor.h"
 #include "base/base64.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #include "components/password_manager/core/browser/password_form.h"
@@ -77,7 +78,7 @@
 namespace melon {
 namespace {
 
-constexpr int kTitleBar = 40;
+constexpr int kTitleBar = 48;
 constexpr int kWindowButtons = 3 * 46;
 // The sidebar toggle at the start of the strip, which is a button and not a place to drag by.
 constexpr int kLeadingButtons = 44;
@@ -124,6 +125,20 @@ base::DictValue EventOf(const char* type) {
   return base::DictValue().Set("type", type);
 }
 
+// Where the UI has buttons and fields in the title strip (client DIPs), reported by the UI: the rest of the strip drags the window.
+std::vector<gfx::Rect>& NoDragRects() {
+  static base::NoDestructor<std::vector<gfx::Rect>> rects;
+  return *rects;
+}
+bool InNoDrag(const gfx::Point& point) {
+  for (const gfx::Rect& r : NoDragRects()) {
+    if (r.Contains(point)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The shell UI covers the title strip but must not take the mouse there: the click has to reach the window, which
 // drags and maximizes from it. The window buttons the UI draws at its right end stay the UI's.
 class TitleStripTargeter : public aura::WindowTargeter {
@@ -135,8 +150,10 @@ class TitleStripTargeter : public aura::WindowTargeter {
     if (window->parent()) {
       aura::Window::ConvertPointToTarget(window->parent(), window, &point);
     }
-    if (point.y() < kTitleBar && point.x() >= kLeadingButtons &&
-        point.x() < window->bounds().width() - kWindowButtons) {
+    if (point.y() < kTitleBar && !InNoDrag(point) &&
+        (!NoDragRects().empty() ||
+         (point.x() >= kLeadingButtons &&
+          point.x() < window->bounds().width() - kWindowButtons))) {
       return false;
     }
     return aura::WindowTargeter::SubtreeShouldBeExploredForEvent(window, event);
@@ -722,6 +739,16 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     if (!hosts_.empty() && hosts_.begin()->second->browser()) {
       chrome::OpenTaskManager(hosts_.begin()->second->browser());
     }
+  } else if (type == "window.noDrag") {
+    NoDragRects().clear();
+    if (const base::ListValue* list = command.FindList("rects")) {
+      for (const base::Value& v : *list) {
+        if (const base::DictValue* d = v.GetIfDict()) {
+          NoDragRects().emplace_back(d->FindInt("x").value_or(0), d->FindInt("y").value_or(0),
+                                     d->FindInt("width").value_or(0), d->FindInt("height").value_or(0));
+        }
+      }
+    }
   } else if (type == "window.minimize") {
     widget->Minimize();
   } else if (type == "window.toggleMaximize") {
@@ -1147,6 +1174,10 @@ class ShellFrameView : public views::FrameView {
       if (bottom) return HTBOTTOM;
     }
     // The title strip drags the window, except under the UI's window buttons.
+    if (!NoDragRects().empty()) {
+      const gfx::Point ui(p.x() - kResizeBorder, p.y() - kResizeBorder);
+      return ui.y() < kTitleBar && !InNoDrag(ui) ? HTCAPTION : HTCLIENT;
+    }
     return p.y() < kResizeBorder + kTitleBar &&
                    p.x() >= kResizeBorder + kLeadingButtons &&
                    p.x() < width() - kResizeBorder - kWindowButtons
