@@ -12,6 +12,9 @@ interface Props {
   space?: Space;
   connection?: { state: string; detail?: string } | null;
   setConnected(on: boolean): void;
+  /** The version of an update that is ready to install. */
+  update?: string;
+  restartToUpdate(): void;
   newSpace(): void;
   editSpace(id: string): void;
   openSettings(): void;
@@ -409,6 +412,12 @@ export function Sidebar(props: Props) {
             <Icon name="xmark" size={11} />
           </button>
         </div>
+      )}
+      {props.update && (
+        <button className="update-ready" onClick={props.restartToUpdate} title="Melon installs the update and opens again">
+          Restart to Update
+          <small>Melon {props.update}</small>
+        </button>
       )}
       <footer>
         {props.spaces.map((s) => (

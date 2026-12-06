@@ -7,6 +7,7 @@ import { Favicon, Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
 import { callCore } from "./core.js";
+import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel } from "./SettingsPanel.js";
@@ -55,6 +56,7 @@ export function App({ host }: { host: Host }) {
   const barPanel = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
 
+  const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
   // A Space on a server is brought online when it is opened, and its state is shown in the sidebar.
   const [connection, setConnection] = useState<{ state: string; detail?: string } | null>(null);
@@ -290,6 +292,8 @@ export function App({ host }: { host: Host }) {
           spaces={spaces}
           space={space}
           connection={connection}
+          update={appUpdate.status?.phase === "ready" ? appUpdate.status.release?.version : undefined}
+          restartToUpdate={() => void appUpdate.apply(true).then(() => command({ type: "window.close" }))}
           setConnected={(on) => remoteId && void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: remoteId }, 90_000).catch(() => {})}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
@@ -397,6 +401,8 @@ export function App({ host }: { host: Host }) {
           <SettingsPanel
             ref={card}
             host={host}
+            update={appUpdate}
+            quit={() => command({ type: "window.close" })}
             settings={settings}
             change={change}
             spaces={spaces}

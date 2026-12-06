@@ -1249,3 +1249,18 @@ li.row.asleep {
 .sidebar h1 .remote.connected {
   color: #4cc38a;
 }
+
+.update-ready {
+  display: grid;
+  margin: 4px 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  text-align: left;
+}
+.update-ready small {
+  font-weight: 400;
+  opacity: 0.8;
+}

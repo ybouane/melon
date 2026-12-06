@@ -16,7 +16,7 @@ export interface Rect {
 export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "blur";
 
 /** The Core methods the shell UI may call: Spaces, the remote environments, device pairing and the cloud account. */
-export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud"}.${string}`;
+export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate"}.${string}`;
 
 export interface PageContext {
   spaceId: string;

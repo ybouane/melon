@@ -116,6 +116,7 @@ void Launch(const std::string& pipe) {
   };
   set("MELON_SOCK", text(pipe));
   set("MELON_WEBAPP_DIR", assets.AppendASCII("webapp").value());
+  set("MELON_APP_DIR", assets.value());
   if (!key.empty()) {
     set("MELON_SECRET_KEY", text(key));
   }

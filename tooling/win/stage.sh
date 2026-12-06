@@ -27,6 +27,7 @@ rsync -a "$OUT"/*.pak "$BIN/"
 if [ "$LABEL" = //chrome:chrome ]; then
   CORE="$REPO/dist/win-runtime-$ARCH/core"
   [ ! -d "$CORE" ] || rsync -a --delete "$CORE/" "$BIN/core/"
+  "$REPO/tooling/melon-version.sh" > "$BIN/version.txt"
   [ ! -f "$REPO/apps/browser-chrome/dist/index.html" ] || rsync -a --delete "$REPO/apps/browser-chrome/dist/" "$BIN/webapp/"
 fi
 echo "$DEST"

@@ -1,5 +1,6 @@
 import type { Host, Material } from "@melon/bridge";
 import { Connections } from "./Connections.js";
+import { UpdatesSection, type Update } from "./Updates.js";
 import { forwardRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { ENGINES, type Settings } from "./settings.js";
@@ -43,6 +44,8 @@ type Section = (typeof SECTIONS)[number]["id"];
 
 interface Props {
   host: Host;
+  update: Update;
+  quit(): void;
   settings: Settings;
   change(patch: Partial<Settings>): void;
   spaces: readonly Space[];
@@ -64,7 +67,7 @@ const Link = ({ label, note, run }: { label: string; note?: string; run(): void 
 
 /** Melon's own settings, grouped as on macOS. What Chrome already does is one click away on its own pages. */
 export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel(
-  { host, settings, change, spaces, newSpace, editSpace, open, close },
+  { host, update, quit, settings, change, spaces, newSpace, editSpace, open, close },
   ref,
 ) {
   const [section, setSection] = useState<Section>("general");
@@ -173,6 +176,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
               <br />
               <small>Chromium {chromium}</small>
             </p>
+            <UpdatesSection update={update} quit={quit} />
             <div className="links">
               <Link label="Version details" run={() => open("chrome://version")} />
               <Link label="Open source licenses" run={() => open("chrome://credits")} />

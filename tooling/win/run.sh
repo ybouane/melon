@@ -2,6 +2,7 @@
 # run:win — start a program in the signed-in desktop session, then fetch its output and a screenshot.
 #   tooling/win/run.sh <name> <program in the app folder, or a full C:/ path> [args ...]
 #   MELON_WIN_WAIT=8   seconds before the screenshot      MELON_WIN_KEEP=1   leave the program running
+#   MELON_WIN_ENV="NAME=value NAME2=value2"   environment variables for the program (no spaces in values)
 #   MELON_WIN_SCENARIO=file.ps1   input and screenshots after the wait, with drive.ps1's helpers (shot-*.png, scenario.log)
 source "$(dirname "$0")/common.sh"
 [ $# -ge 2 ] || die "usage: run.sh <name> <program> [args ...]"
@@ -19,6 +20,7 @@ TMP=$(mktemp -d)
 cat > "$TMP/launch.ps1" <<PS
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 \$env:CHROME_LOG_FILE = '$RUN/chrome.log'
+$(for kv in ${MELON_WIN_ENV:-}; do printf "\$env:%s = '%s'\n" "${kv%%=*}" "${kv#*=}"; done)
 \$a = @($ARGS)
 \$exe = $(psq "$EXE")
 if (Test-Path $(psq "${STAGED:-$EXE}")) { \$exe = $(psq "${STAGED:-$EXE}") }
