@@ -3,6 +3,15 @@ import { forwardRef, useMemo, useState } from "react";
 import { Favicon, Icon, type IconName } from "./icons.js";
 import { TOOLS, toolFor, toolURL, type ToolKind } from "./tools.js";
 
+/** Chrome's own pages, which Melon reuses. */
+const PAGES: { url: string; title: string; icon: IconName }[] = [
+  { url: "chrome://history", title: "History", icon: "clock" },
+  { url: "chrome://bookmarks", title: "Bookmarks", icon: "bookmark" },
+  { url: "chrome://downloads", title: "Downloads", icon: "arrow.down" },
+  { url: "chrome://extensions", title: "Extensions", icon: "puzzle" },
+  { url: "chrome://settings", title: "Settings", icon: "gear" },
+];
+
 type Row = {
   key: string;
   icon: IconName;
@@ -79,6 +88,12 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       strong ||= q.length >= 2 && (c.kind.startsWith(q) || c.title.toLowerCase().replace(/^new /, "").startsWith(q));
       commands.push({ key: c.kind, icon: c.icon, title: c.title, hint: "Run", run: () => props.openTool(c.kind, "tab") });
     }
+    for (const page of PAGES) {
+      if (!q || page.title.toLowerCase().includes(q)) {
+        strong ||= q.length >= 2 && page.title.toLowerCase().startsWith(q);
+        commands.push({ key: page.url, icon: page.icon, title: page.title, hint: "Open", run: () => props.openURL(page.url, "tab") });
+      }
+    }
     if (strong) {
       return [...commands, ...out];
     }
@@ -92,6 +107,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     if (row.key === "go") {
       const url = resolveInput(query);
       props.openURL(url, event.altKey ? "split" : event.ctrlKey || event.metaKey ? "background" : "here");
+    } else if (row.key.startsWith("chrome://")) {
+      props.openURL(row.key, event.altKey ? "split" : "tab");
     } else if (COMMANDS.some((c) => c.kind === row.key)) {
       props.openTool(row.key as ToolKind, event.altKey ? "split" : "tab");
     } else row.run();

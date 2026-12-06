@@ -69,9 +69,22 @@ constexpr char kShellURL[] = "chrome://melon-shell/";
 
 // What a page may be sent to. Never the shell's own origin or any other privileged one.
 bool IsPageURL(const GURL& url) {
-  return url.is_valid() &&
-         (url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
-          url.SchemeIs("data") || url.IsAboutBlank());
+  if (!url.is_valid()) {
+    return false;
+  }
+  if (url.SchemeIs("chrome")) {
+    // Chrome's own pages that are safe to show in a tab and that Melon reuses rather than rebuilds. Not the shell's
+    // own page, nor anything that can start Chrome's other windows.
+    static const char* const kHosts[] = {
+        "history",  "bookmarks", "settings",         "extensions",
+        "downloads", "flags",    "version",          "password-manager",
+        "about",    "credits",   "net-internals",    "gpu",
+        "inspect",  "media-engagement", "site-engagement"};
+    return std::ranges::any_of(
+        kHosts, [&](const char* host) { return url.host() == host; });
+  }
+  return url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
+         url.SchemeIs("data") || url.IsAboutBlank();
 }
 
 // A tool tab's address: one of Melon's own pages. Only the shell UI asks for one.
