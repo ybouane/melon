@@ -156,6 +156,8 @@ class Page : public content::WebContentsObserver {
   views::WebView* view() { return view_; }
   content::WebContents* contents() { return web_contents(); }
 
+  void SendStateNow() { SendState(); }
+
   void Load(const GURL& url) {
     contents()->GetController().LoadURL(url, content::Referrer(),
                                         ui::PAGE_TRANSITION_TYPED,
@@ -167,6 +169,7 @@ class Page : public content::WebContentsObserver {
   void DidStartLoading() override { SendState(); }
   void DidStopLoading() override { SendState(); }
   void TitleWasSet(content::NavigationEntry*) override { SendState(); }
+  void OnAudioStateChanged(bool) override { SendState(); }
   // The icon is fetched here, with the page's own context, and handed over as bytes: the shell UI loads nothing from
   // the web.
   void DidUpdateFaviconURL(
@@ -215,6 +218,8 @@ class Page : public content::WebContentsObserver {
     event.Set("page", id_);
     event.Set("title", base::Value(contents()->GetTitle()));
     event.Set("loading", contents()->IsLoading());
+    event.Set("audible", contents()->IsCurrentlyAudible());
+    event.Set("muted", contents()->IsAudioMuted());
     event.Set("canGoBack", history.CanGoBack());
     event.Set("canGoForward", history.CanGoForward());
     const GURL& url = contents()->GetVisibleURL();
@@ -617,7 +622,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     widget->Close();
   } else if (Page* page = Find(command)) {
     content::NavigationController& history = page->contents()->GetController();
-    if (type == "page.navigate") {
+    if (type == "page.mute") {
+      page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
+      page->SendStateNow();
+    } else if (type == "page.navigate") {
       const GURL url(String(command, "url"));
       if (IsPageURL(url)) {
         page->Load(url);

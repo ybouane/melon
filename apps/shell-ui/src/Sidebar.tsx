@@ -14,6 +14,8 @@ interface Props {
   editSpace(id: string): void;
   openSettings(): void;
   page?: Partial<PageState>;
+  pages: Record<string, Partial<PageState>>;
+  mute(id: string, muted: boolean): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
   newTab(): void;
@@ -28,7 +30,8 @@ interface Props {
 /** A tool's address is never shown. */
 const label = (tab: Tab) => tab.title || (toolFor(tab.url)?.name ?? tab.url);
 
-function TabIcon({ tab, size }: { tab: Tab; size?: number }) {
+function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: boolean }) {
+  if (loading) return <span className="spinner" style={{ width: size ?? 16, height: size ?? 16 }} />;
   const tool = toolFor(tab.url);
   return tool ? <Icon name={tool.icon} size={size} /> : <Favicon src={tab.icon} size={size} />;
 }
@@ -98,6 +101,21 @@ export function Sidebar(props: Props) {
     props.menu(e, entries);
   };
 
+
+  const sound = (id: string) => {
+    const state = props.pages[id];
+    if (!state?.audible && !state?.muted) return null;
+    return (
+      <button
+        aria-label={state.muted ? "Unmute tab" : "Mute tab"}
+        className="sound"
+        onClick={() => props.mute(id, !state.muted)}
+      >
+        <Icon name={state.muted ? "speaker.slash" : "speaker.wave"} size={12} />
+      </button>
+    );
+  };
+
   // A split shows as one row, as on macOS.
   const rows: Tab[][] = [];
   const placed = new Set<string>();
@@ -148,7 +166,7 @@ export function Sidebar(props: Props) {
               onClick={() => dispatch({ type: "select", id: t.id })}
               onContextMenu={openMenu(t)}
             >
-              <TabIcon tab={t} size={18} />
+              <TabIcon tab={t} size={18} loading={props.pages[t.id]?.loading} />
             </button>
           ))}
         </div>
@@ -170,9 +188,10 @@ export function Sidebar(props: Props) {
               onContextMenu={openMenu(t)}
             >
               <button className="title" onClick={() => dispatch({ type: "select", id: t.id })}>
-                <TabIcon tab={t} />
+                <TabIcon tab={t} loading={props.pages[t.id]?.loading} />
                 <span>{label(t)}</span>
               </button>
+              {sound(t.id)}
               {!t.asleep && (
                 <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
                   <Icon name="xmark" size={11} />
@@ -201,13 +220,14 @@ export function Sidebar(props: Props) {
             >
               <button className="title" onClick={() => dispatch({ type: "select", id: main.id })}>
                 {group.map((t) => (
-                  <TabIcon key={t.id} tab={t} />
+                  <TabIcon key={t.id} tab={t} loading={props.pages[t.id]?.loading} />
                 ))}
                 <span>
                   {label(main)}
                   {others.length > 0 && <small>with {others.map(label).join(", ")}</small>}
                 </span>
               </button>
+              {sound(main.id)}
               <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: main.id })}>
                 <Icon name="xmark" size={11} />
               </button>

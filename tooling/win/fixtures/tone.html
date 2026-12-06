@@ -1,0 +1,8 @@
+<!doctype html><title>Tone</title>
+<body style="font:18px sans-serif;padding:30px" onclick="start()">Click to play a tone
+<script>
+function start() {
+  const c = new AudioContext(), o = c.createOscillator(), g = c.createGain();
+  g.gain.value = 0.05; o.connect(g); g.connect(c.destination); o.start();
+}
+</script>

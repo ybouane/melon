@@ -32,6 +32,7 @@ export type Command =
    * `items` (separators count), or does not come if the menu is dismissed.
    */
   | { type: "menu.show"; token: string; x: number; y: number; items: readonly MenuItem[] }
+  | { type: "page.mute"; page: PageId; muted: boolean }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
@@ -59,6 +60,9 @@ export interface PageState {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  /** Playing sound now, and whether the person has muted the tab. */
+  audible?: boolean;
+  muted?: boolean;
   /** A data: URL, fetched by the native side so the shell UI never loads anything from the web itself. */
   favicon?: string;
 }

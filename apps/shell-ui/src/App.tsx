@@ -218,6 +218,8 @@ export function App({ host }: { host: Host }) {
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
           openSettings={() => setShowSettings(true)}
+          pages={pages}
+          mute={(id, muted) => command({ type: "page.mute", page: id, muted })}
           menu={(at, entries) => showMenu(command, at, entries)}
           page={page}
           dispatch={dispatch}
