@@ -76,8 +76,9 @@ Constraints learned:
 `chrome://melon-shell` and places web pages from the typed bridge (`packages/bridge`). Tab, split and ordering logic is
 `packages/shell-model`.
 
-**Window model (decided):** Melon owns the window and hosts pages itself, as the macOS engine does, with a hidden
-Chrome `Browser` per profile behind it once the shell is built on `//chrome`. Chrome's own window UI is not used.
+**Window model:** Melon owns the window. The shell runs inside Chrome (`chrome/melon_desktop_delegate.cc`, hooked in
+by `tooling/win/patches/0002-melon-shell-in-chrome.patch`; `--melon-stock-ui` gives Chrome's own window), and pages are
+real tabs of a hidden Chrome `Browser` per profile, so popups keep their opener.
 
 **One UI surface:** the UI fills the window under the pages; while an overlay is up it is raised above them, with a
 compositor blur behind the overlay. Tab state therefore lives in one place.
@@ -94,13 +95,23 @@ the macOS artwork (`tooling/win/make-ico.py`).
 feature, and telling DWM when the window is active, because Views answers `WM_NCACTIVATE` itself for a frameless window
 and DWM then paints the backdrop's flat fallback.
 
-**`//chrome` builds** for Windows ARM64 and runs on the test machine (pages load, `chrome://version`). The first launch
-of the component build is slow while the system scans its libraries.
+**The Core and the tools work.** The shell starts the Core beside the program (`core/`, `webapp/`) in a job object
+that ends it with the shell, hands it a DPAPI-sealed secret key and a randomly named pipe, and serves `melon://`
+through the same relay as macOS. Spaces come from the Core; the UI may only call the `spaces.*` methods. Terminal,
+Files, Editor, Agent, Git (empty-folder state), Search, Notes and Tasks open from the command bar, each tab given its
+Space as page context. Web pages get no `melon://` loader and cannot navigate there. `--melon-home` and
+`--melon-core-dir` isolate a test run.
 
-Not there yet: the shell hosted on `//chrome` (so no profiles per Space, extensions, downloads, permissions, password
-manager), the web tools (the Core and the engine relay speak a named pipe, but nothing launches the Core or registers
-`melon://` yet), pinned tabs and folders, the Space editor, pane headers, find, context menus, drag and drop, settings,
-and an installer. `window.open` becomes a plain new tab, which breaks sign-in popups.
+Verified on the VM: a first-run Space, a Space with a folder, PowerShell in that folder, Files listing it, closing the
+window leaving no Chrome or Node process. Not verified: Git on a repository (the VM has no git), an agent turn (no
+provider installed), Search, Notes, Tasks, a restored tool tab after the Core is slow to start.
+
+The shared Core also runs on Ubuntu 24.04 ARM64 from its packaged runtime (RPC over the Unix socket, `node-pty`,
+ripgrep). The Linux shell itself has not been built.
+
+Not there yet: profiles per Space, extensions UI, downloads UI, permission, password and autofill prompts, pinned tabs
+and folders, the Space editor, pane headers, find, context menus, drag and drop, internal `melon://` pages (history,
+bookmarks, settings), settings, onboarding, import, sync and remote Spaces, installer and branding, an x64 build.
 
 More constraints learned:
 
@@ -134,9 +145,9 @@ Still open:
 
 | Area | What is needed |
 |---|---|
-| Local transport | done: a named pipe (default access list, a random name per run, to be chosen by the launcher) in the Core and the engine relay; not yet run end to end |
+| Local transport | done: a named pipe (default access list, a random name per run) in the Core and the engine relay, run end to end |
 | File permissions | `0600`/`0700` mean nothing on Windows; secret and identity files need ACLs |
-| Secrets master key | macOS Keychain today; Windows Credential Manager/DPAPI, Linux Secret Service with a file fallback |
+| Secrets master key | done on Windows (DPAPI); Linux uses an owner-only file, Secret Service still to do |
 | Agent CLIs | `claude.exe` / `codex.exe` are found on `PATH` and in the home folders; npm's `.cmd` shims are not supported yet, and detection has not run on Windows |
 | SSH | uses `ssh` from `PATH`; askpass and `-tt` behaviour need checking with Windows OpenSSH |
 | Services | systemd/launchd/Windows definitions exist; Windows self-update is not implemented |
