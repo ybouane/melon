@@ -250,7 +250,7 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
   Task Scheduler so it survives the browser), and Settings ▸ Account & Sync (`Account.tsx`: sign in by emailed code, vault
   key, devices) with the sync bridge (`Sync.ts`: snapshots of Spaces, folders and tabs, remote changes applied and acked).
   Verified against a local melon-cloud (sign-in, key creation, "Up to date"); applying another device's changes in the shell
-  is covered by the reducer test and the Core's two-device test, not yet by a two-machine run. Tool tabs and splits don't sync yet.
+  is covered by the reducer test and the Core's two-device test, not yet by a two-machine run..
 
 Not done yet: Linux shell, x64 build (deferred until the arm64 features are done), signed installer and exe icon check,
 official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
