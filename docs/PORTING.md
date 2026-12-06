@@ -85,10 +85,22 @@ compositor blur behind the overlay. Tab state therefore lives in one place.
 Verified on Windows 11 ARM64: opening and loading sites from the command bar (also over a page), switching tabs, split
 and divider drag, titles, restored tabs, window drag, resize, maximize, minimize and close.
 
-Not there yet: `//chrome` (so no profiles per Space, extensions, downloads, permissions, password manager or Chrome's
-resources), the Core and the web tools, favicons, find, context menus, drag and drop in the sidebar, folders and
-favorites in the UI, and an installer. `window.open` becomes a plain new tab, which breaks sign-in popups. The shell
-is a development program built on the minimal Views embedder; only a few string packs are added to it by hand.
+The sidebar follows the macOS layout: controls, address, Favorites, Space, New Tab, tabs with favicons, split rows and
+Space switcher; the sidebar toggle sits in the title strip. The macOS app draws SF Symbols, which are licensed for Apple
+platforms only, so `apps/shell-ui/src/icons.tsx` holds our own drawings under the same names. The app icon is made from
+the macOS artwork (`tooling/win/make-ico.py`).
+
+**Glass works** (acrylic, verified over a striped window). It needs two things: Chromium's `RemoveRedirectionBitmap`
+feature, and telling DWM when the window is active, because Views answers `WM_NCACTIVATE` itself for a frameless window
+and DWM then paints the backdrop's flat fallback.
+
+**`//chrome` builds** for Windows ARM64 and runs on the test machine (pages load, `chrome://version`). The first launch
+of the component build is slow while the system scans its libraries.
+
+Not there yet: the shell hosted on `//chrome` (so no profiles per Space, extensions, downloads, permissions, password
+manager), the web tools (the Core and the engine relay speak a named pipe, but nothing launches the Core or registers
+`melon://` yet), pinned tabs and folders, the Space editor, pane headers, find, context menus, drag and drop, settings,
+and an installer. `window.open` becomes a plain new tab, which breaks sign-in popups.
 
 More constraints learned:
 
@@ -97,7 +109,7 @@ More constraints learned:
 
 ## Build and test setup
 
-**Windows** is cross-compiled for x64 on an Apple Silicon Mac, which Chromium supports; a Windows machine only runs and
+**Windows** is cross-compiled for ARM64 and x64 on an Apple Silicon Mac, which Chromium supports; a Windows machine only runs and
 tests it. Scripts and details: `tooling/win/README.md`. It needs, once, a toolchain zip (Visual
 Studio 2026, Windows SDK 10.0.28000, Debugging Tools), which can be assembled on the Mac itself.
 
@@ -122,7 +134,7 @@ Still open:
 
 | Area | What is needed |
 |---|---|
-| Local transport | the shell talks to the Core over a Unix socket with file modes. Windows needs a named pipe with a current-user ACL (or AF_UNIX); decide together with the engine side |
+| Local transport | done: a named pipe (default access list, a random name per run, to be chosen by the launcher) in the Core and the engine relay; not yet run end to end |
 | File permissions | `0600`/`0700` mean nothing on Windows; secret and identity files need ACLs |
 | Secrets master key | macOS Keychain today; Windows Credential Manager/DPAPI, Linux Secret Service with a file fallback |
 | Agent CLIs | `claude.exe` / `codex.exe` are found on `PATH` and in the home folders; npm's `.cmd` shims are not supported yet, and detection has not run on Windows |
