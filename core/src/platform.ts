@@ -85,3 +85,12 @@ export function zipCommands(file: string, items: string[], platform: NodeJS.Plat
   // 12 = "nothing to do" (an empty folder): an empty archive is still an answer.
   return items.map((i) => ({ command: "zip", args: ["-r", "-q", file, p.basename(i)], cwd: p.dirname(i), ok: [0, 12] }));
 }
+
+/**
+ * Whether `path` names a Windows named pipe, where the Core's local socket lives on Windows. A pipe is not a file: it has
+ * no mode, inode or leftover to remove, it goes away with its process, and Windows' default access list lets only its
+ * owner (and administrators) write to it. The launcher gives each run its own random name.
+ */
+export function isNamedPipe(path: string): boolean {
+  return /^\\\\[.?]\\pipe\\/i.test(path);
+}

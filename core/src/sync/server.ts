@@ -14,6 +14,7 @@
  *   3. legacy **WebSocket** carrying the same frames, kept for the native Swift shell's RPC client
  *      during the no-port transition.
  */
+import { isNamedPipe } from "../platform.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createConnection, createServer as createNetServer, type Server as NetServer, type Socket } from "node:net";
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
@@ -813,14 +814,15 @@ export async function startSyncServer(
   // A socket another live Melon answers on is never taken over: a second copy (a test build started from a terminal
   // that inherited MELON_SOCK) removed the running Melon's socket and every tool tab of it lost its Core for hours.
   // (An old Core of the same app exiting during a relaunch gets a few seconds to go.)
-  for (let i = 0; socketPath && i < 10 && existsSync(socketPath) && (await socketAnswers(socketPath)); i++)
-    await new Promise((r) => setTimeout(r, 500));
-  if (socketPath && existsSync(socketPath) && (await socketAnswers(socketPath)))
+  const pipe = !!socketPath && isNamedPipe(socketPath);
+  const taken = async (path: string): Promise<boolean> => (pipe || existsSync(path)) && (await socketAnswers(path));
+  for (let i = 0; socketPath && i < 10 && (await taken(socketPath)); i++) await new Promise((r) => setTimeout(r, 500));
+  if (socketPath && (await taken(socketPath)))
     throw new Error(`another Melon is serving ${socketPath}; not taking it over (start with its own MELON_SOCK)`);
   const listenFraming = (): void => {
     if (!socketPath) return;
     try {
-      if (existsSync(socketPath)) unlinkSync(socketPath);
+      if (!pipe && existsSync(socketPath)) unlinkSync(socketPath);
     } catch (e) {
       logDebug("sync", "could not remove stale socket", e);
     }
@@ -830,8 +832,8 @@ export async function startSyncServer(
     framingServer.on("error", (e) => console.error("[melon-service] framing server error:", e));
     framingServer.listen(socketPath, () => {
       try {
-        chmodSync(socketPath, 0o600); // owner-only: a local peer with no origin is the trusted native shell
-        ownInode = statSync(socketPath).ino;
+        if (!pipe) chmodSync(socketPath, 0o600); // owner-only: a local peer with no origin is the trusted native shell
+        if (!pipe) ownInode = statSync(socketPath).ino;
       } catch (e) {
         logDebug("sync", "could not chmod socket", e);
       }

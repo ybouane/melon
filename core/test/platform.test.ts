@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands } from "../src/platform.js";
+import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe } from "../src/platform.js";
 
 test("platform: the data folder follows each system's convention", () => {
   assert.equal(defaultHome("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/Melon");
@@ -53,4 +53,10 @@ test("platform: zip commands", () => {
   assert.equal(win.length, 1);
   assert.equal(win[0]!.command, "C:\\Windows\\System32\\tar.exe");
   assert.deepEqual(win[0]!.args, ["--format", "zip", "-cf", "C:\\t\\a.zip", "-C", "C:\\p", "one", "-C", "C:\\q", "two"]);
+});
+
+test("a Windows named pipe is told apart from a socket file", () => {
+  assert.equal(isNamedPipe("\\\\.\\pipe\\melon-1a2b"), true);
+  assert.equal(isNamedPipe("/tmp/melon.sock"), false);
+  assert.equal(isNamedPipe("C:\\Users\\me\\melon.sock"), false);
 });
