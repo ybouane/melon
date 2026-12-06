@@ -43,15 +43,37 @@ struct Favicon: View {
 struct TabGlyph: View {
     var tab: SyncedTab
     var size: CGFloat = 18
+    @Environment(AppModel.self) private var model: AppModel?
+
     var body: some View {
+        icon
+            // An agent tab carries its session's badge on its icon, as on the Mac's tabs: amber waiting for you, a
+            // spinner while it works, green finished and not seen, red stopped with an error.
+            .overlay(alignment: .topTrailing) {
+                if !badge.isEmpty {
+                    AgentStatusDot(badge: badge, size: max(8, size * 0.5)).offset(x: size * 0.22, y: -size * 0.22)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(badge.label.map { "Agent: \($0)" } ?? "")
+            .accessibilityHidden(badge.isEmpty)
+    }
+
+    @ViewBuilder private var icon: some View {
         if let kind = tab.toolKind {
             Image(systemName: kind.symbol)
                 .font(.system(size: size * 0.8, weight: .medium))
                 .frame(width: size, height: size)
-                .accessibilityHidden(true)
         } else {
             Favicon(url: tab.webURL, size: size)
         }
+    }
+
+    /// The session this agent tab shows (the one started here, else the desktop's).
+    private var badge: AgentBadge {
+        guard tab.toolKind == .agents, let model,
+              let run = AgentTabRuns.run(for: tab.id) ?? tab.content.agentRunId else { return AgentBadge() }
+        return model.agentActivity.badge(forThread: run)
     }
 }
 

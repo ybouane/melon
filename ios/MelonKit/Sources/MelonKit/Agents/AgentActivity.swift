@@ -135,6 +135,11 @@ public final class AgentActivity {
     public func status(for spaceId: String) -> AgentAmbient { AgentAmbient.rollup(bySpace[spaceId] ?? []) }
     /// A Space's combined badge (the desktop's standard).
     public func badge(for spaceId: String) -> AgentBadge { AgentBadge.of(bySpace[spaceId] ?? []) }
+    /// One session's badge (an agent tab's icon, as on the desktop's tabs); empty when no watched Space has it.
+    public func badge(forThread threadId: String) -> AgentBadge {
+        for list in bySpace.values { if let t = list.first(where: { $0.threadId == threadId }) { return t.badge } }
+        return AgentBadge()
+    }
     /// The app icon's number: sessions that wait for you or finished something not yet seen, in every Space.
     public var unreadCount: Int {
         bySpace.values.reduce(0) { n, list in n + list.filter { $0.badge.attention != .none }.count }

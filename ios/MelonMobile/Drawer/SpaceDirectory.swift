@@ -112,6 +112,7 @@ final class DemoSpaceDirectory: SpaceDirectory {
         allTabs = [
             tool("t1", .agents, "Fix the tab strip", order: 0, pinned: true),
             tool("t2", .git, "Git", order: 1, pinned: true),
+            tool("t9", .agents, "Speed up sidebar drag", order: 3),
             SyncedTab(id: "w1", spaceId: "melon", content: .web(url: "https://developer.apple.com/documentation/swiftui"), title: "SwiftUI | Apple Developer", order: 2),
             tool("t3", .terminal, "zsh — melon", order: 4, split: "sp1"),
             SyncedTab(id: "w2", spaceId: "melon", content: .web(url: "http://localhost:5173/"), title: "Vite App", splitId: "sp1", order: 5),

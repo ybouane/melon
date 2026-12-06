@@ -322,6 +322,10 @@ final class AppModel {
         } else {
             route = .tool(tabId: tab.id)
             isAddressEntryActive = false
+            // Opening an agent tab reads its news, as on the desktop: its badge's "finished" goes.
+            if tab.toolKind == .agents, let run = AgentTabRuns.run(for: tab.id) ?? tab.content.agentRunId {
+                agentActivity.markSeen(threadId: run)
+            }
         }
         isDrawerPresented = false
     }
