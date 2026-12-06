@@ -35,7 +35,7 @@ export function App({ host }: { host: Host }) {
   const [showSettings, setShowSettings] = useState(false);
   const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
   const { settings, change } = useSettings(applyMaterial);
-  const { tabs, pages, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
@@ -109,6 +109,15 @@ export function App({ host }: { host: Host }) {
   useEffect(() => {
     if (activeId) recent.current = [activeId, ...recent.current.filter((id) => id !== activeId)].slice(0, 50);
   }, [activeId]);
+
+  // Extensions come and go while a page is open (installed, enabled, turned off): ask again now and then.
+  useEffect(() => {
+    if (!activeId || (active && isToolURL(active.url))) return;
+    const ask = () => command({ type: "extensions.query", page: activeId });
+    ask();
+    const timer = setInterval(ask, 4000);
+    return () => clearInterval(timer);
+  }, [command, activeId, active?.url]);
 
   const newTab = useCallback(() => setBar({ target: "new", text: "" }), []);
   const run = useCallback(
@@ -258,6 +267,9 @@ export function App({ host }: { host: Host }) {
           editSpace={(id) => setBar({ target: "space", id })}
           openSettings={() => setShowSettings(true)}
           pages={pages}
+          extensions={(activeId && extensions[activeId]) || []}
+          runExtension={(id, rect) => activeId && command({ type: "extension.act", page: activeId, id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
+          openExtensions={() => openTab("chrome://extensions", "tab")}
           dragging={setDragTab}
           mute={(id, muted) => command({ type: "page.mute", page: id, muted })}
           menu={(at, entries) => showMenu(command, at, entries)}

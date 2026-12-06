@@ -889,3 +889,24 @@ li.row.asleep {
   white-space: nowrap;
   font-size: 12px;
 }
+.extensions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 4px 6px;
+}
+.extensions button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--soft);
+}
+.extensions button:hover {
+  background: var(--hover);
+}
+.extensions img {
+  width: 18px;
+  height: 18px;
+}

@@ -30,6 +30,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
+#include "melon/desktop_shell/shell/extension_actions.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
@@ -596,6 +597,24 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "extensions.query") {
+    if (Page* page = Find(command)) {
+      SendEvent(EventOf("extensions.list")
+                    .Set("page", String(command, "page"))
+                    .Set("items", ListExtensionActions(Profile::FromBrowserContext(
+                                      page->contents()->GetBrowserContext()))));
+    }
+  } else if (type == "extension.act") {
+    if (Page* page = Find(command)) {
+      const gfx::Point origin = ui_->GetBoundsInScreen().origin();
+      RunExtensionAction(
+          Profile::FromBrowserContext(page->contents()->GetBrowserContext()),
+          page->contents(), String(command, "id"), GetWidget(),
+          gfx::Rect(origin.x() + command.FindInt("x").value_or(0),
+                    origin.y() + command.FindInt("y").value_or(0),
+                    command.FindInt("width").value_or(0),
+                    command.FindInt("height").value_or(0)));
+    }
   } else if (type == "menu.show") {
     ShowMenu(command);
   } else if (type == "password.act") {

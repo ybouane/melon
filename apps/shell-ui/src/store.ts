@@ -29,6 +29,7 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
   const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [passwords, setPasswords] = useState<readonly { page: string; site: string; username: string; update: boolean }[]>([]);
+  const [extensions, setExtensions] = useState<Record<string, readonly { id: string; name: string; icon: string }[]>>({});
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
   const moving = useRef<(id: string) => void>(() => {});
@@ -110,6 +111,8 @@ export function useShell(host: Host, spaces: readonly Space[]) {
           setDownloads((all) => all.filter((d) => d.id !== event.id));
         } else if (event.type === "permission.request") {
           setPermissions((all) => [...all, { ...event, kinds: event.kinds.split(",").filter(Boolean) }]);
+        } else if (event.type === "extensions.list") {
+          setExtensions((all) => ({ ...all, [event.page]: event.items }));
         } else if (event.type === "menu.picked") {
           picked(event.token, event.index);
         } else if (event.type === "password.save") {
@@ -139,5 +142,5 @@ export function useShell(host: Host, spaces: readonly Space[]) {
     },
     [host],
   );
-  return { tabs, pages, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command };
+  return { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command };
 }

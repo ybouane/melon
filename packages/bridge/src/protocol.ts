@@ -32,6 +32,10 @@ export type Command =
    * `items` (separators count), or does not come if the menu is dismissed.
    */
   | { type: "menu.show"; token: string; x: number; y: number; items: readonly MenuItem[] }
+  /** Asks for the extensions with a toolbar action in the profile of a page; they come back as `extensions.list`. */
+  | { type: "extensions.query"; page: PageId }
+  /** Clicks an extension's action for a page. The rectangle is its button, which a popup opens beside. */
+  | { type: "extension.act"; page: PageId; id: string; x: number; y: number; width: number; height: number }
   | { type: "page.mute"; page: PageId; muted: boolean }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
@@ -92,6 +96,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
+  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string }[] }
   | { type: "menu.picked"; token: string; index: number }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }

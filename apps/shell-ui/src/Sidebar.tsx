@@ -17,6 +17,9 @@ interface Props {
   pages: Record<string, Partial<PageState>>;
   mute(id: string, muted: boolean): void;
   dragging(on: boolean): void;
+  extensions: readonly { id: string; name: string; icon: string }[];
+  runExtension(id: string, at: DOMRect): void;
+  openExtensions(): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;
   reload(id: string): void;
   newTab(): void;
@@ -172,6 +175,18 @@ export function Sidebar(props: Props) {
           (active && toolFor(active.url)?.name) ||
           "Search or enter address"}
       </button>
+      {props.extensions.length > 0 && (
+        <div className="extensions">
+          {props.extensions.map((x) => (
+            <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
+              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={16} />}
+            </button>
+          ))}
+          <button title="Manage extensions" aria-label="Manage extensions" onClick={props.openExtensions}>
+            <Icon name="puzzle" size={15} />
+          </button>
+        </div>
+      )}
       {(favorites.length > 0 || dragging) && (
         <div className="favorites" {...drop("favorites", true)}>
           {favorites.length === 0 && <p className="hint">Drop a tab here to make it a Favorite</p>}

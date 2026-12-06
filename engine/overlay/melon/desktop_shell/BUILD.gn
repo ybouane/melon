@@ -74,6 +74,8 @@ source_set("melon_desktop") {
     "shell/core_process.cc",
     "shell/core_process.h",
     "shell/downloads.cc",
+    "shell/extension_actions.cc",
+    "shell/extension_actions.h",
     "shell/downloads.h",
     "shell/host_browser.cc",
     "shell/permissions.cc",
