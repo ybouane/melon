@@ -39,6 +39,7 @@ export function Sidebar(props: Props) {
   const active = tabs.tabs.find((t) => t.id === activeId);
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
   const favorites = here.filter((t) => t.favorite);
+  const pinned = here.filter((t) => t.pinned && !t.favorite);
 
   useEffect(() => {
     if (!menu) return;
@@ -59,7 +60,7 @@ export function Sidebar(props: Props) {
     },
     onDragEnd: () => setDragging(false),
   });
-  const drop = (key: string, favorite: boolean, before?: string) => ({
+  const drop = (key: string, favorite: boolean, before?: string, pin = false) => ({
     onDragOver: (e: React.DragEvent) => {
       if (!e.dataTransfer.types.includes("text/melon-tab")) return;
       e.preventDefault();
@@ -72,7 +73,7 @@ export function Sidebar(props: Props) {
       if (id) {
         e.preventDefault();
         e.stopPropagation();
-        dispatch({ type: "reorder", id, before, favorite });
+        dispatch({ type: "reorder", id, before, favorite, pinned: pin });
       }
     },
   });
@@ -91,7 +92,7 @@ export function Sidebar(props: Props) {
   const rows: Tab[][] = [];
   const placed = new Set<string>();
   for (const tab of here) {
-    if (tab.favorite || placed.has(tab.id)) continue;
+    if (tab.favorite || tab.pinned || placed.has(tab.id)) continue;
     const split = tabs.splits.find((s) => leaves(s).includes(tab.id));
     const group = split ? leaves(split).flatMap((id) => here.find((t) => t.id === id) ?? []) : [tab];
     group.forEach((t) => placed.add(t.id));
@@ -146,6 +147,31 @@ export function Sidebar(props: Props) {
         <span>{space?.icon}</span>
         {space?.name}
       </h1>
+      {(pinned.length > 0 || dragging) && (
+        <ul className="pinned" {...drop("pinned", false, undefined, true)}>
+          {pinned.length === 0 && <li className="hint">Drop a tab here to pin it</li>}
+          {pinned.map((t) => (
+            <li
+              key={t.id}
+              {...drag(t.id)}
+              {...drop(`p${t.id}`, false, t.id, true)}
+              data-over={over === `p${t.id}` || undefined}
+              className={(t.id === activeId ? "row selected" : "row") + (t.asleep ? " asleep" : "")}
+              onContextMenu={openMenu(t)}
+            >
+              <button className="title" onClick={() => dispatch({ type: "select", id: t.id })}>
+                <TabIcon tab={t} />
+                <span>{label(t)}</span>
+              </button>
+              {!t.asleep && (
+                <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
+                  <Icon name="xmark" size={11} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       <button className="row new" onClick={props.newTab}>
         <Icon name="plus" size={14} />
         New Tab
@@ -233,6 +259,9 @@ export function Sidebar(props: Props) {
           >
             {menu.tab.favorite ? "Remove from Favorites" : "Add to Favorites"}
           </button>
+          <button role="menuitem" onClick={() => item(() => dispatch({ type: "pin", id: menu.tab.id, pinned: !menu.tab.pinned }))}>
+            {menu.tab.pinned ? "Unpin Tab" : "Pin Tab"}
+          </button>
           {!toolFor(menu.tab.url) && (
             <>
               <button role="menuitem" onClick={() => item(() => props.reload(menu.tab.id))}>
@@ -255,13 +284,13 @@ export function Sidebar(props: Props) {
               </button>
             ))}
           <div className="sep" />
-          <button role="menuitem" onClick={() => item(() => dispatch({ type: "close", id: menu.tab.id }))}>
+          <button role="menuitem" onClick={() => item(() => dispatch({ type: "close", id: menu.tab.id, force: true }))}>
             Close Tab
           </button>
           {here.length > 1 && (
             <button
               role="menuitem"
-              onClick={() => item(() => here.filter((t) => t.id !== menu.tab.id && !t.favorite).forEach((t) => dispatch({ type: "close", id: t.id })))}
+              onClick={() => item(() => here.filter((t) => t.id !== menu.tab.id && !t.favorite && !t.pinned).forEach((t) => dispatch({ type: "close", id: t.id })))}
             >
               Close Other Tabs
             </button>

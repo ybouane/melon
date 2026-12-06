@@ -768,3 +768,17 @@ li.row[data-over] {
 .shell.solid::before {
   background-color: #17161f;
 }
+.pinned {
+  flex: none;
+  margin-bottom: 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hover);
+}
+.pinned .hint {
+  padding: 8px 12px;
+  color: var(--soft);
+  font-size: 12px;
+}
+li.row.asleep {
+  opacity: 0.55;
+}

@@ -46,3 +46,22 @@ test("a divider moves within limits", () => {
   assert.deepEqual(sizes(2), ["0.90", "0.10"]);
   assert.deepEqual(sizes(-2), ["0.10", "0.90"]);
 });
+
+const two = () => run(open("a"), open("b"));
+
+test("a pinned tab sleeps when closed and wakes at its home address", () => {
+  let state = run(open("a"), open("b"), { type: "pin", id: "b", pinned: true });
+  state = reduce(state, { type: "update", id: "b", url: "https://b.test/deep" });
+  state = reduce(state, { type: "close", id: "b" });
+  assert.equal(state.tabs.find((t) => t.id === "b")?.asleep, true);
+  assert.equal(state.tabs.find((t) => t.id === "b")?.url, "u");
+  assert.equal(state.active.s, "a");
+  state = reduce(state, { type: "select", id: "b" });
+  assert.equal(state.tabs.find((t) => t.id === "b")?.asleep, undefined);
+  assert.equal(state.active.s, "b");
+});
+
+test("a pinned tab closed with force is removed", () => {
+  const state = reduce(reduce(two(), { type: "pin", id: "b", pinned: true }), { type: "close", id: "b", force: true });
+  assert.equal(state.tabs.some((t) => t.id === "b"), false);
+});

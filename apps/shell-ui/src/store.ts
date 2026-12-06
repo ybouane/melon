@@ -43,7 +43,7 @@ export function useShell(host: Host, spaces: readonly Space[]) {
       if (action.type === "close") {
         const tab = state.tabs.find((t) => t.id === action.id);
         // A tool tab is not brought back: its session is gone with it.
-        if (tab && tab.url && !tab.url.startsWith("melon:")) closed.current.push({ url: tab.url, space: tab.space });
+        if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) closed.current.push({ url: tab.url, space: tab.space });
       }
       return reduce(state, action);
     });
@@ -75,7 +75,7 @@ export function useShell(host: Host, spaces: readonly Space[]) {
       host.send({ type: "page.create", page: id, profile: space.profileId, url: tab.url, context });
     }
     for (const id of created.current) {
-      if (tabs.tabs.some((t) => t.id === id)) continue;
+      if (tabs.tabs.some((t) => t.id === id && !t.asleep)) continue;
       created.current.delete(id);
       host.send({ type: "page.close", page: id });
     }

@@ -11,6 +11,12 @@ export interface Tab {
   title: string;
   /** A Favorite shows as a tile above the Space's tabs and stays when closed. */
   favorite?: boolean;
+  /** A pinned tab sits above the Space's other tabs; closing it puts it to sleep instead of removing it. */
+  pinned?: boolean;
+  /** Where a pinned tab returns to when it wakes. */
+  home?: string;
+  /** A pinned tab whose page is closed. */
+  asleep?: boolean;
   /** The page's icon as a data: URL. */
   icon?: string;
 }
@@ -26,13 +32,14 @@ export interface TabsState {
 
 export type TabsAction =
   | { type: "open"; id: string; url: string; background?: boolean; space?: string }
-  | { type: "close"; id: string }
+  | { type: "close"; id: string; force?: boolean }
   | { type: "select"; id: string }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
+  | { type: "pin"; id: string; pinned: boolean }
   /** Puts a tab before another (or last when `before` is absent), as a Favorite or not. */
-  | { type: "reorder"; id: string; before?: string; favorite: boolean }
+  | { type: "reorder"; id: string; before?: string; favorite: boolean; pinned?: boolean }
   /** Takes a tab to another Space; it leaves any split, and is shown there. */
   | { type: "move"; id: string; space: string }
   | { type: "split"; id: string; target: string; edge: PaneEdge }
@@ -68,8 +75,9 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     case "close": {
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab) return state;
-      const peers = state.tabs.filter((t) => t.space === tab.space);
+      const peers = state.tabs.filter((t) => t.space === tab.space && (!t.asleep || t === tab));
       const index = peers.indexOf(tab);
+      const sleeps = tab.pinned && !action.force;
       const mate = splitOf(state, tab.id);
       const next = mate ? leaves(mate).find((id) => id !== tab.id) : (peers[index + 1] ?? peers[index - 1])?.id;
       const active = { ...state.active };
@@ -79,7 +87,9 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       }
       return {
         ...state,
-        tabs: state.tabs.filter((t) => t !== tab),
+        tabs: sleeps
+          ? state.tabs.map((t) => (t === tab ? { ...t, asleep: true, url: t.home ?? t.url, title: t.title } : t))
+          : state.tabs.filter((t) => t !== tab),
         active,
         splits: withoutFromSplits(state.splits, tab.id),
       };
@@ -87,7 +97,12 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     case "select": {
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab) return state;
-      return { ...state, space: tab.space, active: { ...state.active, [tab.space]: tab.id } };
+      return {
+        ...state,
+        tabs: tab.asleep ? state.tabs.map((t) => (t === tab ? { ...t, asleep: undefined } : t)) : state.tabs,
+        space: tab.space,
+        active: { ...state.active, [tab.space]: tab.id },
+      };
     }
     case "space":
       return { ...state, space: action.space };
@@ -110,7 +125,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       if (!tab || action.before === action.id) return state;
       const rest = state.tabs.filter((t) => t !== tab);
       const at = action.before === undefined ? -1 : rest.findIndex((t) => t.id === action.before);
-      const moved = { ...tab, favorite: action.favorite || undefined };
+      const pinned = action.favorite ? false : (action.pinned ?? tab.pinned);
+      const moved = { ...tab, favorite: action.favorite || undefined, pinned: pinned || undefined, home: pinned ? (tab.home ?? tab.url) : undefined, asleep: pinned ? tab.asleep : undefined };
       const tabs = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
       return { ...state, tabs };
     }
@@ -131,6 +147,15 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         splits: withoutFromSplits(state.splits, tab.id),
       };
     }
+    case "pin":
+      return {
+        ...state,
+        tabs: state.tabs.map((t) =>
+          t.id === action.id
+            ? { ...t, pinned: action.pinned || undefined, favorite: undefined, home: action.pinned ? t.url : undefined, asleep: undefined }
+            : t,
+        ),
+      };
     case "favorite":
       return {
         ...state,
