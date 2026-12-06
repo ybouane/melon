@@ -105,6 +105,12 @@ class ShellView : public views::View,
   void CreatePage(const base::DictValue& command);
   void ShowMenu(const base::DictValue& command);
   void CheckPasswordPrompts();
+
+ public:
+  // A link in a page was chosen for Little Melon.
+  void PeekAt(const std::string& page, const GURL& url);
+
+ private:
   void PasswordAction(const base::DictValue& command);
   void CallFromUI(const base::DictValue& command);
   void OnCoreReply(const std::string& id, std::optional<base::DictValue> reply);

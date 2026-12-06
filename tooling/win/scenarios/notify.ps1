@@ -1,4 +1,3 @@
-Start-Process powershell -WindowStyle Hidden -ArgumentList "-NoProfile","-File","C:/Users/ybouane/serve.ps1"
 Clear-Overlays
 Start-Sleep -Seconds 8
 Click 459 543; Start-Sleep -Seconds 1

@@ -31,7 +31,9 @@
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/shell/extension_actions.h"
+#include "melon/desktop_shell/shell/little_melon.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
+#include "content/public/common/isolated_world_ids.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -171,6 +173,30 @@ class Page : public content::WebContentsObserver {
   void DidStopLoading() override { SendState(); }
   void TitleWasSet(content::NavigationEntry*) override { SendState(); }
   void OnAudioStateChanged(bool) override { SendState(); }
+  // Shift or Alt on a link looks at it in Little Melon instead of following it. The page cannot see this (it runs in
+  // an isolated world); the link is left on the document for the shell to collect.
+  void DidFinishLoad(content::RenderFrameHost* host, const GURL&) override {
+    if (host != contents()->GetPrimaryMainFrame() ||
+        contents()->GetLastCommittedURL().SchemeIs("melon")) {
+      return;
+    }
+    host->ExecuteJavaScriptInIsolatedWorld(
+        uR"(document.addEventListener('click', function (e) {
+  if (!(e.shiftKey || e.altKey) || e.button !== 0) return;
+  var a = e.target && e.target.closest && e.target.closest('a[href]');
+  if (!a || !/^https?:/.test(a.href)) return;
+  e.preventDefault(); e.stopPropagation();
+  document.documentElement.dataset.melonPeek = a.href;
+}, true);)",
+        base::NullCallback(), content::ISOLATED_WORLD_ID_CONTENT_END + 1);
+  }
+  // Asks the page whether a link was chosen for Little Melon since last asked.
+  void CollectPeek() {
+    contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+        uR"((function () { var d = document.documentElement; var u = d.dataset.melonPeek || ''; delete d.dataset.melonPeek; return u; })())",
+        base::BindOnce(&Page::OnPeek, weak_factory_.GetWeakPtr()),
+        content::ISOLATED_WORLD_ID_CONTENT_END + 1);
+  }
   // The icon is fetched here, with the page's own context, and handed over as bytes: the shell UI loads nothing from
   // the web.
   void DidUpdateFaviconURL(
@@ -195,6 +221,13 @@ class Page : public content::WebContentsObserver {
   }
 
  private:
+  void OnPeek(base::Value result) {
+    const std::string* url = result.GetIfString();
+    if (url && !url->empty()) {
+      shell_->PeekAt(id_, GURL(*url));
+    }
+  }
+
   void OnIcon(int,
               int,
               const GURL&,
@@ -406,7 +439,50 @@ void ShellView::ShowMenu(const base::DictValue& command) {
                           ui::mojom::MenuSourceType::kMouse);
 }
 
+void ShellView::PeekAt(const std::string& page, const GURL& url) {
+  auto it = pages_.find(page);
+  if (it == pages_.end() || !GetWidget()) {
+    return;
+  }
+  Profile* profile =
+      Profile::FromBrowserContext(it->second->contents()->GetBrowserContext());
+  auto host = hosts_.find(profile);
+  content::WebContents* contents =
+      host != hosts_.end() ? host->second->AddTab() : nullptr;
+  if (!contents) {
+    return;
+  }
+  ShowLittleMelon(
+      profile, GetWidget()->GetNativeWindow(), contents, url, GetWidget()->GetWindowBoundsInScreen(),
+      base::BindRepeating(
+          [](base::WeakPtr<ShellView> self, std::string page, const GURL& url) {
+            if (self) {
+              self->SendEvent(EventOf("page.open")
+                                  .Set("opener", page)
+                                  .Set("url", url.spec())
+                                  .Set("background", false));
+            }
+          },
+          weak_factory_.GetWeakPtr(), page),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> self, Profile* profile,
+             content::WebContents* contents) {
+            if (!self) {
+              return;
+            }
+            auto host = self->hosts_.find(profile);
+            if (host != self->hosts_.end()) {
+              host->second->Close(contents);
+            }
+          },
+          weak_factory_.GetWeakPtr(), profile, contents));
+}
+
 void ShellView::CheckPasswordPrompts() {
+  // Links chosen for Little Melon, in the page that has the keyboard.
+  if (auto it = pages_.find(focused_page_); it != pages_.end()) {
+    it->second->CollectPeek();
+  }
   for (auto& [id, page] : pages_) {
     content::WebContents* contents = page->contents();
     auto* controller = ManagePasswordsUIController::FromWebContents(contents);
