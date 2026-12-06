@@ -36,12 +36,16 @@ executable("melon_shell_poc") {
     ]
     libs = [
       "comctl32.lib",
+      "crypt32.lib",
       "dwmapi.lib",
     ]
     configs += [ "//build/config/win:windowed" ]
     configs -= [ "//build/config/win:console" ]
   } else {
-    sources += [ "platform/linux/material_linux.cc" ]
+    sources += [
+      "platform/linux/material_linux.cc",
+      "platform/linux/secret_linux.cc",
+    ]
   }
 }
 
@@ -65,6 +69,9 @@ source_set("melon_desktop") {
     "chrome/melon_desktop_delegate.cc",
     "chrome/melon_desktop_delegate.h",
     "platform/material.h",
+    "platform/secret.h",
+    "shell/core_process.cc",
+    "shell/core_process.h",
     "shell/host_browser.cc",
     "shell/host_browser.h",
     "shell/shell_ui.cc",
@@ -109,6 +116,7 @@ source_set("melon_desktop") {
       "../embedder/core_pipe_client_win.cc",
       "../embedder/core_pipe_client_win.h",
       "platform/windows/material_win.cc",
+      "platform/windows/secret_win.cc",
     ]
     libs = [
       "comctl32.lib",

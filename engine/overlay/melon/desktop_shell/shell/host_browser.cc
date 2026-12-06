@@ -34,8 +34,12 @@ HostBrowser::HostBrowser(Profile* profile, Delegate* delegate)
   window->SetKeyHook(base::BindRepeating(
       [](base::WeakPtr<HostBrowser> self,
          const input::NativeWebKeyboardEvent& event) {
-        return self ? self->delegate_->OnPageKey(event)
-                    : content::KeyboardEventProcessingResult::NOT_HANDLED;
+        return self && self->browser_
+                   ? self->delegate_->OnPageKey(
+                         self->browser_->tab_strip_model()
+                             ->GetActiveWebContents(),
+                         event)
+                   : content::KeyboardEventProcessingResult::NOT_HANDLED;
       },
       weak_factory_.GetWeakPtr()));
   browser_->tab_strip_model()->AddObserver(this);

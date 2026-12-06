@@ -8,6 +8,9 @@
 
 #include "base/base64.h"
 #include "base/functional/bind.h"
+#include "base/json/json_writer.h"
+#include "melon/desktop_shell/shell/core_process.h"
+#include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
@@ -55,6 +58,11 @@ bool IsPageURL(const GURL& url) {
   return url.is_valid() &&
          (url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
           url.SchemeIs("data") || url.IsAboutBlank());
+}
+
+// A tool tab's address: one of Melon's own pages. Only the shell UI asks for one.
+bool IsToolURL(const GURL& url) {
+  return url.is_valid() && url.SchemeIs("melon") && !url.host().empty();
 }
 
 gfx::Rect RectFrom(const base::DictValue& d) {
@@ -276,6 +284,10 @@ void ShellView::OnTabAdopted(content::WebContents* contents,
   const std::string id = "adopted-" +
                          base::NumberToString(base::Time::Now().ToTimeT()) +
                          "-" + base::NumberToString(++next_adopted_);
+  // A tool opened by a tool works in the same Space.
+  if (opener && IsToolURL(opener->GetLastCommittedURL())) {
+    SetPageContext(contents, PageContext(PageKeyFor(opener)));
+  }
   AddPage(id, contents);
   base::DictValue event = EventOf("page.adopted");
   event.Set("page", id);
@@ -295,10 +307,17 @@ void ShellView::OnTabRemoved(content::WebContents* contents) {
 }
 
 content::KeyboardEventProcessingResult ShellView::OnPageKey(
+    content::WebContents* contents,
     const input::NativeWebKeyboardEvent& event) {
   if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
       !(event.GetModifiers() & blink::WebInputEvent::kControlKey) ||
       (event.GetModifiers() & blink::WebInputEvent::kAltKey)) {
+    return content::KeyboardEventProcessingResult::NOT_HANDLED;
+  }
+  // A terminal's Ctrl keys are the shell's (Ctrl+W, Ctrl+R, Ctrl+L...).
+  if (contents && contents->GetLastCommittedURL().SchemeIs("melon") &&
+      contents->GetLastCommittedURL().host() == "terminal" &&
+      event.windows_key_code != ui::VKEY_T) {
     return content::KeyboardEventProcessingResult::NOT_HANDLED;
   }
   const char* name = nullptr;
@@ -335,6 +354,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       RemovePage(String(command, "page"));
       host_->Close(contents);
     }
+  } else if (type == "core.call") {
+    CallFromUI(command);
   } else if (type == "layout.set") {
     SetFrames(command);
   } else if (type == "overlay.set") {
@@ -368,6 +389,30 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   }
 }
 
+// The shell UI keeps the Spaces in the Core, as the macOS app does. Nothing else of the Core is open to it.
+void ShellView::CallFromUI(const base::DictValue& command) {
+  const std::string method = String(command, "method");
+  const std::string id = String(command, "id");
+  if (method != "spaces.list" && method != "spaces.create" &&
+      method != "spaces.update" && method != "spaces.delete" &&
+      method != "spaces.reorder") {
+    return;
+  }
+  const base::DictValue* params = command.FindDict("params");
+  CallCore(method, params ? params->Clone() : base::DictValue(),
+           base::BindOnce(&ShellView::OnCoreReply, weak_factory_.GetWeakPtr(),
+                          id));
+}
+
+void ShellView::OnCoreReply(const std::string& id,
+                            std::optional<base::DictValue> reply) {
+  base::DictValue event = EventOf("core.result").Set("id", id);
+  if (reply) {
+    event.Set("reply", std::move(*reply));
+  }
+  SendEvent(std::move(event));
+}
+
 void ShellView::CreatePage(const base::DictValue& command) {
   const std::string id = String(command, "page");
   const GURL url(String(command, "url"));
@@ -379,7 +424,13 @@ void ShellView::CreatePage(const base::DictValue& command) {
     return;
   }
   AddPage(id, contents);
-  pages_[id]->Load(IsPageURL(url) ? url : GURL("about:blank"));
+  // A tool's Space and theme are the tab's, set before it loads and out of the page's reach.
+  if (const base::DictValue* context = command.FindDict("context")) {
+    std::optional<std::string> json = base::WriteJson(*context);
+    SetPageContext(contents, json.value_or(std::string()));
+  }
+  const bool allowed = IsPageURL(url) || IsToolURL(url);
+  pages_[id]->Load(allowed ? url : GURL("about:blank"));
 }
 
 void ShellView::SetFrames(const base::DictValue& command) {

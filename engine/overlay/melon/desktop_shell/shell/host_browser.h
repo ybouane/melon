@@ -30,7 +30,9 @@ class HostBrowser : public TabStripModelObserver {
                               bool foreground) = 0;
     // The tab left the browser; its contents may be about to be destroyed.
     virtual void OnTabRemoved(content::WebContents* contents) = 0;
+    // `contents` is the tab that has the keyboard.
     virtual content::KeyboardEventProcessingResult OnPageKey(
+        content::WebContents* contents,
         const input::NativeWebKeyboardEvent& event) = 0;
 
    protected:

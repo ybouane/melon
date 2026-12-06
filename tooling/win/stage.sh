@@ -23,4 +23,10 @@ gn desc "$OUT_NAME" "$LABEL" runtime_deps | while read -r dep; do
 done
 # Resource packs a program loads by name are not all listed as runtime deps (views_examples_resources.pak, ui_test.pak).
 rsync -a "$OUT"/*.pak "$BIN/"
+# The shell's Core (tooling/win/core.sh) and web tools sit beside the program.
+if [ "$LABEL" = //chrome:chrome ]; then
+  CORE="$REPO/dist/win-runtime-$ARCH/core"
+  [ ! -d "$CORE" ] || rsync -a --delete "$CORE/" "$BIN/core/"
+  [ ! -f "$REPO/apps/browser-chrome/dist/index.html" ] || rsync -a --delete "$REPO/apps/browser-chrome/dist/" "$BIN/webapp/"
+fi
 echo "$DEST"

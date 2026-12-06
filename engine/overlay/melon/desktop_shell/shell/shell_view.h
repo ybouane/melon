@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
@@ -59,6 +60,7 @@ class ShellView : public views::View,
                     bool foreground) override;
   void OnTabRemoved(content::WebContents* contents) override;
   content::KeyboardEventProcessingResult OnPageKey(
+      content::WebContents* contents,
       const input::NativeWebKeyboardEvent& event) override;
 
   // views::View:
@@ -75,6 +77,8 @@ class ShellView : public views::View,
   void AddPage(const std::string& id, content::WebContents* contents);
   void RemovePage(const std::string& id);
   void CreatePage(const base::DictValue& command);
+  void CallFromUI(const base::DictValue& command);
+  void OnCoreReply(const std::string& id, std::optional<base::DictValue> reply);
   void SetFrames(const base::DictValue& command);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
