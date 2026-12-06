@@ -72,6 +72,7 @@ final class WebPage: NSObject {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.dataDetectorTypes = [.phoneNumber, .link, .calendarEvent, .address]
         config.userContentController.addUserScript(PageSwipeController.userScript)
+        config.userContentController.addUserScript(DesktopViewport.script(desktop: false, zoom: 1))
         webView = WKWebView(frame: .zero, configuration: config)
         pageSwipe = PageSwipeController(webView: webView)
         super.init()
@@ -153,8 +154,8 @@ final class WebPage: NSObject {
     func setZoom(_ z: Double) {
         let v = min(3, max(0.5, z))
         zoom = v
-        webView.pageZoom = v
         SiteSettings.shared.setZoom(v, for: url)
+        applyViewport(for: url, live: true)
     }
     func zoomIn() { setZoom(SiteSettings.zoomSteps.first { $0 > zoom + 0.001 } ?? zoom) }
     func zoomOut() { setZoom(SiteSettings.zoomSteps.last { $0 < zoom - 0.001 } ?? zoom) }
@@ -163,7 +164,22 @@ final class WebPage: NSObject {
     func setDesktopSite(_ on: Bool) {
         SiteSettings.shared.setDesktop(on, for: url)
         desktopSite = on
+        applyViewport(for: url, live: false)
         webView.reloadFromOrigin()
+    }
+
+    /// The site's zoom and desktop choice for pages of `url` (`DesktopViewport`): the script the next page starts with,
+    /// the page zoom, and with `live` the page in view moved to the new width right away.
+    private func applyViewport(for url: URL?, live: Bool) {
+        let desktop = SiteSettings.shared.desktop(for: url)
+        let z = SiteSettings.shared.zoom(for: url)
+        let ucc = webView.configuration.userContentController
+        ucc.removeAllUserScripts()
+        ucc.addUserScript(PageSwipeController.userScript)
+        ucc.addUserScript(DesktopViewport.script(desktop: desktop, zoom: z))
+        let pz = DesktopViewport.pageZoom(desktop: desktop, zoom: z)
+        if abs(webView.pageZoom - pz) > 0.001 { webView.pageZoom = pz }
+        if live { webView.evaluateJavaScript(DesktopViewport.source(desktop: desktop, zoom: z), completionHandler: nil) }
     }
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
@@ -238,6 +254,8 @@ extension WebPage: WKNavigationDelegate {
         // The site's choice of desktop or mobile version (Request Desktop Site), for the page's own navigations.
         if navigationAction.targetFrame?.isMainFrame ?? true, let u = navigationAction.request.url {
             preferences.preferredContentMode = SiteSettings.shared.desktop(for: u) ? .desktop : .mobile
+            // The new page starts with its site's layout width (the scripts of the page being left already ran).
+            applyViewport(for: u, live: false)
         }
         return (await policy(for: navigationAction), preferences)
     }
@@ -286,9 +304,10 @@ extension WebPage: WKNavigationDelegate {
         syncFromWebView()
         // The site's zoom and version, as the person left them.
         let z = SiteSettings.shared.zoom(for: webView.url)
-        if abs(webView.pageZoom - z) > 0.001 { webView.pageZoom = z }
         zoom = z
         desktopSite = SiteSettings.shared.desktop(for: webView.url)
+        let pz = DesktopViewport.pageZoom(desktop: desktopSite, zoom: z)
+        if abs(webView.pageZoom - pz) > 0.001 { webView.pageZoom = pz }
         chrome = .full
         pageSwipe.pageNavigated()
         host?.pageDidCommit(self)
