@@ -16,6 +16,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
+#include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
@@ -373,6 +374,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "download.act") {
+    for (auto& [profile, watcher] : downloads_) {
+      watcher->Act(String(command, "id"), String(command, "action"));
+    }
   } else if (type == "permission.respond") {
     RespondToPermission(String(command, "id"),
                         command.FindBool("allow").value_or(false));
@@ -449,6 +454,12 @@ HostBrowser* ShellView::HostFor(const std::string& profile_id) {
   }
   if (!profile) {
     return nullptr;
+  }
+  ApplyProfileDefaults(profile);
+  if (!downloads_.contains(profile)) {
+    downloads_[profile] = std::make_unique<DownloadWatcher>(
+        profile, base::BindRepeating(&ShellView::SendEvent,
+                                     weak_factory_.GetWeakPtr()));
   }
   std::unique_ptr<HostBrowser>& host = hosts_[profile];
   if (!host) {

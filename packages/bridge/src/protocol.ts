@@ -27,6 +27,8 @@ export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { 
 export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
   | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
+  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
   /** One Core call; the native side allows only the Space methods and answers with core.result. */
@@ -51,6 +53,18 @@ export interface PageState {
   favicon?: string;
 }
 
+export interface DownloadState {
+  id: string;
+  name: string;
+  path: string;
+  url: string;
+  state: "active" | "paused" | "done" | "failed" | "cancelled";
+  received: number;
+  /** -1 when unknown. */
+  total: number;
+  dangerous: boolean;
+}
+
 export type Event =
   | { type: "ready"; materials: Material[] }
   | ({ type: "page.state"; page: PageId } & Partial<PageState>)
@@ -62,6 +76,8 @@ export type Event =
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }
+  | ({ type: "download.state" } & DownloadState)
+  | { type: "download.removed"; id: string }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */

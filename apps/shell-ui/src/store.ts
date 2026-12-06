@@ -1,4 +1,4 @@
-import type { Command, Event, Host, PageState } from "@melon/bridge";
+import type { Command, DownloadState, Event, Host, PageState } from "@melon/bridge";
 import { emptyTabs, leaves, onScreen, reduce, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
@@ -25,6 +25,7 @@ export function useShell(host: Host, spaces: readonly Space[]) {
   const [tabs, setTabs] = useState(restore);
   const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
   const [maximized, setMaximized] = useState(false);
+  const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
   const dispatch = useCallback((action: TabsAction) => setTabs((state) => reduce(state, action)), []);
@@ -71,6 +72,13 @@ export function useShell(host: Host, spaces: readonly Space[]) {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.focused") {
           dispatch({ type: "select", id: event.page });
+        } else if (event.type === "download.state") {
+          const { type: _, ...item } = event;
+          setDownloads((all) =>
+            all.some((d) => d.id === item.id) ? all.map((d) => (d.id === item.id ? item : d)) : [item, ...all],
+          );
+        } else if (event.type === "download.removed") {
+          setDownloads((all) => all.filter((d) => d.id !== event.id));
         } else if (event.type === "permission.request") {
           setPermissions((all) => [...all, { ...event, kinds: event.kinds.split(",").filter(Boolean) }]);
         } else if (event.type === "permission.canceled") {
@@ -90,5 +98,5 @@ export function useShell(host: Host, spaces: readonly Space[]) {
     },
     [host],
   );
-  return { tabs, pages, maximized, permissions, answer, dispatch, command };
+  return { tabs, pages, maximized, permissions, downloads, answer, dispatch, command };
 }

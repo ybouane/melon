@@ -1,4 +1,4 @@
-import type { PageState } from "@melon/bridge";
+import type { DownloadState, PageState } from "@melon/bridge";
 import { leaves, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
@@ -16,6 +16,8 @@ interface Props {
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   split(): void;
+  downloads: readonly DownloadState[];
+  showDownloads(): void;
 }
 
 /** A tool's address is never shown. */
@@ -147,6 +149,17 @@ export function Sidebar(props: Props) {
         <button aria-label="New Space" title="New Space" className="space" onClick={props.newSpace}>
           <Icon name="plus" size={14} />
         </button>
+        <span className="grow" />
+        {props.downloads.length > 0 && (
+          <button
+            aria-label="Downloads"
+            title="Downloads"
+            className={props.downloads.some((d) => d.state === "active") ? "space busy" : "space"}
+            onClick={props.showDownloads}
+          >
+            <Icon name="arrow.down" size={15} />
+          </button>
+        )}
       </footer>
       {menu && (
         <div

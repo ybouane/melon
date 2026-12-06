@@ -6,6 +6,7 @@ import { Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
+import { Downloads } from "./Downloads.js";
 import { describe } from "./permissions.js";
 import { isToolURL, toolURL } from "./tools.js";
 
@@ -22,7 +23,8 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; text
 
 export function App({ host }: { host: Host }) {
   const { spaces, create } = useSpaces(host);
-  const { tabs, pages, maximized, permissions, answer, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, maximized, permissions, downloads, answer, dispatch, command } = useShell(host, spaces);
+  const [showDownloads, setShowDownloads] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [area, setArea] = useState({ x: 0, y: 0, width: 0, height: 0 });
@@ -70,7 +72,7 @@ export function App({ host }: { host: Host }) {
         radius: BAR_RADIUS,
       },
     });
-  }, [command, barOpen, askId, area]);
+  }, [command, barOpen, askId, showDownloads, area]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -150,7 +152,7 @@ export function App({ host }: { host: Host }) {
           "--accent": accentOf(space),
           "--accent2": accent2Of(space),
           // A card over the page leaves the page itself as it is.
-          "--hole": ask && !bar && area.width ? holeOf(area) : "none",
+          "--hole": (ask || showDownloads) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
     >
@@ -189,6 +191,8 @@ export function App({ host }: { host: Host }) {
           editAddress={() => run(active ? "location" : "newTab")}
           navigate={(type) => activeId && command({ type, page: activeId })}
           split={splitWithPrevious}
+          downloads={downloads}
+          showDownloads={() => setShowDownloads((open) => !open)}
         />
       )}
       <main ref={content}>
@@ -216,7 +220,17 @@ export function App({ host }: { host: Host }) {
           onPointerDown={dragDivider(d)}
         />
       ))}
-      {ask && !bar && (
+      {showDownloads && !bar && (
+        <>
+          <div className="scrim" onPointerDown={() => setShowDownloads(false)} />
+          <Downloads
+            ref={card}
+            items={downloads}
+            act={(id, action) => host.send({ type: "download.act", id, action })}
+          />
+        </>
+      )}
+      {ask && !bar && !showDownloads && (
         <div ref={card} className="permission" role="dialog">
           <p className="who">{new URL(ask.origin).host || ask.origin}</p>
           <p>wants to</p>
