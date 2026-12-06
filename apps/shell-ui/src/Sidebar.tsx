@@ -9,7 +9,8 @@ import { isToolURL, toolFor } from "./tools.js";
 
 interface Props {
   /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
-  slot: HTMLElement | null;
+  slot?: HTMLElement | null;
+  addressBar?: "top" | "sidebar";
   /** The sidebar is hidden but still owns the toolbar. */
   hidden?: boolean;
   tabs: TabsState;
@@ -60,6 +61,7 @@ function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: bo
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
 export function Sidebar(props: Props) {
   const { tabs, space, page, dispatch } = props;
+  const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
@@ -226,8 +228,10 @@ export function Sidebar(props: Props) {
     rows.push(group);
   }
 
+  const target = props.addressBar === "sidebar" ? inner : props.slot;
   return (
     <nav className={props.hidden ? "sidebar hidden" : "sidebar"}>
+      {props.addressBar === "sidebar" && <div className="side-toolbar" ref={setInner} />}
       <h1>
         <span>{space?.icon}</span>
         {space?.name}
@@ -259,7 +263,7 @@ export function Sidebar(props: Props) {
           ))}
         </div>
       )}
-      {props.slot && createPortal(<>
+      {target && createPortal(<>
       <div className="controls">
         <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
           <Icon name="chevron.left" />
@@ -278,7 +282,9 @@ export function Sidebar(props: Props) {
       <button className="address" onClick={props.editAddress}>
         {(active && !isToolURL(active.url) && active.url.replace(/^https?:\/\/(www\.)?/, "")) ||
           (active && toolFor(active.url)?.name) ||
-          "Search or enter address"}
+          <>
+            <Icon name="magnifyingglass" size={14} /> Search or enter address
+          </>}
       </button>
       <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
         <Icon name="rectangle.split.2x1" />
@@ -298,7 +304,7 @@ export function Sidebar(props: Props) {
       <button aria-label="Page controls" title="Page controls" disabled={!activeId} onClick={props.showControls}>
         <Icon name="sliders" size={17} />
       </button>
-      </>, props.slot)}
+      </>, target)}
       {(pinned.length > 0 || folders.length > 0 || dragging) && (
         <ul className="pinned" {...drop("pinned", false, undefined, true)}>
           {pinned.length === 0 && folders.length === 0 && <li className="hint">Drop a tab here to pin it</li>}

@@ -4,7 +4,7 @@ import { Connections } from "./Connections.js";
 import { UpdatesSection, type Update } from "./Updates.js";
 import { forwardRef, useState } from "react";
 import { Icon } from "./icons.js";
-import { ENGINES, type Settings } from "./settings.js";
+import { ENGINES, LOOKS, type Settings } from "./settings.js";
 import type { Space } from "./spaces.js";
 
 const MATERIALS: { id: Material; name: string; note: string }[] = [
@@ -112,6 +112,35 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
         )}
         {section === "appearance" && (
           <>
+            <h4>Background</h4>
+            <div className="looks">
+              {LOOKS.map((l) => (
+                <button key={l.id} className={l.id === settings.look ? "on" : ""} onClick={() => change({ look: l.id })}>
+                  <span className={`preview look-${l.id}`}>
+                    <i />
+                    <i />
+                    <i />
+                    <b />
+                  </span>
+                  <span className="radio">
+                    <em className={l.id === settings.look ? "on" : ""} />
+                    {l.name}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <label className="slider">
+              Grain
+              <input type="range" min={0} max={100} value={settings.grain} onChange={(e) => change({ grain: Number(e.target.value) })} />
+              <span>{settings.grain}%</span>
+            </label>
+            <div className="option">
+              Address bar
+              <select value={settings.addressBar} onChange={(e) => change({ addressBar: e.target.value as "top" | "sidebar" })}>
+                <option value="top">Above page</option>
+                <option value="sidebar">In sidebar</option>
+              </select>
+            </div>
             <h4>Window</h4>
             <div className="materials">
               {MATERIALS.map((m) => (

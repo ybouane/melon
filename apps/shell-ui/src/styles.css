@@ -92,7 +92,7 @@ input:focus-visible {
   border-radius: 10px;
   color: var(--text);
 }
-.toolbar > button,
+.toolbar > button:not(.address),
 .toolbar .controls button {
   width: 30px;
   height: 30px;
@@ -268,7 +268,8 @@ li button:hover {
   place-items: center;
   visibility: hidden;
 }
-li:hover .x {
+li:hover .x,
+li.row.selected .x {
   visibility: visible;
 }
 .x:hover {
@@ -463,7 +464,12 @@ kbd {
 .check input {
   accent-color: var(--accent);
 }
+main:has(.start) {
+  background: linear-gradient(180deg, #181c2e, #0f1119);
+}
 .start {
+  --text: #f4f3fa;
+  --soft: rgb(244 243 250 / 62%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -486,13 +492,23 @@ kbd {
 }
 .start .chips {
   display: flex;
-  gap: 24px;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 24px;
+  font-size: 16px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 4%);
 }
 .start kbd {
-  background: var(--hover);
-  border: 1px solid rgb(255 255 255 / 12%);
-  padding: 3px 8px;
-  margin-right: 8px;
+  background: rgb(255 255 255 / 6%);
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 7px;
+  padding: 3px 10px;
+  font-size: 15px;
+}
+.start .logo {
+  filter: drop-shadow(0 8px 24px rgb(255 80 90 / 25%));
 }
 .sidebar .address {
   background: rgb(255 255 255 / 12%);
@@ -1564,4 +1580,150 @@ li.row.asleep {
 }
 .controls-pop .secure .warn {
   color: #f0a132;
+}
+
+/* Background styles, as on macOS. The Space's colors drive each one. */
+.shell.look-flat::before {
+  background: color-mix(in srgb, var(--accent) var(--tint, 78%), transparent);
+}
+.shell.look-aurora::before {
+  background:
+    radial-gradient(60% 55% at 12% 10%, color-mix(in srgb, var(--accent) 85%, transparent), transparent 70%),
+    radial-gradient(55% 60% at 90% 15%, color-mix(in srgb, #8b5cf6 60%, var(--accent2)), transparent 70%),
+    radial-gradient(70% 60% at 60% 100%, color-mix(in srgb, var(--accent2) 80%, #ec4899), transparent 72%),
+    color-mix(in srgb, #20202c 60%, var(--accent));
+}
+.shell.look-glass::before {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 38%, transparent), color-mix(in srgb, var(--accent2) 30%, transparent));
+}
+.shell.look-midnight::before {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #0a0d12), color-mix(in srgb, var(--accent2) 14%, #05070a));
+}
+.shell.look-midnight {
+  --text: #f4f3fa;
+  --soft: rgb(244 243 250 / 62%);
+  --hover: rgb(255 255 255 / 9%);
+  --chosen: rgb(255 255 255 / 16%);
+}
+.shell.look-paper::before {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #ffffff), color-mix(in srgb, var(--accent2) 20%, #f4fffb));
+}
+/* Film grain over the background. */
+.shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: calc(var(--grain, 0.5) * 0.35);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.1 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+}
+/* The look picker in Settings. */
+.looks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px 12px;
+  margin: 6px 0 12px;
+}
+.looks > button {
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  padding: 0;
+  background: none;
+}
+.looks .preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.9;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  overflow: hidden;
+}
+.looks .on .preview {
+  border-color: #2f7bff;
+  box-shadow: 0 0 0 1px rgb(47 123 255 / 40%);
+}
+.looks .preview i {
+  position: absolute;
+  left: 12%;
+  width: 14%;
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 70%);
+}
+.looks .preview i:nth-child(1) { top: 24%; }
+.looks .preview i:nth-child(2) { top: 36%; }
+.looks .preview i:nth-child(3) { top: 48%; }
+.looks .preview b {
+  position: absolute;
+  right: 6%;
+  top: 12%;
+  bottom: 12%;
+  width: 56%;
+  border-radius: 6px;
+  background: #f6f6f8;
+}
+.look-flat.preview { background: #3a7d6d; }
+.look-gradient.preview { background: linear-gradient(150deg, #1f8f84, #1d5a3a); }
+.look-aurora.preview { background: radial-gradient(70% 70% at 10% 10%, #6a6f86, transparent), linear-gradient(150deg, #5b4a73, #7a4a5a); }
+.look-glass.preview { background: linear-gradient(150deg, #b04a68, #8a4fb0); }
+.look-midnight.preview { background: linear-gradient(150deg, #1c3a36, #0b1512); }
+.look-paper.preview { background: linear-gradient(150deg, #cdeff0, #cfeedd); }
+.look-paper.preview i { background: rgb(0 0 0 / 40%); }
+.looks .radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.looks .radio em {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--soft);
+}
+.looks .radio em.on {
+  border-color: #2f7bff;
+  background: radial-gradient(circle, #2f7bff 45%, transparent 50%);
+}
+.option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 2px;
+  border-top: 1px solid var(--hover);
+}
+/* The address and buttons in the sidebar instead of over the page. */
+.side-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.side-toolbar .address {
+  order: 2;
+  flex: 1 1 100%;
+  height: 34px;
+  justify-content: center;
+  background: var(--hover);
+  color: var(--text);
+}
+.side-toolbar > button:not(.address),
+.side-toolbar .controls button {
+  width: 30px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+}
+.side-toolbar .controls {
+  display: flex;
+  margin-right: auto;
+}
+.side-toolbar .extensions {
+  display: flex;
+  order: 3;
 }

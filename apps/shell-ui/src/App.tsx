@@ -280,13 +280,14 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) ? " light" : ""}${settings.material === "none" ? " solid" : ""}`}
+      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""}`}
       style={
         {
           "--accent": preview ?? accentOf(space),
           "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
           // A card over the page leaves the page itself as it is.
           "--tint": `${settings.tint}%`,
+          "--grain": settings.grain / 100,
           "--hole": (ask || save || panel || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
@@ -317,7 +318,8 @@ export function App({ host }: { host: Host }) {
       </header>
       {(
         <Sidebar
-          slot={slot}
+          slot={settings.addressBar === "top" ? slot : undefined}
+          addressBar={settings.addressBar}
           hidden={collapsed}
           tabs={tabs}
           spaces={spaces}
@@ -361,12 +363,11 @@ export function App({ host }: { host: Host }) {
             <h2>Melon</h2>
             <p>Your project-centric, AI-first browser.</p>
             <div className="chips">
-              <span>
-                <kbd>Ctrl T</kbd>Go somewhere
-              </span>
-              <span>
-                <kbd>Ctrl L</kbd>Type a URL
-              </span>
+              <span>Press</span>
+              <kbd>Ctrl T</kbd>
+              <span>to go somewhere ·</span>
+              <kbd>Ctrl L</kbd>
+              <span>to type a URL</span>
             </div>
           </div>
         )}

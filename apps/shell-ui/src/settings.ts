@@ -17,10 +17,26 @@ export interface Settings {
   engine: string;
   /** The strip above each pane of a split. */
   paneHeaders: boolean;
+  /** The window's background style, as on macOS. */
+  look: Look;
+  /** Film grain over the background, 0 to 100. */
+  grain: number;
+  /** Where the address and the navigation buttons sit. */
+  addressBar: "top" | "sidebar";
 }
 
+export type Look = "flat" | "gradient" | "aurora" | "glass" | "midnight" | "paper";
+export const LOOKS: { id: Look; name: string }[] = [
+  { id: "flat", name: "Flat" },
+  { id: "gradient", name: "Gradient" },
+  { id: "aurora", name: "Aurora" },
+  { id: "glass", name: "Glass" },
+  { id: "midnight", name: "Midnight" },
+  { id: "paper", name: "Paper" },
+];
+
 const KEY = "melon.shell.settings";
-const DEFAULTS: Settings = { material: "acrylic", tint: 78, engine: ENGINES[0].name, paneHeaders: true };
+const DEFAULTS: Settings = { material: "acrylic", tint: 78, engine: ENGINES[0].name, paneHeaders: true, look: "gradient", grain: 50, addressBar: "top" };
 
 function load(): Settings {
   try {
