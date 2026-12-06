@@ -3,9 +3,10 @@ import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { Sidebar } from "./Sidebar.js";
-import { accent2Of, accentOf, useSpaces } from "./spaces.js";
+import { accent2Of, accentOf, isLight, useSpaces } from "./spaces.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
+import { SpaceEditor } from "./SpaceEditor.js";
 import { Downloads } from "./Downloads.js";
 import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
@@ -20,10 +21,11 @@ const PAGE_RADIUS = 10;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
-type Bar = { target: "new" | "current"; text: string } | { target: "space"; text: string; folder: string; ownProfile: boolean } | null;
+type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
 
 export function App({ host }: { host: Host }) {
-  const { spaces, create } = useSpaces(host);
+  const { spaces, create, update, remove } = useSpaces(host);
+  const [preview, setPreview] = useState<string>();
   const { tabs, pages, maximized, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
@@ -142,15 +144,6 @@ export function App({ host }: { host: Host }) {
     if (how === "split" && activeId) dispatch({ type: "split", id, target: activeId, edge: "right" });
   };
 
-  const submit = () => {
-    if (bar?.target !== "space" || !bar.text.trim()) return;
-    create(bar.text.trim(), bar.folder.trim(), bar.ownProfile).then(
-      (made) => dispatch({ type: "space", space: made.id }),
-      (error) => console.error(error),
-    );
-    setBar(null);
-  };
-
   const dragDivider = (divider: Divider) => (down: React.PointerEvent<HTMLDivElement>) => {
     const element = down.currentTarget;
     element.setPointerCapture(down.pointerId);
@@ -173,11 +166,11 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={collapsed ? "shell collapsed" : "shell"}
+      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) ? " light" : ""}`}
       style={
         {
-          "--accent": accentOf(space),
-          "--accent2": accent2Of(space),
+          "--accent": preview ?? accentOf(space),
+          "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
           // A card over the page leaves the page itself as it is.
           "--hole": (ask || showDownloads || finding) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
@@ -211,7 +204,8 @@ export function App({ host }: { host: Host }) {
           tabs={tabs}
           spaces={spaces}
           space={space}
-          newSpace={() => setBar({ target: "space", text: "", folder: "", ownProfile: false })}
+          newSpace={() => setBar({ target: "space" })}
+          editSpace={(id) => setBar({ target: "space", id })}
           page={page}
           dispatch={dispatch}
           newTab={newTab}
@@ -293,37 +287,32 @@ export function App({ host }: { host: Host }) {
         <>
           <div className="scrim" onPointerDown={() => setBar(null)} />
           {bar.target === "space" ? (
-            <form
+            <SpaceEditor
               ref={barBox}
-              className="command-bar form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit();
+              space={spaces.find((x) => x.id === bar.id)}
+              preview={setPreview}
+              cancel={() => {
+                setPreview(undefined);
+                setBar(null);
               }}
-            >
-              <input
-                autoFocus
-                value={bar.text}
-                placeholder="Space name"
-                onChange={(e) => setBar({ ...bar, text: e.target.value })}
-              />
-              <input
-                value={bar.folder}
-                placeholder="Project folder (optional), e.g. C:\Projects\app"
-                onChange={(e) => setBar({ ...bar, folder: e.target.value })}
-              />
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={bar.ownProfile}
-                  onChange={(e) => setBar({ ...bar, ownProfile: e.target.checked })}
-                />
-                Separate cookies and logins
-              </label>
-              <button type="submit" className="primary">
-                Create Space
-              </button>
-            </form>
+              save={(input) => {
+                const done = bar.id
+                  ? update(bar.id, { name: input.name, icon: input.icon, accent: input.accent, folder: input.folder ? { path: input.folder } : undefined })
+                  : create(input).then((made) => dispatch({ type: "space", space: made.id }));
+                done.catch((error) => console.error(error));
+                setPreview(undefined);
+                setBar(null);
+              }}
+              remove={
+                bar.id && spaces.length > 1
+                  ? () => {
+                      remove(bar.id!).catch((error) => console.error(error));
+                      setPreview(undefined);
+                      setBar(null);
+                    }
+                  : undefined
+              }
+            />
           ) : (
             <CommandBar
               ref={barPanel}

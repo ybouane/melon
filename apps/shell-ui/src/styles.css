@@ -572,3 +572,99 @@ footer .grow {
   display: grid;
   place-items: center;
 }
+.shell.light {
+  --text: #1d1c26;
+  --soft: rgb(29 28 38 / 62%);
+  --hover: rgb(0 0 0 / 7%);
+  --chosen: rgb(255 255 255 / 70%);
+}
+.editor h3 {
+  margin: 2px 4px 10px;
+}
+.editor .name-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.editor .big-icon {
+  font-size: 30px;
+  width: 44px;
+  text-align: center;
+}
+.editor .emojis {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 2px;
+  margin: 10px 0;
+}
+.editor .emojis button {
+  height: 32px;
+  font-size: 18px;
+}
+.editor .on {
+  outline: 2px solid var(--text);
+}
+.editor .swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px;
+  margin: 4px 4px 12px;
+}
+.editor .swatches button {
+  height: 26px;
+  border-radius: 50%;
+}
+.editor .actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 14px;
+}
+.editor .actions .grow {
+  flex: 1;
+}
+.editor .actions button {
+  padding: 8px 14px;
+  background: var(--hover);
+}
+.editor .actions .primary {
+  margin: 0;
+  background: var(--accent);
+  color: white;
+}
+.editor .danger {
+  color: #ff6b6b;
+}
+/* Cards are dark whatever the Space's tint. */
+.command-bar,
+.permission,
+.downloads,
+.findbar,
+.menu {
+  --text: #f4f3fa;
+  --soft: rgb(244 243 250 / 66%);
+  --hover: rgb(255 255 255 / 10%);
+  color: var(--text);
+}
+.editor input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  font: 14px "Segoe UI", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--hover);
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 12px;
+  outline: 0;
+}
+.editor .name-row input {
+  flex: 1;
+  font-size: 16px;
+}
+.editor .swatches {
+  grid-template-columns: repeat(8, 26px);
+  justify-content: space-between;
+}
+.editor .swatches button {
+  width: 26px;
+}

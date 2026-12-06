@@ -15,9 +15,26 @@ export interface Space {
 
 const COLOR = "#2f5fd0";
 
+export interface SpaceInput {
+  name: string;
+  icon: string;
+  accent: string;
+  folder: string;
+  ownProfile: boolean;
+}
+
 /** The gradient's far end: the Space's own, else a deeper teal-leaning mix of its accent. */
 export const accent2Of = (space: Space | undefined) =>
   space?.accent2 ?? `color-mix(in srgb, ${accentOf(space)} 45%, #0f6f6a)`;
+
+/** A light accent needs dark text over it: its approximate luminance, 0 to 1. */
+export function isLight(hex: string): boolean {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return false;
+  const n = parseInt(m[1]!, 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.66;
+}
 
 export const accentOf = (space: Space | undefined) => space?.accent ?? COLOR;
 
@@ -44,13 +61,14 @@ export function useSpaces(host: Host) {
   }, [host]);
 
   const create = useCallback(
-    async (name: string, folder: string, ownProfile: boolean) => {
+    async (input: SpaceInput) => {
       const space = await callCore<Space>(host, "spaces.create", {
-        name,
-        accent: COLOR,
-        folder: folder ? { path: folder } : undefined,
+        name: input.name,
+        icon: input.icon,
+        accent: input.accent,
+        folder: input.folder ? { path: input.folder } : undefined,
         // Without one the Space shares the default profile's cookies, logins and extensions.
-        profileId: ownProfile ? "__own__" : undefined,
+        profileId: input.ownProfile ? "__own__" : undefined,
       });
       setSpaces((all) => [...all, space]);
       return space;
@@ -58,5 +76,22 @@ export function useSpaces(host: Host) {
     [host],
   );
 
-  return { spaces, create };
+  const update = useCallback(
+    async (id: string, patch: Partial<Space>) => {
+      const space = await callCore<Space>(host, "spaces.update", { id, patch });
+      setSpaces((all) => all.map((s) => (s.id === id ? space : s)));
+      return space;
+    },
+    [host],
+  );
+
+  const remove = useCallback(
+    async (id: string) => {
+      await callCore<void>(host, "spaces.delete", { id });
+      setSpaces((all) => all.filter((s) => s.id !== id));
+    },
+    [host],
+  );
+
+  return { spaces, create, update, remove };
 }

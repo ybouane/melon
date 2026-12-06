@@ -10,6 +10,7 @@ interface Props {
   spaces: readonly Space[];
   space?: Space;
   newSpace(): void;
+  editSpace(id: string): void;
   page?: Partial<PageState>;
   dispatch(action: TabsAction): void;
   newTab(): void;
@@ -142,6 +143,10 @@ export function Sidebar(props: Props) {
             title={s.name}
             className={s.id === space?.id ? "space selected" : "space"}
             onClick={() => dispatch({ type: "space", space: s.id })}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              props.editSpace(s.id);
+            }}
           >
             {s.icon || s.name.slice(0, 1).toUpperCase()}
           </button>
