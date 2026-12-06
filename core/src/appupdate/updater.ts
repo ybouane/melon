@@ -1,0 +1,329 @@
+/**
+ * Melon's own updates on Windows (the Mac app has its own, in Swift). Same trust model: the feed only says what exists;
+ * a release installs only if its Ed25519 signature over `melon|<version>|windows|<arch>|<sha256>` verifies against the
+ * pinned release key and the download matches that sha256 and size. The new program is unpacked beside the running one
+ * and swapped in by a helper after Melon quits (or on "Restart to Update").
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { verifyMessage } from "../remote/crypto.js";
+import { compareVersions, isReleaseVersion, RELEASE_PUBKEY } from "../remote/updater.js";
+
+const exec = promisify(execFile);
+
+export interface Release {
+  version: string;
+  notes?: string;
+  publishedAt?: number;
+  critical?: boolean;
+  url: string;
+  size: number;
+  sha256: string;
+  sig: string;
+}
+
+export type Phase = "unavailable" | "idle" | "checking" | "downloading" | "verifying" | "ready" | "error";
+
+export interface UpdateStatus {
+  phase: Phase;
+  current: string;
+  channel: string;
+  release?: Release;
+  /** 0 to 1 while downloading. */
+  progress?: number;
+  checkedAt?: number;
+  error?: string;
+  /** Why updates are off (no feed, no key, a folder Melon cannot write to). */
+  reason?: string;
+  autoDownload: boolean;
+}
+
+export interface UpdaterOptions {
+  /** The folder the program runs from (chrome.exe, version.txt). */
+  appDir: string;
+  /** Where settings live (auto-download choice). */
+  home: string;
+  feed?: string;
+  channel?: string;
+  pubkey?: string;
+  os?: string;
+  arch?: string;
+  /** The process whose exit lets the swap happen. */
+  parentPid?: number;
+  fetchImpl?: typeof fetch;
+  /** Starts the swap helper; replaced in tests. */
+  launch?: (script: string, job: string) => void;
+  onChange?: (s: UpdateStatus) => void;
+}
+
+const okUrl = (u: string) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u);
+
+export const releaseMessage = (r: Pick<Release, "version" | "sha256">, os: string, arch: string) =>
+  `melon|${r.version}|${os}|${arch}|${r.sha256.toLowerCase()}`;
+
+export function readFeedConfig(appDir: string): { feed?: string; channel?: string } {
+  try {
+    const j = JSON.parse(readFileSync(join(appDir, "update.json"), "utf8")) as { feed?: string; channel?: string };
+    return { feed: typeof j.feed === "string" ? j.feed : undefined, channel: typeof j.channel === "string" ? j.channel : undefined };
+  } catch {
+    return {};
+  }
+}
+
+export function readCurrentVersion(appDir: string): string {
+  try {
+    return readFileSync(join(appDir, "version.txt"), "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+/** The folder with chrome.exe in an unpacked update: the stage itself, or its single top-level folder. */
+export function programRoot(stage: string): string | null {
+  if (existsSync(join(stage, "chrome.exe"))) return stage;
+  const dirs = readdirSync(stage, { withFileTypes: true }).filter((d) => d.isDirectory());
+  for (const d of dirs) if (existsSync(join(stage, d.name, "chrome.exe"))) return join(stage, d.name);
+  return null;
+}
+
+export class Updater {
+  private status: UpdateStatus;
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+  private readonly settingsFile: string;
+  private readonly o: Required<Pick<UpdaterOptions, "os" | "arch" | "pubkey" | "fetchImpl">> & UpdaterOptions;
+
+  constructor(opts: UpdaterOptions) {
+    const cfg = readFeedConfig(opts.appDir);
+    this.o = {
+      ...opts,
+      feed: (opts.feed ?? cfg.feed)?.replace(/\/+$/, ""),
+      channel: opts.channel ?? cfg.channel ?? "stable",
+      os: opts.os ?? "windows",
+      arch: opts.arch ?? (process.arch === "arm64" ? "arm64" : "x64"),
+      pubkey: opts.pubkey ?? RELEASE_PUBKEY,
+      fetchImpl: opts.fetchImpl ?? fetch,
+    };
+    this.settingsFile = join(opts.home, "update-settings.json");
+    const current = readCurrentVersion(opts.appDir);
+    const reason = this.unavailable(current);
+    this.status = {
+      phase: reason ? "unavailable" : "idle",
+      current,
+      channel: this.o.channel!,
+      reason: reason ?? undefined,
+      autoDownload: this.readAuto(),
+    };
+  }
+
+  private unavailable(current: string): string | null {
+    if (!this.o.feed || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)/.test(this.o.feed)) return "This build of Melon isn't set up for updates.";
+    if (!this.o.pubkey) return "This build has no release key.";
+    if (!isReleaseVersion(current)) return "This build has no version.";
+    return null;
+  }
+
+  private readAuto(): boolean {
+    try {
+      return (JSON.parse(readFileSync(this.settingsFile, "utf8")) as { autoDownload?: boolean }).autoDownload !== false;
+    } catch {
+      return true;
+    }
+  }
+
+  get state(): UpdateStatus {
+    return this.status;
+  }
+
+  setAutoDownload(on: boolean): UpdateStatus {
+    mkdirSync(this.o.home, { recursive: true });
+    writeFileSync(this.settingsFile, JSON.stringify({ autoDownload: on }));
+    return this.set({ autoDownload: on });
+  }
+
+  private set(patch: Partial<UpdateStatus>): UpdateStatus {
+    this.status = { ...this.status, ...patch };
+    this.o.onChange?.(this.status);
+    return this.status;
+  }
+
+  /** Checks 15 s after start, then hourly. */
+  start(first = 15_000, every = 3_600_000): void {
+    if (this.status.phase === "unavailable") return;
+    const tick = () => void this.check().catch(() => {});
+    setTimeout(tick, first).unref();
+    this.timer = setInterval(tick, every);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async fetchLatest(): Promise<Release | null> {
+    const q = new URLSearchParams({ version: this.status.current, os: this.o.os, arch: this.o.arch, channel: this.o.channel! });
+    const res = await this.o.fetchImpl(`${this.o.feed}/v1/updates/melon?${q}`, {
+      headers: { accept: "application/json", "user-agent": `Melon/${this.status.current} (Windows)` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) throw new Error(`The update check failed (HTTP ${res.status}).`);
+    const r = ((await res.json()) as { update?: Release | null }).update;
+    if (!r) return null;
+    if (!isReleaseVersion(r.version) || compareVersions(r.version, this.status.current) <= 0) return null;
+    return r;
+  }
+
+  /** Looks for a newer release; downloads it in the background when that is on. */
+  async check(): Promise<UpdateStatus> {
+    if (this.status.phase === "unavailable" || this.busy) return this.status;
+    if (this.status.phase === "ready") return this.status;
+    this.busy = true;
+    try {
+      this.set({ phase: "checking", error: undefined });
+      const release = await this.fetchLatest();
+      this.set({ phase: "idle", release: release ?? undefined, checkedAt: Date.now() });
+      if (release && this.status.autoDownload) await this.download(release);
+    } catch (e) {
+      this.set({ phase: "error", error: (e as Error).message });
+    } finally {
+      this.busy = false;
+    }
+    return this.status;
+  }
+
+  /** Downloads, verifies and unpacks `release` beside the program. */
+  async download(r: Release): Promise<void> {
+    if (!okUrl(r.url)) throw new Error("The update link isn't secure.");
+    if (!r.sig || !verifyMessage(this.o.pubkey, releaseMessage(r, this.o.os, this.o.arch), r.sig)) {
+      throw new Error(`Melon ${r.version} isn't signed with Melon's release key, so it wasn't downloaded.`);
+    }
+    const parent = dirname(this.o.appDir);
+    const stage = join(parent, `.Melon-update-${r.version}`);
+    const zip = `${stage}.zip`;
+    try {
+      mkdirSync(parent, { recursive: true });
+      writeFileSync(join(parent, ".melon-write-test"), "");
+      rmSync(join(parent, ".melon-write-test"), { force: true });
+    } catch {
+      throw new Error(`Melon can't replace itself in ${parent}. Install it in a folder you own.`);
+    }
+    this.set({ phase: "downloading", progress: 0, release: r });
+    const res = await this.o.fetchImpl(r.url, { signal: AbortSignal.timeout(30 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`The download failed (HTTP ${res.status}).`);
+    let got = 0;
+    const total = r.size || Number(res.headers.get("content-length")) || 0;
+    const hash = createHash("sha256");
+    const counted = Readable.fromWeb(res.body as never);
+    counted.on("data", (c: Buffer) => {
+      got += c.length;
+      hash.update(c);
+      if (total) this.set({ progress: Math.min(1, got / total) });
+    });
+    try {
+      await pipeline(counted, createWriteStream(zip));
+      this.set({ phase: "verifying", progress: undefined });
+      if (r.size && got !== r.size) throw new Error("The download was incomplete. It will be fetched again.");
+      if (hash.digest("hex") !== r.sha256.toLowerCase()) throw new Error(`The download of Melon ${r.version} was damaged. It will be fetched again.`);
+      rmSync(stage, { recursive: true, force: true });
+      mkdirSync(stage, { recursive: true });
+      await exec("tar", ["-xf", zip, "-C", stage], { windowsHide: true });
+      const root = programRoot(stage);
+      if (!root) throw new Error(`The download isn't Melon ${r.version}.`);
+      if (readCurrentVersion(root) !== r.version) throw new Error(`The download isn't Melon ${r.version}.`);
+      // Whatever sits in the stage's top folder is what runs after the swap.
+      if (root !== stage) {
+        const inner = join(parent, `.Melon-update-${r.version}-program`);
+        rmSync(inner, { recursive: true, force: true });
+        renameSync(root, inner);
+        rmSync(stage, { recursive: true, force: true });
+        renameSync(inner, stage);
+      }
+      this.set({ phase: "ready" });
+      this.armSwap(stage, false);
+    } catch (e) {
+      rmSync(stage, { recursive: true, force: true });
+      throw e;
+    } finally {
+      rmSync(zip, { force: true });
+    }
+  }
+
+  private swapFlag?: string;
+
+  /** Starts the helper that waits for Melon to quit and then swaps the folders; `restart` also reopens Melon. */
+  private armSwap(stage: string, restart: boolean): void {
+    const script = join(this.o.home, "apply-update.ps1");
+    mkdirSync(this.o.home, { recursive: true });
+    writeFileSync(script, APPLY_SCRIPT);
+    this.swapFlag = join(this.o.home, "update-restart.flag");
+    rmSync(this.swapFlag, { force: true });
+    if (restart) writeFileSync(this.swapFlag, "1");
+    const job = join(this.o.home, "update-job.json");
+    writeFileSync(job, JSON.stringify({ parent: this.o.parentPid ?? process.ppid, app: this.o.appDir, stage, flag: this.swapFlag, version: this.status.release?.version ?? "" }));
+    (this.o.launch ?? launchDetached)(script, job);
+  }
+
+  /** The update is staged; it is installed when Melon quits. `restart` makes the helper open Melon again after. */
+  apply(restart: boolean): UpdateStatus {
+    if (this.status.phase !== "ready") throw new Error("There is no update ready.");
+    if (restart && this.swapFlag) writeFileSync(this.swapFlag, "1");
+    return this.status;
+  }
+
+  /** Whether a staged update has been left in place (a swap that did not happen). */
+  stageExists(version: string): boolean {
+    return existsSync(join(dirname(this.o.appDir), `.Melon-update-${version}`)) && statSync(dirname(this.o.appDir)).isDirectory();
+  }
+}
+
+/**
+ * Melon's Core runs in a job that ends with the program, and so would anything it starts. The Task Scheduler starts the
+ * helper instead, which puts it outside that job (and, unlike a second PowerShell, is quick enough to finish before Melon quits).
+ */
+function launchDetached(script: string, job: string): void {
+  const win = (p: string) => p.replace(/\//g, "\\");
+  const task = "MelonApplyUpdate";
+  const run = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${win(script)}" -Job "${win(job)}"`;
+  const log = join(dirname(script), "update-launch.log");
+  const sh = (args: string[]) => {
+    const r = spawnSync("schtasks.exe", args, { windowsHide: true, encoding: "utf8" });
+    appendFileSync(log, `schtasks ${args[0]}: ${r.status} ${(r.stdout + r.stderr).trim()}\n`);
+    return r.status === 0;
+  };
+  if (sh(["/Create", "/TN", task, "/TR", run, "/SC", "ONCE", "/ST", "00:00", "/F"])) sh(["/Run", "/TN", task]);
+}
+
+/** Waits for the running program to be gone, swaps the staged folder in (keeping the old one until the new one is in place), reopens Melon if asked. */
+export const APPLY_SCRIPT = `param([string]$Job)
+$ErrorActionPreference = 'Stop'
+$j = Get-Content -Raw $Job | ConvertFrom-Json
+$Parent = [int]$j.parent; $App = $j.app; $Stage = $j.stage; $Flag = $j.flag; $Version = $j.version
+$log = Join-Path (Split-Path $Flag) 'update.log'
+function Note($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
+Note "waiting for $Parent"
+try {
+  # The program is gone when its main process and every helper running from its folder have ended.
+  while ($true) {
+    $main = Get-Process -Id $Parent -ErrorAction SilentlyContinue
+    $kids = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($App, [StringComparison]::OrdinalIgnoreCase) }
+    if (-not $main -and -not $kids) { break }
+    Start-Sleep -Seconds 2
+  }
+  if (-not (Test-Path (Join-Path $Stage 'chrome.exe'))) { Note 'staged update is gone'; exit 1 }
+  $old = "$App.old"
+  if (Test-Path $old) { Remove-Item -Recurse -Force $old }
+  Rename-Item -LiteralPath $App -NewName (Split-Path $old -Leaf)
+  try { Rename-Item -LiteralPath $Stage -NewName (Split-Path $App -Leaf) }
+  catch { Rename-Item -LiteralPath $old -NewName (Split-Path $App -Leaf); throw }
+  Note "installed $Version"
+  schtasks.exe /Delete /TN MelonApplyUpdate /F | Out-Null
+  Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue
+  if (Test-Path $Flag) { Remove-Item $Flag -Force; Start-Process (Join-Path $App 'chrome.exe') }
+} catch { Note "update failed: $_" ; exit 1 }
+`;

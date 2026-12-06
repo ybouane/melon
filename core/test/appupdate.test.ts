@@ -1,0 +1,117 @@
+/** Melon's own update on Windows: a signed release is looked up, downloaded, verified and unpacked beside the program. */
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, sign as edSign } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import { Updater, releaseMessage } from "../src/appupdate/updater.js";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const der = publicKey.export({ type: "spki", format: "der" });
+const pubkey = der.subarray(der.length - 32).toString("base64url");
+
+const work = mkdtempSync(join(tmpdir(), "melon-update-"));
+const zipOf = (version: string, name = "Melon") => {
+  const dir = join(work, `pkg-${version}`);
+  mkdirSync(join(dir, name), { recursive: true });
+  writeFileSync(join(dir, name, "chrome.exe"), "program");
+  writeFileSync(join(dir, name, "version.txt"), version);
+  const zip = join(work, `${version}.zip`);
+  execFileSync("zip", ["-qr", zip, name], { cwd: dir });
+  return readFileSync(zip);
+};
+
+let server: Server;
+let base = "";
+const zip = zipOf("158.0.1.1-0.9.50");
+const sha = createHash("sha256").update(zip).digest("hex");
+let release: Record<string, unknown> | null = null;
+const signed = (over: Record<string, unknown> = {}) => {
+  const r = { version: "158.0.1.1-0.9.50", url: `${base}/Melon.zip`, size: zip.length, sha256: sha, ...over };
+  return { ...r, sig: edSign(null, Buffer.from(releaseMessage(r as never, "windows", "arm64")), privateKey).toString("base64url") };
+};
+
+before(async () => {
+  server = createServer((req, res) => {
+    if (req.url?.startsWith("/v1/updates/melon")) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ update: release }));
+    } else if (req.url === "/Melon.zip") res.end(zip);
+    else res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+after(() => server.close());
+
+function install(version = "158.0.1.1-0.9.48") {
+  const root = mkdtempSync(join(work, "install-"));
+  const app = join(root, "Melon");
+  mkdirSync(app);
+  writeFileSync(join(app, "chrome.exe"), "old");
+  writeFileSync(join(app, "version.txt"), version);
+  const launched: string[] = [];
+  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", launch: (_s, job) => launched.push(job) });
+  return { app, root, updater, launched };
+}
+
+test("a build without a feed or a version has updates off", () => {
+  const u = new Updater({ appDir: mkdtempSync(join(work, "bare-")), home: work });
+  assert.equal(u.state.phase, "unavailable");
+});
+
+test("a newer signed release is downloaded, verified, unpacked and the swap armed", async () => {
+  release = signed();
+  const { updater, root, launched } = install();
+  await updater.check();
+  assert.equal(updater.state.phase, "ready");
+  assert.ok(existsSync(join(root, ".Melon-update-158.0.1.1-0.9.50", "chrome.exe")));
+  assert.equal(launched.length, 1);
+  assert.match(readFileSync(launched[0]!, "utf8"), /\.Melon-update-158\.0\.1\.1-0\.9\.50/);
+});
+
+test("a release of the same or an older version is ignored", async () => {
+  release = signed();
+  const { updater } = install("158.0.1.1-0.9.50");
+  await updater.check();
+  assert.equal(updater.state.phase, "idle");
+  assert.equal(updater.state.release, undefined);
+});
+
+test("a release signed with another key, or whose bytes differ, is refused", async () => {
+  const other = generateKeyPairSync("ed25519").privateKey;
+  const r = signed();
+  release = { ...r, sig: edSign(null, Buffer.from(releaseMessage(r as never, "windows", "arm64")), other).toString("base64url") };
+  const a = install();
+  await a.updater.check();
+  assert.equal(a.updater.state.phase, "error");
+  assert.match(a.updater.state.error!, /isn't signed/);
+  release = signed({ sha256: "0".repeat(64) });
+  const b = install();
+  await b.updater.check();
+  assert.equal(b.updater.state.phase, "error");
+  assert.match(b.updater.state.error!, /damaged/);
+  assert.equal(b.launched.length, 0);
+});
+
+test("a download that is not the advertised version is refused", async () => {
+  release = signed({ version: "158.0.1.1-0.9.51" });
+  const { updater } = install();
+  await updater.check();
+  assert.equal(updater.state.phase, "error");
+  assert.match(updater.state.error!, /isn't Melon/);
+});
+
+test("with auto-download off the release is only offered", async () => {
+  release = signed();
+  const { updater, launched } = install();
+  updater.setAutoDownload(false);
+  await updater.check();
+  assert.equal(updater.state.phase, "idle");
+  assert.equal(updater.state.release?.version, "158.0.1.1-0.9.50");
+  assert.equal(launched.length, 0);
+});

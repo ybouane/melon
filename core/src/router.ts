@@ -22,6 +22,7 @@ import { sshModule } from "./modules/ssh.js";
 import { tasksModule } from "./modules/tasks.js";
 import { remoteModule } from "./modules/remote.js";
 import { cloudModule } from "./modules/cloud.js";
+import { appUpdateModule } from "./modules/appupdate.js";
 import type { RemoteRuntime } from "./remote/runtime.js";
 import type { VaultIdentity } from "./cloud/vault.js";
 import type { RemoteClientHandlers } from "./remote/clientHandlers.js";
@@ -49,6 +50,7 @@ export function buildModules(
     secretsModule(ctx),
     activityModule(ctx),
     remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError),
+    appUpdateModule(ctx),
     // Melon Cloud client (account, vault, sync): off unless the build is configured for it (cloud/config.ts).
     cloudModule(ctx, { identity: () => remote?.client?.deviceIdentity as VaultIdentity | undefined }),
   ];
