@@ -8,6 +8,7 @@ import type { Host, ImportItem, ImportSource } from "@melon/bridge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
 import "./import-panel.css";
+import { track } from "./telemetry.js";
 
 /** The kinds in the macOS order, with its titles and glyphs (ImportKind) and what each one does here. */
 export const IMPORT_KINDS: Record<ImportItem, { icon: IconName; title: string; detail: string }> = {
@@ -48,7 +49,7 @@ export interface ImportModel {
 }
 
 /** The import's state and actions, shared by the panel and the button that starts it (Settings' Import, the guide's footer). */
-export function useImport(host: Pick<Host, "send" | "listen">, profile: string): ImportModel {
+export function useImport(host: Pick<Host, "send" | "listen">, profile: string, context = "settings"): ImportModel {
   const [sources, setSources] = useState<ImportSource[] | null>(null);
   const [name, setName] = useState<string>();
   const [chosen, setChosen] = useState<number | "all">("all");
@@ -56,6 +57,8 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string):
   const [phase, setPhase] = useState<"choosing" | "running" | "done">("choosing");
   const [steps, setSteps] = useState<Partial<Record<ImportItem, Step>>>({});
   const [status, setStatus] = useState("");
+  const stepsRef = useRef(steps);
+  stepsRef.current = steps;
   // The profiles still to import, one run at a time.
   const queue = useRef<{ index: number; items: ImportItem[] }[]>([]);
   const total = useRef(0);
@@ -76,6 +79,7 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string):
   const next = () => {
     const job = queue.current.shift();
     if (!job) {
+      track("import_complete", { source: browser?.kind ?? "", context, profiles: total.current, failed: Object.values(stepsRef.current).filter((v) => v === "failed").length });
       setPhase("done");
       setStatus("");
       return;

@@ -3,6 +3,7 @@ import { leaves, moveTabAction, onScreen, sidebarOrder, type Tab, type TabsActio
 import type { SettingsPane } from "../SettingsPanel.js";
 import type { Space } from "../spaces.js";
 import { isStartURL, isToolURL, toolFor } from "../tools.js";
+import { track } from "../telemetry.js";
 
 /**
  * What the shortcut table and the main menu run, as macOS's MainWindowController commands (runShortcut and the
@@ -245,6 +246,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
     case "toggleSplit": {
       // Split or unsplit the tab in front (macOS BrowserModel.toggleSplit): a split opens a new tab beside it.
       if (!activeId) return false;
+      track("split_view_toggle");
       const shown = onScreen(ctx.tabs);
       if (shown && !("tab" in shown)) leaves(shown).forEach((leaf) => leaf !== activeId && ctx.dispatch({ type: "unsplit", id: leaf }));
       else ctx.openTab("melon://start", "split");

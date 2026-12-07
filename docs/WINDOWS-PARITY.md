@@ -1464,7 +1464,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-152 | Hang watchdog | | Diagnostics/HangWatchdog.swift:13-134 | Missing | |
 | F-153 | Report a Problem / Request a Feature | | Diagnostics/FeedbackWindow.swift:7-96; AppDelegate.swift:148-149 | Partial | See D-65 |
 | F-154 | Show logs | | AppDelegate.swift:150 | Missing | |
-| F-155 | Opt-in telemetry | | Cloud/Telemetry.swift:20-97 | Partial | Core cloud/telemetry.ts + shell telemetry.ts: app_open, settings_open, setting_change, onboarding_step, onboarding_import_skipped (other macOS events: space_create, split_view_toggle, quick_ask, import_*, checkin_*, page_translate, external_link_open, default_browser_set not yet counted) |
+| F-155 | Opt-in telemetry | | Cloud/Telemetry.swift:20-97 | Done | Core cloud/telemetry.ts + shell telemetry.ts; every macOS event with its params except page_translate (translation is Chrome's own UI here, no shell hook) |
 | F-156 | Start page: date, greeting, search, recent sites, cloud messages | | Browser/StartPage.swift:7-261 | Partial | recents from tabs/archive, not history; no messages |
 | F-157 | melon://history and bookmarks (Melon's own HTML) | | Browser/MelonScheme.swift:25-138 | Partial | mapped to chrome:// pages (tools.ts:27-32) |
 | F-158 | melon://settings opens Settings | | Browser/MelonScheme.swift | Done | App.tsx:739 |

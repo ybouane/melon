@@ -264,7 +264,7 @@ function DefaultBrowser({ host }: { host: Host }) {
     const stop = host.listen((e) => {
       if (e.type === "browser.default") {
         setIsDefault(e.isDefault);
-        if (e.isDefault) setAsking(false);
+        if (e.isDefault) setAsking((was) => (was && track("default_browser_set", { ok: true }), false));
       }
     });
     host.send({ type: "browser.default" });
@@ -917,6 +917,7 @@ function PrivacyPane({ host, open, reportProblem }: Props) {
 /** Bring things over from another browser (SettingsDialog.swift ImportPane): the intro, the panel, and Import under it. */
 function ImportPane({ host, profile }: { host: Host; profile: string }) {
   const model = useImport(host, profile);
+  useEffect(() => track("import_open", { from: "dialog" }), []);
   return (
     <div className="sd-import">
       <p className="sd-lead">Bring your bookmarks, history, passwords, search engines and autofill entries into Melon. Importing again only adds what's new.</p>

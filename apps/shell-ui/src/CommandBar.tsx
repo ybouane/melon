@@ -3,6 +3,7 @@ import { Fragment, forwardRef, useMemo, useState } from "react";
 import { Favicon, Icon, type IconName } from "./icons.js";
 import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } from "./keywordEngines.js";
 import { askURL, isQuestion } from "./settings.js";
+import { track } from "./telemetry.js";
 import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 
 /** Where a row leads, as Arc shows it: no scheme, no "www.", no trailing slash (CommandBar.Row.shownURL). */
@@ -56,7 +57,7 @@ interface Props {
   openTool(kind: ToolKind, how: "tab" | "split"): void;
   select(id: string): void;
   /** Looks at an address in Little Melon. */
-  peek(url: string): void;
+  peek(url: string, ask?: { question: string; provider: string }): void;
   /** Settings ▸ General ▸ Ask questions with ("Off" always searches). */
   ask?: string;
   /** Chrome's search engines (TemplateURLService), when the engine reports them; Melon's own are always there. */
@@ -98,7 +99,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     // A question, rather than a place or a name, goes to the AI chat chosen in Settings ▸ General, in a small window.
     const askAt = isQuestion(query) ? askURL(props.ask ?? "ChatGPT", query) : undefined;
     if (askAt) {
-      out.push({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => props.peek(askAt) });
+      out.push({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
     }
     if (!query) {
       // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.

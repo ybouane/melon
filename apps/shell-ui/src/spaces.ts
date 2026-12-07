@@ -1,6 +1,7 @@
 import type { Host } from "@melon/bridge";
 import { useCallback, useEffect, useState } from "react";
 import { callCore } from "./core.js";
+import { track } from "./telemetry.js";
 
 /** What the shell UI uses of the Core's Space (packages/types). */
 export interface Space {
@@ -12,7 +13,9 @@ export interface Space {
   /** The window background, as macOS stores it ("glass dark noise=0.50 see=0.50"); see spaceBackground.ts. */
   background?: string | null;
   profileId: string;
-  folder?: { path?: string; environmentId?: string; ssh?: string } | null;
+  folder?: { path?: string; environmentId?: string; ssh?: string; remoteSpaceId?: string } | null;
+  /** Where it runs, as the account's devices last chose it (spaceLocation.ts); absent: never chosen. */
+  location?: unknown;
   /** How the Space syncs to the account's other devices (packages/types SpaceSync). Absent: it syncs. */
   sync?: SpaceSync;
 }
@@ -134,6 +137,7 @@ export function useSpaces(host: Host) {
         sync: input.sync,
       });
       setSpaces((all) => [...all, space]);
+      track("space_create", { folder: !!input.folder, remote: !!input.server, count: spaces.length + 1 });
       return space;
     },
     [host],

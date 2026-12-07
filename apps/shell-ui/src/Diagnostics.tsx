@@ -12,7 +12,7 @@ import type { Host } from "@melon/bridge";
 import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
-import { autoSendCrashes } from "./telemetry.js";
+import { autoSendCrashes, track } from "./telemetry.js";
 import "./diagnostics.css";
 
 // MARK: - Core status
@@ -545,7 +545,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
     const stop = host.listen((e) => {
       if (e.type !== "browser.default") return;
       setIsDefault(e.isDefault);
-      setWasDefault((was) => was ?? e.isDefault);
+      setWasDefault((was) => was ?? (track("checkin_shown", { is_default: e.isDefault }), e.isDefault));
       if (e.isDefault) setAsking(false);
     });
     host.send({ type: "browser.default" });
@@ -562,7 +562,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
     setSending(true);
     setError(undefined);
     callCore(host, "cloud.feedback", { locale: navigator.language, kind: "feedback", source: "user", comment: `[After a day with Melon] ${comment}`, ...(email.trim() ? { email: email.trim() } : {}), includeLog: false }, 60_000)
-      .then(() => setSent(true))
+      .then(() => (setSent(true), track("checkin_feedback_sent")))
       .catch((e: Error) => setError(e.message))
       .finally(() => setSending(false));
   };

@@ -32,6 +32,7 @@ import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
 import { DownloadFly, DownloadToast, FLY_MS } from "./DownloadArrival.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
+import { track } from "./telemetry.js";
 import { FindBar } from "./FindBar.js";
 import { ToolbarContext, useHistoryMenu } from "./Toolbar.js";
 import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
@@ -606,6 +607,7 @@ export function App({ host }: { host: Host }) {
     () =>
       host.listen((e) => {
         if (e.type !== "app.open") return;
+        track("external_link_open", { little: outside.current.little });
         for (const url of e.urls) {
           if (outside.current.little && /^https?:/i.test(url)) command({ type: "little.open", url, profile: outside.current.profile });
           else openTabRef.current(url);
