@@ -1,6 +1,7 @@
 import type { Host } from "@melon/bridge";
 import { useCallback, useEffect, useState } from "react";
 import { callCore } from "./core.js";
+import { Card, Field, Line, Row, Section, SoftButton, Toggle, type LineName } from "./settingsKit.js";
 
 export interface CloudStatus {
   configured: boolean;
@@ -57,7 +58,7 @@ const label: Record<string, string> = {
   paused: "Paused",
 };
 
-/** Settings ▸ Account & Sync: sign in by emailed code, the end-to-end vault, devices, and what syncs. */
+/** Settings ▸ Account & Sync, laid out as on macOS: sign in by emailed code, then the account, the end-to-end vault and devices. */
 export function Account({ host }: { host: Host }) {
   const { status, refresh } = useCloudStatus(host);
   const [vault, setVault] = useState<VaultState | null>(null);
@@ -100,120 +101,180 @@ export function Account({ host }: { host: Host }) {
     }
   };
 
-  if (!status) return <p className="note">Connecting to the Core…</p>;
-  if (!status.configured) return <p className="note">Melon accounts aren't available in this build.</p>;
+  if (!status) return <p className="sd-lead">Connecting to the Core…</p>;
+  if (!status.configured)
+    return (
+      <Card>
+        <Row icon="sync" title="Melon Cloud isn't part of this build" detail="Sync and accounts come with the official Melon from melon.surf." />
+      </Card>
+    );
 
-  return (
-    <div className="connections account">
-      {error && <p className="error">{error}</p>}
-      {!signedIn && !status.pendingEmail && (
-        <>
-          <h4>Sign in</h4>
-          <p className="note">Sign in to keep your Spaces, folders and tabs in step on every device. They're end-to-end encrypted.</p>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); void run("cloud.signIn.start", { email }); }}>
-            <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
-            <button disabled={busy || !email.includes("@")}>Send a code</button>
-          </form>
-        </>
-      )}
-      {!signedIn && status.pendingEmail && (
-        <>
-          <h4>Enter the code</h4>
-          <p className="note">We sent a code to {status.pendingEmail}.</p>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); void run("cloud.signIn.verify", { code }, () => setCode("")); }}>
-            <input placeholder="Code" value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
-            <button disabled={busy || code.trim().length < 4}>Verify</button>
-            <button type="button" onClick={() => void run("cloud.signIn.cancel")}>Cancel</button>
-          </form>
-        </>
-      )}
-      {signedIn && (
-        <>
-          <h4>Account</h4>
-          <ul className="servers">
-            <li>
-              <span className={`state ${status.sync?.state === "synced" ? "on" : status.sync?.state === "failed" ? "bad" : ""}`} />
-              <div className="what">
-                <strong>{status.email}</strong>
-                <small>
-                  {label[status.sync?.state ?? "off"] ?? status.sync?.state}
-                  {status.sync?.message ? ` · ${status.sync.message}` : ""}
-                  {status.sync && status.sync.outbox + status.sync.pending > 0 ? ` · ${status.sync.outbox + status.sync.pending} waiting` : ""}
-                </small>
+  const sync = status.sync;
+  const paused = sync?.state === "paused";
+  const waiting = sync ? sync.outbox + sync.pending : 0;
+  const statusLine =
+    (label[sync?.state ?? "off"] ?? sync?.state ?? "") + (sync?.message ? ` · ${sync.message}` : "") + (waiting > 0 ? ` · ${waiting} waiting` : "");
+  const errorLine = error && (
+    <p className="sd-error">
+      <Line name="warning" size={12} /> {error}
+    </p>
+  );
+
+  if (!signedIn)
+    return (
+      <div className="sd-stack">
+        <Section title="Sync">
+          <div className="sd-card sd-pad">
+            <div className="sd-hero">
+              <span className="sd-hero-icon">
+                <Line name="sync" size={22} />
+              </span>
+              <div>
+                <strong>Your Spaces on every device</strong>
+                <p>Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.</p>
               </div>
-              <button disabled={busy} onClick={() => void run("cloud.sync.pause", { paused: status.sync?.state !== "paused" })}>
-                {status.sync?.state === "paused" ? "Resume" : "Pause"}
-              </button>
-              <button disabled={busy} onClick={() => void run("cloud.sync.now")}>Sync now</button>
-              <button disabled={busy} onClick={() => void run("cloud.signOut")}>Sign out</button>
-            </li>
-          </ul>
+            </div>
+            {!status.pendingEmail ? (
+              <form
+                className="sd-inline"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (email.includes("@")) void run("cloud.signIn.start", { email: email.trim() });
+                }}
+              >
+                <Field value={email} set={setEmail} placeholder="you@example.com" icon="envelope" type="email" autoFocus />
+                <SoftButton type="submit" prominent disabled={busy || !email.includes("@")}>
+                  {busy ? "Sending…" : "Email Me a Code"}
+                </SoftButton>
+              </form>
+            ) : (
+              <>
+                <p className="sd-lead">Enter the code sent to {status.pendingEmail}.</p>
+                <form
+                  className="sd-inline"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void run("cloud.signIn.verify", { code }, () => setCode(""));
+                  }}
+                >
+                  <Field value={code} set={setCode} placeholder="123456" icon="key" mono width={170} autoFocus />
+                  <SoftButton type="submit" prominent disabled={busy || code.trim().length < 4}>
+                    Sign In
+                  </SoftButton>
+                  <span className="sd-grow" />
+                  <button type="button" className="sd-textlink" onClick={() => void run("cloud.signIn.cancel")}>
+                    Use another email
+                  </button>
+                </form>
+              </>
+            )}
+            {errorLine}
+          </div>
+        </Section>
+      </div>
+    );
 
-          <h4>Encryption key</h4>
-          {vault?.phase === "setup" && (
-            <>
-              <p className="note">Your data is encrypted with a key only your devices hold. Create it, and keep the recovery words somewhere safe.</p>
-              {words ? (
-                <>
-                  <p className="words">{words}</p>
-                  <button disabled={busy} onClick={() => void run("cloud.vault.setup", { saved: true }, () => setWords(null))}>I've saved them</button>
-                </>
-              ) : (
-                <button disabled={busy} onClick={() => void run<{ words: unknown }>("cloud.vault.setup.prepare", {}, (r) => setWords(spaced(r.words)))}>Create the key</button>
-              )}
-            </>
-          )}
+  const deviceIcon = (platform?: string): LineName => (/ios|iphone|android|phone/i.test(platform ?? "") ? "phone" : "laptop");
+  return (
+    <div className="sd-stack">
+      {errorLine}
+      <Section title="Account">
+        <Card>
+          <div className="sd-account">
+            <span className="sd-avatar">{(status.email ?? "?").slice(0, 1).toUpperCase()}</span>
+            <span className="sd-titles">
+              <strong>{status.email}</strong>
+              <span className="sd-detail">{statusLine}</span>
+            </span>
+            <SoftButton disabled={busy || paused} onClick={() => void run("cloud.sync.now")}>
+              Sync Now
+            </SoftButton>
+          </div>
+          <Row icon="sync" title="Sync Spaces, tabs, history, extensions and passwords">
+            <Toggle on={!paused} label="Sync" disabled={busy} set={(on) => void run("cloud.sync.pause", { paused: !on })} />
+          </Row>
+          {vault?.phase === "setup" &&
+            (words ? (
+              <Row icon="key" title="Your recovery words" detail={<span className="sd-words">{words}</span>}>
+                <SoftButton prominent disabled={busy} onClick={() => void run("cloud.vault.setup", { saved: true }, () => setWords(null))}>
+                  I've Saved Them
+                </SoftButton>
+              </Row>
+            ) : (
+              <Row icon="key" title="Set up encryption" detail="Your data is encrypted with a key only your devices hold. Create it, and keep the recovery words somewhere safe.">
+                <SoftButton prominent disabled={busy} onClick={() => void run<{ words: unknown }>("cloud.vault.setup.prepare", {}, (r) => setWords(spaced(r.words)))}>
+                  Create the Key
+                </SoftButton>
+              </Row>
+            ))}
           {vault?.phase === "waiting" && (
-            <>
-              <p className="note">Approve this device on one that's signed in. They should show these words:</p>
-              <p className="words">{spaced(vault.myWords)}</p>
-              <button disabled={busy} onClick={() => void run("cloud.vault.askAgain")}>Ask again</button>
-            </>
+            <Row icon="key" title="Approve this computer on one of your devices" detail={<>They should show these words: <span className="sd-words">{spaced(vault.myWords)}</span></>}>
+              <SoftButton disabled={busy} onClick={() => void run("cloud.vault.askAgain")}>
+                Ask Again
+              </SoftButton>
+            </Row>
           )}
           {(vault?.phase === "waiting" || vault?.phase === "declined" || vault?.phase === "failed") && (
-            <form className="row" onSubmit={(e) => { e.preventDefault(); void run("cloud.vault.recover", { words: recover }); }}>
-              <input placeholder="Or type your recovery words" value={recover} onChange={(e) => setRecover(e.target.value)} />
-              <button disabled={busy || !recover.trim()}>Recover</button>
+            <form
+              className="sd-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run("cloud.vault.recover", { words: recover });
+              }}
+            >
+              <Field value={recover} set={setRecover} placeholder="Or type your recovery words" icon="key" />
+              <SoftButton type="submit" disabled={busy || !recover.trim()}>
+                Recover
+              </SoftButton>
             </form>
           )}
-          {vault?.phase === "ready" && <p className="note">This device has the key.{vault.notice ? ` ${vault.notice}` : ""}</p>}
-          {vault?.failure && <p className="error">{vault.failure}</p>}
+          {vault?.phase === "ready" && <Row icon="lockshield" title="End-to-end encrypted" detail={`This device has the key.${vault.notice ? ` ${vault.notice}` : ""}`} />}
+          {vault?.failure && <Row icon="warning" iconColor="#FFB86B" title="Encryption" detail={vault.failure} />}
           {vault?.requests?.map((r) => (
-            <div key={r.deviceId} className="pending">
-              <div className="what">
-                <strong>{r.name} wants the key</strong>
-                <small>Only approve it if it shows these words: {spaced(r.words)}</small>
-              </div>
-              <button disabled={busy} onClick={() => void run("cloud.vault.approve", { deviceId: r.deviceId })}>Approve</button>
-              <button disabled={busy} onClick={() => void run("cloud.vault.decline", { deviceId: r.deviceId })}>Decline</button>
-            </div>
+            <Row key={r.deviceId} icon="key" title={`${r.name} wants the key`} detail={`Only approve it if it shows these words: ${spaced(r.words)}`}>
+              <span className="sd-buttons">
+                <SoftButton disabled={busy} onClick={() => void run("cloud.vault.decline", { deviceId: r.deviceId })}>
+                  Decline
+                </SoftButton>
+                <SoftButton prominent disabled={busy} onClick={() => void run("cloud.vault.approve", { deviceId: r.deviceId })}>
+                  Approve
+                </SoftButton>
+              </span>
+            </Row>
           ))}
-
-          <h4>Devices</h4>
-          <ul className="servers">
+        </Card>
+      </Section>
+      {devices.length > 0 && (
+        <Section title="Devices">
+          <Card>
             {devices.map((d) => (
-              <li key={d.id}>
-                <span className={`state ${d.current ? "on" : ""}`} />
-                <div className="what">
-                  <strong>{d.name}{d.current ? " (this computer)" : ""}</strong>
-                  <small>{d.platform ?? ""}</small>
-                </div>
+              <Row key={d.id} icon={deviceIcon(d.platform)} title={d.name + (d.current ? " (this device)" : "")} detail={d.platform}>
                 {!d.current && (
-                  <button disabled={busy} onClick={() => void run("cloud.removeDevice", { id: d.id })}>Remove</button>
+                  <SoftButton disabled={busy} onClick={() => void run("cloud.removeDevice", { id: d.id })}>
+                    Sign Out
+                  </SoftButton>
                 )}
-              </li>
+              </Row>
             ))}
-          </ul>
-          <button
-            disabled={busy}
-            onClick={() => {
-              if (confirm("Delete your account and everything synced to it? This can't be undone.")) void run("cloud.deleteAccount", { confirm: true });
-            }}
-          >
-            Delete account…
-          </button>
-        </>
+          </Card>
+        </Section>
       )}
+      <div className="sd-actions">
+        <SoftButton disabled={busy} onClick={() => void run("cloud.signOut")}>
+          Sign Out of Melon
+        </SoftButton>
+        <span className="sd-grow" />
+        <SoftButton
+          destructive
+          disabled={busy}
+          onClick={() => {
+            if (confirm("Delete your Melon account? Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays."))
+              void run("cloud.deleteAccount", { confirm: true });
+          }}
+        >
+          Delete Account…
+        </SoftButton>
+      </div>
     </div>
   );
 }

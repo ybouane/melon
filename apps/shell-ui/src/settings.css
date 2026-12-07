@@ -1,0 +1,984 @@
+/*
+ * Settings, as the macOS dialog (SettingsDialog.swift + DialogStyle.swift): an 820×600 dark card centred over the
+ * window, the panes in a 210-wide sidebar, and the pane's sections on the right. Sizes are the Mac's points, in DIPs.
+ * Everything is scoped under .sd so the shell's own rules (button hover, ul, footer, .row…) don't leak in, and the
+ * dialog stays dark in light Spaces as it does on macOS.
+ */
+.sd {
+  --sd-bg: #262627;
+  --sd-card: #202024;
+  --sd-card-hi: #2a2a2f;
+  --sd-field: #18181b;
+  --sd-stroke: rgb(255 255 255 / 7%);
+  --sd-label: rgb(255 255 255 / 45%);
+  --sd-text: rgb(255 255 255 / 92%);
+  --sd-secondary: rgb(255 255 255 / 60%);
+  --sd-accent: #6fd3a8;
+  --sd-blue: #1674d9;
+  position: fixed;
+  z-index: 20;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(820px, calc(100vw - 48px));
+  height: min(600px, calc(100vh - 48px));
+  display: flex;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  color-scheme: dark;
+  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: normal;
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 45%),
+    0 2px 10px rgb(0 0 0 / 30%);
+  animation: sd-in 0.18s ease-out;
+}
+/* The hairline round the card, over the sidebar's fill. */
+.sd::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgb(255 255 255 / 8%);
+  pointer-events: none;
+}
+@keyframes sd-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd,
+  .sd .sd-pane,
+  .sd .sd-head h2 {
+    animation: none;
+  }
+}
+.sd button {
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.sd button:not(:disabled):hover {
+  background: none;
+}
+.sd button:focus-visible,
+.sd input:focus-visible,
+.sd select:focus-visible {
+  outline: 2px solid rgb(10 132 255 / 70%);
+  outline-offset: 1px;
+}
+.sd .sd-grow {
+  flex: 1;
+}
+
+/* MARK: Sidebar */
+
+.sd .sd-nav {
+  width: 210px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 10px;
+  overflow-y: auto;
+  background: rgb(0 0 0 / 18%);
+  border-right: 1px solid var(--sd-stroke);
+}
+.sd .sd-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 22px 10px 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sd .sd-brand img {
+  flex: none;
+}
+.sd .sd-navitem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sd .sd-navitem:not(:disabled):hover {
+  background: rgb(255 255 255 / 4%);
+}
+.sd .sd-navitem.on,
+.sd .sd-navitem.on:not(:disabled):hover {
+  background: rgb(255 255 255 / 9%);
+  font-weight: 600;
+}
+.sd .sd-navtile {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.sd .sd-version {
+  padding: 12px 10px 16px;
+  font-size: 10.5px;
+  color: var(--sd-label);
+}
+
+/* MARK: Pane */
+
+.sd .sd-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sd .sd-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 26px 12px;
+}
+.sd .sd-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  animation: sd-in 0.2s ease-out;
+}
+.sd .sd-close {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 7%);
+  color: var(--sd-secondary);
+}
+.sd .sd-close:not(:disabled):hover {
+  background: rgb(255 255 255 / 12%);
+  color: var(--sd-text);
+}
+.sd .sd-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 18%) transparent;
+}
+.sd .sd-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 4px 26px 26px;
+  animation: sd-pane-in 0.2s ease-out;
+}
+@keyframes sd-pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.sd .sd-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* MARK: Sections, cards and rows */
+
+.sd .sd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+}
+.sd .sd-section > h5 {
+  margin: 0;
+  padding-left: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--sd-label);
+}
+.sd .sd-footnote {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--sd-label);
+}
+.sd .sd-lead {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--sd-secondary);
+}
+.sd .sd-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--sd-card);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-card.sd-empty {
+  align-self: flex-start;
+  padding: 14px;
+  font-size: 12px;
+  color: var(--sd-secondary);
+}
+.sd .sd-pad {
+  gap: 14px;
+  padding: 14px;
+}
+/* Hairlines between rows, inset 14 from the leading edge. */
+.sd .sd-card > * + * {
+  position: relative;
+}
+.sd .sd-card > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 1px;
+  background: var(--sd-stroke);
+  pointer-events: none;
+}
+.sd .sd-pad > * + *::before {
+  display: none;
+}
+.sd .sd-row {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 14px;
+  margin: 0;
+  border-radius: 0;
+}
+.sd .sd-row.tall {
+  padding: 11px 14px;
+}
+.sd .sd-row.link:not(:disabled):hover {
+  background: rgb(255 255 255 / 3%);
+}
+.sd .sd-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border-radius: 8px;
+  transition: background-color 0.45s ease-out;
+}
+.sd .sd-label.flash {
+  background: rgb(255 255 255 / 8%);
+  box-shadow: 0 0 0 4px rgb(255 255 255 / 8%);
+  transition: none;
+}
+.sd .sd-rowicon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 6%);
+  color: var(--sd-secondary);
+}
+.sd .sd-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sd .sd-title {
+  font-size: 13px;
+  color: var(--sd-text);
+}
+.sd .sd-detail {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--sd-label);
+}
+.sd .sd-arrow {
+  flex: none;
+  color: var(--sd-label);
+  display: grid;
+}
+.sd .sd-ok {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sd-accent);
+  color: #10251c;
+}
+.sd .sd-error {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #ffb86b;
+}
+.sd .sd-warn {
+  color: #ffb86b;
+}
+.sd .sd-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sd .sd-buttons {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+/* MARK: Controls */
+
+/* The pill segmented control: a dark well, the chosen segment a white pill that slides. */
+.sd .sd-seg {
+  --n: 2;
+  --at: 0;
+  position: relative;
+  flex: none;
+  width: 310px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--sd-field);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-seg-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: calc(2px + var(--at) * ((100% - 4px + 2px) / var(--n)));
+  width: calc((100% - 4px - (var(--n) - 1) * 2px) / var(--n));
+  border-radius: 7px;
+  background: rgb(255 255 255 / 90%);
+  transition: left 0.25s cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.sd .sd-seg button {
+  position: relative;
+  min-width: 0;
+  padding: 4px 10px 5px;
+  text-align: center;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 7px;
+  color: var(--sd-secondary);
+}
+.sd .sd-seg button:not(:disabled):hover {
+  color: var(--sd-text);
+}
+.sd .sd-seg button.on,
+.sd .sd-seg button.on:not(:disabled):hover {
+  color: rgb(0 0 0 / 85%);
+  font-weight: 600;
+}
+
+/* The switch: blue when on, as AppKit's small switch. */
+.sd .sd-switch {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 16%);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+  transition: background-color 0.18s;
+}
+.sd .sd-switch:not(:disabled):hover {
+  background: rgb(255 255 255 / 20%);
+}
+.sd .sd-switch.on,
+.sd .sd-switch.on:not(:disabled):hover {
+  background: var(--sd-blue);
+}
+.sd .sd-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #e6e6e7;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 35%);
+  transition: translate 0.18s ease-out;
+}
+.sd .sd-switch.on i {
+  translate: 14px 0;
+  background: #fff;
+}
+
+/* The ↕ popup: the value as text; the native list opens from an invisible select over it. */
+.sd .sd-popup {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--sd-text);
+}
+.sd .sd-popup:hover {
+  background: rgb(255 255 255 / 6%);
+}
+.sd .sd-popup svg {
+  color: var(--sd-secondary);
+}
+.sd .sd-popup select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: default;
+  font: inherit;
+}
+.sd .sd-popup select option {
+  color: #111;
+  background: #fff;
+}
+.sd .sd-popup:has(select:focus-visible) {
+  outline: 2px solid rgb(10 132 255 / 70%);
+}
+
+/* The stepped slider: a thin track, a tick per point, a narrow upright knob, and the value in points. */
+.sd .sd-slider {
+  flex: none;
+  width: 310px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sd .sd-track {
+  position: relative;
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.sd .sd-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sd .sd-ticks i {
+  --t: 0;
+  position: absolute;
+  top: 6px;
+  width: 1px;
+  height: 10px;
+  /* Where the knob's centre is for this value: Chromium moves the 8-wide knob over the track minus its width. */
+  left: calc(4px + (100% - 8px) * var(--t) - 0.5px);
+  background: #4d4d50;
+}
+.sd .sd-track input {
+  --fill: 0%;
+  position: relative;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.sd .sd-track input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: #37373a;
+}
+.sd .sd-track input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 8px;
+  height: 20px;
+  margin-top: -8.5px;
+  border-radius: 4px;
+  background: #b8b8bb;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 40%),
+    0 1px 2px rgb(0 0 0 / 40%);
+}
+.sd .sd-track input:active::-webkit-slider-thumb {
+  background: #d6d6d8;
+}
+.sd .sd-value {
+  width: 38px;
+  flex: none;
+  text-align: right;
+  font: 11px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color: var(--sd-label);
+}
+
+/* Soft buttons: the dialog's grey, or white for the main action. */
+.sd .sd-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px 9px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  background: var(--sd-card-hi);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+  color: var(--sd-text);
+}
+.sd .sd-button:not(:disabled):hover {
+  background: #323238;
+}
+.sd .sd-button:not(:disabled):active {
+  opacity: 0.8;
+  scale: 0.98;
+}
+.sd .sd-button.prominent,
+.sd .sd-button.prominent:not(:disabled):hover {
+  background: rgb(255 255 255 / 92%);
+  box-shadow: none;
+  color: rgb(0 0 0 / 85%);
+}
+.sd .sd-button.destructive {
+  color: #ff8a80;
+}
+.sd .sd-button:disabled {
+  opacity: 0.4;
+}
+.sd .sd-textlink {
+  font-size: 11.5px;
+  color: #4ea1ff;
+}
+.sd .sd-textlink:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+.sd .sd-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 6%);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+  color: var(--sd-label);
+}
+.sd .sd-field:focus-within {
+  box-shadow: inset 0 0 0 1px rgb(10 132 255 / 70%);
+}
+.sd .sd-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--sd-text);
+}
+.sd .sd-field input:focus-visible {
+  outline: 0;
+}
+.sd .sd-field input::placeholder {
+  color: var(--sd-label);
+}
+.sd .sd-field.mono input {
+  font: 500 15px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+.sd .sd-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+/* MARK: Panes */
+
+.sd .sd-spacerow {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 14px;
+  cursor: default;
+}
+.sd .sd-spacerow:hover {
+  background: rgb(42 42 47 / 60%);
+}
+.sd .sd-spaceicon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent);
+}
+.sd .sd-spacename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sd .sd-spacename strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd .sd-spacename em {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-style: normal;
+  letter-spacing: 0.4px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 16%, transparent);
+}
+.sd .sd-spacerow .sd-detail {
+  color: var(--sd-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd .sd-rowtools {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  opacity: 0.45;
+  transition: opacity 0.12s;
+}
+.sd .sd-spacerow:hover .sd-rowtools {
+  opacity: 1;
+}
+.sd .sd-rowtools button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--sd-text);
+}
+.sd .sd-rowtools button:not(:disabled):hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+.sd .sd-search {
+  display: flex;
+}
+.sd .sd-search .sd-field {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 25%);
+}
+.sd .sd-shortcut {
+  padding: 8px 14px;
+  min-height: 40px;
+}
+.sd .sd-shortcut .sd-title {
+  flex: 1;
+  min-width: 0;
+}
+.sd .sd-keys {
+  flex: none;
+  min-width: 96px;
+  padding: 4px 8px 5px;
+  border-radius: 7px;
+  text-align: center;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sd-text);
+  background: var(--sd-card-hi);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+
+.sd .sd-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sd .sd-hero-icon {
+  color: var(--sd-accent);
+  display: grid;
+}
+.sd .sd-hero strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.sd .sd-hero p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--sd-label);
+}
+.sd .sd-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.sd .sd-account strong,
+.sd .sd-update strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd .sd-update strong {
+  font-size: 13px;
+}
+.sd .sd-avatar {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--sd-accent);
+  color: rgb(0 0 0 / 80%);
+  font-size: 16px;
+  font-weight: 600;
+}
+.sd .sd-words {
+  display: block;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sd-field);
+  font: 12px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  line-height: 1.6;
+  color: var(--sd-text);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.sd .sd-about {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.sd .sd-about img {
+  flex: none;
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 35%));
+}
+.sd .sd-about > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sd .sd-about strong {
+  font-size: 22px;
+  font-weight: 700;
+}
+.sd .sd-about .sd-detail {
+  font-size: 12px;
+}
+.sd .sd-update {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.sd .sd-notes {
+  margin: 0;
+  padding: 14px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--sd-secondary);
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sd .sd-progress {
+  flex: none;
+  width: 90px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 12%);
+}
+.sd .sd-progress i {
+  display: block;
+  height: 100%;
+  background: var(--sd-blue);
+  transition: width 0.3s;
+}
+.sd .sd-spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / 15%);
+  border-top-color: var(--sd-secondary);
+  animation: sd-spin 0.8s linear infinite;
+}
+@keyframes sd-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/*
+ * Settings ▸ Connections hosts the existing Connections panel (Connections.tsx): its headings, lists and buttons are
+ * dressed as the dialog's sections, cards and soft buttons.
+ */
+.sd .sd-legacy .connections {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.sd .sd-legacy h4 {
+  margin: 13px 0 0;
+  padding-left: 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--sd-label);
+}
+.sd .sd-legacy h4:first-of-type {
+  margin-top: 0;
+}
+.sd .sd-legacy .note {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--sd-label);
+}
+.sd .sd-legacy .error {
+  margin: 0;
+  font-size: 11px;
+  color: #ffb86b;
+}
+.sd .sd-legacy .servers {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border-radius: 12px;
+  background: var(--sd-card);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-legacy .servers:empty {
+  display: none;
+}
+.sd .sd-legacy .servers li,
+.sd .sd-legacy .pending {
+  min-height: 44px;
+  gap: 11px;
+  padding: 10px 14px;
+}
+.sd .sd-legacy .servers li + li {
+  border-top: 1px solid var(--sd-stroke);
+}
+.sd .sd-legacy .pending {
+  border-radius: 12px;
+  background: var(--sd-card);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-legacy .what strong {
+  font-size: 13px;
+  font-weight: 400;
+}
+.sd .sd-legacy .what small {
+  font-size: 11px;
+  color: var(--sd-label);
+}
+.sd .sd-legacy .connections button {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--sd-card-hi);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-legacy .connections button:not(:disabled):hover {
+  background: #323238;
+}
+.sd .sd-legacy .connections .danger {
+  color: #ff8a80;
+}
+.sd .sd-legacy .add-row {
+  margin: 0;
+  gap: 8px;
+}
+.sd .sd-legacy .add-row input,
+.sd .sd-legacy .invite input {
+  padding: 7px 11px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  background: rgb(255 255 255 / 6%);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+  outline: 0;
+}
+.sd .sd-legacy .add-row input:focus,
+.sd .sd-legacy .invite input:focus {
+  box-shadow: inset 0 0 0 1px rgb(10 132 255 / 70%);
+}
+.sd .sd-legacy .check {
+  margin: 0;
+  min-height: 44px;
+  padding: 10px 14px;
+  gap: 11px;
+  border-radius: 12px;
+  background: var(--sd-card);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+/* Its checkboxes as the dialog's switches. */
+.sd .sd-legacy .check input {
+  order: 2;
+  margin: 0 0 0 auto;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 10px;
+  appearance: none;
+  background: rgb(255 255 255 / 16%) radial-gradient(circle at 10px 50%, #e6e6e7 7.5px, transparent 8px);
+  transition: background-color 0.18s;
+}
+.sd .sd-legacy .check input:checked {
+  background: var(--sd-blue) radial-gradient(circle at 24px 50%, #fff 7.5px, transparent 8px);
+}

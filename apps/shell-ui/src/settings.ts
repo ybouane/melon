@@ -23,6 +23,16 @@ export interface Settings {
   grain: number;
   /** Where the address and the navigation buttons sit. */
   addressBar: "top" | "sidebar";
+  /** How the selected tab reads in the sidebar: a translucent pill, or a solid light one (as on macOS). */
+  tabPill: "soft" | "solid";
+  /** How tall the sidebar's tab rows are. */
+  tabDensity: "compact" | "regular" | "comfortable";
+  /** The space around the page and between the panes of a split, in points (3 to 18). */
+  pageMargin: number;
+  /** The page's corner radius, in points (0 to 22). */
+  pageCorners: number;
+  /** Tabs left alone this many hours go to the archive; 0 never archives. */
+  archiveHours: number;
 }
 
 export type Look = "flat" | "gradient" | "aurora" | "glass" | "midnight" | "paper";
@@ -36,7 +46,33 @@ export const LOOKS: { id: Look; name: string }[] = [
 ];
 
 const KEY = "melon.shell.settings";
-const DEFAULTS: Settings = { material: "acrylic", tint: 78, engine: ENGINES[0].name, paneHeaders: true, look: "gradient", grain: 50, addressBar: "top" };
+export const DEFAULTS: Settings = {
+  material: "acrylic",
+  tint: 78,
+  engine: ENGINES[0].name,
+  paneHeaders: true,
+  look: "gradient",
+  grain: 50,
+  addressBar: "top",
+  tabPill: "soft",
+  tabDensity: "regular",
+  pageMargin: 8,
+  pageCorners: 10,
+  archiveHours: 12,
+};
+
+/** What Settings ▸ Appearance ▸ Reset Appearance to Defaults puts back. */
+export const APPEARANCE_KEYS = [
+  "addressBar",
+  "tabPill",
+  "tabDensity",
+  "pageMargin",
+  "pageCorners",
+  "paneHeaders",
+  "material",
+  "tint",
+  "grain",
+] as const satisfies readonly (keyof Settings)[];
 
 function load(): Settings {
   try {

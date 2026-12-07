@@ -22,7 +22,8 @@ function restore(): TabsState {
  * The tabs, kept in step with the native pages: a page exists from the first time its tab is on screen, and goes when
  * the tab does.
  */
-export function useShell(host: Host, spaces: readonly Space[]) {
+/** `archiveHours`: tabs left alone that long go to the archive (Settings ▸ General ▸ Tabs); 0 never archives. */
+export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12) {
   const [tabs, setTabs] = useState(restore);
   const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
   const [maximized, setMaximized] = useState(false);
@@ -53,13 +54,14 @@ export function useShell(host: Host, spaces: readonly Space[]) {
     });
   }, []);
 
-  // Tabs left alone for twelve hours are put in the archive, as on macOS.
+  // Tabs left alone for a while (twelve hours unless Settings says otherwise) are put in the archive, as on macOS.
   useEffect(() => {
-    const sweep = () => dispatch({ type: "sweep", now: Date.now(), after: 12 * 3600_000 });
+    if (archiveHours <= 0) return;
+    const sweep = () => dispatch({ type: "sweep", now: Date.now(), after: archiveHours * 3600_000 });
     sweep();
     const timer = setInterval(sweep, 60_000);
     return () => clearInterval(timer);
-  }, [dispatch]);
+  }, [dispatch, archiveHours]);
 
   useEffect(() => {
     moving.current = (id) => {
