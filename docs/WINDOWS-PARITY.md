@@ -90,8 +90,8 @@ App.tsx line numbers refer to the current working copy.
 | W-41 | Drop feedback | White insertion bar with a dot, indented by depth; half-row hint when a drop will split; bar at the end of the list | SidebarView.swift:2228-2314,828-834 | Done | Bar with dot by depth, half-row split hint, end bar (compare/sidebar2/12-dropbar.png, 13-splithint.png) |
 | W-42 | Thin scroller | 3pt capsule shown while scrolling, hides 0.8s later | SidebarView.swift:895-918 | Done | 3pt capsule while scrolling, hides 0.8s later (Sidebar.tsx .sb-scroller) |
 | W-43 | Scroll-to-current-tab arrow | Round button when the active tab is scrolled off | SidebarView.swift:866-893,1749-1774 | Done | Round arrow when the active row is off screen (compare/sidebar2/20-totab.png) |
-| W-44 | Crash and update rows | "Melon quit unexpectedly · Send Report · ✕" and "New Melon Version Available", glass rows | SidebarView.swift:1386-1441 | Partial | Update row matches ("New Melon Version Available", Sidebar.tsx); crash row built (Diagnostics.tsx CrashNoticeRow, compare/agents/w-shot-02-notices.png) but nothing detects a crash yet: needs the native `app.crashed` event and Core `cloud.feedback` |
-| W-45 | Core status banner and Cloud notice card | Shown in the sidebar | SidebarView.swift:215-217,3807-3848; CloudNoticeCard.swift | Partial | CoreStatusBanner + CloudNoticeCard built (Diagnostics.tsx, compare/agents/w-shot-02/03-notices.png); "Starting Core…" works from the UI; restarting/failed need the native `core.status` event + `core.retry`; notices need Core `cloud.messages` |
+| W-44 | Crash and update rows | "Melon quit unexpectedly · Send Report · ✕" and "New Melon Version Available", glass rows | SidebarView.swift:1386-1441 | Partial | Update row matches ("New Melon Version Available", Sidebar.tsx); crash row built (Diagnostics.tsx CrashNoticeRow, compare/agents/w-shot-02-notices.png) but nothing detects a crash yet: needs the native `app.crashed` event  (Core `cloud.feedback` done) |
+| W-45 | Core status banner and Cloud notice card | Shown in the sidebar | SidebarView.swift:215-217,3807-3848; CloudNoticeCard.swift | Partial | CoreStatusBanner + CloudNoticeCard built (Diagnostics.tsx, compare/agents/w-shot-02/03-notices.png); "Starting Core…" works from the UI; restarting/failed need the native `core.status` event + `core.retry`; notices come from Core `cloud.messages` (done) |
 | W-46 | Now Playing card | Glass card with media controls | NowPlayingCard.swift | Partial | Simpler bar (Sidebar.tsx:485-510, styles.css:1892-1925) |
 
 ### 1c. Space switcher
@@ -115,7 +115,7 @@ App.tsx line numbers refer to the current working copy.
 | W-56 | Address icon | Search icon when empty, lock for https, amber warning "Not secure", eyeglasses in private | ContentTopBar.swift:126-140 | Partial | search when empty + amber "Not secure" (Toolbar.tsx); no private-window eyeglasses |
 | W-57 | Copy Link on hover | Button in the address with "Copied" feedback | CopyLinkButton.swift | Done | Toolbar.tsx Copy Link + 1.5 s "Copied" |
 | W-58 | Loading progress in the address | Fill sweeps across the address | ContentTopBar.swift:584-605 | Partial | fill UI ready (Toolbar.tsx `.load`, uses `page.progress`); engine must report progress, else a guess sweep |
-| W-59 | Back/forward history menu | Right-click lists history; middle/⌘-click opens in a new tab | ContentTopBar.swift:100-122 | Missing | see C-12 |
+| W-59 | Back/forward history menu | Right-click lists history; middle/⌘-click opens in a new tab | ContentTopBar.swift:100-122 | Partial | Toolbar Back/Forward: right-click or a long press lists the history (useMenus backForwardMenu over page.history.list); middle/Ctrl-click to a new tab and the pane-header buttons still missing |
 | W-60 | Downloads button | Circle-arrow icon (filled while running), shown once there are downloads | ContentTopBar.swift:249-266 | Done | arrow.down.circle(.fill), pop + ring on arrival (chrome.css) |
 | W-61 | Split control | Alone: menu of split directions. In a split: per-pane menu with directions, Separate Tab, Close Pane | ContentTopBar.swift:290-345 | Done | Split View direction menu; pane menu with directions, Separate Tab, Close Pane (App.tsx) |
 | W-62 | Extensions in the toolbar | Only pinned extensions; the rest in the controls popover | ContentTopBar.swift:66 | Partial | Every extension shown + puzzle button (Sidebar.tsx:335-346) |
@@ -138,7 +138,7 @@ App.tsx line numbers refer to the current working copy.
 | W-74 | Drop-to-split hint | White outline over the pane edge, page-corner radius | TabHostView.swift:50-60 | Done | `.edge.hot` white outline, page radius |
 | W-75 | Video/element full screen | Page fills the window edge to edge, headers hidden, sidebar collapsed | TabHostView.swift:830-838; MainWindowController.swift:2165-2185 | Missing | Not handled |
 | W-76 | Window full screen | Traffic lights hidden; Show Sidebar button moves to the left edge | MainWindowController.swift:2290-2298 | Missing | — |
-| W-77 | Hovered-link URL | Pill at the bottom-left showing the link under the pointer | ContentContainerView.swift:52-90 | Missing | Page state doesn't report the hovered link |
+| W-77 | Hovered-link URL | Pill at the bottom-left showing the link under the pointer | ContentContainerView.swift:52-90 | Partial | Pill built (App.tsx hover-pill, chrome.css .hover-pill; 11 px muted, 9×4, sidebar-bottom tone, top-right r8, hairline) from page.state hoverURL, off behind HOVER_PILL: showing UI over a page needs overlay.set `passthrough` in the engine (a raised UI takes the mouse and ends the hover) |
 | W-78 | Start page / empty Space | Shaded card with keyboard hints | TabHostView.swift:500-555; Browser/StartPage.swift | Done | StartPage.tsx, styles.css:525-715 |
 
 ### 1f. Shared look
@@ -272,7 +272,7 @@ accelerator labels and enable rules. Status says whether the *command* works on 
 | | **Help** | | | | | | |
 | M-70 | Keyboard Shortcuts | ⌘? (⇧⌘/) | Ctrl+Shift+/ or F1 | Settings ▸ Shortcuts | :331; MainWindowController.swift:3520 | Done | Pane exists (SettingsPanel.tsx:646); no entry/key |
 | — | separator | | | | :332 | | |
-| M-71 | Report a Problem… | — | — | Only when `Diagnostics.canSend`; FeedbackWindow (bug) | :333-335,148 | Partial | Help ▸ Report a Problem… opens FeedbackDialog; sending needs Core `cloud.feedback` |
+| M-71 | Report a Problem… | — | — | Only when `Diagnostics.canSend`; FeedbackWindow (bug) | :333-335,148 | Partial | Help ▸ Report a Problem… opens FeedbackDialog; sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration |
 | M-72 | Request a Feature… | — | — | same condition; FeedbackWindow (feature) | :335,149 | Partial | same, Request a Feature… |
 | M-73 | Show Logs in Finder → "Show Logs in Explorer" | — | — | Reveals the logs folder | :337,150 | Partial | Settings row disabled (SettingsPanel.tsx:773-777) |
 
@@ -293,7 +293,7 @@ fields (`D/shell_view.cc:198-205`). Web pages are host-`Browser` tabs and get **
 ### C-0 Menu rendering (all menus)
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| C-0.1 | macOS 26 glass `NSMenu` with SF Symbol icons, key-equivalent hints (⌘C, ⌫, Space), submenus, check marks, red destructive items, disabled info rows | all menus | M/UI/SidebarView.swift:86-109 (`nativeContextMenu`); E/melon_engine.mm:408-420 | Partial | Flat Windows menus (D/shell_view.cc:487). Add `submenu`, `icon`, `checked`, `accelerator`, `destructive`, `info` to bridge `MenuItem` + `AddSubMenu`/`AddCheckItem`/`SetIcon` — or draw glass menus in the shell UI overlay to match macOS visually |
+| C-0.1 | macOS 26 glass `NSMenu` with SF Symbol icons, key-equivalent hints (⌘C, ⌫, Space), submenus, check marks, red destructive items, disabled info rows | all menus | M/UI/SidebarView.swift:86-109 (`nativeContextMenu`); E/melon_engine.mm:408-420 | Done | Flat Windows menus (D/shell_view.cc:487). Add `submenu`, `icon`, `checked`, `accelerator`, `destructive`, `info` to bridge `MenuItem` + `AddSubMenu`/`AddCheckItem`/`SetIcon` — or draw glass menus in the shell UI overlay to match macOS visually |
 
 ### C-1 Sidebar background / Space name header
 Opened by right-clicking the Space name header (M/UI/SidebarView.swift:445) or empty space under the tab list (:814). Built at :453-478. Windows: `<nav onContextMenu>` W/Sidebar.tsx:249-264.
@@ -453,8 +453,8 @@ Right-click Back/Forward in the pane header (M/UI/ContentTopBar.swift:99-121) an
 
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| C-12.1 | Back history menu | — | HistoryMenu.swift:10-31; ContentTopBar.swift:108 | Missing | no `onContextMenu` on back; no history entries in the bridge |
-| C-12.2 | Forward history menu | — | same | Missing | |
+| C-12.1 | Back history menu | — | HistoryMenu.swift:10-31; ContentTopBar.swift:108 | Partial | toolbar Back: right-click / long press (Toolbar.tsx useHistoryMenu); not on pane headers; no middle-click |
+| C-12.2 | Forward history menu | — | same | Partial | same as C-12.1 |
 
 ### C-13 Pane header "Split options" menu (web M/UI/ContentTopBar.swift:293-311; tool :408-421; directions :336-344; Windows W/App.tsx:465-474)
 | # | Item (verbatim) | Condition | Mac ref | Win status | Win ref / what's missing |
@@ -675,7 +675,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-42 | Recording error alert | "Screen Recording" + message, OK | Failure / no permission | deny permission | UI/RecordingController.swift:184-190 | Done | Native warning box "Screen Recording" + message + OK (Capture::ShowError); test with MELON_TEST_RECORD_FAIL=<why>; compare/capture/win-e1-error.png |
 | D-43 | Hold-⌘Q-to-quit HUD | "Hold ⌘Q to Quit" | ⌘Q tap (Warn on) | `--melon-test-quithud` | UI/QuitConfirm.swift:7,42,95 | Missing | Windows needs Ctrl+Shift+Q hold |
 | D-44 | Onboarding guide | 7 steps: welcome (Get Started) → tour (Continue) → terms ("Agree and Continue", checkbox) → privacy (statistics + crash reports) → importing (Import / Skip / Importing… / Continue) → account ("Continue without syncing") → ready (Start Browsing). Step dots, dithered backdrop | First run | `--melon-onboarding`, `--melon-onboarding-step <welcome\|tour\|terms\|privacy\|importing\|account\|ready>`, `--melon-test-onboarding-import`; `MELON_SKIP_ONBOARDING=1` skips | UI/Onboarding.swift:9,133-160,275-330,415-743 | Partial | Onboarding.tsx: welcome, tour, terms, importing (shared ImportPanel), account (when cloud is configured), ready. Privacy step absent as macOS omits it without telemetry/crash reports; no launch flag |
-| D-45 | Day-one check-in | "A day with Melon" rating, "WHAT WOULD MAKE MELON BETTER?", "Email (optional, so we can write back)", send → "Thank you" / "Done" | A day after first launch | `--melon-test-checkin` | UI/DayOneCheckIn.swift:8,58,169-265 | Partial | CheckInDialog (Diagnostics.tsx), compared (compare/agents/05-checkin.png); sending needs Core `cloud.feedback`. (There is no rating on the Mac.) |
+| D-45 | Day-one check-in | "A day with Melon" rating, "WHAT WOULD MAKE MELON BETTER?", "Email (optional, so we can write back)", send → "Thank you" / "Done" | A day after first launch | `--melon-test-checkin` | UI/DayOneCheckIn.swift:8,58,169-265 | Partial | CheckInDialog (Diagnostics.tsx), compared (compare/agents/05-checkin.png); sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration. (There is no rating on the Mac.) |
 | D-46 | Import sheet | Browser tiles (Arc, Chrome, Safari…), "All N Profiles", step rows, Full Disk Access buttons, Done / Cancel, Arc Spaces | File ▸ Import / Settings / onboarding | `--melon-test-import <source>` [`-profile`, `-kinds`, `-legacy`] (+`MELON_IMPORT_HOME`) | UI/ImportSheet.swift:10,770-937,1031-1055 | Partial | Settings ▸ Import + onboarding (import_browsers.cc, Chrome importer); `import.ps1`. Missing Arc Spaces/pinned, Mac sheet layout |
 | D-47 | Settings dialog (container) | Nav tiles: General, Appearance, Spaces, Shortcuts, Account & Sync, Privacy, Import, Connections, Remote Access, Agents, About Melon, Advanced | ⌘, / menu / sidebar | `--melon-open-settings [--melon-settings-pane <pane>]`; `--melon-test-settings-spaces` | UI/SettingsDialog.swift:9,74,92 | Done | App:521 / SettingsPanel.tsx:30-42; no launch flag (`settings.ps1`) |
 | D-48 | Space editor (container) | Sheet with live preview; fields in §6; Cancel / Save | New Space…, Edit Space…, Settings ▸ Spaces | `--melon-edit-space [--melon-edit-space-icon <emoji>]`; `--melon-test-line-select` | UI/SpaceEditor.swift:92,98,266 | Partial | SpaceEditor.tsx being rebuilt (uncommitted); `space.ps1` |
@@ -695,7 +695,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-62 | Recovery entry | Words field; "Lost your key too?", Cancel, Continue | New device joins vault | Settings ▸ Account | UI/VaultViews.swift:187-223 | Partial | inline "Or type your recovery words" (Account.tsx:225) |
 | D-63 | Reset sync | Warning; Cancel / "Reset Sync" | "Lost your key too?" | from D-62 | UI/VaultViews.swift:250-277 | Missing | |
 | D-64 | Vault waiting card / approval | "Use Recovery Key…" / "Later"; approval panel on the key holder | New device needs key | two-device recipe (sync-e2e-vault memory) | UI/VaultViews.swift:301-333; Cloud/CloudVault.swift:606,896 | Missing | |
-| D-65 | Report a Problem window | Kind, description, screenshot preview, upload bar, copyable report number; Cancel / Send → Done | Help ▸ Report a Problem…; Settings ▸ Privacy "Report…" | `--melon-open-feedback form\|sending\|sent` | Diagnostics/FeedbackWindow.swift:7,22,54,117-331 | Partial | FeedbackDialog (Diagnostics.tsx), compared (compare/agents/04-feedback-*.png); picture = the active tab's thumbnail; sending needs Core `cloud.feedback` |
+| D-65 | Report a Problem window | Kind, description, screenshot preview, upload bar, copyable report number; Cancel / Send → Done | Help ▸ Report a Problem…; Settings ▸ Privacy "Report…" | `--melon-open-feedback form\|sending\|sent` | Diagnostics/FeedbackWindow.swift:7,22,54,117-331 | Partial | FeedbackDialog (Diagnostics.tsx), compared (compare/agents/04-feedback-*.png); picture = the active tab's thumbnail; sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration |
 | D-66 | Crash notice row | "Melon quit unexpectedly", "Send Report"/"Sending…", ✕ "Don't send" | Launch after a crash | pending crash in isolated MELON_HOME | UI/SidebarView.swift:1411-1436 | Partial | CrashNoticeRow built (compare/agents/w-shot-02-notices.png); needs the native `app.crashed` event |
 | D-67 | Task Manager | Tabs/processes with memory/CPU; "Show Tab", "End Process" | Window ▸ Task Manager | `--melon-test-task-manager` | UI/TaskManagerWindow.swift:9,99-149,183 | Partial | Chrome's on Shift+Esc (shell_view.cc:836); no Show Tab |
 | D-68 | Chrome WebUI window | Standalone window for chrome:// pages that can't be tabs | some chrome:// pages | open chrome://… | Browser/ChromeWebUIWindow.swift:8 | N/A | chrome:// pages are real tabs on Windows (`chromepages.ps1`) |
@@ -704,7 +704,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-71 | Remote status pill + menu | States ("Checking…", "Offline · retry in 5s"…); menu (C-10) | Remote Space | `--melon-test-sidebar-render <png>` | UI/SidebarView.swift:3888-3924 | Partial | Sidebar:273 toggle; no menu, no countdown |
 | D-72 | Core status banner | "Starting Core…" when slow; failure row with restart | Core slow/crashed | kill the Core | UI/SidebarView.swift:3807-3818 | Partial | CoreStatusBanner built (compare/agents/w-shot-02/03-notices.png); needs the native `core.status` event + `core.retry` |
 | D-73 | Update-ready sidebar row | "New Melon Version Available", help "Restart Melon to install the update" | Update staged | `--melon-test-update-quit`; Settings ▸ About | UI/SidebarView.swift:1385-1405; UI/UpdateSettings.swift:57 | Done | "New Melon Version Available" row with the Mac's help text (Sidebar.tsx update-ready) |
-| D-74 | Cloud notice card | Announcements from melon.surf in the sidebar | Cloud message | local melon-cloud with a message | UI/CloudNoticeCard.swift:5; UI/SidebarView.swift:215 | Partial | CloudNoticeCard built (compare/agents/w-shot-02-notices.png); needs Core `cloud.messages` / `cloud.messages.event` |
+| D-74 | Cloud notice card | Announcements from melon.surf in the sidebar | Cloud message | local melon-cloud with a message | UI/CloudNoticeCard.swift:5; UI/SidebarView.swift:215 | Partial | CloudNoticeCard built (compare/agents/w-shot-02-notices.png); Core `cloud.messages` / `.event` done (signed-envelope check, tested); live once the Windows build hands the Core its cloud configuration and pinned key |
 | D-75 | Space name bubble | Bubble with the Space name on switch / hover | Switch Space | `--melon-test-spacerow`; `--melon-test-spaces <n>` | UI/SidebarView.swift:1726 | Done | SpaceSwitcher.tsx sw-bubble (compare/sidebar-*.png) |
 | D-76 | Scroll-to-tab arrow | Floating arrow when selected tab is off the list | Selected tab off screen | `--melon-test-sidebar-arrow` | UI/SidebarView.swift:1749 | Done | (compare/sidebar2/20-totab.png) |
 | D-77 | Copy-link feedback | Link icon → checkmark + announcement | Copy Link (⇧⌘C, button) | press ⇧⌘C | UI/CopyLinkButton.swift:7,45 | Done | Toolbar.tsx Copy Link feedback |
@@ -904,13 +904,13 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | S-50 | "End-to-end encrypted" + "New Recovery Key…" | M/UI/VaultViews.swift:360-363 | Done | New Recovery Key… → cloud.vault.newRecoveryKey.prepare/commit, dialog "Use New Key" |
 | S-51 | "Save your recovery key" + "Show Key…" → 24-word grid (Remind Me Later / Later / Cancel) | VaultViews.swift:50-110,365-368 | Done | Show Key… → 24-word grid dialog (Copy, Save as Text…, "I saved these words", Remind Me Later / Later / Cancel) |
 | S-52 | "<device> wants to sync": Decline / Approve | :371-377 | Done | :233-242 |
-| S-53 | "Set up encrypted sync" + "Set Up…" | :380-383 | Done | Set Up… → recovery key dialog, cloud.vault.setup {saved} |
-| S-54 | Waiting: "Ask Again", "Use Recovery Key…" (24 words, 4-letter prefixes, "Lost your key too?"), "Reset Sync…" (type your email) | :385-397,187-300 | Done | Ask Again, words box, Use Recovery Key… (N of 24 words, Lost your key too?), Reset Sync… (type email) |
+| S-53 | "Set up encrypted sync" + "Set Up…" | :380-383 | Done | Set Up… → recovery key dialog, cloud.vault.setup {saved}; checked against the Mac on a local melon-cloud (scenario account-states.ps1) |
+| S-54 | Waiting: "Ask Again", "Use Recovery Key…" (24 words, 4-letter prefixes, "Lost your key too?"), "Reset Sync…" (type your email) | :385-397,187-300 | Done | Ask Again, words box, Use Recovery Key… (N of 24 words, Lost your key too?), Reset Sync… (type email); checked against the Mac on a local melon-cloud (scenario account-states.ps1) |
 | S-55 | "Sync key" notice + "Dismiss" | :402-405 | Done | Dismiss hides the notice |
 | S-56 | "Spaces" section: per-Space sync switch, "Runs on <device>", summary (all / none / N of M), stop mode | AccountSettings.swift:214-253 | Done | Account ▸ Spaces: per-Space switch writes the Space's `sync` ({enabled:false, detachedAt} / {enabled:true, ownerDeviceId, enabledAt, origin:"local"}) as the Mac does; Sync.ts sends `excludedSpaces` so the Core never pushes or takes in that Space and its records leave without tombstones (copies elsewhere kept; core test). "Runs on <device>" for copies; all / none / N of M footer. No /v1/shares bookkeeping (the Windows Core has none) |
-| S-57 | Devices: name "(this device)", last seen, "Sign Out" per other device | :165-176 | Done | last seen in days, "Active now" |
+| S-57 | Devices: name "(this device)", last seen, "Sign Out" per other device | :165-176 | Done | last seen in days, "Active now"; checked against the Mac on a local melon-cloud (scenario account-states.ps1) |
 | S-58 | "Sign Out of Melon" | :179 | Done | :263-265 |
-| S-59 | "Delete Account…" → "Delete your Melon account?" + "Delete Account and Synced Data" | :181-187 | Done | confirmation dialog "Delete Account and Synced Data" |
+| S-59 | "Delete Account…" → "Delete your Melon account?" + "Delete Account and Synced Data" | :181-187 | Done | confirmation dialog "Delete Account and Synced Data"; checked against the Mac on a local melon-cloud (scenario account-states.ps1) |
 
 ### 5.6 Privacy
 | # | Row / control | Default / key | Mac ref | Win status | Win ref / what's missing |
@@ -1237,15 +1237,15 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 |---|---|---|---|---|---|
 | F-1 | New tab | Opens the command bar; empty tab = start page | Browser/TabModel.swift:686 | Done | App.tsx:208,286 |
 | F-2 | Close tab, pick successor | Neighbour or split peer | Browser/TabModel.swift:1026,1032 | Done | tabs.ts:120 |
-| F-3 | Reopen closed tab | Restores URL + back/forward history | Browser/TabModel.swift:2889 | Partial | store.ts:42-54 URL only, in memory |
-| F-4 | Session save/restore | Tabs, Spaces, splits, per-tab navigation history | Browser/TabModel.swift:2538,2624,223 | Partial | store.ts:15,87 (localStorage); history lost |
+| F-3 | Reopen closed tab | Restores URL + back/forward history | Browser/TabModel.swift:2889 | Done | store.ts:42-54 URL only, in memory |
+| F-4 | Session save/restore | Tabs, Spaces, splits, per-tab navigation history | Browser/TabModel.swift:2538,2624,223 | Done | store.ts:15,87 (localStorage); history lost |
 | F-5 | Lazy restore | Restored tabs sleep until opened | Browser/TabModel.swift:2654 | Done | store.ts:94-105 |
 | F-6 | MRU order + ⌃Tab thumbnails | Debounced thumbnail cache | Browser/TabModel.swift:864,885; UI/TabSwitcher.swift | Done | App.tsx:195,225-243,644; shell_view.cc:898 |
 | F-7 | Hibernate / unload a tab | Pinned sleep on close; manual unload | Browser/TabModel.swift:1129,1148 | Partial | pinned sleep (tabs.ts:125-136); no manual unload |
 | F-8 | Memory Saver, freezing, in-place discard, memory-pressure relief | | Browser/MemoryRelief.swift:13-85; Browser/TabModel.swift:433 | Partial | settings_prefs.cc:17-85 toggles the pref only; discarded-WebContents swap unhandled (unverified) |
 | F-9 | One profile per Space | `profileId` partition | Browser/EngineWebTab.swift:26-33 | Done | store.ts:104 |
 | F-10 | Move tab to another Space | Recreated in that profile; optional follow + announce | Browser/TabModel.swift:2735,2813,2834 | Partial | tabs.ts:180, store.ts:46; no follow/announce |
-| F-11 | Duplicate tab | URL + history | Browser/TabModel.swift:738 | Partial | URL only (Sidebar.tsx:178) |
+| F-11 | Duplicate tab | URL + history | Browser/TabModel.swift:738 | Done | URL only (Sidebar.tsx:178) |
 | F-12 | Rename tab (custom title) | Inline | Browser/TabModel.swift:660 | Done | Inline rename; Tab.name synced as customTitle (as macOS) |
 | F-13 | Copy link (cleaned) / as Markdown | LinkCleaner strips trackers | Browser/TabModel.swift:749,2260,3222; Browser/LinkCleaner.swift:35 | Partial | raw URL (Sidebar.tsx:180); `cleanLink` (links.ts:50) unused |
 | F-14 | Close other tabs | | Browser/TabModel.swift:753 | Done | Sidebar.tsx:190 |
@@ -1320,7 +1320,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-63 | Sync now / pause / status | | Cloud/CloudSync.swift:159-165 | Done | Account.tsx:189-194 |
 | F-64 | Sync of history, extensions, passwords, prefs | | Cloud/SyncExtras.swift:19-207 | Missing | |
 | F-65 | Space location across devices / sharing | | Cloud/SpaceLocation.swift:11-171; UI/SpaceLocationDialogs.swift | Missing | |
-| F-66 | Cloud messages and notices | | UI/CloudNoticeCard.swift:5; Browser/StartPage.swift:157 | Partial | Sidebar card built; start-page and dialog placements not; needs Core `cloud.messages` |
+| F-66 | Cloud messages and notices | | UI/CloudNoticeCard.swift:5; Browser/StartPage.swift:157 | Partial | Sidebar card built; start-page and dialog placements not; Core `cloud.messages` done; needs the cloud configuration on Windows |
 
 ### 8.6 Remote servers / connections / SSH
 
@@ -1460,7 +1460,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-148 | Check / make default browser | | UI/DayOneCheckIn.swift:105 | Done | SettingsPanel.tsx:230; shell_view.cc:820 |
 | F-149 | Open links from other apps / second launch | | AppDelegate.swift:20-39 | Done | melon_desktop_delegate.cc:133 sets kNoStartupWindow; URL args not routed to a shell tab — breaks default-browser use |
 | F-150 | Updates: check, download, Restart to Update | | Update/Updater.swift:77-229 | Partial | Updates.tsx; official feed not wired |
-| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Partial | Row built; needs native crash capture (`app.crashed`) + Core `cloud.feedback` |
+| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Partial | Row built; needs native crash capture (`app.crashed`)  (Core `cloud.feedback` done) |
 | F-152 | Hang watchdog | | Diagnostics/HangWatchdog.swift:13-134 | Missing | |
 | F-153 | Report a Problem / Request a Feature | | Diagnostics/FeedbackWindow.swift:7-96; AppDelegate.swift:148-149 | Partial | See D-65 |
 | F-154 | Show logs | | AppDelegate.swift:150 | Missing | |

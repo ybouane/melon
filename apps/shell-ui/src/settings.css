@@ -249,9 +249,12 @@
 /* Hairlines between rows, inset 14 from the leading edge. Each takes 1 of height, as the Mac's divider view does. */
 .sd .sd-card > * + * {
   position: relative;
+}
+/* (Doubled class: above the rows' own `margin: 0`.) */
+.sd .sd-card.sd-card > * + * {
   margin-top: 1px;
 }
-.sd .sd-pad > * + * {
+.sd .sd-pad.sd-pad > * + * {
   margin-top: 0;
 }
 .sd .sd-card > * + *::before {
@@ -554,9 +557,11 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 16px 9px;
+  /* The Mac SoftButton: 9 above and below SF 13's 16 line. */
+  padding: 9px 16px;
   border-radius: 10px;
   font-size: 13px;
+  line-height: 16px;
   font-weight: 600;
   text-align: center;
   white-space: nowrap;

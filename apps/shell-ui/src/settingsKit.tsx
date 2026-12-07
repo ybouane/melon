@@ -249,16 +249,19 @@ export function SoftButton({
   disabled,
   onClick,
   type = "button",
+  tint,
 }: {
   children: ReactNode;
   prominent?: boolean;
+  /** A prominent button's fill instead of the white (the Mac's SoftButton tint, e.g. DialogTheme.accent). */
+  tint?: string;
   destructive?: boolean;
   disabled?: boolean;
   onClick?: () => void;
   type?: "button" | "submit";
 }) {
   return (
-    <button type={type} className={`sd-button${prominent ? " prominent" : ""}${destructive ? " destructive" : ""}`} disabled={disabled} onClick={onClick}>
+    <button type={type} className={`sd-button${prominent ? " prominent" : ""}${destructive ? " destructive" : ""}`} disabled={disabled} onClick={onClick} style={prominent && tint ? { background: tint } : undefined}>
       {children}
     </button>
   );

@@ -4,12 +4,15 @@
  * computer stands with the end-to-end key, the devices, sign out and delete. Everything runs in the Core (`cloud.*`).
  */
 import type { Host } from "@melon/bridge";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
 import { Card, Row, Section, SoftButton, Toggle } from "./settingsKit.js";
 import { accentOf, type Space, type SpaceSync } from "./spaces.js";
 import "./account.css";
+
+/** DialogTheme.accent (DialogStyle.swift:15): the vault rows' main actions. */
+const ACCENT = "var(--m-color-dialog-accent)";
 
 export interface CloudStatus {
   configured: boolean;
@@ -463,7 +466,6 @@ export function Account({
               <strong>{status.email}</strong>
               <span className="sd-detail">{statusText}</span>
             </span>
-            <span className="sd-grow" />
             <SoftButton disabled={!enabled || busy} onClick={() => void call("cloud.sync.now")}>
               Sync Now
             </SoftButton>
@@ -641,7 +643,7 @@ function VaultRows({
             title="Save your recovery key"
             detail="You need it if you ever lose all your devices."
           >
-            <SoftButton prominent disabled={busy} onClick={showPending}>
+            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={showPending}>
               Show Key…
             </SoftButton>
           </Row>
@@ -663,6 +665,7 @@ function VaultRows({
               </SoftButton>
               <SoftButton
                 prominent
+                tint={ACCENT}
                 disabled={busy}
                 onClick={() => void call("cloud.vault.approve", { deviceId: r.deviceId })}
               >
@@ -681,7 +684,7 @@ function VaultRows({
         title="Set up encrypted sync"
         detail="Sync waits until you've seen your recovery key."
       >
-        <SoftButton prominent disabled={busy} onClick={setUp}>
+        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={setUp}>
           Set Up…
         </SoftButton>
       </Row>
@@ -708,7 +711,7 @@ function VaultRows({
           }
         >
           {phase === "declined" && (
-            <SoftButton prominent disabled={busy} onClick={() => void call("cloud.vault.askAgain")}>
+            <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.askAgain")}>
               Ask Again
             </SoftButton>
           )}
@@ -756,6 +759,20 @@ function Floating({
   nudge?: boolean;
 }) {
   const [shake, setShake] = useState(false);
+  const live = useRef({ close });
+  live.current = { close };
+  // Esc is the dialog's, wherever the focus is: it never reaches the window's own Esc (which would close Settings).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      // Esc closes it, even the recovery key (FloatingDialog: only a click outside nudges).
+      live.current.close();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   return (
     <div
       className="acct-scrim"
@@ -767,7 +784,6 @@ function Floating({
           setTimeout(() => setShake(false), 400);
         } else close();
       }}
-      onKeyDown={(e) => e.key === "Escape" && !nudge && (e.stopPropagation(), close())}
     >
       <div
         className={shake ? "acct-dialog nudge" : "acct-dialog"}
@@ -1030,10 +1046,21 @@ function Confirm({
   run(): void;
   cancel(): void;
 }) {
+  const live = useRef(cancel);
+  live.current = cancel;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      live.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   return (
     <div className="acct-scrim" onPointerDown={(e) => e.target === e.currentTarget && cancel()}>
       <div className="acct-alert" role="alertdialog">
-        <img src="appicon.png" alt="" width={56} height={56} draggable={false} />
         <b>{title}</b>
         <p>{text}</p>
         <button type="button" className="acct-alertbtn danger" onClick={run}>

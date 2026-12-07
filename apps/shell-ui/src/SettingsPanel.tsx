@@ -231,8 +231,8 @@ function GeneralPane({ settings, change, host }: Props) {
       </Section>
       <Section title="Browsing">
         <Card>
-          <Row icon="macwindow.on.rectangle" title="Open links from other apps in Little Melon" detail="Off opens them as tabs." unavailable={NOT_YET}>
-            <Toggle label="Open links from other apps in Little Melon" disabled on={false} set={() => {}} />
+          <Row icon="macwindow.on.rectangle" title="Open links from other apps in Little Melon" detail="Off opens them as tabs." reset={() => change({ linksInLittleMelon: DEFAULTS.linksInLittleMelon })}>
+            <Toggle label="Open links from other apps in Little Melon" on={settings.linksInLittleMelon} set={(linksInLittleMelon) => change({ linksInLittleMelon })} />
           </Row>
           <Row icon="pip" title="Picture in Picture when you switch tabs" detail="A playing video keeps playing in a small window." unavailable={NOT_YET}>
             <Toggle label="Picture in Picture when you switch tabs" disabled on={false} set={() => {}} />
