@@ -153,10 +153,14 @@ export function useRemoteAsks(host: Host): RemoteAsks {
     });
     // Expired requests leave by themselves.
     const t = setInterval(() => setTick((n) => n + 1), 1000);
+    // A request made before this window's event stream was up (the Core connects remote Spaces as it starts) is never
+    // pushed again: the Core's pending list is asked for now and then, so it still shows.
+    const again = setInterval(() => load(), 10_000);
     return () => {
       alive = false;
       stop();
       clearInterval(t);
+      clearInterval(again);
     };
   }, [host]);
 

@@ -260,6 +260,8 @@ export const remotePaths = (
 });
 
 export async function remoteStatus(host: string, plat: RemotePlatform, o: SshOptions = {}): Promise<RemoteStatus> {
+  // A Windows host has no POSIX shell to ask: setup there stops with installRuntime's explanation.
+  if (plat.os === "windows") return JSON.parse('{"installed":false}') as RemoteStatus;
   const p = remotePaths(plat.home);
   const r = await sshExec(
     host,
