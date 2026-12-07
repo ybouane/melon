@@ -14,6 +14,7 @@ import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel } from "./SettingsPanel.js";
 import { searchURL, useSettings } from "./settings.js";
+import { StartPage } from "./StartPage.js";
 import { SpaceEditor } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
@@ -72,6 +73,8 @@ export function App({ host }: { host: Host }) {
   }, [command, collapsed, slot]);
   const [dragTab, setDragTab] = useState(false);
   const [welcome, setWelcome] = useState(needsOnboarding);
+  // The guide is a window of its own, as on macOS: the window becomes its card, then the browser again.
+  useEffect(() => host.send({ type: "window.mode", mode: welcome ? "guide" : "browser" }), [host, welcome]);
   const [switcher, setSwitcher] = useState<{ list: string[]; at: number } | null>(null);
   const recent = useRef<string[]>([]);
   const [edge, setEdge] = useState<{ tab: string; edge: PaneEdge } | null>(null);
@@ -108,6 +111,9 @@ export function App({ host }: { host: Host }) {
     () => host.listen((e) => e.type === "page.thumbnail" && setThumbs((old) => ({ ...old, [e.page]: e.image }))),
     [host],
   );
+  // A screenshot from the page controls opens in a tab of its own.
+  const openTabRef = useRef<(url: string) => void>(() => {});
+  useEffect(() => host.listen((e) => e.type === "page.screenshot" && openTabRef.current(e.url)), [host]);
   const active = tabs.tabs.find((t) => t.id === activeId);
   const page = activeId ? pages[activeId] : undefined;
   useEffect(() => {
@@ -270,6 +276,8 @@ export function App({ host }: { host: Host }) {
     if (how === "split" && activeId) dispatch({ type: "split", id, target: activeId, edge: "right" });
   };
 
+  openTabRef.current = (url) => openTab(url, "tab");
+
   const dragDivider = (divider: Divider) => (down: React.PointerEvent<HTMLDivElement>) => {
     const element = down.currentTarget;
     element.setPointerCapture(down.pointerId);
@@ -292,7 +300,7 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ?? accentOf(space),
@@ -332,6 +340,7 @@ export function App({ host }: { host: Host }) {
       </header>
       {(
         <Sidebar
+          hideSidebar={() => setCollapsed(true)}
           slot={settings.addressBar === "top" ? slot : undefined}
           addressBar={settings.addressBar}
           hidden={collapsed}
@@ -371,20 +380,7 @@ export function App({ host }: { host: Host }) {
         />
       )}
       <main ref={content}>
-        {!shown && (
-          <div className="start">
-            <img className="logo" src="logo.png" alt="" />
-            <h2>Melon</h2>
-            <p>Your project-centric, AI-first browser.</p>
-            <div className="chips">
-              <span>Press</span>
-              <kbd>Ctrl T</kbd>
-              <span>to go somewhere ·</span>
-              <kbd>Ctrl L</kbd>
-              <span>to type a URL</span>
-            </div>
-          </div>
-        )}
+        {!shown && <StartPage search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
       </main>
       {split &&
         HEADER > 0 &&
@@ -486,36 +482,50 @@ export function App({ host }: { host: Host }) {
           />
         </>
       )}
-      {showControls && !bar && activeId && (
+      {showControls && !bar && (
         <>
           <div className="scrim" onPointerDown={() => setShowControls(false)} />
           <PageControls
             ref={card}
             page={page ?? {}}
             extensions={(activeId && extensions[activeId]) || []}
-            runExtension={(id, rect) => command({ type: "extension.act", page: activeId, id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
+            runExtension={(id, rect) => command({ type: "extension.act", page: activeId ?? "", id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
             openExtensions={() => {
               setShowControls(false);
               openTab("chrome://extensions", "tab");
             }}
-            zoom={(action) => command({ type: "page.zoom", page: activeId, action })}
+            zoom={(action) => command({ type: "page.zoom", page: activeId ?? "", action })}
             viewSource={() => {
               setShowControls(false);
               if (page?.url) openTab(`view-source:${page.url}`, "tab");
             }}
             print={() => {
               setShowControls(false);
-              command({ type: "page.print", page: activeId });
+              command({ type: "page.print", page: activeId ?? "" });
             }}
-            copyLink={() => {
+            share={() => {
               if (page?.url) void navigator.clipboard.writeText(page.url).catch(() => {});
               setShowControls(false);
             }}
+            screenshot={() => {
+              setShowControls(false);
+              // After the popover is gone, so the picture is of the page alone.
+              setTimeout(() => command({ type: "page.screenshot", page: activeId ?? "" }), 120);
+            }}
+            more={(at) => {
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, [
+                { label: "Open Web Store", run: () => openTab("https://chromewebstore.google.com", "tab") },
+                { label: "Manage Extensions", run: () => openTab("chrome://extensions", "tab") },
+                null,
+                { label: "Show History", run: () => openTab("chrome://history", "tab") },
+                { label: "Clear Browsing Data…", run: () => openTab("chrome://settings/clearBrowserData", "tab") },
+              ]);
+            }}
             devtools={() => {
               setShowControls(false);
-              command({ type: "page.devtools", page: activeId });
+              command({ type: "page.devtools", page: activeId ?? "" });
             }}
-            permission={(kind, value) => command({ type: "page.permission", page: activeId, kind, value })}
+            permission={(kind, value) => command({ type: "page.permission", page: activeId ?? "", kind, value })}
           />
         </>
       )}

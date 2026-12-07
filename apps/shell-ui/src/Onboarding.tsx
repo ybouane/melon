@@ -313,7 +313,7 @@ function Importing({ state, pick, toggle }: { state: ImportState; pick(i: number
                   <Glyph name="globe" size={30} />
                 </span>
                 <b>{s.name}</b>
-                <small>{s.profile || `${s.items.length} kinds of data`}</small>
+                <small>{s.profile || `${s.items.length} ${s.items.length === 1 ? "kind" : "kinds"} of data`}</small>
               </button>
             ))}
           </div>

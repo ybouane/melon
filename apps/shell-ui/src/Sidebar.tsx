@@ -24,6 +24,7 @@ interface Props {
   newSpace(): void;
   editSpace(id: string): void;
   openSettings(): void;
+  hideSidebar(): void;
   page?: Partial<PageState>;
   pages: Record<string, Partial<PageState>>;
   mute(id: string, muted: boolean): void;
@@ -237,7 +238,25 @@ export function Sidebar(props: Props) {
 
   const target = props.addressBar === "sidebar" ? inner : props.slot;
   return (
-    <nav className={props.hidden ? "sidebar hidden" : "sidebar"}>
+    <nav
+      className={props.hidden ? "sidebar hidden" : "sidebar"}
+      onContextMenu={(e) => {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        props.menu(e, [
+          { label: "New Tab", run: props.newTab },
+          { label: "New Folder", run: () => newFolder() },
+          { label: "New Split View", run: props.split, disabled: !activeId },
+          null,
+          { label: "New Space…", run: props.newSpace },
+          null,
+          { label: "Archived Tabs…", run: props.showArchive },
+          null,
+          { label: "Hide Sidebar", run: props.hideSidebar },
+          { label: "Settings…", run: props.openSettings },
+        ]);
+      }}
+    >
       {props.addressBar === "sidebar" && <div className="side-toolbar" ref={setInner} />}
       <h1>
         <span>{space?.icon}</span>
@@ -293,6 +312,16 @@ export function Sidebar(props: Props) {
             <Icon name="magnifyingglass" size={14} /> Search or enter address
           </>}
       </button>
+      {props.downloads.length > 0 && (
+        <button
+          aria-label="Downloads"
+          title="Downloads"
+          className={props.downloads.some((d) => d.state === "active") ? "downloads-button busy" : "downloads-button"}
+          onClick={props.showDownloads}
+        >
+          <Icon name="arrow.down" size={13} />
+        </button>
+      )}
       <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
         <Icon name="rectangle.split.2x1" />
       </button>
@@ -308,7 +337,7 @@ export function Sidebar(props: Props) {
           </button>
         </div>
       )}
-      <button aria-label="Page controls" title="Page controls" disabled={!activeId} onClick={props.showControls}>
+      <button aria-label="Page controls" title="Page controls" onClick={props.showControls}>
         <Icon name="sliders" size={17} />
       </button>
       </>, target)}
@@ -442,6 +471,7 @@ export function Sidebar(props: Props) {
           <small>Melon {props.update}</small>
         </button>
       )}
+      {props.spaces.length > 1 && (
       <footer>
         {props.spaces.map((s) => (
           <button
@@ -462,27 +492,8 @@ export function Sidebar(props: Props) {
             {s.icon || s.name.slice(0, 1).toUpperCase()}
           </button>
         ))}
-        <span className="grow" />
-        <button aria-label="Settings" title="Settings (Ctrl+,)" className="space" onClick={props.openSettings}>
-          <Icon name="gear" size={15} />
-        </button>
-        <button aria-label="Archived tabs" title="Archived tabs" className="space" onClick={props.showArchive}>
-          <Icon name="archivebox" size={15} />
-        </button>
-        {props.downloads.length > 0 && (
-          <button
-            aria-label="Downloads"
-            title="Downloads"
-            className={props.downloads.some((d) => d.state === "active") ? "space busy" : "space"}
-            onClick={props.showDownloads}
-          >
-            <Icon name="arrow.down" size={15} />
-          </button>
-        )}
-        <button aria-label="New Space" title="New Space" className="space add" onClick={props.newSpace}>
-          <Icon name="plus" size={14} />
-        </button>
       </footer>
+      )}
     </nav>
   );
 }

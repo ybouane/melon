@@ -79,6 +79,22 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         out.push({ key: `ask-${name}`, icon: "sparkles", title: `Ask ${name}`, hint: "Quick Ask", run: () => props.peek(url) });
       }
     }
+    if (!query) {
+      // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.
+      const recent = [...props.tabs].sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0)).slice(1, 6);
+      for (const tab of recent) {
+        const toolName = toolFor(tab.url)?.name ?? "";
+        out.push({
+          key: `tab-${tab.id}`,
+          icon: "globe",
+          favicon: tab.icon,
+          title: tab.title || toolName || tab.url,
+          hint: "Switch to Tab",
+          run: () => props.select(tab.id),
+          tab,
+        });
+      }
+    }
     if (query) {
       for (const tab of props.tabs) {
         const toolName = toolFor(tab.url)?.name ?? "";
@@ -109,10 +125,12 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         commands.push({ key: page.url, icon: page.icon, title: page.title, hint: "Open", run: () => props.openURL(page.url, "tab") });
       }
     }
+    // macOS shows five commands with nothing typed and three for a query.
+    const shownCommands = commands.slice(0, q ? 3 : 5);
     if (strong) {
-      return [...commands, ...out];
+      return [...shownCommands, ...out];
     }
-    out.push(...commands);
+    out.push(...shownCommands);
     return out;
   }, [query, props]);
 

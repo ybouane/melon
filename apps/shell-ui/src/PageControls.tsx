@@ -1,5 +1,5 @@
 import type { PageState } from "@melon/bridge";
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
 
 type Choice = "ask" | "allow" | "block";
@@ -19,96 +19,129 @@ interface Props {
   zoom(action: "in" | "out" | "reset"): void;
   viewSource(): void;
   print(): void;
-  copyLink(): void;
+  share(): void;
+  screenshot(): void;
   devtools(): void;
   permission(kind: string, value: Choice): void;
+  /** The ⋯ menu: extensions and history. */
+  more(at: DOMRect): void;
 }
 
-/** The page controls, as on macOS: quick actions, extensions, zoom and what the site may do. */
+/** The page controls, as macOS's BrowserControls: quick actions, extensions, the page, what the site may do. */
 export const PageControls = forwardRef<HTMLDivElement, Props>(function PageControls(props, ref) {
   const { page } = props;
   const web = !!page.url && /^https?:/.test(page.url);
+  const hasPage = !!page.url;
+  const local = !!page.url && /^http:\/\/(localhost|127\.|\[::1\])/.test(page.url);
+  const [showAll, setShowAll] = useState(false);
+  // Permissions this site has an answer for show by themselves; the rest stay behind the disclosure.
+  const decided = PERMISSIONS.filter((p) => (page.permissions?.[p.kind] ?? "ask") !== "ask");
+  const shown = showAll ? PERMISSIONS : decided;
   return (
     <div ref={ref} className="controls-pop" role="dialog" aria-label="Page controls">
       <div className="quick">
-        <button aria-label="Copy link" title="Copy link" onClick={props.copyLink}>
+        <button aria-label="Share" title="Copy link" disabled={!web} onClick={props.share}>
           <Icon name="share" size={18} />
         </button>
-        <button aria-label="Developer tools" title="Developer tools (F12)" onClick={props.devtools}>
+        <button aria-label="Screenshot" title="Screenshot" disabled={!hasPage} onClick={props.screenshot}>
+          <Icon name="camera" size={18} />
+        </button>
+        <button aria-label="Record" title="Screen recording isn't available here" disabled>
+          <Icon name="record.circle" size={18} />
+        </button>
+        <button aria-label="Developer Tools" title="Developer Tools (F12)" disabled={!hasPage} onClick={props.devtools}>
           <Icon name="chevron.code" size={18} />
         </button>
       </div>
       <h6>Extensions</h6>
-      <div className="line">
+      <div className="exts">
         {props.extensions.length === 0 ? (
-          <span className="soft">
-            <Icon name="puzzle" size={16} /> No extensions
+          <span className="none">
+            <Icon name="puzzle" size={14} /> No extensions
           </span>
         ) : (
-          <span className="ext">
-            {props.extensions.map((x) => (
-              <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
-                {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={16} />}
-              </button>
-            ))}
-          </span>
+          props.extensions.map((x) => (
+            <button key={x.id} className="tile" title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
+              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={18} />}
+            </button>
+          ))
         )}
-        <button aria-label="Manage extensions" onClick={props.openExtensions}>
-          <Icon name="plus" size={16} />
+        <button className="add" aria-label="Add extensions" title="Extensions" onClick={props.openExtensions}>
+          <Icon name="plus" size={14} />
         </button>
       </div>
       <hr />
       <h6>Page</h6>
-      <div className="line">
-        <span>
-          <em className="aa">AA</em> Zoom
-        </span>
+      <div className="row">
+        <Icon name="textformat" size={15} />
+        <span className="label">Zoom</span>
         <span className="zoom">
           <button aria-label="Zoom out" onClick={() => props.zoom("out")}>
-            <Icon name="minus" size={14} />
+            <Icon name="minus" size={12} />
           </button>
           <button className="pct" aria-label="Reset zoom" onClick={() => props.zoom("reset")}>
             {page.zoom ?? 100}%
           </button>
           <button aria-label="Zoom in" onClick={() => props.zoom("in")}>
-            <Icon name="plus" size={14} />
+            <Icon name="plus" size={12} />
           </button>
         </span>
       </div>
-      <button className="item" disabled={!web} onClick={props.viewSource}>
-        <Icon name="chevron.code" size={16} /> View Source
+      <button className="row tap" disabled={!web} onClick={props.viewSource}>
+        <Icon name="chevron.code" size={15} />
+        <span className="label">View Source</span>
       </button>
-      <button className="item" disabled={!web} onClick={props.print}>
-        <Icon name="printer" size={16} /> Print
+      <button className="row tap" disabled={!hasPage} onClick={props.print}>
+        <Icon name="printer" size={15} />
+        <span className="label">Print</span>
       </button>
       {web && (
         <>
           <hr />
-          <h6>Site permissions</h6>
-          {PERMISSIONS.map((p) => (
-            <div className="line" key={p.kind}>
-              <span>
-                <Icon name={p.icon} size={16} /> {p.name}
-              </span>
-              <select
-                aria-label={p.name}
-                value={page.permissions?.[p.kind] ?? "ask"}
-                onChange={(e) => props.permission(p.kind, e.target.value as Choice)}
-              >
-                <option value="ask">Ask</option>
-                <option value="allow">Allow</option>
-                <option value="block">Block</option>
-              </select>
-            </div>
-          ))}
-          <hr />
-          <div className="line secure">
-            <span className={page.secure ? "" : "warn"}>
-              <Icon name={page.secure ? "lock" : "warning"} size={15} /> {page.secure ? "Secure" : "Not Secure"}
+          <button className="row tap" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+            <Icon name="hand.raised" size={15} />
+            <span className="label">Site permissions</span>
+            {!showAll && decided.length === 0 && <span className="faint">Default</span>}
+            <span className={showAll ? "chev open" : "chev"}>
+              <Icon name="chevron.right" size={10} />
             </span>
-          </div>
+          </button>
+          {shown.map((p) => {
+            const value = page.permissions?.[p.kind] ?? "ask";
+            return (
+              <div className="row perm" key={p.kind}>
+                <Icon name={p.icon} size={15} />
+                <span className="label">{p.name}</span>
+                <select
+                  className={`choice ${value}`}
+                  aria-label={p.name}
+                  value={value}
+                  onChange={(e) => props.permission(p.kind, e.target.value as Choice)}
+                >
+                  <option value="allow">Allowed</option>
+                  <option value="block">Blocked</option>
+                  <option value="ask">Ask</option>
+                </select>
+              </div>
+            );
+          })}
         </>
       )}
+      <hr />
+      <div className="foot">
+        <span className={page.secure ? "sec ok" : local ? "sec" : hasPage ? "sec warn" : "sec"}>
+          <Icon name={page.secure ? "lock" : local ? "globe" : "warning"} size={12} />
+          {page.secure ? "Secure" : local ? "Local page" : hasPage ? "Not Secure" : "—"}
+          {hasPage && (
+            <span className="faint">
+              <Icon name="info.circle" size={11} />
+            </span>
+          )}
+        </span>
+        <button className="more" aria-label="More" onClick={(e) => props.more(e.currentTarget.getBoundingClientRect())}>
+          <Icon name="ellipsis.circle" size={16} />
+        </button>
+      </div>
     </div>
   );
 });
