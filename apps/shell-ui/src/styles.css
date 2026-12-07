@@ -834,38 +834,67 @@ main:has(.start) {
   border-radius: 2px;
   background: var(--accent);
 }
+/* Find on page, as macOS's FindBarView: a 360 x 40 glass capsule 18 px in from the page's top right corner. */
 .findbar {
   position: fixed;
-  top: 52px;
-  right: 24px;
+  top: 70px;
+  right: 26px;
+  z-index: 30;
+  box-sizing: border-box;
+  width: 360px;
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 11px;
-  background: var(--bar);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 38%);
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  color: #f4f3fa;
+  background: rgb(40 39 46 / 84%);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow:
+    0 5px 18px rgb(0 0 0 / 32%),
+    inset 0 0 0 0.5px rgb(255 255 255 / 14%);
+}
+.shell.light .findbar {
+  color: #1d1c22;
+  background: rgb(250 249 247 / 84%);
+  box-shadow:
+    0 5px 18px rgb(0 0 0 / 16%),
+    inset 0 0 0 0.5px rgb(0 0 0 / 8%);
 }
 .findbar input {
-  width: 200px;
+  flex: 1;
+  min-width: 0;
   font: inherit;
   color: inherit;
-  background: var(--hover);
+  background: none;
   border: 0;
-  border-radius: 7px;
-  padding: 6px 8px;
+  padding: 0;
   outline: 0;
 }
+.findbar input::placeholder {
+  color: currentColor;
+  opacity: 0.45;
+}
 .findbar .count {
-  min-width: 64px;
-  color: var(--soft);
+  color: currentColor;
+  opacity: 0.55;
   font-size: 12px;
+  white-space: nowrap;
 }
 .findbar button {
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
   display: grid;
   place-items: center;
+  color: currentColor;
+  opacity: 0.6;
+  border-radius: 6px;
+}
+.findbar button:hover {
+  opacity: 0.9;
+  background: rgb(127 127 127 / 14%);
 }
 .shell.light {
   --text: #1d1c26;
@@ -877,7 +906,6 @@ main:has(.start) {
 .command-bar,
 .permission,
 .downloads,
-.findbar,
 .menu {
   --text: #f4f3fa;
   --soft: rgb(244 243 250 / 66%);

@@ -616,6 +616,10 @@ export function App({ host }: { host: Host }) {
       {finding && !bar && activeId && (
         <FindBar
           ref={card}
+          at={(() => {
+            const f = (JSON.parse(frames) as { page: string; x: number; y: number; width: number }[]).find((p) => p.page === activeId);
+            return f ? { top: f.y + 18, right: Math.max(0, window.innerWidth - (f.x + f.width) + 18) } : undefined;
+          })()}
           matches={found?.page === activeId ? found.matches : -1}
           active={found?.page === activeId ? found.active : 0}
           search={(text, forward) => command({ type: "find.start", page: activeId, text, forward })}
