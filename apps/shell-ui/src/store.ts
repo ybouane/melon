@@ -69,6 +69,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const created = useRef(new Set<string>());
   const moving = useRef<(id: string) => void>(() => {});
   const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
+  // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
+  const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean }>());
   const sessions = useRef<Record<string, Session>>(load<Record<string, Session>>(SESSIONS_KEY, {}));
   const saveSessions = useRef<ReturnType<typeof setTimeout>>();
   const keepSessions = useCallback(() => {
@@ -99,6 +101,11 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       }
       if (action.type === "close") {
         const tab = state.tabs.find((t) => t.id === action.id);
+        if (tab) {
+          const at = state.tabs.indexOf(tab);
+          lastClosed.current.set(tab.id, { before: state.tabs[at + 1]?.id, favorite: !!tab.favorite, pinned: !!tab.pinned });
+          if (lastClosed.current.size > 20) lastClosed.current.delete(lastClosed.current.keys().next().value!);
+        }
         // A tool tab is not brought back: its session is gone with it.
         if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) {
           closed.current.push({ url: tab.url, space: tab.space, session: sessions.current[tab.id] });
@@ -192,6 +199,12 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           created.current.add(event.page);
           dispatch({ type: "open", id: event.page, url: event.url, background: event.background });
           if (event.split && event.opener) dispatch({ type: "split", id: event.page, target: event.opener, edge: "right" });
+          // A tab whose page is asking "Leave site?" is back where it was (Leave closes it again).
+          const was = event.kept ? lastClosed.current.get(event.page) : undefined;
+          if (was) {
+            dispatch({ type: "reorder", id: event.page, before: was.before, favorite: was.favorite, pinned: was.pinned });
+            if (closed.current.at(-1)?.url === event.url) closed.current.pop();
+          }
         } else if (event.type === "page.closed") {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.session") {
@@ -213,7 +226,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
         } else if (event.type === "extensions.list") {
           setExtensions((all) => ({ ...all, [event.page]: event.items }));
         } else if (event.type === "menu.picked") {
-          picked(event.token, event.index);
+          picked(event.token, event.index, { newTab: event.newTab });
         } else if (event.type === "password.save") {
           const { type: _, ...ask } = event;
           setPasswords((all) => [...all.filter((p) => p.page !== ask.page), ask]);

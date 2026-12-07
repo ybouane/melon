@@ -28,6 +28,8 @@ export interface MenuContext extends CommandContext {
   setConnected(space: string, on: boolean): void;
   /** Edit Pinned Page ▸ Edit…: the pinned tab's address and name. */
   editPinned?(id: string): void;
+  /** History ▸ Clear History…: asks first ("Clear all browsing history?"), as macOS's clearHistoryCommand. */
+  confirmClearHistory?(): void;
   /** The Back or Forward button's right-click: the active page's history on that side (UI/ContentTopBar.swift:98-121). */
   backForwardMenu?(dir: "back" | "forward", at: { clientX: number; clientY: number }): void;
 }

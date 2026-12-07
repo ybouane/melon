@@ -9,7 +9,9 @@
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_manager_service.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -118,6 +120,20 @@ void HostBrowser::Close(content::WebContents* contents) {
   if (index != TabStripModel::kNoTab) {
     strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE);
   }
+}
+
+void HostBrowser::MoveTo(content::WebContents* contents, HostBrowser* to) {
+  if (!browser_ || !to || !to->browser_) {
+    return;
+  }
+  TabStripModel* from = browser_->tab_strip_model();
+  const int index = from->GetIndexOfWebContents(contents);
+  if (index == TabStripModel::kNoTab) {
+    return;
+  }
+  std::unique_ptr<tabs::TabModel> tab = from->DetachTabAtForInsertion(index);
+  TabStripModel* into = to->browser_->tab_strip_model();
+  into->InsertDetachedTabAt(into->count(), std::move(tab), AddTabTypes::ADD_ACTIVE);
 }
 
 void HostBrowser::CloseAll() {

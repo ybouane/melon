@@ -91,6 +91,7 @@
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
+#include "melon/embedder/melon_settings_brand.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -493,6 +494,11 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
   void DidFinishLoad(content::RenderFrameHost* host, const GURL&) override {
     if (host != contents()->GetPrimaryMainFrame()) {
       return;
+    }
+    if (const GURL& url = contents()->GetLastCommittedURL(); url.SchemeIs("chrome") && url.host() == "settings" &&
+                                                              url.path() != "/help") {
+      // chrome://settings as Melon: the macOS engine's branding and trim (S-112).
+      host->ExecuteJavaScriptForTests(melon::kSettingsBrandJS, base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
     }
     if (contents()->GetLastCommittedURL().SchemeIs("melon")) {
       // A tool's right-click that the tool leaves alone gets a tailored native menu, not Chrome's page menu
@@ -1751,6 +1757,24 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                            }
                          },
                          weak_factory_.GetWeakPtr()));
+  } else if (type == "page.transfer") {
+    // A tab dragged here from another window: its page moves over live (no reload) and comes in as an adopted tab;
+    // the other window's tab goes. Only between windows of the same kind (a private one's pages stay private).
+    const std::string id = String(command, "page");
+    for (ShellView* from : All()) {
+      auto it = from->pages_.find(id);
+      if (from == this || it == from->pages_.end() || (from->role_ == WindowRole::kPrivate) != (role_ == WindowRole::kPrivate)) {
+        continue;
+      }
+      content::WebContents* contents = it->second->contents();
+      Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+      auto source = from->hosts_.find(profile);
+      HostBrowser* target = HostForProfile(profile);
+      if (source != from->hosts_.end() && target) {
+        source->second->MoveTo(contents, target);
+      }
+      break;
+    }
   } else if (type == "window.look") {
     light_ = command.FindBool("light").value_or(false);
   } else if (type == "core.retry") {
@@ -1979,6 +2003,27 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       history.Reload(command.FindBool("bypassCache").value_or(false) ? content::ReloadType::BYPASSING_CACHE
                                                                      : content::ReloadType::NORMAL,
                      true);
+    } else if (type == "page.reader") {
+      // Reader Mode, the macOS app's script: toggles a clean reading view of the article; again reloads.
+      page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+          uR"JS((function(){
+      if (window.__melonReader) { location.reload(); return 'off'; }
+      function score(el){ try { var t=(el.innerText||'').length; var p=el.querySelectorAll('p,li').length; return t + p*120; } catch(e){ return 0; } }
+      var best=document.body, bestScore=0;
+      document.querySelectorAll('article,main,[role=main],.post,.entry,.article,.article-body,#content,.content,.markdown-body,body').forEach(function(el){ var s=score(el); if(s>bestScore){bestScore=s;best=el;} });
+      var title=(document.querySelector('h1')||{}).innerText||document.title||'';
+      var content=best.innerHTML;
+      window.__melonReader=true;
+      document.documentElement.innerHTML='<head><meta charset="utf-8"><title>'+document.title+'</title></head><body><div id="mr"></div></body>';
+      var mr=document.getElementById('mr');
+      mr.innerHTML='<div class="mr-bar">Reader mode · Ctrl+Alt+R to exit</div><h1>'+title.replace(/</g,'&lt;')+'</h1>'+content;
+      var st=document.createElement('style');
+      st.textContent='html,body{background:#1a1b1e!important;color:#e6e7ea!important;margin:0}#mr{max-width:720px;margin:0 auto 80px;padding:0 26px;font:17px/1.72 "Segoe UI",Georgia,"Times New Roman",serif}.mr-bar{font:600 11px/1 "Segoe UI",sans-serif;color:#83848a;text-transform:uppercase;letter-spacing:.05em;padding:18px 0 28px}#mr h1{font:600 30px/1.25 "Segoe UI",system-ui,sans-serif;margin:0 0 26px;letter-spacing:-.4px}#mr p{margin:0 0 1.15em}#mr img,#mr video{max-width:100%;height:auto;border-radius:9px;margin:.4em 0}#mr a{color:#6ca8ff}#mr h2,#mr h3{font-family:"Segoe UI",system-ui,sans-serif;margin:1.4em 0 .5em}#mr pre,#mr code{font-family:Consolas,monospace;font-size:.86em}#mr pre{background:#111216;border-radius:9px;padding:14px;overflow:auto}#mr blockquote{border-left:3px solid #34353a;margin:1em 0;padding:.1em 1.1em;color:#9a9b9f}#mr table{border-collapse:collapse}#mr td,#mr th{border:1px solid #34353a;padding:6px 10px}';
+      document.head.appendChild(st);
+      window.scrollTo(0,0);
+      return 'on';
+    })();)JS",
+          base::NullCallback(), content::ISOLATED_WORLD_ID_CONTENT_END + 2);
     } else if (type == "page.edit") {
       // The Edit menu's rows, on whatever has the keyboard in the page.
       const std::string action = String(command, "action");
@@ -2084,6 +2129,10 @@ HostBrowser* ShellView::HostFor(const std::string& profile_id) {
     ProfileManager* manager = g_browser_process->profile_manager();
     profile = manager->GetProfile(manager->user_data_dir().AppendASCII(name));
   }
+  return HostForProfile(profile);
+}
+
+HostBrowser* ShellView::HostForProfile(Profile* profile) {
   if (!profile) {
     return nullptr;
   }
@@ -2119,6 +2168,18 @@ void ShellView::ClosePage(const std::string& id) {
   }
   content::WebContents* contents = page->second->contents();
   auto host = hosts_.find(Profile::FromBrowserContext(contents->GetBrowserContext()));
+  // A page that may ask "Leave site?" keeps its tab until it answers: the tab comes back (kept) for the question,
+  // Leave closes it (OnTabRemoved sends page.closed), Stay leaves it be.
+  if (host != hosts_.end() && contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
+    SendEvent(EventOf("page.adopted")
+                  .Set("page", id)
+                  .Set("opener", "")
+                  .Set("url", contents->GetVisibleURL().spec())
+                  .Set("background", false)
+                  .Set("kept", true));
+    host->second->Close(contents);
+    return;
+  }
   RemovePage(id);
   if (host != hosts_.end()) {
     host->second->Close(contents);
@@ -2804,15 +2865,18 @@ void Notifier::Show(const std::string& title, const std::string& body, base::Wea
   if (!icon_) {
     StatusTray* tray = g_browser_process->status_tray();
     if (!tray) {
+      LOG(ERROR) << "[Melon] notification: no status tray";
       return;
     }
-    icon_ = tray->CreateStatusIcon(StatusTray::OTHER_ICON, AppIcon(), u"Melon");
+    const gfx::ImageSkia image = AppIcon();
+    icon_ = tray->CreateStatusIcon(StatusTray::OTHER_ICON, image, u"Melon");
     if (!icon_) {
+      LOG(ERROR) << "[Melon] notification: no icon in the notification area";
       return;
     }
     icon_->AddObserver(this);
   }
-  icon_->DisplayBalloon(gfx::ImageSkia(), base::UTF8ToUTF16(title), base::UTF8ToUTF16(body),
+  icon_->DisplayBalloon(AppIcon(), base::UTF8ToUTF16(title), base::UTF8ToUTF16(body),
                         message_center::NotifierId());
 }
 

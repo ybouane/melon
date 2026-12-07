@@ -4,6 +4,7 @@
 
 #include <objbase.h>
 
+#include <shellapi.h>
 #include <shobjidl.h>
 
 #include <wrl/client.h>
@@ -95,10 +96,12 @@ void SetTaskbarBadge(views::Widget* widget,
 }
 
 gfx::ImageSkia AppIcon() {
-  // IDR_MAINFRAME (chrome/app/chrome_exe_resource.h), the icon chrome.exe carries.
-  constexpr int kMainFrame = 101;
-  base::win::ScopedGDIObject<HICON> icon(static_cast<HICON>(
-      ::LoadImageW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(kMainFrame), IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR)));
+  // The first icon the program carries (the one Explorer shows for it).
+  wchar_t path[MAX_PATH] = {};
+  ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+  HICON large = nullptr;
+  ::ExtractIconExW(path, 0, &large, nullptr, 1);
+  base::win::ScopedGDIObject<HICON> icon(large);
   if (!icon.is_valid()) {
     return gfx::ImageSkia();
   }

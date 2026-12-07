@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 
-type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder";
+type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry";
 
 interface Props {
   items: readonly DownloadState[];
@@ -12,19 +12,22 @@ interface Props {
   act(id: string, action: Action): void;
   /** A native menu at the pointer (a row's right-click). */
   menu?(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
+  /** Open Source Page: the page the download came from, in a new tab. */
+  openSource?(url: string): void;
 }
 
-/** The row's right-click menu (DownloadsPopover.menu): what applies to the download in its current state. Open With…,
- *  Share, Copy (the file), Open Source Page and Move to Recycle Bin wait for the engine (no download.act for them yet). */
-export function downloadMenu(d: DownloadState, act: (id: string, action: Action) => void): MenuEntry[] {
-  const file = d.state === "done" && !!d.path;
+/** The row's right-click menu (DownloadsPopover.menu): what applies to the download in its current state. (No Share:
+ *  Windows has no share sheet for a file outside a page.) */
+export function downloadMenu(d: DownloadState, act: (id: string, action: Action) => void, openSource?: (url: string) => void): MenuEntry[] {
+  const file = d.state === "done" && !!d.path && !d.missing;
   const going = d.state === "active" || d.state === "paused";
   const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
   const out: MenuEntry[] = [];
   if (file) {
     out.push({ label: "Open", icon: "arrow.up.right", run: () => act(d.id, "open") });
+    out.push({ label: "Open With…", icon: "arrow.up.right", run: () => act(d.id, "openWith") });
     out.push({ label: "Show in folder", icon: "folder", run: () => act(d.id, "show") });
-    out.push(null);
+    out.push(null, { label: "Copy", icon: "doc.on.doc", keys: "Ctrl+C", run: () => act(d.id, "copy") }, null);
   } else if (going) {
     out.push(
       d.state === "paused"
@@ -33,11 +36,18 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
     );
     out.push({ label: "Cancel", icon: "xmark", run: () => act(d.id, "cancel") }, null);
   } else if (d.state === "failed") {
-    out.push({ label: "Retry", icon: "arrow.clockwise", run: () => act(d.id, "resume") }, null);
+    out.push({ label: "Retry", icon: "arrow.clockwise", disabled: !d.url, run: () => act(d.id, "retry") }, null);
+  } else if (d.state === "done" && d.missing) {
+    // The file was moved or deleted: its folder is the best there is to show.
+    out.push({ label: "Show Folder", icon: "folder", run: () => act(d.id, "show") }, null);
   }
   out.push({ label: "Copy Download Link", icon: "link", disabled: !d.url, run: () => copy(d.url) });
   if (file) out.push({ label: "Copy Path", icon: "text.cursor", run: () => copy(d.path) });
-  if (!going) out.push(null, { label: "Remove from List", icon: "minus", keys: "Delete", run: () => act(d.id, "remove") });
+  const source = d.source && /^https?:/i.test(d.source) ? d.source : undefined;
+  out.push({ label: "Open Source Page", icon: "globe", disabled: !source || !openSource, run: () => source && openSource?.(source) });
+  out.push(null);
+  if (file) out.push({ label: "Move to Recycle Bin", icon: "trash", keys: "Ctrl+Delete", destructive: true, run: () => act(d.id, "trash") });
+  if (!going) out.push({ label: "Remove from List", icon: "minus", keys: "Delete", run: () => act(d.id, "remove") });
   return out;
 }
 
@@ -132,7 +142,7 @@ export function FileTile({ name, state, progress }: { name: string; state: Downl
 }
 
 /** The downloads popover, as macOS's: a summary, Clear and the folder, then each download with what can be done. */
-export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act, at, menu }, ref) {
+export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act, at, menu, openSource }, ref) {
   const [selected, setSelected] = useState<string>();
   // The keys work at once (↑ ↓, Return, Delete): the list takes the keyboard when it opens.
   const root = useRef<HTMLDivElement | null>(null);
@@ -171,6 +181,11 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
         } else if (e.key === "Enter" && i >= 0) {
           const d = shown[i]!;
           act(d.id, d.state === "done" ? "open" : "show");
+        } else if (e.key === "Delete" && e.ctrlKey && i >= 0 && shown[i]!.state === "done" && !shown[i]!.missing) {
+          // Ctrl+Delete: to the Recycle Bin (the Mac's ⌘⌫).
+          act(shown[i]!.id, "trash");
+        } else if (e.key === "c" && e.ctrlKey && i >= 0 && shown[i]!.state === "done" && !shown[i]!.missing) {
+          act(shown[i]!.id, "copy");
         } else if ((e.key === "Delete" || e.key === "Backspace") && i >= 0 && shown[i]!.state !== "active" && shown[i]!.state !== "paused") {
           act(shown[i]!.id, "remove");
         }
@@ -227,23 +242,25 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                 ? `Paused · ${d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received)}`
                 : d.state === "failed"
                   ? "Failed · Network error"
+                  : d.missing
+                    ? "Moved or deleted"
                   : [bytes(d.total >= 0 ? d.total : d.received), host(d.url)].filter(Boolean).join(" · ");
           return (
             <li
               key={d.id}
-              className={`${d.state}${selected === d.id ? " selected" : ""}${leaving.has(d.id) ? " leaving" : ""}`}
+              className={`${d.state}${d.missing ? " missing" : ""}${selected === d.id ? " selected" : ""}${leaving.has(d.id) ? " leaving" : ""}`}
               onClick={() => {
                 // A click opens a finished file, as on macOS; anything else is just chosen.
                 setSelected(d.id);
-                if (d.state === "done") act(d.id, "open");
+                if (d.state === "done") act(d.id, d.missing ? "show" : "open");
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 setSelected(d.id);
-                menu?.(e, downloadMenu(d, act));
+                menu?.(e, downloadMenu(d, act, openSource));
               }}
               // A finished file drags out as the file (Explorer, a mail, a chat), as the Mac's row does.
-              draggable={d.state === "done" && !!d.path}
+              draggable={d.state === "done" && !!d.path && !d.missing}
               onDragStart={(e) => {
                 const url = `file:///${d.path.replace(/\\/g, "/").replace(/^\/+/, "")}`;
                 e.dataTransfer.setData("DownloadURL", `application/octet-stream:${d.name}:${url}`);
@@ -278,7 +295,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
               )}
               {d.state === "failed" && (
                 <>
-                  <button className="round" aria-label="Retry" onClick={() => act(d.id, "resume")}>
+                  <button className="round" aria-label="Retry" onClick={() => act(d.id, "retry")}>
                     <Icon name="arrow.clockwise" size={9.5} weight="bold" />
                   </button>
                   <button className="round" aria-label="Remove" onClick={() => act(d.id, "remove")}>

@@ -148,6 +148,7 @@ class ShellView : public views::View,
   void RemovePage(const std::string& id);
   // The host browser of a Space's profile, loading the profile on first use. Null if it can't be loaded.
   HostBrowser* HostFor(const std::string& profile_id);
+  HostBrowser* HostForProfile(Profile* profile);
   void ClosePage(const std::string& id);
   void Activate(content::WebContents* contents);
   void CreatePage(const base::DictValue& command);

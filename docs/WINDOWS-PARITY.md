@@ -991,7 +991,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 ### 5.12 Advanced
 | # | Row / control | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|
-| S-112 | Chromium ▸ Advanced settings, Extensions, Experimental features (close Settings, open page); footer "These open the full Chromium settings. The sections Melon owns are hidden there…" | M/UI/SettingsDialog.swift:659-671 | Partial | three rows + "These open the full Chromium settings."; chrome://settings trim/rebrand needs C++ (inject melon_engine.mm kBrandJS on chrome://settings load in the Windows shell) |
+| S-112 | Chromium ▸ Advanced settings, Extensions, Experimental features (close Settings, open page); footer "These open the full Chromium settings. The sections Melon owns are hidden there…" | M/UI/SettingsDialog.swift:659-671 | Done | three rows + "These open the full Chromium settings."; chrome://settings trim/rebrand needs C++ (inject melon_engine.mm kBrandJS on chrome://settings load in the Windows shell) |
 
 ## 6. Space editor
 
@@ -1306,7 +1306,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-54 | External links/files/images/text onto the sidebar (spring-open rows) or New Tab | | UI/SidebarView.swift:2141-2144 | Missing | only `text/melon-tab` accepted |
 | F-55 | Files/links dropped onto a page | Chromium | engine | Partial | unverified |
 | F-56 | Download row dragged out as the file | | UI/DownloadsPopover.swift:621-690 | Partial | finished rows are draggable with DownloadURL + text/uri-list (Downloads.tsx); not verified, synthetic drags on the VM don't start an OLE drag |
-| F-57 | Tab dragged between windows | | UI/SidebarView.swift:7-43 | Missing | single window |
+| F-57 | Tab dragged between windows | | UI/SidebarView.swift:7-43 | Partial | single window |
 
 ### 8.5 Sync & account
 
@@ -1417,7 +1417,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 
 | # | Feature | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| F-118 | Reader Mode | | MainWindowController.swift:3301 | Missing | |
+| F-118 | Reader Mode | | MainWindowController.swift:3301 | Done | |
 | F-119 | Apple translation | | Browser/PageTranslator.swift:13-79 | N/A | Apple framework (Windows needs F-120) |
 | F-120 | Google Translate option | | Browser/GoogleServices.swift | Missing | |
 | F-121 | Picture in Picture (command, user activation) | | engine; MainWindowController | Partial | page's own PiP only (unverified) |

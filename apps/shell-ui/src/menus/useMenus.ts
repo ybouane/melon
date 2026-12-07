@@ -195,6 +195,7 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
         reportProblem: c.reportProblem,
         showLogs: () => c.command({ type: "app.revealLogs" }),
         clearHistory: () => {
+          if (c.confirmClearHistory) return c.confirmClearHistory();
           const space = c.spaces.find((s) => s.id === c.tabs.space);
           c.command({ type: "history.clear", profile: space?.profileId ?? space?.id ?? "" });
         },
@@ -233,7 +234,8 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
         ? rows.map((h) => ({
             label: h.title || h.url,
             icon: "globe",
-            run: () => c.command({ type: "page.history", page, offset: h.offset }),
+            // Ctrl-click opens the entry in a new tab instead of going there.
+            run: (how) => (how?.newTab ? c.openTab(h.url, "tab") : c.command({ type: "page.history", page, offset: h.offset })),
           }))
         : [{ label: dir === "forward" ? "No forward history" : "No back history", disabled: true }];
       void showMenu(c.command, at, entries);

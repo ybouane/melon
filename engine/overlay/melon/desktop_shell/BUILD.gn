@@ -66,6 +66,7 @@ source_set("melon_desktop") {
     "../embedder/melon_stub_browser_window.cc",
     "../embedder/melon_stub_browser_window.h",
     "../embedder/melon_url_loader_factory.cc",
+    "../embedder/melon_settings_brand.h",
     "../embedder/melon_url_loader_factory.h",
     "chrome/melon_desktop_delegate.cc",
     "chrome/melon_desktop_delegate.h",

@@ -14,6 +14,7 @@ import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit } from "./spaceLocation.js";
 import { applyArc, type ArcSidebar } from "./arcImport.js";
+import { SpaceDeleteDialog } from "./SpaceDeleteDialog.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
@@ -150,6 +151,8 @@ export function App({ host }: { host: Host }) {
     };
   }, [command, collapsed, slot]);
   const [dragTab, setDragTab] = useState(false);
+  // The Space whose Delete asks first (the Space menu, Settings ▸ Spaces).
+  const [askDelete, setAskDelete] = useState<string | null>(null);
   const [welcome, setWelcome] = useState(() => WINDOW_ROLE === "primary" && needsOnboarding());
   // The guide is a window of its own, as on macOS: the window becomes its card, then the browser again.
   useEffect(() => host.send({ type: "window.mode", mode: welcome ? "guide" : "browser" }), [host, welcome]);
@@ -418,7 +421,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, hoverURL, overlayTick]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, hoverURL, overlayTick, askDelete]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -530,6 +533,9 @@ export function App({ host }: { host: Host }) {
     dispatch({ type: "select", id });
   };
 
+  const splitRef = useRef(splitEdge);
+  splitRef.current = splitEdge;
+
   const splitWithPrevious = () => {
     const onScreenNow = new Set(shown ? leaves(shown) : []);
     const other = [...tabs.tabs].reverse().find((t) => t.space === tabs.space && !onScreenNow.has(t.id));
@@ -571,7 +577,7 @@ export function App({ host }: { host: Host }) {
     renameSpace: () => {},
     newFolder: () => {},
     editSpace: (id) => setBar({ target: "space", id }),
-    deleteSpace: (id) => void remove(id).catch((error) => console.error(error)),
+    deleteSpace: (id) => setAskDelete(id),
     hideSidebar: () => setCollapsed(true),
     editPinned: (id) => setEditPinned(id),
     confirmClearHistory: () => setClearAsk(true),
@@ -596,6 +602,7 @@ export function App({ host }: { host: Host }) {
     return () => window.removeEventListener("melon:import-arc", on);
   }, [host]);
   const [editOnLoad, setEditOnLoad] = useState(false);
+  const deletingSpace = askDelete ? spaces.find((x) => x.id === askDelete) : undefined;
   useEffect(() => {
     if (!editOnLoad || !space) return;
     setEditOnLoad(false);
@@ -618,6 +625,8 @@ export function App({ host }: { host: Host }) {
     if (args.includes("--melon-open-settings")) menus.ctx.showSettings(value("--melon-settings-pane") as SettingsPane | undefined);
     // The Spaces may still be loading (a fresh profile): the editor opens once there is one.
     if (args.includes("--melon-edit-space")) setEditOnLoad(true);
+    // A split of the tab in front with a new one on its right (the sidebar field's mini map, split layouts).
+    if (args.includes("--melon-test-split")) setTimeout(() => activeIdRef.current && splitRef.current(activeIdRef.current, "right"), 1500);
     const debug = value("--melon-debug");
     if (debug === "commandbar") newTab();
     if (debug === "find") setFinding(true);
@@ -964,7 +973,7 @@ export function App({ host }: { host: Host }) {
             tabCounts={tabs.tabs.reduce<Record<string, number>>((n, t) => ((n[t.space] = (n[t.space] ?? 0) + 1), n), {})}
             switchSpace={(id) => dispatch({ type: "space", space: id })}
             reloadSpaces={reload}
-            deleteSpace={remove}
+            deleteSpace={async (id) => setAskDelete(id)}
             profile={space?.profileId ?? space?.id ?? ""}
             newSpace={() => {
               setShowSettings(false);
@@ -1252,8 +1261,22 @@ export function App({ host }: { host: Host }) {
           })}
         </div>
       )}
+      {/* Delete Space asks first (SpaceDeleteDialog), over everything, Settings included. */}
+      {deletingSpace && (
+        <>
+          <div className="ssh-scrim" />
+          <SpaceDeleteDialog
+            ref={card}
+            host={host}
+            space={deletingSpace}
+            tabCount={tabs.tabs.filter((t) => t.space === deletingSpace.id).length}
+            remove={remove}
+            done={() => setAskDelete(null)}
+          />
+        </>
+      )}
       {/* The Core's questions: an SSH password (modal, like the Mac's sheet), else the approval cards in the top right. */}
-      {asks.password && !feedback && !checkIn && !welcome ? (
+      {deletingSpace ? null : asks.password && !feedback && !checkIn && !welcome ? (
         <>
           <div className="ssh-scrim" />
           <SshPasswordDialog ref={card} host={host} request={asks.password} answer={(pw) => asks.answerPassword(asks.password!.requestId, pw)} />

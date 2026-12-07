@@ -118,3 +118,9 @@
   background: var(--accent, #7b6cf6);
   color: #fff;
 }
+
+/* A destructive answer (Clear History), as NSAlert's hasDestructiveAction. */
+.edit-pinned .buttons button.destructive {
+  background: var(--m-color-system-red);
+  color: #fff;
+}

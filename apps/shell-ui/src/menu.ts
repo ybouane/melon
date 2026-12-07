@@ -11,7 +11,8 @@ import { Icon, type IconName } from "./icons.js";
  */
 export type MenuEntry = {
   label: string;
-  run?(): void;
+  /** `how.newTab`: chosen with Ctrl held (Chrome opens a history row in a new tab then). */
+  run?(how?: { newTab?: boolean }): void;
   disabled?: boolean;
   checked?: boolean;
   keys?: string;
@@ -100,8 +101,8 @@ export async function showMenu(send: (c: Command) => void, at: { clientX: number
   send({ type: "menu.show", token, x: Math.round(at.clientX), y: Math.round(at.clientY), items });
 }
 
-export function picked(token: string, index: number) {
+export function picked(token: string, index: number, how?: { newTab?: boolean }) {
   const entry = waiting.get(token)?.[index];
   waiting.delete(token);
-  entry?.run?.();
+  entry?.run?.(how);
 }

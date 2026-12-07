@@ -62,6 +62,8 @@ class HostBrowser : public TabStripModelObserver {
   void Activate(content::WebContents* contents);
   // Asks the page first (beforeunload); OnTabRemoved says when it went.
   void Close(content::WebContents* contents);
+  // Moves the tab, live, to another window's browser of the same profile (a tab dragged between windows).
+  void MoveTo(content::WebContents* contents, HostBrowser* to);
   // Closes every tab without asking, for shutdown.
   void CloseAll();
   // The window this browser stands for, which Chrome parents its dialogs to.

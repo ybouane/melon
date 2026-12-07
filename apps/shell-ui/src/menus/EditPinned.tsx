@@ -1,6 +1,27 @@
 import type { Tab } from "@melon/shell-model";
 import { forwardRef, useState } from "react";
 
+/** A question with a destructive answer, as macOS's NSAlert sheets (Clear History). */
+export const ConfirmDialog = forwardRef<
+  HTMLDivElement,
+  { title: string; message: string; action: string; confirm(): void; close(): void }
+>(function ConfirmDialog({ title, message, action, confirm, close }, ref) {
+  return (
+    <div ref={ref} className="edit-pinned confirm panel-glass" role="alertdialog" aria-label={title} onKeyDown={(e) => e.key === "Escape" && close()}>
+      <h2>{title}</h2>
+      <p>{message}</p>
+      <div className="buttons">
+        <button type="button" onClick={close}>
+          Cancel
+        </button>
+        <button type="button" className="default destructive" autoFocus onClick={confirm}>
+          {action}
+        </button>
+      </div>
+    </div>
+  );
+});
+
 /**
  * Edit Pinned Page (macOS SidebarView.editPinnedPage): the address a pinned tab goes back to, and its name. An empty
  * name gives it back the page's title.
