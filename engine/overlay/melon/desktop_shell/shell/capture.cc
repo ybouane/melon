@@ -1,11 +1,13 @@
 #include "melon/desktop_shell/shell/capture.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "base/base64.h"
 #include "base/environment.h"
+#include "base/barrier_closure.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -13,12 +15,15 @@
 #include "base/memory/ref_counted_memory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/strings/stringprintf.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/media/router/media_router_feature.h"
 #include "chrome/browser/ui/simple_message_box.h"
 #include "components/media_router/browser/media_router_dialog_controller.h"
 #include "components/media_router/browser/media_router_metrics.h"
+#include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/devtools_agent_host_client.h"
@@ -26,6 +31,7 @@
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
+#include "melon/desktop_shell/shell/capture_camera.h"
 #include "melon/desktop_shell/shell/capture_hud.h"
 #include "melon/desktop_shell/shell/capture_recorder.h"
 #include "melon/desktop_shell/shell/shell_view.h"
@@ -37,6 +43,8 @@
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/compositor/compositor.h"
+#include "ui/compositor/layer.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/view.h"
@@ -286,7 +294,7 @@ void Capture::Handle(const std::string& type,
     Shot(mode ? *mode : "viewport", command, page, contents);
   } else if (type == "capture.record") {
     const std::string* scope = command.FindString("scope");
-    StartRecording(scope ? *scope : "tab", page, view);
+    StartRecording(scope ? *scope : "tab", page, contents, view, command.FindDict("camera"));
   } else if (type == "capture.stop") {
     StopRecording();
   } else if (type == "capture.cast") {
@@ -436,8 +444,12 @@ void Capture::OpenStudio(const std::string& page, const std::string& tool, const
   shell_->PeekAt(page, GURL("melon://" + tool + "/?" + query), context_);
 }
 
-void Capture::StartRecording(const std::string& scope, const std::string& page, views::View* view) {
-  if (recorder_) {
+void Capture::StartRecording(const std::string& scope,
+                             const std::string& page,
+                             content::WebContents* contents,
+                             views::View* view,
+                             const base::DictValue* camera) {
+  if (recorder_ || camera_) {
     return;
   }
 #if BUILDFLAG(IS_WIN)
@@ -446,20 +458,19 @@ void Capture::StartRecording(const std::string& scope, const std::string& page, 
     return;
   }
   HWND hwnd = views::HWNDForWidget(widget);
-  gfx::Rect rect;
-  HWND follow = nullptr;
   record_radius_ = 0;
+  record_tint_.clear();
+  record_scope_ = scope;
   if (scope == "window") {
-    rect = FrameOf(hwnd);
-    follow = hwnd;
+    record_rect_ = FrameOf(hwnd);
     record_radius_ = CornerRadiusOf(hwnd);
   } else if (scope == "display") {
     MONITORINFO info = {sizeof(info)};
     ::GetMonitorInfo(::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info);
-    rect = gfx::Rect(info.rcMonitor);
+    record_rect_ = gfx::Rect(info.rcMonitor);
   } else {
     // The tab: its page where it is now (the UI squares its corners while it records).
-    rect = display::win::GetScreenWin()->DIPToScreenRect(hwnd, view->GetBoundsInScreen());
+    record_rect_ = display::win::GetScreenWin()->DIPToScreenRect(hwnd, view->GetBoundsInScreen());
   }
   record_page_ = page;
   // A test run can see the error a failed start shows (MELON_TEST_RECORD_FAIL=<why>).
@@ -467,26 +478,142 @@ void Capture::StartRecording(const std::string& scope, const std::string& page, 
     ShowError("Couldn't start recording (" + *why + ").");
     return;
   }
+  // The camera first, as on the Mac (RecordingController.start): its bubble is up before the screen is read, and is
+  // left out of it. Without a camera (none, or no access) the screen is recorded alone.
+  if (camera) {
+    const std::string* name = camera->FindString("camera");
+    const std::string* mic = camera->FindString("mic");
+    camera_ = std::make_unique<CameraBubble>(contents->GetBrowserContext(), widget->GetNativeWindow(),
+                                             name ? *name : std::string(), mic ? *mic : std::string(),
+                                             base::BindOnce(&Capture::RecordScreen, weak_factory_.GetWeakPtr()));
+    return;
+  }
+  RecordScreen(false);
+#else
+  ShowError("Screen recording isn't available here.");
+#endif
+}
+
+void Capture::RecordScreen(bool with_camera) {
+#if BUILDFLAG(IS_WIN)
+  if (!with_camera && camera_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(camera_));
+  }
+  views::Widget* widget = shell_->GetWidget();
+  if (!widget || recorder_) {
+    return;
+  }
+  HWND hwnd = views::HWNDForWidget(widget);
+  // A Glass window (a system backdrop shows through it) is recorded with its transparency, as the Mac's startGlass:
+  // the window's own frames with their alpha, the backdrop's tone beside them for the editor to lay under it.
+  bool glass = false;
+  if (record_scope_ == "window" && base::win::GetVersion() >= base::win::Version::WIN11_22H2) {
+    DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_NONE;
+    glass = SUCCEEDED(::DwmGetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop))) &&
+            backdrop != DWMSBT_NONE && backdrop != DWMSBT_AUTO && widget->GetCompositor() &&
+            !base::Environment::Create()->HasVar("MELON_TEST_NO_GLASS_RECORDING");
+    if (glass) {
+      // The system's acrylic: a light or dark frost, as the window's frame is.
+      BOOL dark = FALSE;
+      ::DwmGetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+      record_tint_ = dark ? "202020B8" : "F3F3F3B8";
+    }
+  }
+  LOG(ERROR) << "[Melon] recording: " << record_scope_ << (glass ? " (glass, stacked)" : "")
+             << (with_camera ? " with the camera" : "");
   // The stop HUD first, as on the Mac (recordings leave it out).
   hud_ = std::make_unique<CaptureHud>(widget->GetNativeWindow(),
                                       base::BindRepeating(&Capture::StopRecording, weak_factory_.GetWeakPtr()));
   recorder_ = std::make_unique<ScreenRecorder>();
   SendRecording(true);
-  recorder_->Start(follow, rect, ScreenRecorder::NewPath(),
-                   base::BindOnce(
-                       [](base::WeakPtr<Capture> self, std::string error) {
-                         if (!self || error.empty()) {
-                           return;
-                         }
-                         LOG(ERROR) << "[Melon] recording: couldn't start: " << error;
-                         self->hud_.reset();
-                         self->recorder_.reset();
-                         self->SendRecording(false);
-                         self->ShowError("Couldn't start recording (" + error + ").");
-                       },
-                       weak_factory_.GetWeakPtr()));
+  auto started = base::BindOnce(
+      [](base::WeakPtr<Capture> self, std::string error) {
+        if (!self || error.empty()) {
+          return;
+        }
+        LOG(ERROR) << "[Melon] recording: couldn't start: " << error;
+        self->glass_timer_.Stop();
+        self->hud_.reset();
+        self->recorder_.reset();
+        self->camera_.reset();
+        self->SendRecording(false);
+        self->ShowError("Couldn't start recording (" + error + ").");
+      },
+      weak_factory_.GetWeakPtr());
+  if (glass) {
+    recorder_->StartStacked(widget->GetCompositor()->size(), ScreenRecorder::NewPath(), std::move(started));
+    glass_pending_ = false;
+    glass_timer_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps,
+                       base::BindRepeating(&Capture::GlassFrame, base::Unretained(this)));
+  } else {
+    record_tint_.clear();
+    recorder_->Start(record_scope_ == "window" ? hwnd : nullptr, record_rect_, ScreenRecorder::NewPath(),
+                     std::move(started));
+  }
+#endif
+}
+
+void Capture::GlassFrame() {
+  views::Widget* widget = shell_->GetWidget();
+  ui::Compositor* compositor = widget ? widget->GetCompositor() : nullptr;
+  if (!recorder_ || !compositor || !compositor->root_layer()) {
+    return;
+  }
+  // A still window gives no new frame: the last one is shown again, so the video keeps its time.
+  if (glass_pending_) {
+    if (!glass_frame_.drawsNothing()) {
+      recorder_->PushFrame(glass_frame_);
+    }
+    if (base::TimeTicks::Now() - glass_asked_ < base::Milliseconds(500)) {
+      return;
+    }
+  }
+  glass_asked_ = base::TimeTicks::Now();
+  compositor->ScheduleFullRedraw();
+  // The window as Chrome composes it, before the system lays it over its backdrop: where the glass is, it's see-through.
+  glass_pending_ = true;
+  compositor->root_layer()->RequestCopyOfOutput(std::make_unique<viz::CopyOutputRequest>(
+      viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
+      base::BindOnce(&Capture::OnGlassFrame, weak_factory_.GetWeakPtr())));
+}
+
+void Capture::OnGlassFrame(std::unique_ptr<viz::CopyOutputResult> result) {
+  glass_pending_ = false;
+  if (!recorder_ || !result || result->IsEmpty()) {
+    return;
+  }
+  auto scoped = result->ScopedAccessSkBitmap();
+  SkBitmap frame = scoped.GetOutScopedBitmap();
+  if (!frame.drawsNothing()) {
+    glass_frame_ = frame;
+    recorder_->PushFrame(frame);
+  }
+}
+
+std::string Capture::CameraPlace() const {
+#if BUILDFLAG(IS_WIN)
+  if (!camera_) {
+    return std::string();
+  }
+  const gfx::Rect bubble = camera_->ScreenRect();
+  gfx::Rect captured = record_rect_;
+  if (record_scope_ == "window") {
+    if (views::Widget* widget = shell_->GetWidget()) {
+      captured = FrameOf(views::HWNDForWidget(widget));
+    }
+  }
+  // RecordingController.cameraPlace: its centre (share of the width, and of the height from the top) and its size
+  // (share of the shorter side); nothing when it wasn't over the recording.
+  if (captured.IsEmpty() || bubble.IsEmpty() || !captured.Intersects(bubble)) {
+    return std::string();
+  }
+  auto clamp = [](double v) { return std::clamp(v, 0.0, 1.0); };
+  const gfx::Point centre = bubble.CenterPoint();
+  return base::StringPrintf("%.4f,%.4f,%.4f", clamp(double(centre.x() - captured.x()) / captured.width()),
+                            clamp(double(centre.y() - captured.y()) / captured.height()),
+                            clamp(double(bubble.width()) / std::min(captured.width(), captured.height())));
 #else
-  ShowError("Screen recording isn't available here.");
+  return std::string();
 #endif
 }
 
@@ -495,43 +622,105 @@ void Capture::StopRecording() {
   if (!recorder_) {
     return;
   }
+  glass_timer_.Stop();
+  glass_frame_.reset();
   hud_.reset();
   std::unique_ptr<ScreenRecorder> recorder = std::move(recorder_);
   SendRecording(false);
-  recorder->Stop(base::BindOnce(&Capture::OnRecordingStopped, weak_factory_.GetWeakPtr()));
+  saved_path_.clear();
+  saved_error_.clear();
+  saved_camera_.clear();
+  saved_place_ = CameraPlace();
+  saved_offset_ = 0;
+  const base::Time screen_start = recorder->start_time();
+  base::RepeatingClosure both =
+      base::BarrierClosure(camera_ ? 2 : 1, base::BindOnce(&Capture::OnRecordingStopped, weak_factory_.GetWeakPtr()));
+  recorder->Stop(base::BindOnce(
+      [](base::WeakPtr<Capture> self, base::RepeatingClosure both, base::FilePath path, std::string error) {
+        if (self) {
+          self->saved_path_ = path;
+          self->saved_error_ = error;
+        }
+        both.Run();
+      },
+      weak_factory_.GetWeakPtr(), both));
+  if (camera_) {
+    // How many seconds after the screen's first frame the camera's began (CameraRecorder.stop).
+    if (!screen_start.is_null() && !camera_->started_at().is_null()) {
+      saved_offset_ = (camera_->started_at() - screen_start).InSecondsF();
+    }
+    camera_->Stop(base::BindOnce(
+        [](base::WeakPtr<Capture> self, base::RepeatingClosure both, base::FilePath path) {
+          if (self) {
+            self->saved_camera_ = path;
+            base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(self->camera_));
+          }
+          both.Run();
+        },
+        weak_factory_.GetWeakPtr(), both));
+  }
 #endif
 }
 
-void Capture::OnRecordingStopped(base::FilePath path, std::string error) {
+void Capture::OnRecordingStopped() {
+  const base::FilePath path = saved_path_;
   if (path.empty()) {
-    LOG(ERROR) << "[Melon] recording: no file: " << error;
-    ShowError("The recording couldn't be saved (" + (error.empty() ? std::string("unknown error") : error) + ").");
+    LOG(ERROR) << "[Melon] recording: no file: " << saved_error_;
+    ShowError("The recording couldn't be saved (" + (saved_error_.empty() ? std::string("unknown error") : saved_error_) +
+              ").");
     return;
   }
+  // The screen's query (BrowserModel.toolURL keeps this order), finished once the camera has its id too.
+  std::string tail = "&fps=" + base::NumberToString(ScreenRecorder::kFps);
+  if (record_radius_ > 0) {
+    tail += "&radius=" + base::NumberToString(record_radius_);
+  }
+  if (!record_tint_.empty()) {
+    tail += "&alpha=stacked&tint=" + record_tint_;
+  }
+  auto open = base::BindOnce(
+      [](base::WeakPtr<Capture> self, base::FilePath path, std::string tail, std::optional<std::string> reply) {
+        const std::string id = IdOf(reply);
+        if (!self) {
+          return;
+        }
+        if (id.empty()) {
+          // No editor: the file in its folder instead.
+#if BUILDFLAG(IS_WIN)
+          base::LaunchProcess(L"explorer.exe /select,\"" + path.value() + L"\"", base::LaunchOptions());
+#endif
+          return;
+        }
+        const base::FilePath camera = self->saved_camera_;
+        if (camera.empty()) {
+          self->OpenStudio(self->record_page_, "videostudio", "clip=" + id + tail);
+          return;
+        }
+        // The camera goes in as its own clip; without one (or if it can't be stashed) the screen opens alone.
+        std::string body =
+            base::WriteJson(base::DictValue().Set("path", camera.AsUTF8Unsafe())).value_or(std::string("{}"));
+        PostToCore("/clip", std::move(body), "application/json",
+                   base::BindOnce(
+                       [](base::WeakPtr<Capture> self, std::string query, std::optional<std::string> reply) {
+                         if (!self) {
+                           return;
+                         }
+                         const std::string cam = IdOf(reply);
+                         if (!cam.empty()) {
+                           query += "&cam=" + cam + "&camOffset=" + base::StringPrintf("%.3f", self->saved_offset_);
+                           if (!self->saved_place_.empty()) {
+                             query += "&camAt=" + self->saved_place_;
+                           }
+                         }
+                         self->OpenStudio(self->record_page_, "videostudio", query);
+                       },
+                       self, "clip=" + id + tail));
+      },
+      weak_factory_.GetWeakPtr(), path, tail);
   // The Core serves the recording from its file (a long one is hundreds of MB).
   std::string body =
       base::WriteJson(base::DictValue().Set("path", path.AsUTF8Unsafe())).value_or(std::string("{}"));
-  PostToCore("/clip", std::move(body), "application/json",
-             base::BindOnce(
-                 [](base::WeakPtr<Capture> self, base::FilePath path, std::optional<std::string> reply) {
-                   const std::string id = IdOf(reply);
-                   if (!self) {
-                     return;
-                   }
-                   if (id.empty()) {
-                     // No editor: the file in its folder instead.
-#if BUILDFLAG(IS_WIN)
-                     base::LaunchProcess(L"explorer.exe /select,\"" + path.value() + L"\"", base::LaunchOptions());
-#endif
-                     return;
-                   }
-                   std::string query = "clip=" + id + "&fps=" + base::NumberToString(30);
-                   if (self->record_radius_ > 0) {
-                     query += "&radius=" + base::NumberToString(self->record_radius_);
-                   }
-                   self->OpenStudio(self->record_page_, "videostudio", query);
-                 },
-                 weak_factory_.GetWeakPtr(), path));
+  PostToCore("/clip", std::move(body), "application/json", std::move(open));
 }
 
 void Capture::SendRecording(bool on) {

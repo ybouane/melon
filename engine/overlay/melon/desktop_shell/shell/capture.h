@@ -12,11 +12,17 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/values.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace content {
 class WebContents;
+}
+
+namespace viz {
+class CopyOutputResult;
 }
 
 namespace views {
@@ -26,6 +32,7 @@ class View;
 namespace melon {
 
 class ShellView;
+class CameraBubble;
 class CaptureHud;
 class ScreenRecorder;
 
@@ -54,9 +61,19 @@ class Capture {
   void OpenShot(const std::string& page, const std::string& kind, std::string png, int radius = 0);
   void OpenStudio(const std::string& page, const std::string& tool, const std::string& query);
 
-  void StartRecording(const std::string& scope, const std::string& page, views::View* view);
+  void StartRecording(const std::string& scope,
+                      const std::string& page,
+                      content::WebContents* contents,
+                      views::View* view,
+                      const base::DictValue* camera);
+  // The screen, once the camera records (or couldn't).
+  void RecordScreen(bool with_camera);
+  void GlassFrame();
+  void OnGlassFrame(std::unique_ptr<viz::CopyOutputResult> result);
   void StopRecording();
-  void OnRecordingStopped(base::FilePath path, std::string error);
+  // The camera bubble's place in what was recorded, as the editor takes it ("x,y,size"), or "".
+  std::string CameraPlace() const;
+  void OnRecordingStopped();
   void SendRecording(bool on);
   void ShowError(const std::string& message);
 
@@ -64,7 +81,23 @@ class Capture {
   // The Space and theme of the tab the capture started from, for the studio tool (its page context).
   std::string context_;
   std::string record_page_;
+  std::string record_scope_;
+  // What is recorded, in screen pixels (a window's, where it was when it started).
+  gfx::Rect record_rect_;
   int record_radius_ = 0;
+  // A Glass window, recorded with its alpha (stacked) over the tint of its backdrop.
+  std::string record_tint_;
+  base::RepeatingTimer glass_timer_;
+  bool glass_pending_ = false;
+  base::TimeTicks glass_asked_;
+  SkBitmap glass_frame_;
+  std::unique_ptr<CameraBubble> camera_;
+  // What stopping gave: the screen's file (or why not), the camera's, its offset and place.
+  base::FilePath saved_path_;
+  std::string saved_error_;
+  base::FilePath saved_camera_;
+  double saved_offset_ = 0;
+  std::string saved_place_;
   std::unique_ptr<CaptureHud> hud_;
   std::unique_ptr<ScreenRecorder> recorder_;
   base::WeakPtrFactory<Capture> weak_factory_{this};

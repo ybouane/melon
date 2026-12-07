@@ -7,6 +7,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -14,7 +15,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
+
+class SkBitmap;
 
 namespace base {
 class SequencedTaskRunner;
@@ -38,6 +42,15 @@ class ScreenRecorder {
              const gfx::Rect& rect,
              const base::FilePath& path,
              base::OnceCallback<void(std::string error)> started);
+  // A Glass window with real transparency (ScreenRecorder.startGlass): frames of `size` are handed in (PushFrame) with
+  // their alpha, and written stacked, the colour (premultiplied) over the alpha as grey, in a frame twice as tall.
+  void StartStacked(const gfx::Size& size,
+                    const base::FilePath& path,
+                    base::OnceCallback<void(std::string error)> started);
+  void PushFrame(const SkBitmap& frame);
+  // When the first frame was taken (the camera's clip is placed against it).
+  base::Time start_time() const { return start_time_; }
+
   // Finishes the file: `done` gets its path, or an empty one and why.
   void Stop(base::OnceCallback<void(base::FilePath path, std::string error)> done);
 
@@ -48,11 +61,18 @@ class ScreenRecorder {
   class Worker;
 
  private:
+  void Begin(base::OnceCallback<std::pair<std::string, base::Time>(Worker*,
+                                                                   scoped_refptr<base::SequencedTaskRunner>,
+                                                                   std::shared_ptr<std::atomic<bool>>)> start,
+             const base::FilePath& path,
+             base::OnceCallback<void(std::string error)> started);
+
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<Worker> worker_;
   // Set when stopping, before the worker goes: frames still asked for then are not taken.
   std::shared_ptr<std::atomic<bool>> stop_;
   base::FilePath path_;
+  base::Time start_time_;
   base::WeakPtrFactory<ScreenRecorder> weak_factory_{this};
 };
 

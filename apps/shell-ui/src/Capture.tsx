@@ -11,6 +11,22 @@ import "./capture.css";
  */
 export type CaptureStep = "shot" | "record" | "region" | null;
 export type RecordScope = "tab" | "window" | "display";
+/** The webcam for a recording, by device name; `mic` "none" records no microphone, "" the system's default. */
+export interface CameraChoice {
+  camera: string;
+  mic: string;
+}
+
+// CameraRecorder's preferences (melon.record.camera / cameraId / micId), by device name: Chrome's device ids differ
+// from one page to another.
+const PREF = { on: "melon.record.camera", camera: "melon.record.cameraName", mic: "melon.record.micName" };
+const NO_MIC = "none";
+
+/** What "Include camera" says for the next recording: the devices, or null when off. */
+export function cameraChoice(): CameraChoice | null {
+  if (localStorage.getItem(PREF.on) !== "1") return null;
+  return { camera: localStorage.getItem(PREF.camera) ?? "", mic: localStorage.getItem(PREF.mic) ?? "" };
+}
 
 /** Whether a recording runs (the stop HUD is up): the page controls' Record turns into Stop. */
 export function useRecording(host: Host) {
@@ -65,7 +81,12 @@ const SCOPES: { scope: RecordScope; icon: IconName; title: string; sub: string }
 /** "Take Screenshot" (560 wide) or "Record Screen" (380 wide), floating over the window; Esc or a click outside closes it. */
 export const CaptureChooser = forwardRef<
   HTMLDivElement,
-  { step: "shot" | "record"; shot(mode: CaptureMode): void; record(scope: RecordScope): void; cancel(): void }
+  {
+    step: "shot" | "record";
+    shot(mode: CaptureMode): void;
+    record(scope: RecordScope, camera: CameraChoice | null): void;
+    cancel(): void;
+  }
 >(function CaptureChooser({ step, shot, record, cancel }, ref) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && cancel();
@@ -80,20 +101,153 @@ export const CaptureChooser = forwardRef<
         <div className="capture-cards">
           {step === "shot"
             ? SHOTS.map((c) => <Card key={c.mode} icon={c.icon} title={c.title} sub={c.sub} run={() => shot(c.mode)} />)
-            : SCOPES.map((c) => <Card key={c.scope} icon={c.icon} title={c.title} sub={c.sub} run={() => record(c.scope)} />)}
+            : SCOPES.map((c) => <Card key={c.scope} icon={c.icon} title={c.title} sub={c.sub} run={() => record(c.scope, cameraChoice())} />)}
         </div>
-        {step === "record" && (
-          // The webcam bubble (CameraRecorder) isn't recorded on Windows yet: the switch shows, off.
-          <label className="capture-camera" title="The camera isn't recorded on Windows yet">
-            <Icon name="web.camera" size={13} />
-            Include camera
-            <Toggle on={false} set={() => {}} label="Include camera" disabled />
-          </label>
-        )}
+        {step === "record" && <CameraRow />}
       </div>
     </>
   );
 });
+
+/** A compact device menu with its symbol (RecordChooserView.devicePicker): the name, the system list over it. */
+function DevicePicker({
+  icon,
+  label,
+  value,
+  options,
+  set,
+}: {
+  icon: IconName;
+  label: string;
+  value: string;
+  options: { id: string; title: string }[];
+  set(id: string): void;
+}) {
+  const current = options.find((o) => o.id === value) ?? options[0];
+  return (
+    <div className="capture-device">
+      <Icon name={icon} size={13} />
+      <span className="capture-popup">
+        <span>{current?.title ?? "None"}</span>
+        <Icon name="chevron.up.chevron.down" size={10} weight="semibold" />
+        <select aria-label={label} value={current?.id ?? ""} onChange={(e) => set(e.target.value)}>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.title}
+            </option>
+          ))}
+        </select>
+      </span>
+    </div>
+  );
+}
+
+/** Chrome's stand-ins for the system's choice ("Default - …", "Communications - …"): the real devices are listed. */
+const realDevice = (d: MediaDeviceInfo) => d.deviceId !== "default" && d.deviceId !== "communications" && d.deviceId !== "";
+
+/**
+ * "Include camera" (RecordChooserView): the switch, and while it's on the camera live in a small circle with the camera
+ * and microphone menus beside it. The preview lets go of the camera when the chooser closes, before the recording
+ * opens it.
+ */
+function CameraRow() {
+  const [on, setOn] = useState(() => localStorage.getItem(PREF.on) === "1");
+  const [camera, setCamera] = useState(() => localStorage.getItem(PREF.camera) ?? "");
+  const [mic, setMic] = useState(() => localStorage.getItem(PREF.mic) ?? "");
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [live, setLive] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!on) return;
+    let gone = false;
+    let stream: MediaStream | null = null;
+    const list = () =>
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((all) => !gone && setDevices(all))
+        .catch(() => {});
+    void (async () => {
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const cams = all.filter((d) => d.kind === "videoinput" && realDevice(d));
+        const id = (cams.find((d) => d.label === camera) ?? cams[0])?.deviceId;
+        const size = { width: { ideal: 160 }, height: { ideal: 120 } };
+        stream = await navigator.mediaDevices.getUserMedia({ video: id ? { ...size, deviceId: { exact: id } } : size });
+        if (gone) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (video.current) video.current.srcObject = stream;
+        setLive(true);
+      } catch {
+        setLive(false);
+      }
+      await list();
+    })();
+    return () => {
+      gone = true;
+      stream?.getTracks().forEach((t) => t.stop());
+      if (video.current) video.current.srcObject = null;
+      setLive(false);
+    };
+  }, [on, camera]);
+
+  const name = (d: MediaDeviceInfo, i: number, what: string) => d.label || `${what} ${i + 1}`;
+  const cams = devices.filter((d) => d.kind === "videoinput" && realDevice(d)).map((d, i) => name(d, i, "Camera"));
+  const mics = devices.filter((d) => d.kind === "audioinput" && realDevice(d)).map((d, i) => name(d, i, "Microphone"));
+  // The system's microphone when none was picked (the Mac's default device).
+  const systemMic = devices.find((d) => d.kind === "audioinput" && d.deviceId === "default");
+  const defaultMic = mics.find((m) => systemMic?.label.endsWith(m)) ?? mics[0] ?? NO_MIC;
+  const remember = (key: string, value: string) => localStorage.setItem(key, value);
+
+  return (
+    <>
+      <label className="capture-camera">
+        <Icon name="web.camera" size={13} />
+        Include camera
+        <Toggle
+          on={on}
+          label="Include camera"
+          set={(v) => {
+            setOn(v);
+            remember(PREF.on, v ? "1" : "0");
+          }}
+        />
+      </label>
+      {on && (
+        <div className="capture-camera-row">
+          <div className="capture-preview" aria-label="Camera preview">
+            <video ref={video} autoPlay muted playsInline />
+            {!live && <Icon name="video.slash" size={17} />}
+          </div>
+          <div className="capture-devices">
+            <DevicePicker
+              icon="web.camera"
+              label="Camera"
+              value={cams.includes(camera) ? camera : (cams[0] ?? "")}
+              options={cams.map((c) => ({ id: c, title: c }))}
+              set={(c) => {
+                setCamera(c);
+                remember(PREF.camera, c);
+              }}
+            />
+            <DevicePicker
+              icon="mic"
+              label="Microphone"
+              value={mic === NO_MIC || mics.includes(mic) ? mic : defaultMic}
+              options={[{ id: NO_MIC, title: "No microphone" }, ...mics.map((m) => ({ id: m, title: m }))]}
+              set={(m) => {
+                setMic(m);
+                remember(PREF.mic, m);
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 /**
  * Region select (RegionSelectWindow): the window dims (the page a little less), a rectangle is dragged over the page

@@ -71,8 +71,12 @@ source_set("melon_desktop") {
     "chrome/melon_desktop_delegate.h",
     "platform/material.h",
     "platform/secret.h",
+    "platform/crash_watch.h",
+    "platform/taskbar.h",
     "shell/capture.cc",
     "shell/capture.h",
+    "shell/capture_camera.cc",
+    "shell/capture_camera.h",
     "shell/capture_hud.cc",
     "shell/capture_hud.h",
     "shell/capture_recorder.h",
@@ -148,6 +152,8 @@ source_set("melon_desktop") {
       "../embedder/core_pipe_client_win.h",
       "platform/windows/material_win.cc",
       "platform/windows/secret_win.cc",
+      "platform/windows/crash_watch_win.cc",
+      "platform/windows/taskbar_win.cc",
     ]
     libs = [
       "comctl32.lib",
@@ -158,6 +164,10 @@ source_set("melon_desktop") {
     ]
     deps += [ "//third_party/libyuv" ]
   } else {
-    sources += [ "platform/linux/material_linux.cc" ]
+    sources += [
+      "platform/linux/material_linux.cc",
+      "platform/linux/crash_watch_linux.cc",
+      "platform/linux/taskbar_linux.cc",
+    ]
   }
 }

@@ -23,6 +23,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/common/chrome_paths.h"
+#include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/libyuv/include/libyuv/convert_from_argb.h"
 #include "third_party/libyuv/include/libyuv/scale_argb.h"
 
@@ -59,58 +60,9 @@ class ScreenRecorder::Worker {
     const double fit = std::min({1.0, double(kMaxWidth) / src_w_, double(kMaxHeight) / src_h_});
     out_w_ = static_cast<int>(src_w_ * fit) & ~1;
     out_h_ = static_cast<int>(src_h_ * fit) & ~1;
-
-    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    if (FAILED(hr)) {
-      return Why("Media Foundation", hr);
-    }
-    started_mf_ = true;
-
-    ComPtr<IMFAttributes> attributes;
-    MFCreateAttributes(&attributes, 3);
-    attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-    attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
-    attributes->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
-    hr = MFCreateSinkWriterFromURL(path.value().c_str(), nullptr, attributes.Get(), &writer_);
-    if (FAILED(hr)) {
-      return Why("Creating the file", hr);
-    }
-
-    // At most 24 Mbit/s, at least 2 (ScreenRecorder.swift RecordingSink).
-    const UINT32 rate = static_cast<UINT32>(
-        std::clamp<int64_t>(int64_t{out_w_} * out_h_ * 5 / 2, 2'000'000, 24'000'000));
-    ComPtr<IMFMediaType> out;
-    MFCreateMediaType(&out);
-    out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
-    out->SetUINT32(MF_MT_AVG_BITRATE, rate);
-    out->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    out->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
-    MFSetAttributeSize(out.Get(), MF_MT_FRAME_SIZE, out_w_, out_h_);
-    MFSetAttributeRatio(out.Get(), MF_MT_FRAME_RATE, kFps, 1);
-    MFSetAttributeRatio(out.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    hr = writer_->AddStream(out.Get(), &stream_);
-    if (FAILED(hr)) {
-      return Why("The H.264 encoder", hr);
-    }
-
-    ComPtr<IMFMediaType> in;
-    MFCreateMediaType(&in);
-    in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
-    in->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    in->SetUINT32(MF_MT_DEFAULT_STRIDE, out_w_);
-    in->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
-    MFSetAttributeSize(in.Get(), MF_MT_FRAME_SIZE, out_w_, out_h_);
-    MFSetAttributeRatio(in.Get(), MF_MT_FRAME_RATE, kFps, 1);
-    MFSetAttributeRatio(in.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    hr = writer_->SetInputMediaType(stream_, in.Get(), nullptr);
-    if (FAILED(hr)) {
-      return Why("The video format", hr);
-    }
-    hr = writer_->BeginWriting();
-    if (FAILED(hr)) {
-      return Why("Writing", hr);
+    std::string error = Begin(path, out_h_);
+    if (!error.empty()) {
+      return error;
     }
 
     screen_ = ::GetDC(nullptr);
@@ -131,11 +83,114 @@ class ScreenRecorder::Worker {
       scaled_.resize(static_cast<size_t>(4) * out_w_ * out_h_);
     }
     nv12_.resize(static_cast<size_t>(out_w_) * out_h_ * 3 / 2);
-    start_ = base::TimeTicks::Now();
-    writing_ = true;
+    Started();
     return std::string();
   }
 
+  // Frames handed in, written colour over alpha: `size` is the window's, the file's frames are twice as tall.
+  std::string StartStacked(const gfx::Size& size, const base::FilePath& path) {
+    src_w_ = size.width() & ~1;
+    src_h_ = size.height() & ~1;
+    if (src_w_ < 16 || src_h_ < 16) {
+      return "nothing to record";
+    }
+    const double fit = std::min({1.0, double(kMaxWidth) / src_w_, double(kMaxHeight) / (2 * src_h_)});
+    out_w_ = static_cast<int>(src_w_ * fit) & ~1;
+    out_h_ = static_cast<int>(src_h_ * fit) & ~1;
+    std::string error = Begin(path, 2 * out_h_);
+    if (!error.empty()) {
+      return error;
+    }
+    stacked_.resize(static_cast<size_t>(4) * out_w_ * 2 * out_h_);
+    nv12_.resize(static_cast<size_t>(out_w_) * 2 * out_h_ * 3 / 2);
+    Started();
+    return std::string();
+  }
+
+  // One handed-in frame: its colour on top, its alpha below as grey (RecordingSink .stackedAlpha).
+  void Push(const SkBitmap& frame) {
+    if (!writing_ || stacked_.empty() || frame.drawsNothing() || frame.colorType() != kN32_SkColorType) {
+      return;
+    }
+    libyuv::ARGBScale(static_cast<const uint8_t*>(frame.getPixels()), static_cast<int>(frame.rowBytes()),
+                      frame.width(), frame.height(), stacked_.data(), out_w_ * 4, out_w_, out_h_,
+                      libyuv::kFilterBilinear);
+    const size_t half = static_cast<size_t>(4) * out_w_ * out_h_;
+    for (size_t i = 0; i < half; i += 4) {
+      const uint8_t a = stacked_[i + 3];
+      stacked_[half + i] = stacked_[half + i + 1] = stacked_[half + i + 2] = a;
+      stacked_[half + i + 3] = 255;
+    }
+    Write(stacked_.data(), 2 * out_h_);
+  }
+
+  base::Time start_time() const { return start_wall_; }
+
+ private:
+  void Started() {
+    start_ = base::TimeTicks::Now();
+    start_wall_ = base::Time::Now();
+    writing_ = true;
+  }
+
+  // The file and its encoder, for frames `out_w_` × `height`.
+  std::string Begin(const base::FilePath& path, int height) {
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr)) {
+      return Why("Media Foundation", hr);
+    }
+    started_mf_ = true;
+
+    ComPtr<IMFAttributes> attributes;
+    MFCreateAttributes(&attributes, 3);
+    attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    attributes->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
+    hr = MFCreateSinkWriterFromURL(path.value().c_str(), nullptr, attributes.Get(), &writer_);
+    if (FAILED(hr)) {
+      return Why("Creating the file", hr);
+    }
+
+    // At most 24 Mbit/s, at least 2 (ScreenRecorder.swift RecordingSink).
+    const UINT32 rate = static_cast<UINT32>(
+        std::clamp<int64_t>(int64_t{out_w_} * height * 5 / 2, 2'000'000, 24'000'000));
+    ComPtr<IMFMediaType> out;
+    MFCreateMediaType(&out);
+    out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    out->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_H264);
+    out->SetUINT32(MF_MT_AVG_BITRATE, rate);
+    out->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    out->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+    MFSetAttributeSize(out.Get(), MF_MT_FRAME_SIZE, out_w_, height);
+    MFSetAttributeRatio(out.Get(), MF_MT_FRAME_RATE, kFps, 1);
+    MFSetAttributeRatio(out.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    hr = writer_->AddStream(out.Get(), &stream_);
+    if (FAILED(hr)) {
+      return Why("The H.264 encoder", hr);
+    }
+
+    ComPtr<IMFMediaType> in;
+    MFCreateMediaType(&in);
+    in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    in->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+    in->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+    in->SetUINT32(MF_MT_DEFAULT_STRIDE, out_w_);
+    in->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+    MFSetAttributeSize(in.Get(), MF_MT_FRAME_SIZE, out_w_, height);
+    MFSetAttributeRatio(in.Get(), MF_MT_FRAME_RATE, kFps, 1);
+    MFSetAttributeRatio(in.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    hr = writer_->SetInputMediaType(stream_, in.Get(), nullptr);
+    if (FAILED(hr)) {
+      return Why("The video format", hr);
+    }
+    hr = writer_->BeginWriting();
+    if (FAILED(hr)) {
+      return Why("Writing", hr);
+    }
+    return std::string();
+  }
+
+ public:
   // One frame; the next is asked for at the next 1/30 s.
   void Frame() {
     if (!writing_) {
@@ -157,10 +212,15 @@ class ScreenRecorder::Worker {
                         libyuv::kFilterBilinear);
       argb = scaled_.data();
     }
+    Write(argb, out_h_);
+  }
+
+  // Encodes a frame `out_w_` × `height` (BGRA) at the time it is now.
+  void Write(const uint8_t* argb, int height) {
     uint8_t* y = nv12_.data();
-    uint8_t* uv = y + static_cast<size_t>(out_w_) * out_h_;
+    uint8_t* uv = y + static_cast<size_t>(out_w_) * height;
     libyuv::ARGBToNV12Matrix(argb, out_w_ * 4, y, out_w_, uv, out_w_, &libyuv::kArgbH709Constants, out_w_,
-                             out_h_);
+                             height);
 
     // In 100 ns units, from the first frame; a frame that comes too soon after the last is left out.
     const LONGLONG at = (base::TimeTicks::Now() - start_).InMicroseconds() * 10;
@@ -265,7 +325,9 @@ class ScreenRecorder::Worker {
   void* bits_ = nullptr;
   std::vector<uint8_t> scaled_;
   std::vector<uint8_t> nv12_;
+  std::vector<uint8_t> stacked_;
   base::TimeTicks start_;
+  base::Time start_wall_;
   LONGLONG last_ = -1;
   int frames_ = 0;
 };
@@ -318,24 +380,61 @@ void ScreenRecorder::Start(gfx::AcceleratedWidget follow,
                            const gfx::Rect& rect,
                            const base::FilePath& path,
                            base::OnceCallback<void(std::string error)> started) {
+  Begin(base::BindOnce(
+            [](HWND follow, gfx::Rect rect, base::FilePath path, Worker* worker,
+               scoped_refptr<base::SequencedTaskRunner> runner, std::shared_ptr<std::atomic<bool>> stop) {
+              std::string error = worker->Start(follow, rect, path);
+              if (error.empty()) {
+                Tick(worker, base::TimeTicks::Now(), runner, stop);
+              }
+              return std::make_pair(error, worker->start_time());
+            },
+            follow, rect, path),
+        path, std::move(started));
+}
+
+void ScreenRecorder::StartStacked(const gfx::Size& size,
+                                  const base::FilePath& path,
+                                  base::OnceCallback<void(std::string error)> started) {
+  Begin(base::BindOnce(
+            [](gfx::Size size, base::FilePath path, Worker* worker, scoped_refptr<base::SequencedTaskRunner>,
+               std::shared_ptr<std::atomic<bool>>) {
+              std::string error = worker->StartStacked(size, path);
+              return std::make_pair(error, worker->start_time());
+            },
+            size, path),
+        path, std::move(started));
+}
+
+void ScreenRecorder::Begin(
+    base::OnceCallback<std::pair<std::string, base::Time>(Worker*,
+                                                          scoped_refptr<base::SequencedTaskRunner>,
+                                                          std::shared_ptr<std::atomic<bool>>)> start,
+    const base::FilePath& path,
+    base::OnceCallback<void(std::string error)> started) {
   runner_ = base::ThreadPool::CreateCOMSTATaskRunner(
       {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::SingleThreadTaskRunnerThreadMode::DEDICATED);
   worker_ = std::make_unique<Worker>();
   stop_ = std::make_shared<std::atomic<bool>>(false);
   path_ = path;
   runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
+      FROM_HERE, base::BindOnce(std::move(start), worker_.get(), runner_, stop_),
       base::BindOnce(
-          [](Worker* worker, HWND follow, gfx::Rect rect, base::FilePath path,
-             scoped_refptr<base::SequencedTaskRunner> runner, std::shared_ptr<std::atomic<bool>> stop) {
-            std::string error = worker->Start(follow, rect, path);
-            if (error.empty()) {
-              Tick(worker, base::TimeTicks::Now(), runner, stop);
+          [](base::WeakPtr<ScreenRecorder> self, base::OnceCallback<void(std::string)> started,
+             std::pair<std::string, base::Time> result) {
+            if (self) {
+              self->start_time_ = result.second;
             }
-            return error;
+            std::move(started).Run(result.first);
           },
-          worker_.get(), follow, rect, path, runner_, stop_),
-      std::move(started));
+          weak_factory_.GetWeakPtr(), std::move(started)));
+}
+
+void ScreenRecorder::PushFrame(const SkBitmap& frame) {
+  if (worker_ && !stop_->load()) {
+    runner_->PostTask(FROM_HERE, base::BindOnce([](Worker* worker, SkBitmap frame) { worker->Push(frame); },
+                                                worker_.get(), frame));
+  }
 }
 
 void ScreenRecorder::Stop(base::OnceCallback<void(base::FilePath path, std::string error)> done) {
