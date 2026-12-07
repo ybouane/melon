@@ -51,7 +51,8 @@ export type Command =
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
-  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" }
+  /** "folder" opens the Downloads folder (any id). */
+  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */

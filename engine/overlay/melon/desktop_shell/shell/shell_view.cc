@@ -792,6 +792,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   } else if (type == "download.act") {
     for (auto& [profile, watcher] : downloads_) {
       watcher->Act(String(command, "id"), String(command, "action"));
+      if (String(command, "action") == "folder") {
+        break;  // One folder window, not one per profile.
+      }
     }
   } else if (type == "permission.respond") {
     RespondToPermission(String(command, "id"),

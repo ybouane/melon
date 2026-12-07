@@ -4,6 +4,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/callback_helpers.h"
+#include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/download/public/common/download_danger_type.h"
@@ -93,6 +94,12 @@ download::DownloadItem* DownloadWatcher::Find(const std::string& guid) {
 }
 
 void DownloadWatcher::Act(const std::string& guid, const std::string& action) {
+  // The folder the profile downloads to, from the list's header.
+  if (action == "folder") {
+    platform_util::OpenItem(profile_, DownloadPrefs::FromBrowserContext(profile_)->DownloadPath(),
+                            platform_util::OPEN_FOLDER, base::DoNothing());
+    return;
+  }
   download::DownloadItem* item = Find(guid);
   if (!item) {
     return;
