@@ -43,8 +43,9 @@ class ScreenRecorder {
              const base::FilePath& path,
              base::OnceCallback<void(std::string error)> started);
   // A Glass window with real transparency (ScreenRecorder.startGlass): frames of `size` are handed in (PushFrame) with
-  // their alpha, and written stacked, the colour (premultiplied) over the alpha as grey, in a frame twice as tall.
-  void StartStacked(const gfx::Size& size,
+  // their alpha (the pointer drawn in, over `window`), and written stacked, the colour (premultiplied) over the alpha as grey, in a frame twice as tall.
+  void StartStacked(gfx::AcceleratedWidget window,
+                    const gfx::Size& size,
                     const base::FilePath& path,
                     base::OnceCallback<void(std::string error)> started);
   void PushFrame(const SkBitmap& frame);

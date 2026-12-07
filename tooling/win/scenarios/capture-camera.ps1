@@ -21,9 +21,9 @@ Start-Sleep -Seconds 3
 [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [Drive.N]::mouse_event(4, 0, 0, 0, 0)
 Start-Sleep -Seconds 12; Shot "c6-studio"
 Start-Sleep -Seconds 4; Shot "c7-studio-later"
-# The switch is remembered: turned off again for the shared profile.
-Click 1000 132; Start-Sleep -Seconds 2
+# The switch is remembered: turned off again for the shared profile (Little Melon's close first).
+Click 1106 61; Start-Sleep -Seconds 2
 Click 1035 29; Start-Sleep -Seconds 2
 Click 923 77; Start-Sleep -Seconds 2
 if (Switch-Blue) { Click 480 315 }
-Start-Sleep -Seconds 1; Keys "{ESC}"
+Start-Sleep -Seconds 1; Shot "c8-off"; Keys "{ESC}"

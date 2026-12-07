@@ -519,8 +519,6 @@ void Capture::RecordScreen(bool with_camera) {
       record_tint_ = dark ? "202020B8" : "F3F3F3B8";
     }
   }
-  LOG(ERROR) << "[Melon] recording: " << record_scope_ << (glass ? " (glass, stacked)" : "")
-             << (with_camera ? " with the camera" : "");
   // The stop HUD first, as on the Mac (recordings leave it out).
   hud_ = std::make_unique<CaptureHud>(widget->GetNativeWindow(),
                                       base::BindRepeating(&Capture::StopRecording, weak_factory_.GetWeakPtr()));
@@ -541,7 +539,7 @@ void Capture::RecordScreen(bool with_camera) {
       },
       weak_factory_.GetWeakPtr());
   if (glass) {
-    recorder_->StartStacked(widget->GetCompositor()->size(), ScreenRecorder::NewPath(), std::move(started));
+    recorder_->StartStacked(hwnd, widget->GetCompositor()->size(), ScreenRecorder::NewPath(), std::move(started));
     glass_pending_ = false;
     glass_timer_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps,
                        base::BindRepeating(&Capture::GlassFrame, base::Unretained(this)));

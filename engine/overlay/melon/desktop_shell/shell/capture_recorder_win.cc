@@ -88,7 +88,8 @@ class ScreenRecorder::Worker {
   }
 
   // Frames handed in, written colour over alpha: `size` is the window's, the file's frames are twice as tall.
-  std::string StartStacked(const gfx::Size& size, const base::FilePath& path) {
+  std::string StartStacked(HWND window, const gfx::Size& size, const base::FilePath& path) {
+    follow_ = window;
     src_w_ = size.width() & ~1;
     src_h_ = size.height() & ~1;
     if (src_w_ < 16 || src_h_ < 16) {
@@ -115,6 +116,7 @@ class ScreenRecorder::Worker {
     libyuv::ARGBScale(static_cast<const uint8_t*>(frame.getPixels()), static_cast<int>(frame.rowBytes()),
                       frame.width(), frame.height(), stacked_.data(), out_w_ * 4, out_w_, out_h_,
                       libyuv::kFilterBilinear);
+    DrawPointerStacked(frame.width());
     const size_t half = static_cast<size_t>(4) * out_w_ * out_h_;
     for (size_t i = 0; i < half; i += 4) {
       const uint8_t a = stacked_[i + 3];
@@ -288,7 +290,89 @@ class ScreenRecorder::Worker {
     }
   }
 
+  // The pointer over a handed-in frame, with its own alpha: drawn on black and on white, the difference is its
+  // coverage; laid over the colour (premultiplied) and the alpha of the top half.
+  void DrawPointerStacked(int frame_w) {
+    CURSORINFO cursor = {sizeof(cursor)};
+    if (!follow_ || frame_w <= 0 || !::GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING) ||
+        !cursor.hCursor) {
+      return;
+    }
+    ICONINFO icon = {};
+    if (!::GetIconInfo(cursor.hCursor, &icon)) {
+      return;
+    }
+    const int hot_x = static_cast<int>(icon.xHotspot), hot_y = static_cast<int>(icon.yHotspot);
+    if (icon.hbmMask) {
+      ::DeleteObject(icon.hbmMask);
+    }
+    if (icon.hbmColor) {
+      ::DeleteObject(icon.hbmColor);
+    }
+    POINT origin = {0, 0};
+    ::ClientToScreen(follow_, &origin);
+    const double k = double(out_w_) / frame_w;
+    const int x0 = static_cast<int>((cursor.ptScreenPos.x - origin.x) * k) - hot_x;
+    const int y0 = static_cast<int>((cursor.ptScreenPos.y - origin.y) * k) - hot_y;
+    if (x0 >= out_w_ || y0 >= out_h_ || x0 + kPointerBox <= 0 || y0 + kPointerBox <= 0) {
+      return;
+    }
+    if (!pointer_dc_) {
+      pointer_dc_ = ::CreateCompatibleDC(nullptr);
+      BITMAPINFO info = {};
+      info.bmiHeader.biSize = sizeof(info.bmiHeader);
+      info.bmiHeader.biWidth = kPointerBox;
+      info.bmiHeader.biHeight = -kPointerBox;
+      info.bmiHeader.biPlanes = 1;
+      info.bmiHeader.biBitCount = 32;
+      info.bmiHeader.biCompression = BI_RGB;
+      for (int i = 0; i < 2; ++i) {
+        pointer_bmp_[i] = ::CreateDIBSection(pointer_dc_, &info, DIB_RGB_COLORS, &pointer_bits_[i], nullptr, 0);
+      }
+      if (!pointer_bmp_[0] || !pointer_bmp_[1]) {
+        return;
+      }
+      pointer_old_ = ::SelectObject(pointer_dc_, pointer_bmp_[0]);
+    }
+    const size_t bytes = static_cast<size_t>(4) * kPointerBox * kPointerBox;
+    for (int i = 0; i < 2; ++i) {
+      ::SelectObject(pointer_dc_, pointer_bmp_[i]);
+      std::fill_n(static_cast<uint8_t*>(pointer_bits_[i]), bytes, i ? 0xFF : 0x00);
+      ::DrawIconEx(pointer_dc_, 0, 0, cursor.hCursor, 0, 0, 0, nullptr, DI_NORMAL);
+    }
+    ::GdiFlush();
+    const uint8_t* on_black = static_cast<const uint8_t*>(pointer_bits_[0]);
+    const uint8_t* on_white = static_cast<const uint8_t*>(pointer_bits_[1]);
+    for (int y = std::max(0, -y0); y < kPointerBox && y0 + y < out_h_; ++y) {
+      for (int x = std::max(0, -x0); x < kPointerBox && x0 + x < out_w_; ++x) {
+        const size_t p = (static_cast<size_t>(y) * kPointerBox + x) * 4;
+        const int a = 255 - (on_white[p + 1] - on_black[p + 1]);
+        if (a <= 0) {
+          continue;
+        }
+        uint8_t* d = stacked_.data() + (static_cast<size_t>(y0 + y) * out_w_ + (x0 + x)) * 4;
+        for (int c = 0; c < 3; ++c) {
+          d[c] = static_cast<uint8_t>(std::min(255, on_black[p + c] + d[c] * (255 - a) / 255));
+        }
+        d[3] = static_cast<uint8_t>(std::min(255, a + d[3] * (255 - a) / 255));
+      }
+    }
+  }
+
   void Release() {
+    if (pointer_dc_) {
+      if (pointer_old_) {
+        ::SelectObject(pointer_dc_, pointer_old_);
+      }
+      ::DeleteDC(pointer_dc_);
+      pointer_dc_ = nullptr;
+    }
+    for (HBITMAP& bmp : pointer_bmp_) {
+      if (bmp) {
+        ::DeleteObject(bmp);
+        bmp = nullptr;
+      }
+    }
     writer_.Reset();
     if (memory_) {
       if (old_bitmap_) {
@@ -326,6 +410,11 @@ class ScreenRecorder::Worker {
   std::vector<uint8_t> scaled_;
   std::vector<uint8_t> nv12_;
   std::vector<uint8_t> stacked_;
+  static constexpr int kPointerBox = 64;
+  HDC pointer_dc_ = nullptr;
+  HBITMAP pointer_bmp_[2] = {nullptr, nullptr};
+  void* pointer_bits_[2] = {nullptr, nullptr};
+  HGDIOBJ pointer_old_ = nullptr;
   base::TimeTicks start_;
   base::Time start_wall_;
   LONGLONG last_ = -1;
@@ -393,16 +482,17 @@ void ScreenRecorder::Start(gfx::AcceleratedWidget follow,
         path, std::move(started));
 }
 
-void ScreenRecorder::StartStacked(const gfx::Size& size,
+void ScreenRecorder::StartStacked(gfx::AcceleratedWidget window,
+                                  const gfx::Size& size,
                                   const base::FilePath& path,
                                   base::OnceCallback<void(std::string error)> started) {
   Begin(base::BindOnce(
-            [](gfx::Size size, base::FilePath path, Worker* worker, scoped_refptr<base::SequencedTaskRunner>,
-               std::shared_ptr<std::atomic<bool>>) {
-              std::string error = worker->StartStacked(size, path);
+            [](HWND window, gfx::Size size, base::FilePath path, Worker* worker,
+               scoped_refptr<base::SequencedTaskRunner>, std::shared_ptr<std::atomic<bool>>) {
+              std::string error = worker->StartStacked(window, size, path);
               return std::make_pair(error, worker->start_time());
             },
-            size, path),
+            window, size, path),
         path, std::move(started));
 }
 

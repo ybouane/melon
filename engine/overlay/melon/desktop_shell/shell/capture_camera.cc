@@ -68,7 +68,7 @@ constexpr int kBottom = 20;
 // 4 Mbit/s, with the microphone (CameraRecorder.start: H.264 + AAC 128 kbit/s where Chrome writes MP4).
 constexpr char kHtml[] = R"(<!doctype html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="camera.css"></head>
-<body><div class="bubble"><video autoplay muted playsinline></video><p id="debug"></p></div><script src="camera.js"></script></body></html>
+<body><div class="bubble"><video autoplay muted playsinline></video></div><script src="camera.js"></script></body></html>
 )";
 
 constexpr char kCss[] = R"(html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent;
@@ -76,16 +76,12 @@ constexpr char kCss[] = R"(html, body { margin: 0; width: 100%; height: 100%; ov
 .bubble { position: absolute; left: 16px; top: 12px; width: 150px; height: 150px; border-radius: 50%; overflow: hidden;
   background: #000; box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42), 0 0 1px rgba(0, 0, 0, 0.5); }
 .bubble::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid rgba(255, 255, 255, 0.9); }
-#debug { position: absolute; left: 12px; right: 12px; top: 40px; margin: 0; color: #fff; font: 11px sans-serif;
-  text-align: center; z-index: 2; }
 video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
 )";
 
 constexpr char kJs[] = R"(const q = new URLSearchParams(location.search);
 const video = document.querySelector('video');
-const debug = (t) => { if (q.get('debug')) document.getElementById('debug').textContent += t + ' '; };
-debug('js send:' + typeof (window.chrome && chrome.send));
-const send = (m) => { debug(m.type); try { chrome.send('camera', [m]); } catch (e) { debug('ERR ' + e); } };
+const send = (m) => chrome.send('camera', [m]);
 let recorder = null;
 let stream = null;
 let chain = Promise.resolve();
@@ -96,7 +92,6 @@ const pick = (all, kind, name) => {
 const TYPES = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4',
   'video/webm;codecs=vp9,opus', 'video/webm'];
 async function start() {
-  if (q.get('debug')) send({ type: 'log', what: 'page' });
   try {
     const all = await navigator.mediaDevices.enumerateDevices();
     const cam = pick(all, 'videoinput', q.get('camera'));
@@ -112,7 +107,6 @@ async function start() {
       if (micName === 'none') throw e;
       stream = await navigator.mediaDevices.getUserMedia({ video: video0, audio: false });
     }
-    if (q.get('debug')) send({ type: 'log', what: 'stream ' + stream.getTracks().map((t) => t.kind + ':' + t.readyState).join(',') });
     video.srcObject = stream;
     video.play().catch(() => {});
     const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
@@ -131,7 +125,6 @@ async function start() {
         r.readAsDataURL(blob);
       }));
     };
-    recorder.onerror = (e) => debug('recorder ' + (e.error && e.error.name));
     recorder.onstop = () => {
       chain = chain.then(() => send({ type: 'done' }));
       stream.getTracks().forEach((t) => t.stop());
@@ -139,9 +132,7 @@ async function start() {
     recorder.start(1000);
     // Its clock starts now (the start event can wait for the first frame).
     send({ type: 'started', at: Date.now(), mime: recorder.mimeType });
-    setTimeout(() => debug('v ' + video.videoWidth + 'x' + video.videoHeight), 1500);
   } catch (e) {
-    debug('fail ' + e);
     send({ type: 'error', why: String((e && (e.name || e.message)) || e) });
   }
 }
@@ -374,9 +365,6 @@ CameraBubble::CameraBubble(content::BrowserContext* context,
   GURL url("chrome://melon-camera/");
   url = net::AppendQueryParameter(url, "camera", camera);
   url = net::AppendQueryParameter(url, "mic", mic.empty() ? std::string("default") : mic);
-  if (base::Environment::Create()->HasVar("MELON_TEST_SHOW_HUD")) {
-    url = net::AppendQueryParameter(url, "debug", "1");
-  }
   contents_->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
   widget_->ShowInactive();
   timeout_.Start(FROM_HERE, base::Seconds(10), base::BindOnce(&CameraBubble::Started, base::Unretained(this), false));
@@ -412,14 +400,8 @@ void CameraBubble::OnMessage(const base::ListValue& args) {
   if (!type) {
     return;
   }
-  if (*type == "log") {
-    const std::string* what = message->FindString("what");
-    LOG(ERROR) << "[Melon] camera page: " << (what ? *what : "");
-  } else if (*type == "started") {
+  if (*type == "started") {
     started_at_ = base::Time::FromMillisecondsSinceUnixEpoch(message->FindDouble("at").value_or(0));
-    if (const std::string* mime = message->FindString("mime")) {
-      LOG(ERROR) << "[Melon] camera: recording " << *mime;
-    }
     Started(true);
   } else if (*type == "error") {
     const std::string* why = message->FindString("why");
