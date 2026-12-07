@@ -193,7 +193,7 @@ function GeneralPane({ settings, change, host }: Props) {
   useEffect(() => () => commitHomepage(), []);
   return (
     <>
-      <Section title="Search" footer="Type five or more words, or end with a question mark, and the command bar offers to ask it in a small Quick Ask window. Shorter queries search the web.">
+      <Section title="Search" footer="Type five or more words, or end with a question mark, and Enter asks it in a small Quick Ask window. Shorter queries search the web.">
         <Card>
           <Row icon="magnifyingglass" title="Search engine" reset={() => change({ engine: DEFAULTS.engine })}>
             <Popup label="Search engine" options={ENGINES.map((e) => ({ id: e.name as string, title: e.name }))} value={settings.engine} set={(engine) => change({ engine })} />
@@ -920,7 +920,7 @@ function ImportPane({ host, profile }: { host: Host; profile: string }) {
   useEffect(() => track("import_open", { from: "dialog" }), []);
   return (
     <div className="sd-import">
-      <p className="sd-lead">Bring your bookmarks, history, passwords, search engines and autofill entries into Melon. Importing again only adds what's new.</p>
+      <p className="sd-lead">Bring your bookmarks, history, passwords, search engines, autofill entries and Arc Spaces into Melon. Importing again only adds what's new.</p>
       <ImportPanel model={model} />
       {model.phase === "choosing" && model.browsers.length > 0 && (
         <div className="sd-actions">

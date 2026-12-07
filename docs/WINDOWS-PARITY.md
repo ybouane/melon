@@ -676,7 +676,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-43 | Hold-⌘Q-to-quit HUD | "Hold ⌘Q to Quit" | ⌘Q tap (Warn on) | `--melon-test-quithud` | UI/QuitConfirm.swift:7,42,95 | Missing | Windows needs Ctrl+Shift+Q hold |
 | D-44 | Onboarding guide | 7 steps: welcome (Get Started) → tour (Continue) → terms ("Agree and Continue", checkbox) → privacy (statistics + crash reports) → importing (Import / Skip / Importing… / Continue) → account ("Continue without syncing") → ready (Start Browsing). Step dots, dithered backdrop | First run | `--melon-onboarding`, `--melon-onboarding-step <welcome\|tour\|terms\|privacy\|importing\|account\|ready>`, `--melon-test-onboarding-import`; `MELON_SKIP_ONBOARDING=1` skips | UI/Onboarding.swift:9,133-160,275-330,415-743 | Done | Onboarding.tsx: all 7 steps; the privacy step ("Help make Melon better": statistics + crash reports switches) and the account step when the build has Melon Cloud, as macOS; `--melon-onboarding-step <step>` read from the launch flags (window.melonLaunch / melon:launch) |
 | D-45 | Day-one check-in | "A day with Melon" rating, "WHAT WOULD MAKE MELON BETTER?", "Email (optional, so we can write back)", send → "Thank you" / "Done" | A day after first launch | `--melon-test-checkin` | UI/DayOneCheckIn.swift:8,58,169-265 | Partial | CheckInDialog (Diagnostics.tsx), compared (compare/agents/05-checkin.png); sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration. (There is no rating on the Mac.) |
-| D-46 | Import sheet | Browser tiles (Arc, Chrome, Safari…), "All N Profiles", step rows, Full Disk Access buttons, Done / Cancel, Arc Spaces | File ▸ Import / Settings / onboarding | `--melon-test-import <source>` [`-profile`, `-kinds`, `-legacy`] (+`MELON_IMPORT_HOME`) | UI/ImportSheet.swift:10,770-937,1031-1055 | Partial | Settings ▸ Import + onboarding (import_browsers.cc, Chrome importer); `import.ps1`. Missing Arc Spaces/pinned, Mac sheet layout |
+| D-46 | Import sheet | Browser tiles (Arc, Chrome, Safari…), "All N Profiles", step rows, Full Disk Access buttons, Done / Cancel, Arc Spaces | File ▸ Import / Settings / onboarding | `--melon-test-import <source>` [`-profile`, `-kinds`, `-legacy`] (+`MELON_IMPORT_HOME`) | UI/ImportSheet.swift:10,770-937,1031-1055 | Partial | Settings ▸ Import + onboarding; Arc Spaces (Core `spaces.importArc` reads StorableSidebar.json from %LOCALAPPDATA%\Packages\TheBrowserCompany.Arc_*\LocalCache\Local\Arc; shell makes Spaces with icon/colors, Favorites, pinned tabs + nested folders, Today, stable ids); Arc's bookmarks/history/passwords not read (Chrome importer doesn't know Arc); no Arc themes→backgrounds or per-profile Melon profiles |
 | D-47 | Settings dialog (container) | Nav tiles: General, Appearance, Spaces, Shortcuts, Account & Sync, Privacy, Import, Connections, Remote Access, Agents, About Melon, Advanced | ⌘, / menu / sidebar | `--melon-open-settings [--melon-settings-pane <pane>]`; `--melon-test-settings-spaces` | UI/SettingsDialog.swift:9,74,92 | Done | App:521 / SettingsPanel.tsx:30-42; no launch flag (`settings.ps1`) |
 | D-48 | Space editor (container) | Sheet with live preview; fields in §6; Cancel / Save | New Space…, Edit Space…, Settings ▸ Spaces | `--melon-edit-space [--melon-edit-space-icon <emoji>]`; `--melon-test-line-select` | UI/SpaceEditor.swift:92,98,266 | Partial | SpaceEditor.tsx being rebuilt (uncommitted); `space.ps1` |
 | D-49 | Space editor discard confirm | Alert on closing with unsaved changes | Close an edited editor | `--melon-edit-space`, edit, Esc | UI/SpaceEditor.swift:110-117 | Done | Mac nudges the editor on an outside click (SpaceEditor.swift:234-244); Windows does the same (nudgeEditor) |
@@ -841,7 +841,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | S-4 | Search ▸ "Search engine" (menu) | Google, Bing, DuckDuckGo, Brave; default Google; `searchEngine` | M/UI/SettingsDialog.swift:193-197 | Done | W/settings.ts ENGINES: Google, Bing, DuckDuckGo, Brave; Google default |
 | S-5 | "Search suggestions" (switch), "Suggestions from X as you type. Never in private windows." | on; `searchSuggestions` | :198-202 | Done | :172-179 → Chromium pref |
 | S-6 | "Ask questions with" (menu) | ChatGPT, Claude, Perplexity, divider, "Off (always search)"; ChatGPT; `askProvider` | :203-209 | Done | :180-182 |
-| S-7 | Search footer "Type five or more words… Quick Ask window…" | — | :191 | Partial | :167 wording differs |
+| S-7 | Search footer "Type five or more words… Quick Ask window…" | — | :191 | Done | Mac wording ("…and Enter asks it…"); a question puts Quick Ask first in the command bar so Enter asks |
 | S-8 | New tabs ▸ "Homepage" (field 220 wide, commits on Return/disappear), "melon://start is Melon's start page." | `melon://start`; `homepage` | :212-224 | Done | :185-199 |
 | S-9 | Tabs ▸ "Archive tabs after" (menu) | 12 hours, 24 hours, 7 days, 30 days, Never; 168 h; `autoArchiveHours` | :228-232 | Done | :205-207 |
 | S-10 | "Memory Saver" (switch, engine pref) | on | :233-238 | Done | :208-212 |
@@ -854,7 +854,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | # | Row / control | Options / default / pref key | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | S-15 | Layout ▸ "Address bar" (segmented, 310 wide) | Above page / In sidebar; top; `addressPlacement` | M/UI/SettingsDialog.swift:423; ChromeLook.swift:6-10 | Done | W/SettingsPanel.tsx:308-318 |
-| S-16 | "In the sidebar" info row | "The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means." | :424-427 | Partial | macOS text; no split mini map in the field (W/Sidebar.tsx) |
+| S-16 | "In the sidebar" info row | "The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means." | :424-427 | Done | macOS text; the sidebar address field shows the split's mini map with the focused pane lit (Toolbar.tsx SplitFocusGlyph) — not yet screenshot-verified |
 | S-17 | "Active tab" (segmented) | Soft / Solid; `tabPillStyle` | :428 | Done | :322-332 |
 | S-18 | "Tab rows" (segmented) | Compact / Regular / Comfortable (32/40/46); `tabDensity` | :429; ChromeLook.swift:27-44 | Done | :333-344 (row heights see W-26) |
 | S-19 | "Space switcher" (segmented) | Icons / Orbs; `spaceSwitcherStyle` | :430 | Done | :345-355 |
@@ -936,9 +936,9 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 ### 5.7 Import
 | # | Row / control | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|
-| S-77 | Intro "Bring your open tabs, bookmarks, history, passwords, extensions and Arc Spaces…" | M/UI/SettingsDialog.swift:591 | Partial | W/SettingsPanel.tsx ImportPane intro lists the kinds Windows imports (Chrome importer) |
-| S-78 | Browser list ("Looking for browsers…", "No other browsers were found.") + "Profile" menu ("All N Profiles" / each) | M/UI/ImportSheet.swift:770-830 | Partial | W/ImportPanel.tsx: browser tiles, profile menu with "All N Profiles"; no Arc |
-| S-79 | Kinds with counts: Tabs, Bookmarks (into pinned "X Bookmarks" folder), History, Passwords, Cookies, Extensions, Arc Spaces | ImportSheet.swift:270-310 | Partial | W/ImportPanel.tsx kind rows with check circles (Bookmarks, History, Passwords, Search engines, Autofill); no tabs/cookies/extensions/Spaces/counts (Chrome importer) |
+| S-77 | Intro "Bring your open tabs, bookmarks, history, passwords, extensions and Arc Spaces…" | M/UI/SettingsDialog.swift:591 | Done | "Bring your bookmarks, history, passwords, search engines, autofill entries and Arc Spaces into Melon. Importing again only adds what's new." (the kinds Windows imports) |
+| S-78 | Browser list ("Looking for browsers…", "No other browsers were found.") + "Profile" menu ("All N Profiles" / each) | M/UI/ImportSheet.swift:770-830 | Done | W/ImportPanel.tsx: browser tiles (Arc first when found, then Chrome importer's), profile menu with "All N Profiles" |
+| S-79 | Kinds with counts: Tabs, Bookmarks (into pinned "X Bookmarks" folder), History, Passwords, Cookies, Extensions, Arc Spaces | ImportSheet.swift:270-310 | Partial | kind rows with check circles; "Arc Spaces" with counts ("2 Spaces and 8 tabs…"); no Chromium tabs/cookies/extensions or counts for the Chrome importer's kinds |
 | S-80 | "Import" button, progress, done | SettingsDialog.swift:594-600 | Done | W/ImportPanel.tsx progress rows + "Import from another browser" |
 | S-81 | "macOS kept Melon out of X's data" + "Open Privacy & Security" | ImportSheet.swift:840-848 | N/A | macOS TCC |
 
@@ -991,7 +991,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 ### 5.12 Advanced
 | # | Row / control | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|
-| S-112 | Chromium ▸ Advanced settings, Extensions, Experimental features (close Settings, open page); footer "These open the full Chromium settings. The sections Melon owns are hidden there…" | M/UI/SettingsDialog.swift:659-671 | Partial | three rows + "These open the full Chromium settings."; chrome://settings not trimmed on Windows |
+| S-112 | Chromium ▸ Advanced settings, Extensions, Experimental features (close Settings, open page); footer "These open the full Chromium settings. The sections Melon owns are hidden there…" | M/UI/SettingsDialog.swift:659-671 | Partial | three rows + "These open the full Chromium settings."; chrome://settings trim/rebrand needs C++ (inject melon_engine.mm kBrandJS on chrome://settings load in the Windows shell) |
 
 ## 6. Space editor
 
@@ -1454,7 +1454,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | # | Feature | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | F-144 | Web notifications | | engine | Done | Chrome message center (not re-verified) |
-| F-145 | Import from other browsers (Chrome, Arc, Dia, Brave, Edge, Vivaldi, Opera, Chromium, Firefox, Safari; tabs, Spaces, bookmarks, history, passwords, sign-ins, extensions) | | Browser/ProfileImport.swift:17-125; UI/ImportSheet.swift:10-113 | Partial | import_browsers.cc: Chrome importer (Edge/Firefox/IE/file), bookmarks/history/passwords/search/autofill only |
+| F-145 | Import from other browsers (Chrome, Arc, Dia, Brave, Edge, Vivaldi, Opera, Chromium, Firefox, Safari; tabs, Spaces, bookmarks, history, passwords, sign-ins, extensions) | | Browser/ProfileImport.swift:17-125; UI/ImportSheet.swift:10-113 | Partial | Chrome importer (Edge/Firefox/IE/file): bookmarks/history/passwords/search/autofill; Arc: Spaces, pinned tabs/folders, open tabs, Favorites (arcImport.ts) |
 | F-146 | Onboarding: welcome, tour, terms, privacy, importing, account, ready | | UI/Onboarding.swift:134 | Done | all 7 steps; privacy and account steps when the build has Melon Cloud |
 | F-147 | Day-one check-in | | UI/DayOneCheckIn.swift:8-132 | Partial | See D-45 |
 | F-148 | Check / make default browser | | UI/DayOneCheckIn.swift:105 | Done | SettingsPanel.tsx:230; shell_view.cc:820 |

@@ -5,6 +5,7 @@
  * reads other browsers with Chrome's importer: one run per browser profile, so "All Profiles" imports them in turn.
  */
 import type { Host, ImportItem, ImportSource } from "@melon/bridge";
+import { arcTabCount, loadArc, type ArcSidebar } from "./arcImport.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
 import "./import-panel.css";
@@ -17,8 +18,12 @@ export const IMPORT_KINDS: Record<ImportItem, { icon: IconName; title: string; d
   passwords: { icon: "key.fill", title: "Passwords", detail: "Saved sign-ins, kept encrypted on this device." },
   search: { icon: "magnifyingglass", title: "Search engines", detail: "The search engines you added to it." },
   autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", detail: "Addresses and the entries you typed into forms." },
+  spaces: { icon: "square.stack.3d.up.fill", title: "Arc Spaces", detail: "Each Space with its pinned tabs and folders, open tabs and Favorites." },
 };
-const ORDER: ImportItem[] = ["favorites", "history", "passwords", "search", "autofill"];
+const ORDER: ImportItem[] = ["favorites", "history", "passwords", "search", "autofill", "spaces"];
+
+/** Arc, found by the Core (its sidebar file): one entry that brings its Spaces. */
+const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "arc", items: ["spaces"] };
 
 /** One browser: every profile Chrome's importer found for it. */
 interface Browser {
@@ -41,6 +46,8 @@ export interface ImportModel {
   steps: Partial<Record<ImportItem, Step>>;
   status: string;
   canImport: boolean;
+  /** A kind's line with what the chosen browser holds ("3 Spaces, 24 tabs"), when it is known. */
+  detail(k: ImportItem): string;
   pick(name: string): void;
   setProfile(p: ImportSource | "all"): void;
   toggle(k: ImportItem): void;
@@ -49,8 +56,11 @@ export interface ImportModel {
 }
 
 /** The import's state and actions, shared by the panel and the button that starts it (Settings' Import, the guide's footer). */
-export function useImport(host: Pick<Host, "send" | "listen">, profile: string, context = "settings"): ImportModel {
-  const [sources, setSources] = useState<ImportSource[] | null>(null);
+export function useImport(host: Host, profile: string, context = "settings"): ImportModel {
+  const [found, setSources] = useState<ImportSource[] | null>(null);
+  const [arc, setArc] = useState<ArcSidebar | null>(null);
+  useEffect(() => void loadArc(host).then(setArc), [host]);
+  const sources = found && (arc ? [ARC_SOURCE, ...found] : found);
   const [name, setName] = useState<string>();
   const [chosen, setChosen] = useState<number | "all">("all");
   const [kinds, setKinds] = useState<Set<ImportItem>>(new Set());
@@ -71,13 +81,30 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string, 
       else out.push({ name: s.name, kind: s.kind, profiles: [s] });
     }
     return out;
-  }, [sources]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [found, arc]);
   const browser = browsers.find((b) => b.name === name) ?? browsers[0];
   const profiles = !browser ? [] : chosen === "all" ? browser.profiles : browser.profiles.filter((p) => p.index === chosen);
   const available = ORDER.filter((k) => profiles.some((p) => p.items.includes(k)));
 
   const next = () => {
     const job = queue.current.shift();
+    // Arc's Spaces: App makes them (it owns the tabs), then says how it went.
+    if (job && job.index === ARC_SOURCE.index && arc) {
+      setSteps((s) => ({ ...s, spaces: "running" }));
+      window.dispatchEvent(
+        new CustomEvent("melon:import-arc", {
+          detail: {
+            arc,
+            done: (ok: boolean) => {
+              setSteps((s) => ({ ...s, spaces: ok ? "done" : "failed" }));
+              live.current.next();
+            },
+          },
+        }),
+      );
+      return;
+    }
     if (!job) {
       track("import_complete", { source: browser?.kind ?? "", context, profiles: total.current, failed: Object.values(stepsRef.current).filter((v) => v === "failed").length });
       setPhase("done");
@@ -90,15 +117,25 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string, 
   };
   const live = useRef({ next });
   live.current = { next };
+  const arcRef = useRef(arc);
+  arcRef.current = arc;
+  // Arc found after the browsers were listed: it comes first, as the Mac's list has it.
+  useEffect(() => {
+    if (!arc || phase !== "choosing") return;
+    setName("Arc");
+    setChosen("all");
+    setKinds(new Set(ARC_SOURCE.items));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arc]);
 
   useEffect(() => {
     const stop = host.listen((e) => {
       if (e.type === "import.sources") {
         setSources(e.sources);
-        const first = e.sources[0];
+        const first = arcRef.current ? ARC_SOURCE : e.sources[0];
         setName(first?.name);
         setChosen("all");
-        setKinds(new Set(ORDER.filter((k) => e.sources.some((s) => s.name === first?.name && s.items.includes(k)))));
+        setKinds(new Set(first?.items ?? []));
       } else if (e.type === "import.progress") {
         if (e.item && e.phase === "item") setSteps((s) => ({ ...s, [e.item!]: "running" }));
         if (e.item && e.phase === "itemDone") setSteps((s) => ({ ...s, [e.item!]: "done" }));
@@ -121,6 +158,13 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string, 
     steps,
     status,
     canImport: phase === "choosing" && available.some((k) => kinds.has(k)),
+    detail(k) {
+      if (k === "spaces" && arc) {
+        const n = arc.spaces.length;
+        return `${n} Space${n === 1 ? "" : "s"} and ${arcTabCount(arc)} tabs: pinned tabs and folders, open tabs and Favorites.`;
+      }
+      return IMPORT_KINDS[k].detail;
+    },
     pick(n) {
       if (phase === "running") return;
       setName(n);
@@ -155,7 +199,7 @@ export function useImport(host: Pick<Host, "send" | "listen">, profile: string, 
   };
 }
 
-const glyphOf = (b: Browser): IconName => (b.kind === "file" ? "doc.text" : "globe");
+const glyphOf = (b: Browser): IconName => (b.kind === "file" ? "doc.text" : b.kind === "arc" ? "square.stack.3d.up.fill" : "globe");
 
 /** The panel itself. `look` is the dialog's dark palette, or the guide's light one (DialogPalette.brandLight). */
 export function ImportPanel({ model: m, look = "dark", onGlass }: { model: ImportModel; look?: "dark" | "light"; onGlass?: boolean }) {
@@ -191,7 +235,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
                 <Icon name={glyphOf(x)} size={28} weight="light" />
               </span>
               <b>{x.name}</b>
-              <small>{x.kind === "file" ? "A file" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
+              <small>{x.kind === "file" ? "A file" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
               {on && (
                 <span className="ip-badge">
                   <Icon name="checkmark.circle.fill" size={14} />
@@ -235,7 +279,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
                 </span>
                 <span className="ip-kindtext">
                   <b>{IMPORT_KINDS[k].title}</b>
-                  <small>{IMPORT_KINDS[k].detail}</small>
+                  <small>{m.detail(k)}</small>
                 </span>
                 <span className="ip-check">{on ? <Icon name="checkmark.circle.fill" size={19} /> : <i />}</span>
               </button>

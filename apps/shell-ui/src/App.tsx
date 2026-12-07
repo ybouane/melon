@@ -8,11 +8,12 @@ import { canSplitPane, leaves, onScreen, paneFrames, resolveInput, type Divider 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";
-import { EditPinned } from "./menus/EditPinned.js";
+import { ConfirmDialog, EditPinned } from "./menus/EditPinned.js";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit } from "./spaceLocation.js";
+import { applyArc, type ArcSidebar } from "./arcImport.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
@@ -102,6 +103,7 @@ export function App({ host }: { host: Host }) {
   const [quitHud, setQuitHud] = useState<"on" | "out" | false>(false);
   // Edit Pinned Page ▸ Edit… (the pinned tab being edited).
   const [editPinned, setEditPinned] = useState<string | null>(null);
+  const [clearAsk, setClearAsk] = useState(false);
   // What the window wears while the Space editor is open: the edited look, before it is saved.
   const [preview, setPreview] = useState<SpaceLook>();
   const [showSettings, setShowSettings] = useState(false);
@@ -194,6 +196,32 @@ export function App({ host }: { host: Host }) {
   const openTabRef = useRef<(url: string) => void>(() => {});
   useEffect(() => host.listen((e) => e.type === "page.screenshot" && openTabRef.current(e.url)), [host]);
   const active = tabs.tabs.find((t) => t.id === activeId);
+  // A tab dragged in from another Melon window (F-57): its page moves here live; the other window's tab goes.
+  const knownTabs = useRef(tabs.tabs);
+  knownTabs.current = tabs.tabs;
+  useEffect(() => {
+    const foreign = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("text/melon-tab")) return null;
+      const id = e.dataTransfer.getData("text/melon-tab");
+      return id && !knownTabs.current.some((t) => t.id === id) ? id : "";
+    };
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("text/melon-tab")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      const id = foreign(e);
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      host.send({ type: "page.transfer", page: id });
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop, true);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop, true);
+    };
+  }, [host]);
   const page = activeId ? pages[activeId] : undefined;
   useEffect(() => {
     if (!activeId || page?.loading) return;
@@ -390,7 +418,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, hoverURL, overlayTick]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, hoverURL, overlayTick]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -546,11 +574,27 @@ export function App({ host }: { host: Host }) {
     deleteSpace: (id) => void remove(id).catch((error) => console.error(error)),
     hideSidebar: () => setCollapsed(true),
     editPinned: (id) => setEditPinned(id),
+    confirmClearHistory: () => setClearAsk(true),
     setConnected: (id, on) => void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: id }, 90_000).catch(() => {}),
     // macOS openFile: Melon's picker when the Space has a folder, else the system's.
     openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
   };
+  // Settings ▸ Import and the guide bring Arc's Spaces over through here: the tabs are this window's (arcImport.ts).
+  const arcLive = useRef({ spaces, dispatch, reload });
+  arcLive.current = { spaces, dispatch, reload };
+  useEffect(() => {
+    const on = (e: Event) => {
+      const { arc, done } = (e as CustomEvent<{ arc: ArcSidebar; done(ok: boolean): void }>).detail;
+      const l = arcLive.current;
+      applyArc(host, arc, l.spaces, l.dispatch, l.reload).then(
+        (r) => done(r.spaces + r.tabs > 0 || arc.spaces.length > 0),
+        () => done(false),
+      );
+    };
+    window.addEventListener("melon:import-arc", on);
+    return () => window.removeEventListener("melon:import-arc", on);
+  }, [host]);
   const [editOnLoad, setEditOnLoad] = useState(false);
   useEffect(() => {
     if (!editOnLoad || !space) return;
@@ -688,6 +732,7 @@ export function App({ host }: { host: Host }) {
           asking: !!ask,
           splitEdge: (edge) => activeId && splitEdge(activeId, edge),
           canSplit: (edge) => !!activeId && canSplitPane(tabs, activeId, edge),
+          split: split && shown && settings.addressBar === "sidebar" ? { tree: shown, focused: activeId } : undefined,
         }}
       >
         <Sidebar
@@ -971,6 +1016,10 @@ export function App({ host }: { host: Host }) {
             items={downloads}
             act={(id, action) => host.send({ type: "download.act", id, action })}
             menu={(at, entries) => showMenu(command, at, entries)}
+            openSource={(url) => {
+              setShowDownloads(false);
+              openTab(url, "tab");
+            }}
           />
         </>
       )}
@@ -1094,6 +1143,22 @@ export function App({ host }: { host: Host }) {
             setFinding(false);
           }}
         />
+      )}
+      {clearAsk && (
+        <>
+          <div className="scrim dim" onPointerDown={() => setClearAsk(false)} />
+          <ConfirmDialog
+            ref={card as unknown as RefObject<HTMLDivElement>}
+            title="Clear all browsing history?"
+            message="The pages you've visited are removed from History. This can't be undone."
+            action="Clear History"
+            close={() => setClearAsk(false)}
+            confirm={() => {
+              setClearAsk(false);
+              command({ type: "history.clear", profile: space?.profileId ?? space?.id ?? "" });
+            }}
+          />
+        </>
       )}
       {editPinned && tabs.tabs.some((t) => t.id === editPinned) && (
         <>

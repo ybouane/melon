@@ -107,11 +107,13 @@ export type Command =
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
+  /** A tab dragged in from another window: its page moves to this one (it comes back as page.adopted). */
+  | { type: "page.transfer"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }
   /** Search the page; the same text again moves to the next match. */
   | { type: "find.start"; page: PageId; text: string; forward: boolean }
   | { type: "find.stop"; page: PageId }
-  | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus"; page: PageId }
+  | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus" | "page.reader"; page: PageId }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
   /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
@@ -228,7 +230,7 @@ export type Event =
   /** The browser opened a page by itself (a popup or a link, keeping its opener): the UI gives it a tab, and does not
    * create it. `opener` is empty when none is known. */
   /** `split`: put it in a split beside its opener (Little Melon's and Quick Ask's Open in Split View). */
-  | { type: "page.adopted"; page: PageId; opener: string; url: string; background: boolean; split?: boolean }
+  | { type: "page.adopted"; page: PageId; opener: string; url: string; background: boolean; split?: boolean; kept?: boolean }
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }
@@ -328,13 +330,14 @@ export interface KeyBinding {
   notInTerminal?: boolean;
 }
 
-export type ImportItem = "favorites" | "history" | "passwords" | "search" | "autofill";
+/** What an import brings; `spaces` is Arc's sidebar (read by the Core, never sent to Chrome's importer). */
+export type ImportItem = "favorites" | "history" | "passwords" | "search" | "autofill" | "spaces";
 
 /** A browser profile Chrome's importer can read. */
 export interface ImportSource {
   index: number;
   name: string;
   profile: string;
-  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other";
+  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other" | "arc";
   items: ImportItem[];
 }

@@ -5,6 +5,7 @@ import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } fro
 import { askURL, isQuestion } from "./settings.js";
 import { track } from "./telemetry.js";
 import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
+import { IS_PRIVATE } from "./windowRole.js";
 
 /** Where a row leads, as Arc shows it: no scheme, no "www.", no trailing slash (CommandBar.Row.shownURL). */
 const shortURL = (raw: string) => {
@@ -98,8 +99,9 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     }
     // A question, rather than a place or a name, goes to the AI chat chosen in Settings ▸ General, in a small window.
     const askAt = isQuestion(query) ? askURL(props.ask ?? "ChatGPT", query) : undefined;
+    // First, so Return asks it (SettingsDialog's Search footer); the search stays one row down.
     if (askAt) {
-      out.push({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
+      out.unshift({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
     }
     if (!query) {
       // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.
@@ -135,7 +137,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     }
     const commands: Row[] = [];
     let strong = false;
-    for (const c of COMMANDS) {
+    // Tools belong to a project, which a private window deliberately doesn't have (macOS MainWindowController).
+    for (const c of IS_PRIVATE ? [] : COMMANDS) {
       if (q && !c.title.toLowerCase().includes(q) && !c.kind.includes(q)) continue;
       // A command named by what was typed outranks searching for it.
       strong ||= q.length >= 2 && (c.kind.startsWith(q) || c.title.toLowerCase().replace(/^new /, "").startsWith(q));

@@ -224,6 +224,11 @@ export interface RpcMethods {
   /** The app's answer to an `ssh.passwordRequest` event; null = cancelled. */
   "ssh.answerPassword": { params: { requestId: string; password: string | null }; result: { ok: boolean } };
   /** This computer's public SSH key (id_ed25519, id_ecdsa or id_rsa), or null. */
+  /** Arc's sidebar (Spaces, pinned tabs and folders, open tabs, Favorites) for the import; `found: false` without Arc. */
+  "spaces.importArc": {
+    params: { dark?: boolean };
+    result: { found: boolean; error?: string; spaces?: unknown[]; favorites?: unknown[]; otherFavorites?: Record<string, unknown[]> };
+  };
   "ssh.publicKey": { params: Record<string, never>; result: { key: string | null } };
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
   "remote.info": {

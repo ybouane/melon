@@ -1,0 +1,27 @@
+{"sidebar":{"containers":[{"global":{}},{"spaces":[
+ {"id":"S1","title":"Work","profile":{"default":true},"containerIDs":["unpinned","U1","pinned","P1"],
+  "customInfo":{"iconType":{"emoji_v2":"🚀"},"windowTheme":{"primaryColorPalette":{"midTone":{"red":0.2,"green":0.4,"blue":0.8}},
+   "background":{"single":{"_0":{"style":{"color":{"_0":{"blendedGradient":{"_0":{"baseColors":[{"red":0.2,"green":0.4,"blue":0.8},{"red":0.9,"green":0.3,"blue":0.5}],"modifiers":{"noiseFactor":0.3}}}}}},"contentOverBackgroundAppearance":"dark"}}}}}},
+ {"id":"S2","title":"Personal","profile":{"default":true},"containerIDs":["pinned","P2","unpinned","U2"],
+  "customInfo":{"iconType":{"icon":"planet-outline"},"windowTheme":{"primaryColorPalette":{"midTone":{"red":0.3,"green":0.7,"blue":0.4}}}}}
+ ],
+ "topAppsContainerIDs":[{"default":true},"F1"],
+ "items":[
+  {"id":"P1","childrenIds":["T1","D1","SPL"],"data":{"itemContainer":{}}},
+  {"id":"T1","title":null,"data":{"tab":{"savedURL":"https://github.com/","savedTitle":"GitHub"}},"childrenIds":[]},
+  {"id":"D1","title":"Docs","data":{"list":{}},"childrenIds":["T2","D2"]},
+  {"id":"T2","title":"Team wiki","data":{"tab":{"savedURL":"https://example.com/wiki","savedTitle":"Wiki"}},"childrenIds":[]},
+  {"id":"D2","title":"Specs","data":{"list":{}},"childrenIds":["T3"]},
+  {"id":"T3","data":{"tab":{"savedURL":"https://example.org/spec","savedTitle":"Spec"}},"childrenIds":[]},
+  {"id":"SPL","data":{"splitView":{}},"childrenIds":["T4","T5"]},
+  {"id":"T4","data":{"tab":{"savedURL":"https://iana.org/","savedTitle":"IANA"}},"childrenIds":[]},
+  {"id":"T5","data":{"tab":{"savedURL":"https://example.net/","savedTitle":"Example Net"}},"childrenIds":[]},
+  {"id":"U1","childrenIds":["T6","T7"],"data":{"itemContainer":{}}},
+  {"id":"T6","data":{"tab":{"savedURL":"https://news.ycombinator.com/","savedTitle":"Hacker News"}},"childrenIds":[]},
+  {"id":"T7","data":{"tab":{"savedURL":"arc://settings","savedTitle":"Settings"}},"childrenIds":[]},
+  {"id":"P2","childrenIds":["T8"],"data":{"itemContainer":{}}},
+  {"id":"T8","data":{"tab":{"savedURL":"https://example.com/recipes","savedTitle":"Recipes"}},"childrenIds":[]},
+  {"id":"U2","childrenIds":[],"data":{"itemContainer":{}}},
+  {"id":"F1","childrenIds":["T9"],"data":{"itemContainer":{}}},
+  {"id":"T9","data":{"tab":{"savedURL":"https://mail.example.com/","savedTitle":"Mail"}},"childrenIds":[]}
+ ]}]}}

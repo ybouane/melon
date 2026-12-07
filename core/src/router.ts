@@ -19,6 +19,7 @@ import { searchModule } from "./modules/search.js";
 import { secretsModule } from "./modules/secrets.js";
 import { spacesModule, profilesModule } from "./modules/spaces.js";
 import { sshModule } from "./modules/ssh.js";
+import { arcImportModule } from "./modules/arcImport.js";
 import { tasksModule } from "./modules/tasks.js";
 import { remoteModule } from "./modules/remote.js";
 import { cloudModule } from "./modules/cloud.js";
@@ -47,6 +48,7 @@ export function buildModules(
     mcpModule(ctx),
     mcpAgentsModule(ctx),
     sshModule(ctx),
+    arcImportModule(ctx),
     secretsModule(ctx),
     activityModule(ctx),
     remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError),

@@ -261,6 +261,32 @@
 .address .slot.insecure {
   color: var(--fr-insecure);
 }
+/* A split's mini map in the sidebar's field (SplitFocusGlyph: 14×11, 1-point gaps, the focused pane in full ink). */
+.split-glyph {
+  display: flex;
+  width: 14px;
+  height: 11px;
+}
+.split-glyph .row,
+.split-glyph .col {
+  flex: 1;
+  display: flex;
+  gap: 1px;
+  min-width: 0;
+  min-height: 0;
+}
+.split-glyph .col {
+  flex-direction: column;
+}
+.split-glyph i {
+  flex: 1;
+  border-radius: 1px;
+  background: var(--fr-text);
+  opacity: 0.28;
+}
+.split-glyph i.on {
+  opacity: 1;
+}
 .address .middle {
   position: relative;
   flex: 1;
@@ -1852,4 +1878,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+/* A finished download whose file was moved or deleted: dimmed, as the Mac's row (DownloadsPopover). */
+.dl-pop li.missing .what strong {
+  color: var(--m-color-text-muted);
+}
+.dl-pop li.missing .file-tile,
+.dl-pop li.missing > :first-child {
+  opacity: 0.45;
 }

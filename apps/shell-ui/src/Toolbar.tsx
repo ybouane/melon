@@ -1,5 +1,5 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import type { PaneEdge, TabsState } from "@melon/shell-model";
+import type { PaneEdge, PaneNode, TabsState } from "@melon/shell-model";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
@@ -14,6 +14,8 @@ export interface ToolbarExtras {
   splitEdge(edge: PaneEdge): void;
   /** Whether a pane can still be added on that side. */
   canSplit(edge: PaneEdge): boolean;
+  /** The split in front, when the address is in the sidebar: the field shows a mini map of it, the focused pane lit. */
+  split?: { tree: PaneNode; focused?: string };
 }
 export const ToolbarContext = createContext<ToolbarExtras>({ asking: false, splitEdge: () => {}, canSplit: () => true });
 
@@ -189,7 +191,9 @@ export function Toolbar(props: Props) {
           />
         )}
         <span className={isInsecure(url) ? "slot insecure" : "slot"}>
-          {!active || isStartURL(url) || !url ? (
+          {extras.split ? (
+            <SplitFocusGlyph node={extras.split.tree} focused={extras.split.focused} />
+          ) : !active || isStartURL(url) || !url ? (
             <Icon name="magnifyingglass" size={10} />
           ) : isInsecure(url) ? (
             <span title="Not secure" aria-label="Not secure">
@@ -269,5 +273,22 @@ export function Toolbar(props: Props) {
         <Icon name="slider.horizontal.3" size={13} weight="medium" />
       </button>
     </>
+  );
+}
+
+/** A split's panes as a tiny grid with the focused one lit (SidebarView.swift SplitFocusGlyph), in the address field. */
+function SplitFocusGlyph({ node, focused }: { node: PaneNode; focused?: string }) {
+  const cell = (n: PaneNode, key: number): React.ReactNode =>
+    "tab" in n ? (
+      <i key={key} className={n.tab === focused ? "on" : undefined} />
+    ) : (
+      <span key={key} className={n.axis === "horizontal" ? "row" : "col"}>
+        {n.children.map(cell)}
+      </span>
+    );
+  return (
+    <span className="split-glyph" role="img" aria-label="Split view, showing the focused pane">
+      {cell(node, 0)}
+    </span>
   );
 }
