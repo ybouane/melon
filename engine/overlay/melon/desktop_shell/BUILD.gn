@@ -71,6 +71,11 @@ source_set("melon_desktop") {
     "chrome/melon_desktop_delegate.h",
     "platform/material.h",
     "platform/secret.h",
+    "shell/capture.cc",
+    "shell/capture.h",
+    "shell/capture_hud.cc",
+    "shell/capture_hud.h",
+    "shell/capture_recorder.h",
     "shell/core_process.cc",
     "shell/core_process.h",
     "shell/downloads.cc",
@@ -107,9 +112,11 @@ source_set("melon_desktop") {
     "//chrome/common:buildflags",
     "//chrome/renderer",
     "//components/input",
+    "//components/javascript_dialogs",
     "//components/keep_alive_registry",
     "//components/performance_manager",
     "//components/prefs",
+    "//components/url_formatter",
     "//content/public/app",
     "//content/public/browser",
     "//content/public/common",
@@ -124,10 +131,12 @@ source_set("melon_desktop") {
     "//ui/aura",
     "//ui/base",
     "//ui/compositor",
+    "//ui/display",
     "//ui/events",
     "//ui/gfx",
     "//ui/menus",
     "//ui/gfx/codec",
+    "//ui/shell_dialogs",
     "//ui/views",
     "//ui/views/controls/webview",
     "//url",
@@ -135,6 +144,7 @@ source_set("melon_desktop") {
   if (is_win) {
     sources += [
       "../embedder/core_pipe_client_win.cc",
+      "shell/capture_recorder_win.cc",
       "../embedder/core_pipe_client_win.h",
       "platform/windows/material_win.cc",
       "platform/windows/secret_win.cc",
@@ -142,7 +152,11 @@ source_set("melon_desktop") {
     libs = [
       "comctl32.lib",
       "dwmapi.lib",
+      "mfplat.lib",
+      "mfreadwrite.lib",
+      "mfuuid.lib",
     ]
+    deps += [ "//third_party/libyuv" ]
   } else {
     sources += [ "platform/linux/material_linux.cc" ]
   }
