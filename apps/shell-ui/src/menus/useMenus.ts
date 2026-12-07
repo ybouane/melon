@@ -171,6 +171,27 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
     });
   }, [host]);
 
+  /** File ▸ Web Apps lists the Space profile's installed apps, asked for as the menu opens. */
+  const webApps = useCallback(async () => {
+    const c = live.current;
+    const space = c.spaces.find((s) => s.id === c.tabs.space);
+    const profile = space?.profileId ?? space?.id ?? "";
+    return new Promise<readonly { id: string; name: string; url: string }[]>((resolve) => {
+      const stop = host.listen((e) => {
+        if (e.type === "webapp.list" && e.profile === profile) {
+          stop();
+          clearTimeout(timer);
+          resolve(e.apps);
+        }
+      });
+      const timer = setTimeout(() => {
+        stop();
+        resolve([]);
+      }, 400);
+      host.send({ type: "webapp.list", profile });
+    });
+  }, [host]);
+
   const anchor = useRef<{ clientX: number; clientY: number }>({ clientX: 8, clientY: 44 });
   const openMainMenu = useCallback(
     async (at?: { clientX: number; clientY: number }) => {
@@ -180,11 +201,16 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
         const r = document.querySelector(".menu-button")?.getBoundingClientRect();
         if (r && r.width) anchor.current = { clientX: r.left, clientY: r.bottom + 4 };
       }
-      const history = await recentHistory();
+      const [history, apps] = await Promise.all([recentHistory(), webApps()]);
       const c = live.current;
       const { id: page } = activeOf(c);
       const entries: MenuEntry[] = mainMenu(c, {
         history,
+        webApps: apps,
+        uninstallWebApp: (app) => {
+          const space = c.spaces.find((s) => s.id === c.tabs.space);
+          c.command({ type: "webapp.uninstall", profile: space?.profileId ?? space?.id ?? "", app });
+        },
         warnBeforeQuitting: localStorage.getItem(WARN_KEY) === "1",
         setWarnBeforeQuitting: (on) => {
           localStorage.setItem(WARN_KEY, on ? "1" : "0");
@@ -206,7 +232,7 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
       });
       void showMenu(c.command, anchor.current, entries);
     },
-    [recentHistory],
+    [recentHistory, webApps],
   );
 
   /** The Back/Forward history menu (macOS HistoryMenu): nearest first; empty says so. */

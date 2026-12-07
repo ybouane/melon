@@ -106,6 +106,9 @@ export type Command =
   | { type: "permission.respond"; id: string; allow: boolean }
   /** Automatic Picture in Picture on a tab switch: `enter` on the tab left behind, not on the one in front. */
   | { type: "page.autoPip"; page: PageId; enter: boolean }
+  /** File ▸ Web Apps: the Space's installed apps (answered by webapp.list), or uninstalling one. */
+  | { type: "webapp.list"; profile: string }
+  | { type: "webapp.uninstall"; profile: string; app: string }
   /** The answer to a webapp.prompt. */
   | { type: "webapp.decide"; id: string; accept: boolean }
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
@@ -263,6 +266,8 @@ export type Event =
   | { type: "permission.canceled"; id: string }
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
+  /** The installed apps of a profile, for File ▸ Web Apps. */
+  | { type: "webapp.list"; profile: string; apps: readonly { id: string; name: string; url: string }[] }
   /** The install's end: the new app's id, or an error, or `cancelled`. */
   | { type: "webapp.installed"; app?: string; error?: string; cancelled?: boolean }
   /** `reply` is absent when the Core could not be reached. */

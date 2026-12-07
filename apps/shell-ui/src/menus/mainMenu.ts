@@ -11,6 +11,9 @@ import { canRun, runCommand, type CommandContext } from "./commands.js";
 export interface MainMenuState {
   /** The History tail: the last pages visited, newest first (AppDelegate.menuNeedsUpdate). */
   history: readonly { url: string; title: string }[];
+  /** File ▸ Web Apps: the Space's installed apps (WebAppsController.menuNeedsUpdate). */
+  webApps: readonly { id: string; name: string; url: string }[];
+  uninstallWebApp(id: string): void;
   /** Settings ▸ General "Warn Before Quitting". */
   warnBeforeQuitting: boolean;
   setWarnBeforeQuitting(on: boolean): void;
@@ -70,7 +73,18 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
     row("Import From Browser…", "importBrowser"),
     null,
     row("Install Page as App…", "installApp"),
-    { label: "Web Apps", submenu: [{ label: "No apps installed in this Space", disabled: true }] },
+    {
+      label: "Web Apps",
+      submenu: state.webApps.length
+        ? state.webApps.map((app): MenuEntry => ({
+            label: app.name,
+            submenu: [
+              { label: "Open", run: () => ctx.openTab(app.url, "tab") },
+              { label: "Uninstall", run: () => state.uninstallWebApp(app.id) },
+            ],
+          }))
+        : [{ label: "No apps installed in this Space", disabled: true }],
+    },
     null,
     row("Print…", "print"),
     null,

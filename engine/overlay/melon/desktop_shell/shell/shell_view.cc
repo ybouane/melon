@@ -121,6 +121,8 @@
 #include "chrome/browser/web_applications/web_app_install_info.h"
 #include "chrome/browser/web_applications/web_app_install_params.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
+#include "chrome/browser/web_applications/web_app_registrar.h"
+#include "components/webapps/browser/uninstall_result_code.h"
 #include "components/webapps/browser/install_result_code.h"
 #include "components/webapps/browser/installable/installable_metrics.h"
 #include "base/strings/stringprintf.h"
@@ -1012,9 +1014,8 @@ void AddRows(RowsModel* model,
       model->AddSeparator(ui::NORMAL_SEPARATOR);
       continue;
     }
-    std::u16string label = base::UTF8ToUTF16(String(*item, "label"));
-    // A "&" is a mnemonic marker in a Views menu.
-    base::ReplaceSubstringsAfterOffset(&label, 0, u"&", u"&&");
+    // Shown as written: the menu runs without mnemonics, so a "&" is not a marker (doubling it showed "&&").
+    const std::u16string label = base::UTF8ToUTF16(String(*item, "label"));
     if (const base::ListValue* sub = item->FindList("submenu")) {
       auto submodel = std::make_unique<RowsModel>(delegate);
       AddRows(submodel.get(), *sub, index, delegate, submodels, checked);
@@ -1758,6 +1759,29 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         break;  // One folder window, not one per profile.
       }
     }
+  } else if (type == "webapp.list" || type == "webapp.uninstall") {
+    // File ▸ Web Apps (macOS WebApps.swift): the Space's installed apps, and uninstalling one.
+    HostBrowser* host = HostFor(String(command, "profile"));
+    Profile* profile = host && host->browser() ? host->browser()->GetProfile() : nullptr;
+    web_app::WebAppProvider* provider = profile ? web_app::WebAppProvider::GetForWebApps(profile) : nullptr;
+    if (type == "webapp.uninstall") {
+      if (provider) {
+        provider->scheduler().RemoveUserUninstallableManagements(
+            String(command, "app"), webapps::WebappUninstallSource::kAppsPage, base::DoNothing());
+      }
+      return;
+    }
+    base::ListValue apps;
+    if (provider) {
+      const web_app::WebAppRegistrar& registrar = provider->registrar_unsafe();
+      for (const webapps::AppId& id : registrar.GetAppIds()) {
+        apps.Append(base::DictValue()
+                        .Set("id", id)
+                        .Set("name", registrar.GetAppShortName(id))
+                        .Set("url", registrar.GetAppStartUrl(id).spec()));
+      }
+    }
+    SendEvent(EventOf("webapp.list").Set("profile", String(command, "profile")).Set("apps", std::move(apps)));
   } else if (type == "webapp.decide") {
     DecideInstall(String(command, "id"), command.FindBool("accept").value_or(false));
   } else if (type == "permission.respond") {
