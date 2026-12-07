@@ -39,19 +39,31 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
   const launchRef = useRef(launch);
   launchRef.current = launch;
   const [warn, setWarn] = useState(() => localStorage.getItem(WARN_KEY) === "1");
-  const [holding, setHolding] = useState(false);
+  // The "Hold Ctrl+Shift+Q to Quit" notice: shown while the keys are held, then fading out for 0.25 s (QuitConfirm).
+  const [holding, setHoldingState] = useState<"on" | "out" | false>(false);
+  const fade = useRef<ReturnType<typeof setTimeout>>();
+  const setHolding = useCallback((on: boolean) => {
+    clearTimeout(fade.current);
+    if (on) return setHoldingState("on");
+    setHoldingState((was) => (was ? "out" : false));
+    fade.current = setTimeout(() => setHoldingState(false), 250);
+  }, []);
   const hold = useRef<ReturnType<typeof setTimeout>>();
   const lastFind = useRef<string>("");
 
   const quit = useCallback(
     (fromKey: boolean) => {
       // A menu click quits at once; the key is held for a second when the warning is on.
-      if (!fromKey || localStorage.getItem(WARN_KEY) !== "1") return live.current.command({ type: "window.close" });
+      if (!fromKey || localStorage.getItem(WARN_KEY) !== "1") return live.current.command({ type: "app.quit" });
       if (hold.current) return;
       setHolding(true);
-      hold.current = setTimeout(() => live.current.command({ type: "window.close" }), HOLD_MS);
+      hold.current = setTimeout(() => {
+        hold.current = undefined;
+        setHolding(false);
+        live.current.command({ type: "app.quit" });
+      }, HOLD_MS);
     },
-    [],
+    [setHolding],
   );
   const release = useCallback(() => {
     if (!hold.current) return;
@@ -90,7 +102,11 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
         if (e.type === "shortcut") {
           if (e.name === "keyUp") release();
           else run(e.name, e.repeat);
-        } else if (e.type === "launch") launchRef.current(e.args);
+        } else if (e.type === "launch") {
+          // The notice alone, for screenshots (macOS --melon-test-quithud).
+          if (e.args.includes("--melon-test-quithud")) setHolding(true);
+          launchRef.current(e.args);
+        }
       }),
     [host, run, release],
   );
@@ -175,7 +191,8 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
           setWarn(on);
         },
         canUpdate: true,
-        canSendFeedback: false,
+        canSendFeedback: !!c.reportProblem,
+        reportProblem: c.reportProblem,
         showLogs: () => c.command({ type: "app.revealLogs" }),
         clearHistory: () => {
           const space = c.spaces.find((s) => s.id === c.tabs.space);

@@ -1,5 +1,5 @@
 import type { PageState } from "@melon/bridge";
-import { forwardRef, useState } from "react";
+import { forwardRef, useState, type MouseEvent } from "react";
 import { Icon, type IconName } from "./icons.js";
 import { phrase, describe, type PendingPermission } from "./permissions.js";
 import { Toggle } from "./settingsKit.js";
@@ -23,6 +23,8 @@ interface Props {
   answer(allow: boolean): void;
   extensions: readonly { id: string; name: string; icon: string }[];
   runExtension(id: string, at: DOMRect): void;
+  /** An extension's Options / Remove menu (right-click on its tile, as macOS ExtensionsUI). */
+  extensionMenu?(id: string, e: MouseEvent<HTMLElement>): void;
   openExtensions(): void;
   zoom(action: "in" | "out" | "reset"): void;
   viewSource(): void;
@@ -33,6 +35,9 @@ interface Props {
   blockAds?(on: boolean): void;
   share(): void;
   screenshot(): void;
+  /** Record the screen (the chooser), or stop the recording that runs (RecordMenu). */
+  record?(): void;
+  recording?: boolean;
   devtools(): void;
   permission(kind: string, value: Choice): void;
   /** The ⋯ menu: extensions and history. */
@@ -78,15 +83,21 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
         </div>
       )}
       <div className="quick">
-        <button aria-label="Share" title="Copy link" disabled={!web} onClick={props.share}>
+        <button aria-label="Share" title="Share" disabled={!web} onClick={props.share}>
           <Icon name="square.and.arrow.up" size={14} />
         </button>
         <button aria-label="Screenshot" title="Screenshot" disabled={!hasPage} onClick={props.screenshot}>
           <Icon name="camera" size={14} />
         </button>
-        <button aria-label="Record" title="Screen recording isn't available here" disabled>
-          <Icon name="record.circle" size={14} />
-        </button>
+        {props.recording ? (
+          <button className="stop-recording" aria-label="Stop Recording" title="Stop Recording" onClick={props.record}>
+            <Icon name="stop.fill" size={13} />
+          </button>
+        ) : (
+          <button aria-label="Record" title="Record" disabled={!props.record || !hasPage} onClick={props.record}>
+            <Icon name="record.circle" size={14} />
+          </button>
+        )}
         <button aria-label="Developer Tools" title="Developer Tools (F12)" disabled={!hasPage} onClick={props.devtools}>
           <Icon name="chevron.left.forwardslash.chevron.right" size={14} />
         </button>
@@ -104,7 +115,12 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
           </span>
         ) : (
           props.extensions.map((x) => (
-            <button key={x.id} className="tile" title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
+            <button key={x.id} className="tile" title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                props.extensionMenu?.(x.id, e);
+              }}
+            >
               {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={15} />}
             </button>
           ))

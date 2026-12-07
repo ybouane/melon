@@ -80,6 +80,29 @@ export function useReducedTransparency(): boolean {
 /** The grain layer's opacity (overlay blend); Glass is the desktop itself, so it has none. */
 export const grainOpacity = (bg: SpaceBackground) => (bg.style === "flat" ? bg.noise * 0.5 * (bg.tone === "light" ? 1 : 0.75) : 0);
 
+let grainTile: string | undefined;
+/** Flat's film grain as macOS makes it (Theme.makeGrain): opaque Gaussian grey around mid-grey (sd 38), one speck per
+ *  device pixel, so in overlay it adds texture and leaves the mean tone alone. Made once. */
+export function grainImage(): { url: string; size: string } {
+  const px = 256;
+  const size = `${px / (globalThis.devicePixelRatio || 1)}px`;
+  if (grainTile) return { url: grainTile, size };
+  const c = document.createElement("canvas");
+  c.width = c.height = px;
+  const ctx = c.getContext("2d");
+  if (!ctx) return { url: "", size };
+  const img = ctx.createImageData(px, px);
+  for (let i = 0; i < img.data.length; i += 4) {
+    // Irwin–Hall (four uniforms) is close to Gaussian: soft film grain rather than harsh salt-and-pepper.
+    const g = (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 0.577;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, 128 + g * 38));
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  grainTile = c.toDataURL();
+  return { url: grainTile, size };
+}
+
 /** How strongly the tint covers the glass: the inverse of see-through, never fully clear or fully opaque. */
 export const glassTint = (seeThrough: number) => 0.82 - 0.66 * seeThrough;
 
@@ -94,8 +117,31 @@ export function accentRGB(hex: string | null | undefined): RGB {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-/** NSColor.blended(withFraction:of:): `f` of the way from `a` to `b`. */
-const blend = (a: RGB, b: RGB, f: number): RGB => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+// NSColor.blended mixes in Generic RGB (gamma 1.8, its own primaries), not sRGB: a plain sRGB mix comes out
+// 3–5 levels darker than the Mac's frame. Linear sRGB → linear Generic RGB, measured from NSColorSpace.genericRGB.
+type M3 = [RGB, RGB, RGB];
+const G: M3 = [
+  [0.97485968, 0.02729376, 0],
+  [0, 1, 0],
+  [0.00149526, 0.00129642, 0.99676094],
+];
+const GI: M3 = (() => {
+  const [[a, b, c], [d, e, f], [g, h, i]] = G;
+  const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
+  const m: M3 = [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]];
+  return m.map((r) => r.map((x) => x / det) as RGB) as M3;
+})();
+const mul = (m: M3, v: RGB): RGB => m.map((r) => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) as RGB;
+const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+const enc = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+const toGeneric = (c: RGB) => mul(G, c.map(lin) as RGB).map((v) => Math.max(0, v) ** (1 / 1.8)) as RGB;
+const fromGeneric = (c: RGB) => mul(GI, c.map((v) => v ** 1.8) as RGB).map((v) => Math.min(1, Math.max(0, enc(v)))) as RGB;
+
+/** NSColor.blended(withFraction:of:): `f` of the way from `a` to `b`, mixed in Generic RGB like AppKit. */
+const blend = (a: RGB, b: RGB, f: number): RGB => {
+  const x = toGeneric(a), y = toGeneric(b);
+  return fromGeneric([x[0] + (y[0] - x[0]) * f, x[1] + (y[1] - x[1]) * f, x[2] + (y[2] - x[2]) * f]);
+};
 
 export const css = (c: RGB, alpha = 1) =>
   `rgb(${Math.round(c[0] * 255)} ${Math.round(c[1] * 255)} ${Math.round(c[2] * 255)}${alpha < 1 ? ` / ${(alpha * 100).toFixed(1)}%` : ""})`;
@@ -181,7 +227,9 @@ export function meshPalette(hex: string | null | undefined, hex2: string | null 
 export function meshCSS(hex: string | null | undefined, hex2: string | null | undefined, light: boolean) {
   const p = meshPalette(hex, hex2, light);
   const blob = (c: RGB, x: number, y: number, r: number) =>
-    `radial-gradient(${r * 100}vw ${r * 100}vw at ${x * 100}% ${y * 100}%, ${css(c)} 0%, ${css(c, 0.55)} 45%, ${css(c, 0)} 100%)`;
+    // macOS draws round blobs of radius r × 240 into a 240 × 150 bitmap that is then stretched over the window, so each
+    // blob is r of the width across and r × 1.6 of the height tall.
+    `radial-gradient(${r * 100}vw ${r * 160}vh at ${x * 100}% ${y * 100}%, ${css(c)} 0%, ${css(c, 0.55)} 45%, ${css(c, 0)} 100%)`;
   // CG draws bottom-up: macOS's (x, y) are (x, 1 - y) here.
   return [blob(p.primary, 0.05, 0.08, 0.7), blob(p.warm, 0.62, -0.05, 0.62), blob(p.cool, 0.92, 0.9, 0.72), css(p.base)].join(", ");
 }

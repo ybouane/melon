@@ -16,10 +16,13 @@ export interface Rect {
 export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "blur";
 
 /**
- * The Core methods the shell UI may call: Spaces, the remote environments, device pairing, the cloud account, updates
- * and the MCP clients allowed to manage Melon's agents (Settings ▸ Agents).
+ * The Core methods the shell UI may call: Spaces, the remote environments, device pairing, the cloud account, updates,
+ * the MCP clients allowed to manage Melon's agents (Settings ▸ Agents), what runs where (the agents' badges), and a
+ * Space's files (Melon's file picker).
  */
-export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp"}.${string}`;
+export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search"}.${string}`;
+
+export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
 
 export interface PageContext {
   spaceId: string;
@@ -30,7 +33,34 @@ export type CoreReply = { ok: true; result?: unknown } | { ok: false; error?: { 
 
 export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
-  | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
+  | {
+      type: "page.create";
+      page: PageId;
+      profile: string;
+      url: string;
+      context?: PageContext;
+      /** The Back and Forward lists to bring back (a restart, Reopen Closed Tab, Duplicate), with the current entry. */
+      history?: readonly SessionEntry[];
+      historyIndex?: number;
+    }
+  /** Another window: the same Spaces (or a private one, off the record), optionally opening `url`. */
+  | { type: "window.new"; private?: boolean; url?: string }
+  /** Quit: every window asks its pages (beforeunload) in turn, then all close. */
+  | { type: "app.quit" }
+  /** Open File…: the system's file picker; the chosen file opens as a tab (an `app.open` event). */
+  | { type: "app.openFile" }
+  /** A system notification (an agent needs you or finished, a Core `notify`), as macOS's Notifier.post. */
+  | { type: "app.notify"; title: string; body: string }
+  /**
+   * The taskbar button's overlay badge for the agents (macOS DockBadge): nothing when `attention` is "none" and nothing
+   * runs; else a dot in the attention's colour (needsYou #FF9F0A, failed #FF453A, done #30D158, running only white)
+   * carrying "!" (needsYou, or failed and not running), or `count` (1…99) when given. `label` is its accessible text.
+   */
+  | { type: "app.badge"; attention: "none" | "done" | "failed" | "needsYou"; running: boolean; count?: number; label: string }
+  /** Start the Core again after it gave up (the sidebar's Retry). */
+  | { type: "core.retry" }
+  /** Little Melon for an address with no page behind it (a link from another app), in a Space's profile. */
+  | { type: "little.open"; url: string; profile: string }
   /**
    * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position,
    * counted depth first through the submenus (separators and submenu rows count), or does not come if the menu is
@@ -57,6 +87,10 @@ export type Command =
   | { type: "page.mute"; page: PageId; muted: boolean }
   | { type: "page.zoom"; page: PageId; action: "in" | "out" | "reset" | "refresh" }
   | { type: "page.print"; page: PageId }
+  /** Share…: the system's share sheet for the page's address and title. */
+  | { type: "page.share"; page: PageId }
+  /** Load Unpacked Extension…: a folder picker, then the extension loads into the page's profile. */
+  | { type: "extension.loadUnpacked"; page: PageId }
   | { type: "page.permission"; page: PageId; kind: string; value: "ask" | "allow" | "block" }
   | { type: "page.devtools"; page: PageId }
   | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" }
@@ -103,6 +137,24 @@ export type Command =
   | { type: "page.thumbnail"; page: PageId }
   /** The page at full size saved to Downloads as a PNG (answered by "page.screenshot" with its file URL). */
   | { type: "page.screenshot"; page: PageId }
+  /**
+   * A screenshot of a page (macOS ScreenshotCapture): what shows, the whole window, the whole page, the rectangle `rect`
+   * dragged over it (its DIPs), or an element picked on it. The studio opens in Little Melon in the tab's `context`.
+   */
+  | { type: "capture.shot"; page: PageId; mode: CaptureMode; rect?: Rect; context: PageContext }
+  /** Records the page's tab, the window or the whole display (RecordingController); `capture.recording` follows. With
+   *  `camera`, the webcam (and microphone, or "none") is recorded beside it in a bubble (CameraRecorder), by device name. */
+  | {
+      type: "capture.record";
+      page: PageId;
+      scope: "tab" | "window" | "display";
+      context: PageContext;
+      camera?: { camera: string; mic: string };
+    }
+  /** Stops the recording; the video studio opens in Little Melon. */
+  | { type: "capture.stop"; page: PageId }
+  /** Chrome's Cast picker for the page's tab (casting the tab or the screen). */
+  | { type: "capture.cast"; page: PageId }
   | { type: "import.list" }
   | { type: "import.run"; index: number; items: ImportItem[]; profile: string }
   /** Whether Melon is the default browser (answered by "browser.default"); making it one opens Windows' settings. */
@@ -179,6 +231,8 @@ export type Event =
   | { type: "find.result"; page: PageId; matches: number; active: number }
   | { type: "page.thumbnail"; page: PageId; image: string }
   | { type: "page.screenshot"; page: PageId; url: string }
+  /** A recording started (the stop HUD is up) or ended. */
+  | { type: "capture.recording"; on: boolean }
   | { type: "import.sources"; sources: ImportSource[] }
   | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
   | { type: "import.done"; ok: boolean }
@@ -197,11 +251,27 @@ export type Event =
   | { type: "history.recent"; profile: string; items: readonly { url: string; title: string }[] }
   /** An event of the Core's bus (remote status, askpass, approvals, pairing, cloud…), pushed as it happens. */
   | { type: "core.event"; event: string; payload?: unknown }
+  /**
+   * The Core process (macOS CoreProcess.Status): starting, ready, restarting after a crash (`attempt`, `delay` in
+   * seconds), or given up (`message`: too many crashes in a row, or it can't be found).
+   */
+  | { type: "core.status"; state: "starting" | "ready" | "restarting" | "failed"; attempt?: number; delay?: number; message?: string }
+  /** Melon quit unexpectedly last time (a crash dump from the previous run), and a report can be sent. */
+  | { type: "app.crashed"; id: string; process: string; message: string }
   /** The command line Melon started with (after the program), for the `--melon-*` launch hooks. */
   | { type: "launch"; args: readonly string[] }
   | { type: "window.state"; width: number; height: number; maximized: boolean; active: boolean; fullscreen?: boolean }
   /** A page's Back and Forward lists, nearest first. */
-  | { type: "page.history"; page: PageId; back: HistoryEntry[]; forward: HistoryEntry[] };
+  | { type: "page.history"; page: PageId; back: HistoryEntry[]; forward: HistoryEntry[] }
+  /** A page's whole Back/Forward list (at most 50 entries) and where it is in it, kept with its tab. */
+  | { type: "page.session"; page: PageId; entries: SessionEntry[]; index: number }
+  /** Addresses from other apps (Melon is the default browser) or a second start of the program. */
+  | { type: "app.open"; urls: readonly string[] };
+
+export interface SessionEntry {
+  url: string;
+  title: string;
+}
 
 export interface Host {
   send(command: Command): void;

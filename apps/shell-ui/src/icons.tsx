@@ -238,6 +238,13 @@ const GLYPHS = {
   "menubar.dock.rectangle": { s: WIDE, f: rr(4.2, 10, 7.6, 1.8, 0.7) },
   "rectangle.topthird.inset.filled": { s: WIDE, f: rr(2.9, 4.2, 10.2, 2.8, 0.9) },
   "rectangle.inset.filled": { s: WIDE, f: rr(2.6, 4, 10.8, 8, 1.2) },
+  // The capture choosers (CaptureChooserUI.swift) and the recording controls.
+  crop: "M4.4 1.4v8.8c0 .8.6 1.4 1.4 1.4h8.8M1.4 4.4h8.8c.8 0 1.4.6 1.4 1.4v8.8",
+  "square.dashed.inset.filled": { d: rr(1.4, 1.4, 13.2, 13.2, 2.6), f: rr(4.1, 4.1, 7.8, 7.8, 1.3) },
+  display: { s: rr(1, 1.8, 14, 9.6, 1.8), f: "M7.1 11.4h1.8v2.2H7.1zM5.2 13.4h5.6c.3 0 .5.2.5.5s-.2.5-.5.5H5.2c-.3 0-.5-.2-.5-.5s.2-.5.5-.5z" },
+  "web.camera": { s: `${circle(8, 6.4, 4.9)}M5.4 14.4h5.2M8 11.3v3.1`, f: circle(8, 6.4, 1.7) },
+  "stop.fill": { f: rr(2.8, 2.8, 10.4, 10.4, 1.9) },
+  "video.slash": `${rr(1.2, 4.2, 9.4, 7.6, 1.8)}M10.6 7.2l3.9-2.1v5.8l-3.9-2.1M1.8 2.2l11.8 11.8`,
   capsule: rr(0.9, 2.9, 14.2, 10.2, 5.1),
   app: rr(1.7, 1.7, 12.6, 12.6, 3.6),
   "app.dashed": { d: rr(1.7, 1.7, 12.6, 12.6, 3.6) },
@@ -354,7 +361,55 @@ const GLYPHS = {
   "rectangle.tophalf.inset.filled": { s: WIDE, f: rr(2.4, 3.8, 11.2, 3.8, 1.2) },
   "rectangle.bottomhalf.inset.filled": { s: WIDE, f: rr(2.4, 8.4, 11.2, 3.8, 1.2) },
 
+  // The tools the Mac lists by name only (TabModel.swift:590-593; ContentTopBar.swift:425-440).
+  "waveform.path.ecg": { s: "M1 8.4h3.1l1.6-3.9 2.6 7.6 2-5.8 1.3 2.1H15", w: "medium" },
+  "wrench.and.screwdriver": {
+    s: "M10.9 1.4a3.1 3.1 0 0 0-3 4L2.3 11a1.5 1.5 0 0 0 2.1 2.1L10 7.6a3.1 3.1 0 0 0 4-3l-1.9 1.1-1.6-.4-.4-1.6zM1.4 3l1.6-1.6 2.3 1.5.2 1.2 2.6 2.6M9.2 9.2l3.9 3.9a1.2 1.2 0 0 1-1.7 1.7L7.5 10.9",
+  },
+  // Melon's file picker (UI/FilePicker.swift).
+  "folder.badge.plus": { s: `${FOLDER}M1.2 6.2h7.4`, cf: circle(12.4, 12, 3.9), os: "M12.4 9.7v4.6M10.1 12h4.6" },
+  "arrow.up.left.and.arrow.down.right": "M2 6.6V2h4.6M2 2l4.8 4.8M14 9.4V14H9.4M14 14l-4.8-4.8",
+  photo: { s: `${rr(1.2, 2.4, 13.6, 11.2, 2.2)}M1.6 11.8l3.7-3.7 3 3 2.1-2.1 4 4`, f: circle(10.8, 5.9, 1.25) },
+  curlybraces:
+    "M5.4 2.2c-1.4 0-2 .6-2 2v1.6c0 1-.6 1.8-1.8 2.2 1.2.4 1.8 1.2 1.8 2.2v1.6c0 1.4.6 2 2 2M10.6 2.2c1.4 0 2 .6 2 2v1.6c0 1 .6 1.8 1.8 2.2-1.2.4-1.8 1.2-1.8 2.2v1.6c0 1.4-.6 2-2 2",
+  "doc.richtext": { s: `${DOC}${DOC_FOLD}M5.4 12.7l1.9-2.1 1.4 1.4 1-1 1.5 1.7`, f: circle(6.6, 8.2, 0.85) },
+  "delete.left": "M5.2 3h7.8c1 0 1.8.8 1.8 1.8v6.4c0 1-.8 1.8-1.8 1.8H5.2L1.2 8zM7.4 5.8l4.4 4.4M11.8 5.8l-4.4 4.4",
+  "arrow.up.arrow.down": { s: "M4.8 13.6V2.4M2 5.2l2.8-2.8 2.8 2.8M11.2 2.4v11.2M8.4 10.8l2.8 2.8 2.8-2.8", w: "semibold" },
+  // Diagnostics: the crash notice, Report a Problem, the cloud notices (Diagnostics/*.swift, CloudMessages.swift).
+  "exclamationmark.bubble": {
+    s: "M3 2.2h10c1 0 1.8.8 1.8 1.8v6.2c0 1-.8 1.8-1.8 1.8H8.2l-3.6 2.6V12H3c-1 0-1.8-.8-1.8-1.8V4c0-1 .8-1.8 1.8-1.8zM8 4.6v3.3",
+    f: circle(8, 9.8, 0.85),
+  },
+  "ladybug.fill": {
+    f: `${circle(8, 9.7, 5.1)}${circle(8, 4.1, 2.2)}`,
+    c: "M8 5.2v9.8",
+    cw: 0.6,
+    cf: `${circle(5.6, 8.8, 0.9)}${circle(10.4, 8.8, 0.9)}${circle(5.9, 11.9, 0.8)}${circle(10.1, 11.9, 0.8)}`,
+  },
+  "bubble.left.and.bubble.right.fill": {
+    f: rr(5.4, 1.2, 9.6, 6.6, 2.6),
+    cf: `${rr(1, 5.4, 9.6, 6.6, 2.6)}M2.6 11.2 2 14.6l3.6-2.8z`,
+    gap: 1.6,
+    of: `${rr(1, 5.4, 9.6, 6.6, 2.6)}M2.6 11.2 2 14.6l3.6-2.8z`,
+  },
+  "doc.text.magnifyingglass": {
+    s: `${DOC}${DOC_FOLD}M5.6 6.6h3.2`,
+    cf: circle(10.4, 10.6, 3.9),
+    os: `${circle(10, 10.2, 2.3)}M11.7 11.9l2.6 2.6`,
+  },
+  "megaphone.fill": { f: "M1.6 5.8c0-.6.4-1 1-1h2.6L12 1.8v12.4l-6.8-3H2.6c-.6 0-1-.4-1-1zM5.2 11.4l1 3.2h2l-.9-2.6z", s: "M14.2 6.2v3.6" },
+  "gift.fill": {
+    f: `${rr(1.4, 5.2, 13.2, 3.2, 1)}${rr(2.3, 8.4, 11.4, 6.2, 1.3)}`,
+    c: "M8 5.2v9.4M1.4 8.4h13.2",
+    cw: 0.7,
+    os: "M8 5.2C6.8 2.8 4.6 1.8 4 3.2c-.5 1.2 1.6 2 4 2zM8 5.2c1.2-2.4 3.4-3.4 4-2 .5 1.2-1.6 2-4 2z",
+  },
+  "star.fill": { f: "M8 1.2l2.1 4.3 4.7.7-3.4 3.3.8 4.7L8 12l-4.2 2.2.8-4.7-3.4-3.3 4.7-.7z" },
+  "heart.fill": { f: "M8 14.2C3.4 11 1.2 8.4 1.2 5.6c0-2.2 1.7-3.8 3.7-3.8 1.3 0 2.4.7 3.1 1.8.7-1.1 1.8-1.8 3.1-1.8 2 0 3.7 1.6 3.7 3.8 0 2.8-2.2 5.4-6.8 8.6z" },
+
   // Windows caption buttons (no macOS counterpart: the traffic lights).
+  // Private window (macOS "eyeglasses"): two round lenses and the bridge.
+  eyeglasses: "M1 9.2a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0 -5.2 0M9.8 9.2a2.6 2.6 0 1 0 5.2 0a2.6 2.6 0 1 0 -5.2 0M6.2 9c.9-.7 2.7-.7 3.6 0",
   "window.minimize": { s: "M3 8h10", fixed: 1 },
   "window.maximize": { s: "M3.5 3.5h9v9h-9z", fixed: 1 },
   "window.restore": { s: "M3.5 5.5h7v7h-7zM5.5 5.5v-2h7v7h-2", fixed: 1 },

@@ -24,18 +24,17 @@
   --fr-insecure: var(--m-color-insecure-on-dark);
   /* Glass: the blur, and how much of the raised colour veils it (InWindowPanel.glassTint, GlassBackdrop). */
   --glass-filter: blur(30px) saturate(1.6);
-  --card-tint: var(--m-metric-glass-card-tint-dark);
   --card-shadow: var(--m-shadow-glass-card);
   --find-shadow: var(--m-shadow-find-bar);
   /* The glass's lit rim, which Liquid Glass draws itself. */
   --glass-rim: inset 0 0 0 0.5px var(--m-color-raised-border);
-  /* Liquid Glass frosts what it veils: measured on macOS (same flat Space, dark and white pages behind), a panel at
-     veil 0.72 reads as this colour at this opacity, and the command and find bars (veil 0.84) as the second pair.
-     The veils scale these for other surfaces. */
-  --frost-panel: rgb(62 62 66);
-  --frost-panel-alpha: 0.81;
-  --frost-bar: rgb(53 53 57);
-  --frost-bar-alpha: 0.93;
+  /* Liquid Glass frosts what it veils: measured on macOS from raw screenshot pixels (same flat Space, a #222 and a
+     white page behind), a panel at veil 0.72 reads as this colour at this opacity, and the command and find bars
+     (veil 0.84) as the second pair. */
+  --frost-panel: rgb(48 48 50);
+  --frost-panel-alpha: 0.85;
+  --frost-bar: rgb(41 41 45);
+  --frost-bar-alpha: 0.94;
 }
 .shell.light {
   --fr-text: var(--m-color-frame-text-on-light);
@@ -46,13 +45,12 @@
   --fr-pill-hover: var(--m-color-frame-pill-hover-on-light);
   --fr-pill-active: var(--m-color-frame-pill-active-on-light);
   --fr-insecure: var(--m-color-insecure-on-light);
-  --card-tint: var(--m-metric-glass-card-tint-light);
   --card-shadow: var(--m-shadow-glass-card-light);
   --find-shadow: var(--m-shadow-find-bar-light);
-  --frost-panel: rgb(248 241 230);
-  --frost-panel-alpha: 0.76;
-  --frost-bar: rgb(247 247 245);
-  --frost-bar-alpha: 0.96;
+  --frost-panel: rgb(248 240 224);
+  --frost-panel-alpha: 0.72;
+  --frost-bar: rgb(248 247 245);
+  --frost-bar-alpha: 0.945;
 }
 /* Reduce Transparency: the veil goes (nearly) opaque, as Theme.glassSurface does. */
 @media (prefers-reduced-transparency: reduce) {
@@ -86,7 +84,7 @@
   border-radius: var(--m-radius-popover);
   background: color-mix(
     in srgb,
-    var(--panel-color, var(--frost-panel)) calc(var(--frost-panel-alpha) * 100%),
+    var(--panel-color, var(--frost-panel)) calc(var(--panel-alpha, var(--frost-panel-alpha)) * 100%),
     transparent
   );
   backdrop-filter: var(--glass-filter);
@@ -98,7 +96,8 @@
 .card-glass {
   color: var(--m-color-text);
   border-radius: var(--m-radius-toast);
-  background: color-mix(in srgb, var(--m-color-raised) calc(var(--card-tint) * 100%), transparent);
+  /* Measured on macOS, the card reads exactly as the panels do (189,183,171 over #222 in a light Space). */
+  background: color-mix(in srgb, var(--frost-panel) calc(var(--frost-panel-alpha) * 100%), transparent);
   backdrop-filter: var(--glass-filter);
   box-shadow:
     var(--card-shadow),
@@ -890,7 +889,13 @@
 
 .dl-pop {
   --veil: var(--m-metric-veil-downloads);
-  --panel-color: color-mix(in srgb, var(--frost-panel) calc(100% - var(--m-metric-panel-glass-accent-mix) * 100%), var(--accent));
+  /* The raised colour with 35 % of the Space colour (InWindowPanel.glassTint), lit a little by the glass: measured on
+     macOS in a slate Space, 162,163,165 (light) and 63,64,67 (dark) over a #222 page. */
+  --panel-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--m-color-raised) calc(100% - var(--m-metric-panel-glass-accent-mix) * 100%), var(--accent)) var(--dl-lit, 97%),
+    white
+  );
   position: fixed;
   z-index: 40;
   width: var(--m-metric-popover-width-downloads);
@@ -1578,6 +1583,13 @@
   fill: rgb(0 0 0 / 38%);
 }
 /* DownloadToastCard: 280 wide, padding 14 × 12, icon 30, radius 16; in 0.18 s, out 0.22 s. */
+.shell.light .dl-pop {
+  --dl-lit: 88%;
+}
+/* The card is a window of its own on macOS, its glass thinner over the page (139 against the list's 161, light). */
+.shell.light .dl-toast {
+  --panel-alpha: 0.6;
+}
 .dl-pop.dl-toast {
   width: 280px;
   flex-direction: row;
@@ -1644,24 +1656,22 @@
   display: flex;
   gap: 8px;
 }
+/* NSButton with the glass bezel on the glass card: the plate only shows under the pointer; the default one is
+   semibold. 12 pt text, 8 apart. */
 .prompt-card .buttons button {
-  height: 24px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 4px;
   border-radius: 999px;
   font-size: 12px;
   color: var(--m-color-text);
-  background: var(--m-color-elevated-hover);
-  box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
+  background: none;
 }
 .prompt-card .buttons button:not(:disabled):hover {
-  background: var(--m-color-active-pill);
+  background: var(--m-color-elevated-hover);
 }
-.prompt-card .buttons button.primary,
-.prompt-card .buttons button.primary:not(:disabled):hover {
+.prompt-card .buttons button.primary {
   margin: 0;
   font-weight: 600;
-  color: #fff;
-  background: var(--accent);
 }
 .prompt-card .dismiss {
   position: absolute;

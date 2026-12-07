@@ -11,7 +11,8 @@ import { isStartURL, isToolURL, toolFor } from "../tools.js";
 export interface CommandContext {
   command(c: Command): void;
   tabs: TabsState;
-  dispatch(action: TabsAction | { type: "reopen" }): void;
+  /** `copySession` gives a tab another's Back/Forward lists (Duplicate). */
+  dispatch(action: TabsAction | { type: "reopen" } | { type: "copySession"; from: string; to: string }): void;
   spaces: readonly Space[];
   pages: Readonly<Record<string, Partial<PageState>>>;
   /** Command bar: a new tab, or the current tab's address. */
@@ -23,6 +24,8 @@ export interface CommandContext {
   navigate(id: string, url: string): void;
   showSettings(pane?: SettingsPane): void;
   showArchive(): void;
+  /** The "Take Screenshot" or "Record Screen" chooser over the window (Capture.tsx). */
+  capture(step: "shot" | "record"): void;
   toggleSidebar(): void;
   /** Opens the find bar; `again` repeats the last search (forward or back) when there is one. */
   find(again?: "next" | "previous"): void;
@@ -32,7 +35,14 @@ export interface CommandContext {
   quit(): void;
   /** Closes what's open over the window (command bar, panels, switcher). */
   dismiss(): void;
+  /** Open File…: Melon's file picker in a Space with a folder, else the system's (macOS openFile). */
+  openFile?(): void;
+  /** Help ▸ Report a Problem… / Request a Feature… (Diagnostics/FeedbackWindow.swift). */
+  reportProblem?(kind: "bug" | "feature" | "feedback"): void;
 }
+
+/** Set by New Blank Window for the window it opens (both share the UI's storage). */
+export const BLANK_WINDOW_KEY = "melon.blankWindow";
 
 export const activeOf = (ctx: Pick<CommandContext, "tabs">) => {
   const id = ctx.tabs.active[ctx.tabs.space];
@@ -79,11 +89,7 @@ export function canRun(id: string, ctx: CommandContext): boolean {
     case "nextSpace":
     case "previousSpace":
       return ctx.spaces.length > 1;
-    // Not on Windows yet: their rows show greyed out (docs/WINDOWS-PARITY.md M-11, M-12, M-15, M-18, M-41, M-42).
-    case "newWindow":
-    case "newPrivateWindow":
-    case "blankWindow":
-    case "openFile":
+    // Not on Windows yet: their rows show greyed out (docs/WINDOWS-PARITY.md M-41, M-42).
     case "readerMode":
     case "translatePage":
     case "installApp":
@@ -250,7 +256,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
       return true;
     case "screenshot":
       if (!activeId) return false;
-      ctx.command({ type: "page.screenshot", page: activeId });
+      ctx.capture("shot");
       return true;
     case "settings":
       ctx.showSettings();
@@ -270,6 +276,21 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
       return true;
     case "quit":
       ctx.quit();
+      return true;
+    case "newWindow":
+      ctx.command({ type: "window.new" });
+      return true;
+    case "newPrivateWindow":
+      ctx.command({ type: "window.new", private: true });
+      return true;
+    case "blankWindow":
+      // The new window reads this once: sidebar hidden, the command bar open (macOS newBlankWindowCommand).
+      localStorage.setItem(BLANK_WINDOW_KEY, String(Date.now()));
+      ctx.command({ type: "window.new" });
+      return true;
+    case "openFile":
+      if (ctx.openFile) ctx.openFile();
+      else ctx.command({ type: "app.openFile" });
       return true;
     case "home":
       if (activeId) ctx.navigate(activeId, "melon://start");

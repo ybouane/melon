@@ -1687,10 +1687,13 @@ main:has(.start) {
   pointer-events: none;
   /* Like the background, the grain leaves the pages out while a card raises the shell over them. */
   clip-path: var(--hole, none);
-  /* Flat's film grain, at the strength macOS gives it (grainOpacity), in overlay so it only adds texture. */
+  /* Flat's film grain, at the strength macOS gives it (grainOpacity): its own opaque Gaussian-grey tile (grainImage) in
+     overlay, so it adds texture around the tone without moving its mean, like macOS. */
   opacity: var(--grain, 0);
   mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.1 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  background-image: var(--grain-image, none);
+  background-size: var(--grain-size, 128px);
+  image-rendering: pixelated;
 }
 /* The address and buttons in the sidebar instead of over the page. */
 .side-toolbar {

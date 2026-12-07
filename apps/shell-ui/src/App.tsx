@@ -1,23 +1,27 @@
 import type { PaneEdge } from "@melon/shell-model";
 import { showMenu } from "./menu.js";
-import { pageControlsMore, paneMenu } from "./menus/contextMenus.js";
+import { extensionMenu, pageControlsMore, paneMenu } from "./menus/contextMenus.js";
 import { useMenus, type MenuBase } from "./menus/useMenus.js";
 import "./menus/menus.css";
 import type { Host, Material } from "@melon/bridge";
 import { canSplitPane, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
+import { BLANK_WINDOW_KEY } from "./menus/commands.js";
+import { EditPinned } from "./menus/EditPinned.js";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
-import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, meshPalette, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
+import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { PageControls } from "./PageControls.js";
+import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
 import { useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel, type SettingsPane } from "./SettingsPanel.js";
-import { searchURL, useSettings } from "./settings.js";
+import { searchURL, toolThemeFor, useSettings } from "./settings.js";
 import { StartPage } from "./StartPage.js";
 import { nudgeEditor, SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
@@ -27,6 +31,20 @@ import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
 import { ToolbarContext } from "./Toolbar.js";
 import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
+import { runOf, useAgentFeed } from "./agentBadges.js";
+import { FilePicker } from "./FilePicker.js";
+import {
+  CheckInDialog,
+  CloudNoticeCard,
+  CoreStatusBanner,
+  CrashNoticeRow,
+  FeedbackDialog,
+  useCloudNotice,
+  useCoreStatus,
+  useCrashNotice,
+  useDayOneCheckIn,
+  type FeedbackKind,
+} from "./Diagnostics.js";
 
 /** The window's outline with each page cut out, in the pages' rounded corners, as a clip-path: the shell's frame
  * never covers a page when the shell is raised over the pages for a card. */
@@ -61,7 +79,13 @@ const BAR_RADIUS = 12;
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
 
 export function App({ host }: { host: Host }) {
-  const { spaces, create, update, remove, reload } = useSpaces(host);
+  const { spaces: coreSpaces, create, update, remove, reload } = useSpaces(host);
+  // A private window has one Space of its own, off the record (windowRole.ts).
+  const spaces = useMemo(() => (IS_PRIVATE ? [PRIVATE_SPACE] : coreSpaces), [coreSpaces]);
+  // The quit notice, lifted over the pages while Ctrl+Shift+Q is held (set from the menus below).
+  const [quitHud, setQuitHud] = useState<"on" | "out" | false>(false);
+  // Edit Pinned Page ▸ Edit… (the pinned tab being edited).
+  const [editPinned, setEditPinned] = useState<string | null>(null);
   // What the window wears while the Space editor is open: the edited look, before it is saved.
   const [preview, setPreview] = useState<SpaceLook>();
   const [showSettings, setShowSettings] = useState(false);
@@ -108,7 +132,7 @@ export function App({ host }: { host: Host }) {
     };
   }, [command, collapsed, slot]);
   const [dragTab, setDragTab] = useState(false);
-  const [welcome, setWelcome] = useState(needsOnboarding);
+  const [welcome, setWelcome] = useState(() => WINDOW_ROLE === "primary" && needsOnboarding());
   // The guide is a window of its own, as on macOS: the window becomes its card, then the browser again.
   useEffect(() => host.send({ type: "window.mode", mode: welcome ? "guide" : "browser" }), [host, welcome]);
   const [switcher, setSwitcher] = useState<{ list: string[]; at: number } | null>(null);
@@ -169,9 +193,34 @@ export function App({ host }: { host: Host }) {
     return () => clearTimeout(t);
   }, [host, activeId, page?.loading, page?.url, switcher === null]);
   const shown = onScreen(tabs);
+  // Melon's file picker (Open File… in a Space with a folder, Find File…), Report a Problem, the day-one check-in, and
+  // the notices at the sidebar's foot (Diagnostics.tsx).
+  const [picker, setPicker] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: FeedbackKind; picture?: string; demo?: "form" | "sending" | "sent" } | null>(null);
+  const coreStatus = useCoreStatus(host);
+  const crash = useCrashNotice(host);
+  const notice = useCloudNotice(host, active?.url ?? "", false);
+  const [checkIn, closeCheckIn] = useDayOneCheckIn(WINDOW_ROLE === "primary", welcome || showSettings || !!bar || picker || !!feedback);
+  // The agents' badges, and the runs this window shows (seen while it has the focus).
+  useAgentFeed(
+    host,
+    (shown ? leaves(shown) : []).flatMap((id) => {
+      const run = runOf(tabs.tabs.find((t) => t.id === id)?.url ?? "");
+      return run ? [run] : [];
+    }),
+  );
   // The space around the page and between split panes, and the page's corners (Settings ▸ Appearance ▸ Layout).
   const GAP = settings.pageMargin;
   const PAGE_RADIUS = settings.pageCorners;
+  // Screenshots and recordings (Capture.tsx): the chooser up, the region overlay, a recording running.
+  const [capture, setCapture] = useState<CaptureStep>(null);
+  const recording = useRecording(host);
+  // A tab about to be recorded, and while it records, has square corners so the video is a clean rectangle
+  // (RecordingController.flattenedCard); they come back when the recording ends.
+  const [flatTab, setFlatTab] = useState(false);
+  useEffect(() => {
+    if (!recording) setFlatTab(false);
+  }, [recording]);
   const layout = shown ? paneFrames(shown, area, GAP) : { panes: [], dividers: [] };
 
   useLayoutEffect(() => {
@@ -194,7 +243,7 @@ export function App({ host }: { host: Host }) {
       ...box,
       y: split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y,
       height: split && box.y > area.y ? box.height - HEADER - HEADER_GAP : box.height,
-      radius: PAGE_RADIUS,
+      radius: flatTab ? 0 : PAGE_RADIUS,
     })),
   );
   // A start tab that goes somewhere gets its page now, which is placed by this frame list again.
@@ -258,10 +307,26 @@ export function App({ host }: { host: Host }) {
   }, [downloads, hideArrival]);
   const arrived = arrival && downloads.find((d) => d.id === arrival.id);
   const showArrival = !!arrived && !panel && !bar && !askId && !finding && !showSettings && !switcher && !welcome && !peek;
+  const arrivalUp = showArrival ? arrival?.phase : undefined;
+  // The shell is over the pages while it shows: a click anywhere else lets it go at once, so the next click is the page's.
+  useEffect(() => {
+    if (!arrivalUp) return;
+    const away = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.closest?.(".dl-toast")) return;
+      clearTimeout(arrivalTimer.current);
+      setArrival(undefined);
+    };
+    window.addEventListener("pointerdown", away, true);
+    return () => window.removeEventListener("pointerdown", away, true);
+  }, [arrivalUp]);
 
   const barOpen = bar?.target;
   useLayoutEffect(() => {
-    const box = welcome ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : null));
+    // The region overlay is over the whole window, the page clear beneath it (RegionSelectWindow).
+    if (capture === "region")
+      return command({ type: "overlay.set", rect: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, radius: 0 }, blur: false });
+    const hud = quitHud ? document.querySelector<HTMLElement>(".quit-hud") : null;
+    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : null)));
     if (!box) return command({ type: "overlay.set", rect: null });
     const place = () => {
       const { x, y, width, height } = box.getBoundingClientRect();
@@ -275,6 +340,10 @@ export function App({ host }: { host: Host }) {
           // The blur behind follows the card's own corners (14 for panels, 18 for the command bar, 16 for dialogs…).
           radius: Math.round(parseFloat(getComputedStyle(box).borderTopLeftRadius) || parseFloat(getComputedStyle(box).borderTopRightRadius) || BAR_RADIUS),
         },
+        // The page keeps the keyboard under the quit notice: letting go of the keys must reach it.
+        ...(hud ? { focus: false } : {}),
+        // A download arriving never takes the keyboard from the page; the flying icon has no glass under it.
+        ...(arrivalUp ? { focus: false, blur: arrivalUp !== "fly" } : {}),
       });
     };
     place();
@@ -286,7 +355,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -421,6 +490,7 @@ export function App({ host }: { host: Host }) {
       setShowSettings(true);
     },
     showArchive: () => setShowArchive(true),
+    capture: (step) => activeId && setCapture(step),
     toggleSidebar: () => setCollapsed((now) => !now),
     find: (again) => {
       if (!activeId) return;
@@ -440,7 +510,11 @@ export function App({ host }: { host: Host }) {
     editSpace: (id) => setBar({ target: "space", id }),
     deleteSpace: (id) => void remove(id).catch((error) => console.error(error)),
     hideSidebar: () => setCollapsed(true),
+    editPinned: (id) => setEditPinned(id),
     setConnected: (id, on) => void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: id }, 90_000).catch(() => {}),
+    // macOS openFile: Melon's picker when the Space has a folder, else the system's.
+    openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
+    reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
   };
   const menus = useMenus(menuBase, host, !!switcher, (args) => {
     // The --melon-* launch flags (macOS's test hooks): open a surface for a screenshot. Surfaces with their own state
@@ -460,9 +534,39 @@ export function App({ host }: { host: Host }) {
     if (debug === "commandbar") newTab();
     if (debug === "find") setFinding(true);
     if (debug === "archive") setShowArchive(true);
+    // `--melon-open-feedback=<state>` here: a bare word after a switch would open as an address.
+    const report = args.find((a) => a.startsWith("--melon-open-feedback="))?.split("=")[1] ?? value("--melon-open-feedback");
+    if (report === "form" || report === "sending" || report === "sent") setTimeout(() => setFeedback({ kind: "bug", picture: activeId ? thumbs[activeId] : undefined, demo: report }), 3000);
+    if (args.includes("--melon-open-picker")) setTimeout(() => menus.ctx.openFile?.(), 1500);
     const menu = value("--melon-show-menu");
     if (menu === "main") setTimeout(() => void menus.openMainMenu({ clientX: 172, clientY: 44 }), 600);
   });
+
+  useEffect(() => setQuitHud(menus.holding), [menus.holding]);
+  // A private window opens on the command bar; so does New Blank Window, with the sidebar hidden (macOS).
+  useEffect(() => {
+    const blank = Number(localStorage.getItem(BLANK_WINDOW_KEY) ?? 0);
+    const isBlank = WINDOW_ROLE === "secondary" && Date.now() - blank < 5000;
+    if (isBlank) {
+      localStorage.removeItem(BLANK_WINDOW_KEY);
+      setCollapsed(true);
+    }
+    if (IS_PRIVATE || isBlank) setTimeout(newTab, 300);
+  }, [newTab]);
+  // Links from other apps and a second start of Melon: Little Melon when Settings says so, else tabs.
+  const outside = useRef({ little: settings.linksInLittleMelon, profile: space?.profileId ?? "" });
+  outside.current = { little: settings.linksInLittleMelon, profile: space?.profileId ?? "" };
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type !== "app.open") return;
+        for (const url of e.urls) {
+          if (outside.current.little && /^https?:/i.test(url)) command({ type: "little.open", url, profile: outside.current.profile });
+          else openTabRef.current(url);
+        }
+      }),
+    [host, command],
+  );
 
   return (
     <div
@@ -472,6 +576,7 @@ export function App({ host }: { host: Host }) {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
           "--surface": surface.fill,
           "--grain": surface.grain,
+          ...(surface.grain > 0 ? { "--grain-image": `url(${grainImage().url})`, "--grain-size": grainImage().size } : {}),
           "--page-margin": `${settings.pageMargin}px`,
           "--page-radius": `${settings.pageCorners}px`,
           "--hole": !welcome && area.width ? holeOf(
@@ -542,6 +647,21 @@ export function App({ host }: { host: Host }) {
           connection={connection}
           update={appUpdate.status?.phase === "ready" ? appUpdate.status.release?.version : undefined}
           restartToUpdate={() => void appUpdate.apply(true).then(() => command({ type: "window.close" }))}
+          coreBanner={IS_PRIVATE ? undefined : <CoreStatusBanner status={coreStatus} retry={() => command({ type: "core.retry" })} />}
+          cloudNotice={
+            notice.message && !IS_PRIVATE ? (
+              <CloudNoticeCard
+                key={notice.message.id}
+                message={notice.message}
+                dismiss={() => notice.message && notice.dismiss(notice.message)}
+                open={(url) => {
+                  if (notice.message) notice.clicked(notice.message);
+                  openTab(url, "tab");
+                }}
+              />
+            ) : undefined
+          }
+          crashNotice={crash.crash ? <CrashNoticeRow sending={crash.sending} send={crash.send} dismiss={crash.dismiss} /> : undefined}
           setConnected={(on) => remoteId && void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: remoteId }, 90_000).catch(() => {})}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
@@ -795,6 +915,10 @@ export function App({ host }: { host: Host }) {
             page={page ?? {}}
             extensions={(activeId && extensions[activeId]) || []}
             runExtension={(id, rect) => command({ type: "extension.act", page: activeId ?? "", id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
+            extensionMenu={(id, e) => {
+              const x = activeId ? (extensions[activeId] ?? []).find((y) => y.id === id) : undefined;
+              if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x));
+            }}
             openExtensions={() => {
               setShowControls(false);
               openTab("chrome://extensions", "tab");
@@ -809,16 +933,26 @@ export function App({ host }: { host: Host }) {
               command({ type: "page.print", page: activeId ?? "" });
             }}
             share={() => {
-              if (page?.url) void navigator.clipboard.writeText(page.url).catch(() => {});
+              // The system's share sheet (Windows Share), as macOS's sharing services.
+              if (activeId && page?.url) command({ type: "page.share", page: activeId });
               setShowControls(false);
             }}
             screenshot={() => {
               setShowControls(false);
-              // After the popover is gone, so the picture is of the page alone.
-              setTimeout(() => command({ type: "page.screenshot", page: activeId ?? "" }), 120);
+              setCapture("shot");
+            }}
+            cast={() => {
+              setShowControls(false);
+              command({ type: "capture.cast", page: activeId ?? "" });
+            }}
+            recording={recording}
+            record={() => {
+              setShowControls(false);
+              if (recording) command({ type: "capture.stop", page: activeId ?? "" });
+              else setCapture("record");
             }}
             more={(at) => {
-              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, {}));
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => command({ type: "extension.loadUnpacked", page: activeId }) : undefined }));
             }}
             devtools={() => {
               setShowControls(false);
@@ -827,6 +961,34 @@ export function App({ host }: { host: Host }) {
             permission={(kind, value) => command({ type: "page.permission", page: activeId ?? "", kind, value })}
           />
         </>
+      )}
+      {(capture === "shot" || capture === "record") && activeId && (
+        <CaptureChooser
+          ref={card}
+          step={capture}
+          cancel={() => setCapture(null)}
+          shot={(mode) => {
+            setCapture(mode === "region" ? "region" : null);
+            if (mode === "region") return;
+            // After the chooser is gone, so the picture is of the page alone; an element is picked on the page itself.
+            if (mode === "element") command({ type: "page.focus", page: activeId });
+            setTimeout(() => command({ type: "capture.shot", page: activeId, mode, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 120);
+          }}
+          record={(scope, camera) => {
+            setCapture(null);
+            setFlatTab(scope === "tab");
+            setTimeout(() => command({ type: "capture.record", page: activeId, scope, context: { spaceId: tabs.space, theme: toolThemeFor(space) }, ...(camera ? { camera } : {}) }), 120);
+          }}
+        />
+      )}
+      {capture === "region" && activeId && (
+        <RegionSelect
+          page={(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).find((f) => f.page === activeId) ?? area}
+          done={(rect) => {
+            setCapture(null);
+            if (rect) setTimeout(() => command({ type: "capture.shot", page: activeId, mode: "region", rect, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 60);
+          }}
+        />
       )}
       {showArchive && !bar && (
         <>
@@ -861,7 +1023,22 @@ export function App({ host }: { host: Host }) {
           }}
         />
       )}
-      {menus.holding && <div className="quit-hud">Hold Ctrl+Shift+Q to Quit</div>}
+      {editPinned && tabs.tabs.some((t) => t.id === editPinned) && (
+        <>
+          <div className="scrim dim" onPointerDown={() => setEditPinned(null)} />
+          <EditPinned
+            ref={card as unknown as RefObject<HTMLFormElement>}
+            tab={tabs.tabs.find((t) => t.id === editPinned)!}
+            close={() => setEditPinned(null)}
+            save={(url, name) => {
+              dispatch({ type: "home", id: editPinned, url });
+              dispatch({ type: "rename", id: editPinned, name: name || undefined });
+              setEditPinned(null);
+            }}
+          />
+        </>
+      )}
+      {menus.holding && <div className={`quit-hud${menus.holding === "out" ? " out" : ""}`}>Hold Ctrl+Shift+Q to Quit</div>}
       {welcome && (
         <Onboarding
           ref={card}
@@ -871,6 +1048,34 @@ export function App({ host }: { host: Host }) {
           open={(url) => openTab(url, "tab")}
           finish={() => setWelcome(false)}
         />
+      )}
+      {picker && space && (
+        <>
+          <div className="scrim dim file-picker-dim" onPointerDown={() => setPicker(false)} />
+          <FilePicker
+            ref={card}
+            host={host}
+            spaceId={space.id}
+            remote={space.folder?.ssh}
+            openTool={(kind, params) => {
+              const q = new URLSearchParams(params).toString();
+              openTab(`melon://${kind}/${q ? `?${q}` : ""}`, "tab");
+            }}
+            close={() => setPicker(false)}
+          />
+        </>
+      )}
+      {feedback && (
+        <>
+          <div className="scrim dim" onPointerDown={() => setFeedback(null)} />
+          <FeedbackDialog ref={card} host={host} kind={feedback.kind} picture={feedback.picture} demo={feedback.demo} close={() => setFeedback(null)} />
+        </>
+      )}
+      {checkIn && !feedback && (
+        <>
+          <div className="scrim dim" />
+          <CheckInDialog ref={card} host={host} close={closeCheckIn} />
+        </>
       )}
       {switcher && !bar && (
         <div ref={card} className="switcher" role="listbox">
@@ -977,14 +1182,21 @@ export function App({ host }: { host: Host }) {
                 if (internal === "settings") return setShowSettings(true);
                 if (internal === "start" && how === "here" && bar.target === "current" && active && isStartURL(active.url)) return;
                 if (internal && internal !== "start") url = internal;
-                else if (!internal && isToolURL(url)) return;
-                if (how === "here" && bar.target === "current" && activeId) {
+                // A tool's address opens that tool's tab (macOS openToolURL); any other melon:// address goes nowhere.
+                else if (!internal && isToolURL(url)) return void (toolFor(url) && openTab(url, how === "here" ? "tab" : how));
+                // A Favorite or pinned tab keeps its place, as in Arc: another page opens in a new tab (TabModel.openFromAddressBar).
+                const samePage = (a: string, b: string) => a.replace(/#.*$|\/$/g, "") === b.replace(/#.*$|\/$/g, "");
+                const keepsHome = !!active && (active.pinned || active.favorite) && !!active.url && !isStartURL(active.url) && !isToolURL(active.url);
+                if (how === "here" && bar.target === "current" && activeId && keepsHome && !samePage(active!.url, url)) {
+                  openTab(url, "tab");
+                } else if (how === "here" && bar.target === "current" && activeId) {
                   navigate(activeId, url);
                 } else {
                   openTab(url, how);
                 }
               }}
-              openTool={(kind, how) => openTab(toolURL(kind), how)}
+              // Find File… is Melon's file picker, as on macOS.
+              openTool={(kind, how) => (kind === "search" && space?.folder ? setPicker(true) : openTab(toolURL(kind), how))}
               peek={(url) => activeId && command({ type: "page.peek", page: activeId, url })}
               ask={settings.askProvider}
             />

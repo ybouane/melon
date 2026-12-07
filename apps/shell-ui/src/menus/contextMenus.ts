@@ -26,6 +26,8 @@ export interface MenuContext extends CommandContext {
   hideSidebar(): void;
   /** Connects or disconnects a Space on a server. */
   setConnected(space: string, on: boolean): void;
+  /** Edit Pinned Page ▸ Edit…: the pinned tab's address and name. */
+  editPinned?(id: string): void;
   /** The Back or Forward button's right-click: the active page's history on that side (UI/ContentTopBar.swift:98-121). */
   backForwardMenu?(dir: "back" | "forward", at: { clientX: number; clientY: number }): void;
 }
@@ -37,6 +39,8 @@ const close = (ctx: MenuContext, id: string, force = false) => ctx.dispatch({ ty
 
 function duplicate(ctx: MenuContext, tab: Tab): string {
   const id = crypto.randomUUID();
+  // With its Back and Forward lists (macOS TabModel.duplicate).
+  ctx.dispatch({ type: "copySession", from: tab.id, to: id });
   ctx.dispatch({ type: "open", id, url: tab.url, space: tab.space, background: true });
   if (tab.title) ctx.dispatch({ type: "update", id, title: tab.title });
   return id;
@@ -71,8 +75,8 @@ function pinnedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
   }
   const replace: MenuEntry = { label: "Replace Pinned URL with Current", disabled: !away, run: () => ctx.dispatch({ type: "home", id: tab.id, url: tab.url }) };
   if (!isToolURL(tab.url)) {
-    // Edit… is macOS's "Edit Pinned Page" sheet (name and address); not on Windows yet.
-    rows.push({ label: "Edit Pinned Page", submenu: [replace, { label: "Edit…", disabled: true }] });
+    // Edit… is macOS's "Edit Pinned Page" sheet (name and address).
+    rows.push({ label: "Edit Pinned Page", submenu: [replace, { label: "Edit…", disabled: !ctx.editPinned, run: () => ctx.editPinned?.(tab.id) }] });
   } else if (away) {
     rows.push(replace);
   }
@@ -313,8 +317,8 @@ function splitTabMenu(ctx: MenuContext, t: Tab): MenuEntry[] {
   return [
     { label: "Separate from Split View", icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id: t.id }) },
     null,
-    // macOS lists the Mac's sharing services; Windows' share sheet isn't wired yet.
-    { label: "Share", icon: "square.and.arrow.up", disabled: true },
+    // macOS lists the Mac's sharing services; Windows has its share sheet.
+    { label: "Share…", icon: "square.and.arrow.up", disabled: !link || !ctx.pages[t.id], run: () => ctx.command({ type: "page.share", page: t.id }) },
     {
       label: state?.muted ? "Unmute" : "Mute",
       icon: state?.muted ? "speaker.wave.2" : "speaker.slash",

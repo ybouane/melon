@@ -18,6 +18,7 @@ export interface MainMenuState {
   canUpdate: boolean;
   /** Report a Problem / Request a Feature can be sent (Diagnostics.canSend). */
   canSendFeedback: boolean;
+  reportProblem?(kind: "bug" | "feature"): void;
   showLogs?(): void;
   clearHistory(): void;
   /** Edit rows: what the focused page or field does with them. */
@@ -52,7 +53,7 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
       run: () => state.setWarnBeforeQuitting(!state.warnBeforeQuitting),
     },
     // A click quits at once; the key is held when the warning is on (QuitConfirm).
-    { label: "Quit Melon", keys: keysFor("quit"), run: () => ctx.command({ type: "window.close" }) },
+    { label: "Quit Melon", keys: keysFor("quit"), run: () => ctx.command({ type: "app.quit" }) },
   ];
 
   const file: MenuEntry[] = [
@@ -166,8 +167,8 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
     null,
     ...(state.canSendFeedback
       ? [
-          { label: "Report a Problem…", disabled: true },
-          { label: "Request a Feature…", disabled: true },
+          { label: "Report a Problem…", run: () => state.reportProblem?.("bug") },
+          { label: "Request a Feature…", run: () => state.reportProblem?.("feature") },
         ]
       : []),
     { label: "Show Logs in Explorer", disabled: !state.showLogs, run: state.showLogs },
