@@ -4,8 +4,11 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
-import type { Space } from "./spaces.js";
+import { useSetting } from "./settings.js";
+import { accent2Of, accentOf, type Space } from "./spaces.js";
+import { SplitGroupBody } from "./SplitGroup.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
+import "./sidebar-looks.css";
 
 interface Props {
   /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
@@ -70,6 +73,8 @@ function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: bo
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
 export function Sidebar(props: Props) {
   const { tabs, space, page, dispatch } = props;
+  const splitStyle = useSetting("splitTabs");
+  const orbs = useSetting("spaceSwitcher") === "orbs";
   const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
@@ -405,6 +410,43 @@ export function Sidebar(props: Props) {
         {rows.map((group) => {
           const main = group.find((t) => t.id === activeId) ?? group[0]!;
           const others = group.filter((t) => t !== main);
+          const tree = others.length > 0 ? tabs.splits.find((s) => leaves(s).includes(main.id)) : undefined;
+          if (tree) {
+            // The row sits where its first tab is in the list, so a drop "before" it goes before that tab.
+            const lead = here.find((t) => group.includes(t))!;
+            // The pane the split reopens on: the one in front, else the one used last (as macOS's MRU).
+            const focused = group.some((t) => t.id === activeId) ? main : group.reduce((a, b) => ((b.seen ?? 0) > (a.seen ?? 0) ? b : a));
+            const shown = group.some((t) => t.id === activeId);
+            return (
+              <li
+                key={group[0]!.id}
+                {...drag(focused.id)}
+                {...drop(`r${lead.id}`, false, lead.id)}
+                data-over={over === `r${lead.id}` || undefined}
+                className={shown ? "split-group on" : "split-group"}
+                aria-label={`Split view with ${group.length} tabs`}
+                onContextMenu={openMenu(focused)}
+                // Anywhere off a pane opens the split on its focused pane; a pane picks itself.
+                onClick={() => !shown && dispatch({ type: "select", id: focused.id })}
+              >
+                <SplitGroupBody
+                  tree={tree}
+                  tabs={new Map(group.map((t) => [t.id, t]))}
+                  active={activeId}
+                  focused={focused.id}
+                  style={splitStyle}
+                  label={label}
+                  hover={hover}
+                  icon={(t, size) => <TabIcon tab={t} size={size} loading={props.pages[t.id]?.loading} />}
+                  sound={sound}
+                  select={(id) => dispatch({ type: "select", id })}
+                  close={(id) => dispatch({ type: "close", id })}
+                  menu={openMenu}
+                  drag={drag}
+                />
+              </li>
+            );
+          }
           return (
             <li
               key={group[0]!.id}
@@ -474,7 +516,12 @@ export function Sidebar(props: Props) {
       )}
       {props.spaces.length > 1 && (
       <footer>
-        {props.spaces.map((s) => (
+        {props.spaces.map((s) => {
+          const current = s.id === space?.id;
+          // Orbs, as on macOS: a Space without an icon is a quiet dot, and the current one an orb of its own colours
+          // (no plate under it). A Space with an icon shows it either way.
+          const orb = orbs && !s.icon;
+          return (
           <button
             key={s.id}
             title={s.name}
@@ -483,16 +530,26 @@ export function Sidebar(props: Props) {
               const id = e.dataTransfer.getData("text/melon-tab");
               if (id) dispatch({ type: "move", id, space: s.id });
             }}
-            className={s.id === space?.id ? "space selected" : "space"}
+            className={`space${current ? " selected" : ""}${orb ? " orb" : ""}`}
             onClick={() => dispatch({ type: "space", space: s.id })}
             onContextMenu={(e) => {
               e.preventDefault();
               props.editSpace(s.id);
             }}
           >
-            {s.icon || s.name.slice(0, 1).toUpperCase()}
+            {s.icon ||
+              (!orb ? (
+                s.name.slice(0, 1).toUpperCase()
+              ) : current ? (
+                <span className="space-orb" style={{ "--orb-a": accentOf(s), "--orb-b": accent2Of(s) } as React.CSSProperties}>
+                  <i />
+                </span>
+              ) : (
+                <span className="space-dot" />
+              ))}
           </button>
-        ))}
+          );
+        })}
       </footer>
       )}
     </nav>

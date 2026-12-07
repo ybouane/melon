@@ -5,8 +5,9 @@ import { AgentsPane } from "./AgentsSettings.js";
 import { Connections } from "./Connections.js";
 import { callCore } from "./core.js";
 import type { Update } from "./Updates.js";
-import { APPEARANCE_KEYS, ASK_PROVIDERS, DEFAULTS, ENGINES, SPLIT_TAB_STYLES, type AskProvider, type Settings } from "./settings.js";
+import { APPEARANCE_KEYS, ASK_PROVIDERS, DEFAULTS, ENGINES, type AskProvider, type Settings } from "./settings.js";
 import { accentOf, type Space } from "./spaces.js";
+import { SplitStylePicker } from "./SplitGroup.js";
 import {
   Card,
   Field,
@@ -341,16 +342,15 @@ function AppearancePane({ settings, change }: Props) {
               set={(tabDensity) => change({ tabDensity })}
             />
           </Row>
-          <Row icon="orbs" title="Space switcher" unavailable="Icons only on Windows for now.">
+          <Row icon="orbs" title="Space switcher" reset={reset("spaceSwitcher")}>
             <Segmented
               label="Space switcher"
-              disabled
               options={[
                 { id: "tiles", title: "Icons" },
                 { id: "orbs", title: "Orbs" },
               ]}
-              value="tiles"
-              set={() => {}}
+              value={settings.spaceSwitcher}
+              set={(spaceSwitcher) => change({ spaceSwitcher })}
             />
           </Row>
           <Row icon="margin" title="Page margin" reset={reset("pageMargin")}>
@@ -363,13 +363,7 @@ function AppearancePane({ settings, change }: Props) {
       </Section>
       <Section title="Split tabs">
         <Card>
-          <Row
-            icon="split"
-            title="In the sidebar"
-            unavailable="Windows draws every split as one grid-card row for now."
-          >
-            <Segmented label="Split tabs" disabled options={SPLIT_TAB_STYLES} value="card" set={() => {}} />
-          </Row>
+          <SplitStylePicker label="In the sidebar" value={settings.splitTabs} set={(splitTabs) => change({ splitTabs })} />
           <Row icon="header" title="Show a header above each pane" detail="The tab's name, with buttons to take it out of the split or close it." reset={reset("paneHeaders")}>
             <Toggle label="Show a header above each pane" on={settings.paneHeaders} set={(paneHeaders) => change({ paneHeaders })} />
           </Row>

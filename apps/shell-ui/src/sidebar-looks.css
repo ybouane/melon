@@ -1,0 +1,483 @@
+/*
+ * The sidebar looks Settings ▸ Appearance chooses between, as on macOS: how a split draws (SidebarView.swift's
+ * SplitMapView / SplitRowsView / SplitCardView, SplitTabs.swift) and the Space switcher's Orbs. Sizes are the Mac's
+ * points, in DIPs. The Mac's frame pill (white 16% / black 13%) is the shell's --chosen, its hover --hover.
+ */
+
+/* MARK: Split pill */
+
+/* The whole split: one pill, filled only while the split is on screen (like any tab that isn't current). */
+.sidebar li.split-group {
+  --faint: color-mix(in srgb, var(--text) 52%, transparent);
+  margin: 3px 0;
+  padding: 3px;
+  border-radius: 11px;
+}
+.sidebar li.split-group.on {
+  background: var(--chosen);
+}
+.sidebar li.split-group[data-over] {
+  box-shadow: 0 -2px 0 var(--text);
+}
+.sg-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.split-group .t {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.split-group [role="button"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The ✕ that closes one pane's tab: only under the pointer, after any sound button. */
+.split-group .sg-x {
+  flex: none;
+  order: 4;
+  display: none;
+  place-items: center;
+  color: var(--soft);
+  border-radius: 5px;
+}
+.split-group .sg-x:hover {
+  background: var(--hover) !important;
+}
+.split-group .sg-sound {
+  display: contents;
+}
+.split-group .sound {
+  flex: none;
+}
+
+/* MARK: Mini-map */
+
+/* The panes as nested flex boxes, sized by the split's fractions, 2 apart (as leafRects). */
+.sg-map {
+  display: flex;
+}
+.sg-flex {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.sg-flex.down {
+  flex-direction: column;
+}
+.sg-cell {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  /* A chip decides from its own width whether its title fits. */
+  container-type: inline-size;
+}
+.sg-chip {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--soft);
+}
+.sg-map.compact .sg-chip {
+  padding-left: 7px;
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+/* Only the pane on screen is lit (and one under the pointer): the pill behind already marks the group. */
+.sg-chip:hover {
+  background: var(--hover);
+}
+.sg-chip.on {
+  color: var(--text);
+  background: var(--chosen);
+}
+.sg-chip .t {
+  flex: 1;
+}
+.sg-chip:hover {
+  padding-right: 3px;
+}
+.sg-chip:hover .sg-x {
+  display: grid;
+}
+/* Too narrow for a real word: the icon alone, centred, and the ✕ comes in over the right edge. */
+@container (max-width: 81.9px) {
+  .sg-map:not(.compact) .sg-chip {
+    justify-content: center;
+    padding: 0;
+  }
+  .sg-map:not(.compact) .sg-chip .t,
+  .sg-map:not(.compact) .sg-chip .sound {
+    display: none;
+  }
+  .sg-map:not(.compact) .sg-chip .sg-x {
+    position: absolute;
+    right: 3px;
+  }
+}
+@container (max-width: 73.9px) {
+  .sg-map.compact .sg-chip {
+    justify-content: center;
+    padding: 0;
+  }
+  .sg-map.compact .sg-chip .t,
+  .sg-map.compact .sg-chip .sound {
+    display: none;
+  }
+  .sg-map.compact .sg-chip .sg-x {
+    position: absolute;
+    right: 3px;
+  }
+}
+/* A dense grid never overflows: below this, no ✕ at all. */
+@container (max-width: 45.9px) {
+  .sg-chip:hover .sg-x {
+    display: none;
+  }
+}
+
+/* MARK: Rows */
+
+.sg-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sg-rows-head {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.sg-rows-head .sg-glyph {
+  color: var(--soft);
+}
+.sg-prow {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 9px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--soft);
+}
+.sg-prow .sg-glyph {
+  flex: none;
+  color: var(--text);
+}
+.sg-prow .t {
+  flex: 1;
+}
+.sg-prow:hover {
+  background: var(--hover);
+}
+.sg-prow.on {
+  color: var(--text);
+  background: var(--chosen);
+}
+.sg-prow:hover .sg-x {
+  display: grid;
+}
+
+/* MARK: Grid card */
+
+.sg-card {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px 0 4px;
+}
+.sg-card-grid {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 34px;
+}
+.sg-card-cell {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.sg-card-cell:hover,
+.sg-card-cell.on {
+  background: var(--chosen);
+}
+.sg-card-cell.on {
+  box-shadow: inset 0 0 0 1px var(--faint);
+}
+.sg-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  white-space: nowrap;
+}
+.sg-card-text .t {
+  font-size: 12.5px;
+  color: var(--text);
+}
+.sg-card-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* MARK: Space switcher ▸ Orbs */
+
+/* The current Space is the orb itself, with no plate under it. */
+.sidebar > footer .space.orb.selected,
+.sidebar > footer .space.orb.selected:hover {
+  background: none;
+}
+.sidebar > footer .space.orb:not(.selected):hover {
+  transform: scale(1.06);
+}
+.sidebar > footer .space.orb {
+  display: grid;
+  place-items: center;
+}
+/* A Space without an icon: a quiet dot. */
+.space-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0.42;
+  transition: opacity 0.14s;
+}
+.space.orb:hover .space-dot {
+  opacity: 0.7;
+}
+/* The current Space: its colours as a small lit sphere (the Mac's mesh: the accent lit from the top left, the second
+ * colour pooling at the bottom right, over a deep version of the accent), ringed in the text colour. */
+.space-orb {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 85%, transparent);
+  animation: space-orb-in 0.28s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+.space-orb i {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background:
+    radial-gradient(90% 90% at 12% 0%, color-mix(in srgb, var(--orb-a) 92%, white), transparent 70%),
+    radial-gradient(80% 90% at 95% 100%, var(--orb-b), transparent 72%),
+    radial-gradient(70% 70% at 70% 0%, color-mix(in srgb, var(--orb-a) 70%, var(--orb-b)), transparent 70%),
+    color-mix(in srgb, var(--orb-a) 45%, #0c0c12);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 25%);
+}
+@keyframes space-orb-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-orb {
+    animation: none;
+  }
+}
+
+/* MARK: Settings ▸ Split tabs picker */
+
+.sd .sg-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+.sd .sg-picker-cards {
+  display: flex;
+  gap: 10px;
+}
+.sd .sg-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  text-align: center;
+}
+/* The accent ring sits 3 outside the preview, as the Mac's. */
+.sd .sg-pick-frame {
+  align-self: stretch;
+  padding: 3px;
+  border-radius: 13px;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition: box-shadow 0.12s;
+}
+.sd .sg-pick.on .sg-pick-frame {
+  box-shadow: inset 0 0 0 2px var(--sd-accent);
+}
+/* The default background (Flat, dark, the Mac's preview teal #3E9B8F) with the sidebar drawn on it. */
+.sd .sg-pick-preview {
+  position: relative;
+  display: block;
+  height: 112px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: linear-gradient(170deg, #275a53, #1c423d);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+  transition: box-shadow 0.12s;
+}
+.sd .sg-pick:not(.on):hover .sg-pick-preview {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%);
+}
+.sd .sg-pick-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+.sd .sg-pick.on .sg-pick-title {
+  font-weight: 600;
+}
+.sd .sg-pick-title em {
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--sd-secondary);
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 500;
+}
+.sd .sg-picker-summary {
+  margin: 0;
+  font-size: 11px;
+  color: var(--sd-secondary);
+}
+
+/* The sketch: coloured squares for favicons, bars for titles, in white ink on the dark preview. */
+.sk {
+  position: absolute;
+  inset: 7px 6px auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+}
+.sk i {
+  display: block;
+  flex: none;
+}
+.sk .sk-bar {
+  min-width: 0;
+  border-radius: 99px;
+  background: #fff;
+}
+.sk-tab {
+  height: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 5px;
+}
+.sk-group {
+  padding: 2px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 7%);
+}
+.sk-map {
+  display: flex;
+}
+.sk-map .sg-cell {
+  container-type: inline-size;
+}
+.sk-chip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px 0 4px;
+  border-radius: 3.5px;
+  background: rgb(255 255 255 / 7%);
+}
+.sk-chip.on {
+  background: rgb(255 255 255 / 18%);
+}
+@container (max-width: 34px) {
+  .sk-chip {
+    justify-content: center;
+    padding: 0;
+  }
+  .sk-chip .sk-bar {
+    display: none;
+  }
+}
+.sk-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: #fff;
+}
+.sk-rows-head {
+  height: 8px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+}
+.sk-prow {
+  height: 10px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+  border-radius: 3px;
+}
+.sk-prow.on {
+  background: rgb(255 255 255 / 18%);
+}
+.sk-card {
+  height: 19px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px;
+}
+.sk-card-grid {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 15px;
+}
+.sk-card-grid > i {
+  position: absolute;
+  display: grid !important;
+  place-items: center;
+  border-radius: 1.8px;
+  background: rgb(255 255 255 / 7%);
+}
+.sk-card-grid > i.on {
+  background: rgb(255 255 255 / 18%);
+}
+.sk-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}

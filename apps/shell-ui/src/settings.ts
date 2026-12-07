@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Host, Material } from "@melon/bridge";
 import { accentOf, isLight, type Space } from "./spaces.js";
 
@@ -42,6 +42,10 @@ export interface Settings {
   homepage: string;
   /** The mini apps' theme (terminal, agent, editor…): Match follows the Space's background. */
   toolTheme: "match" | "dark" | "light";
+  /** The Space switcher: the Spaces' icons, or the current Space as an orb of its colours (as on macOS). */
+  spaceSwitcher: "tiles" | "orbs";
+  /** How a split draws in the sidebar. */
+  splitTabs: SplitTabStyle;
 }
 
 export const ASK_PROVIDERS = ["ChatGPT", "Claude", "Perplexity"] as const;
@@ -66,7 +70,7 @@ export function askURL(provider: string, q: string): string | undefined {
  * mark at the end (as on macOS). */
 export const isQuestion = (q: string) => q.trim().split(/\s+/).length >= 5 || q.trim().endsWith("?");
 
-/** How macOS can draw a split in the sidebar (Settings ▸ Appearance ▸ Split tabs); Windows has the grid card only. */
+/** How a split draws in the sidebar (Settings ▸ Appearance ▸ Split tabs), as on macOS. */
 export type SplitTabStyle = "hybrid" | "map" | "rows" | "card";
 export const SPLIT_TAB_STYLES: { id: SplitTabStyle; title: string; summary: string }[] = [
   { id: "hybrid", title: "Hybrid", summary: "Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix." },
@@ -103,6 +107,8 @@ export const DEFAULTS: Settings = {
   askProvider: "ChatGPT",
   homepage: "melon://start",
   toolTheme: "match",
+  spaceSwitcher: "tiles",
+  splitTabs: "hybrid",
 };
 
 /** What Settings ▸ Appearance ▸ Reset Appearance to Defaults puts back. */
@@ -114,6 +120,8 @@ export const APPEARANCE_KEYS = [
   "pageCorners",
   "paneHeaders",
   "toolTheme",
+  "spaceSwitcher",
+  "splitTabs",
   "material",
   "tint",
   "grain",
@@ -125,6 +133,19 @@ function load(): Settings {
   } catch {
     return DEFAULTS;
   }
+}
+
+// The settings as last saved, for parts of the UI that read one look setting without App passing it down.
+let live = load();
+const watchers = new Set<() => void>();
+const watch = (changed: () => void) => {
+  watchers.add(changed);
+  return () => void watchers.delete(changed);
+};
+
+/** One setting, kept current as Settings changes it. */
+export function useSetting<K extends keyof Settings>(key: K): Settings[K] {
+  return useSyncExternalStore(watch, () => live[key]);
 }
 
 export const searchURL = (s: Settings) => (ENGINES.find((e) => e.name === s.engine) ?? ENGINES[0]).url;
@@ -139,7 +160,11 @@ export function toolThemeFor(space: Space | undefined): "light" | "dark" {
 /** With `host`, Chromium's search-suggestions preference follows the setting (every Space's profile). */
 export function useSettings(apply: (material: Material) => void, host?: Host) {
   const [settings, setSettings] = useState(load);
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(settings)), [settings]);
+  useEffect(() => {
+    localStorage.setItem(KEY, JSON.stringify(settings));
+    live = settings;
+    watchers.forEach((changed) => changed());
+  }, [settings]);
   useEffect(() => apply(settings.material), [apply, settings.material]);
   useEffect(() => host?.send({ type: "prefs.set", name: "searchSuggestions", value: settings.searchSuggestions }), [host, settings.searchSuggestions]);
   const change = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
