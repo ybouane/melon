@@ -6,6 +6,8 @@ type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "fold
 
 interface Props {
   items: readonly DownloadState[];
+  /** Where it opens: under the downloads button (App's anchorFor). */
+  at?: { left: number; top: number };
   act(id: string, action: Action): void;
 }
 
@@ -61,8 +63,9 @@ const KIND: Record<string, string> = {
   xls: "sheet", xlsx: "sheet", csv: "sheet", mp4: "video", mov: "video", mkv: "video", mp3: "audio", wav: "audio",
 };
 
-/** A page with its corner folded, its kind drawn on it, and the download's state as a badge. */
-function FileTile({ name, state }: { name: string; state: DownloadState["state"] }) {
+/** A page with its corner folded, its kind drawn on it, and the download's state as a badge (DownloadThumb): a progress
+ * ring while it runs or waits, the failure mark when it failed. */
+export function FileTile({ name, state, progress }: { name: string; state: DownloadState["state"]; progress: number }) {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const kind = KIND[ext] ?? "file";
   return (
@@ -84,48 +87,92 @@ function FileTile({ name, state }: { name: string; state: DownloadState["state"]
           </text>
         )}
       </svg>
-      {state === "active" && <i className="badge spin" />}
-      {state === "paused" && (
-        <i className="badge paused">
-          <Icon name="pause.fill" size={8} />
+      {(state === "active" || state === "paused") && (
+        <i className="badge">
+          <svg className="ring" viewBox="0 0 12 12" aria-hidden="true">
+            <circle className="track" cx="6" cy="6" r="5" />
+            <circle className="done" cx="6" cy="6" r="5" pathLength={1} strokeDasharray={`${Math.max(0.03, progress)} 1`} />
+          </svg>
+          {state === "paused" && <Icon name="pause.fill" size={5.5} weight="black" />}
         </i>
       )}
-      {state === "failed" && <i className="badge failed">!</i>}
+      {(state === "failed" || state === "cancelled") && <i className={state === "cancelled" ? "badge failed cancelled" : "badge failed"}>{state === "cancelled" ? "×" : "!"}</i>}
     </span>
   );
 }
 
 /** The downloads popover, as macOS's: a summary, Clear and the folder, then each download with what can be done. */
-export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act }, ref) {
+export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act, at }, ref) {
+  const [selected, setSelected] = useState<string>();
+  // Clear fades the finished rows out over 0.18 s before they leave the list, as macOS's Clear does.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const speedOf = useSpeeds(items);
   const shown = items.filter((d) => d.state !== "cancelled").slice(0, 12);
   const live = shown.filter((d) => d.state === "active");
   const total = live.reduce((sum, d) => sum + speedOf(d), 0);
   const summary =
     live.length > 0
-      ? `${live.length} ${live.length === 1 ? "download" : "downloads"}${total > 0 ? ` · ${bytes(Math.round(total))}/s` : ""}`
+      ? `${live.length === 1 ? "1 download" : `${live.length} downloads`}${total > 0 ? ` · ${bytes(Math.round(total))}/s` : " in progress"}`
       : shown.length > 0
         ? `${shown.length} ${shown.length === 1 ? "item" : "items"}`
         : "";
   return (
-    <div ref={ref} className="dl-pop" role="dialog" aria-label="Downloads">
+    <div
+      ref={ref}
+      className="dl-pop panel-glass"
+      role="dialog"
+      aria-label="Downloads"
+      style={at}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        // The Mac's keys: ↑ ↓ choose a row, Return opens it, Delete takes it off the list.
+        const i = shown.findIndex((d) => d.id === selected);
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const next = i < 0 ? (e.key === "ArrowDown" ? 0 : shown.length - 1) : Math.max(0, Math.min(shown.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+          setSelected(shown[next]?.id);
+        } else if (e.key === "Enter" && i >= 0) {
+          const d = shown[i]!;
+          act(d.id, d.state === "done" ? "open" : "show");
+        } else if ((e.key === "Delete" || e.key === "Backspace") && i >= 0 && shown[i]!.state !== "active" && shown[i]!.state !== "paused") {
+          act(shown[i]!.id, "remove");
+        }
+      }}
+    >
       <header>
         <div>
           <h3>Downloads</h3>
           {summary && <small>{summary}</small>}
         </div>
-        <button
-          className="pill"
-          disabled={!shown.some((d) => d.state === "done" || d.state === "failed")}
-          onClick={() => shown.filter((d) => d.state === "done" || d.state === "failed").forEach((d) => act(d.id, "remove"))}
-        >
-          Clear
-        </button>
-        <button className="round" aria-label="Show Downloads folder" title="Show Downloads folder" onClick={() => act("", "folder")}>
-          <Icon name="folder" size={15} weight="medium" />
-        </button>
+        <div className="glass-buttons">
+          {shown.some((d) => d.state !== "active" && d.state !== "paused") && (
+            <button
+              className="pill"
+              title="Remove finished downloads from the list"
+              onClick={() => {
+                const done = shown.filter((d) => d.state !== "active" && d.state !== "paused").map((d) => d.id);
+                setLeaving(new Set(done));
+                setTimeout(() => {
+                  done.forEach((id) => act(id, "remove"));
+                  setLeaving(new Set());
+                }, 180);
+              }}
+            >
+              Clear
+            </button>
+          )}
+          <button className="round" aria-label="Show the Downloads folder" title="Show the Downloads folder" onClick={() => act("", "folder")}>
+            <Icon name="folder" size={11.5} weight="medium" />
+          </button>
+        </div>
       </header>
-      {shown.length === 0 && <p className="empty">No downloads</p>}
+      {shown.length === 0 && (
+        <div className="empty">
+          <Icon name="arrow.down.circle" size={26} weight="light" />
+          <b>No downloads yet</b>
+          <span>Files you download appear here.</span>
+        </div>
+      )}
       <ul>
         {shown.map((d) => {
           const going = d.state === "active" || d.state === "paused";
@@ -147,11 +194,14 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
           return (
             <li
               key={d.id}
-              className={d.state}
-              onDoubleClick={() => d.state === "done" && act(d.id, "open")}
-              title={d.state === "done" ? "Double-click to open" : undefined}
+              className={`${d.state}${selected === d.id ? " selected" : ""}${leaving.has(d.id) ? " leaving" : ""}`}
+              onClick={() => {
+                // A click opens a finished file, as on macOS; anything else is just chosen.
+                setSelected(d.id);
+                if (d.state === "done") act(d.id, "open");
+              }}
             >
-              <FileTile name={d.name} state={d.state} />
+              <FileTile name={d.name} state={d.state} progress={d.total > 0 ? d.received / d.total : 0} />
               <div className="what">
                 <strong title={d.path}>{d.name || "Download"}</strong>
                 {going && d.total > 0 && (
@@ -161,6 +211,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                 )}
                 <small className={d.state === "failed" ? "warn" : undefined}>{status}</small>
               </div>
+              <span className="actions" onClick={(e) => e.stopPropagation()}>
               {going && (
                 <>
                   <button
@@ -168,32 +219,46 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                     aria-label={d.state === "paused" ? "Resume" : "Pause"}
                     onClick={() => act(d.id, d.state === "paused" ? "resume" : "pause")}
                   >
-                    <Icon name={d.state === "paused" ? "play.fill" : "pause.fill"} size={12} />
+                    <Icon name={d.state === "paused" ? "play.fill" : "pause.fill"} size={9.5} weight="bold" />
                   </button>
                   <button className="round" aria-label="Cancel" onClick={() => act(d.id, "cancel")}>
-                    <Icon name="xmark" size={11} weight="bold" />
+                    <Icon name="xmark" size={9.5} weight="bold" />
                   </button>
                 </>
               )}
               {d.state === "failed" && (
                 <>
                   <button className="round" aria-label="Retry" onClick={() => act(d.id, "resume")}>
-                    <Icon name="arrow.clockwise" size={12} weight="bold" />
+                    <Icon name="arrow.clockwise" size={9.5} weight="bold" />
                   </button>
                   <button className="round" aria-label="Remove" onClick={() => act(d.id, "remove")}>
-                    <Icon name="xmark" size={11} weight="bold" />
+                    <Icon name="xmark" size={9.5} weight="bold" />
                   </button>
                 </>
               )}
-              {d.state === "done" && (
-                <button className="round reveal" aria-label="Show in folder" title="Show in folder" onClick={() => act(d.id, "show")}>
-                  <Icon name="magnifyingglass" size={12} weight="bold" />
-                </button>
+              {(d.state === "done" || d.state === "cancelled") && (
+                <>
+                  {d.state === "done" && (
+                    <button className="round later" aria-label={`Show in folder ${d.name}`} title="Show in folder" onClick={() => act(d.id, "show")}>
+                      <Icon name="magnifyingglass" size={9.5} weight="bold" />
+                    </button>
+                  )}
+                  <button className="round later" aria-label={`Remove from List ${d.name}`} title="Remove from List" onClick={() => act(d.id, "remove")}>
+                    <Icon name="xmark" size={9.5} weight="bold" />
+                  </button>
+                </>
               )}
+              </span>
             </li>
           );
         })}
       </ul>
+      {/* Older downloads aren't listed: they're in the Downloads folder. */}
+      {items.filter((d) => d.state !== "cancelled").length > shown.length && (
+        <button className="show-all" onClick={() => act("", "folder")}>
+          Show All in File Explorer
+        </button>
+      )}
     </div>
   );
 });

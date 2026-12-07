@@ -145,6 +145,12 @@ enum DesignTokens {
         static let tabSwitcherTint = RGBA(red: 0.1, green: 0.1, blue: 0.1)
         /// Color.primary at that opacity — `macos/Sources/Melon/UI/HoverTip.swift:145`
         static let hoverTipStroke = ToneColor(dark: RGBA(hex: 0xFFFFFF, alpha: 0.16), light: RGBA(hex: 0x000000, alpha: 0.09))
+        /// leading symbol of the glass cards (password Save, prompts) — `macos/Sources/Melon/UI/GlassBackdrop.swift:44-45`
+        static let glassSymbol = ToneColor(dark: RGBA(red: 0.55, green: 0.78, blue: 0.45), light: RGBA(red: 0.2, green: 0.55, blue: 0.24))
+        /// tint of the dialogs' glass, under dialog-bg at dialog-veil — `macos/Sources/Melon/UI/DialogStyle.swift:53`
+        static let dialogGlassTint = RGBA(hex: 0x000000, alpha: 0.25)
+        /// 0.5pt edge round the page card — `macos/Sources/Melon/Browser/TabHostView.swift:827`
+        static let pageHairline = RGBA(hex: 0x000000, alpha: 0.14)
         /// 'Not secure' glyph in the address field — `macos/Sources/Melon/UI/ContentTopBar.swift:137`
         static let insecureOnDark = RGBA(hex: 0xFFC069)
         /// `macos/Sources/Melon/UI/ContentTopBar.swift:137`
@@ -464,6 +470,32 @@ enum DesignTokens {
         static let disabledOpacity: Double = 0.45
         /// `macos/Sources/Melon/UI/ContentTopBar.swift:172`
         static let addressUnfocusedOpacity: Double = 0.8
+        /// panel glass tint alpha = min(panel-glass-tint-max, veil x this) — `macos/Sources/Melon/UI/InWindowPanel.swift:115`
+        static let panelGlassTintScaleDark: Double = 0.75
+        /// `macos/Sources/Melon/UI/InWindowPanel.swift:115`
+        static let panelGlassTintScaleLight: Double = 0.7
+        /// `macos/Sources/Melon/UI/InWindowPanel.swift:115`
+        static let panelGlassTintMax: Double = 0.6
+        /// share of the Space color in a tinted panel's glass (downloads) — `macos/Sources/Melon/UI/InWindowPanel.swift:114`
+        static let panelGlassAccentMix: Double = 0.35
+        /// raised color over the glass of the AppKit cards (password Save, prompts) — `macos/Sources/Melon/UI/GlassBackdrop.swift:18`
+        static let glassCardTintDark: Double = 0.62
+        /// `macos/Sources/Melon/UI/GlassBackdrop.swift:18`
+        static let glassCardTintLight: Double = 0.55
+        /// accent fill behind the permission request at the top of the page controls — `macos/Sources/Melon/UI/PermissionPrompt.swift:259`
+        static let permissionBannerTint: Double = 0.12
+        /// the focused split pane's accent outline — `macos/Sources/Melon/Browser/TabHostView.swift:827`
+        static let splitRingAlpha: Double = 0.7
+        /// `macos/Sources/Melon/Browser/TabHostView.swift:828`
+        static let splitRingWidth: CGFloat = 2
+        /// address loading fill: frame ink at this opacity at its start… — `macos/Sources/Melon/UI/ContentTopBar.swift:594`
+        static let loadFillStart: Double = 0.08
+        /// …and this at its leading edge — `macos/Sources/Melon/UI/ContentTopBar.swift:594`
+        static let loadFillEnd: Double = 0.2
+        /// the 2pt line along its bottom — `macos/Sources/Melon/UI/ContentTopBar.swift:595`
+        static let loadFillLine: Double = 0.55
+        /// `macos/Sources/Melon/UI/ContentTopBar.swift:597`
+        static let loadFillMin: Double = 0.06
     }
 
     enum Radii {
@@ -601,6 +633,12 @@ enum DesignTokens {
         static let findBarLight = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.16), radius: 9, x: 0, y: 5)
         /// CALayer: native glass; offset -8 in y-up = 8 down — `macos/Sources/Melon/UI/InWindowPanel.swift:54-56`
         static let popover = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.22), radius: 22, x: 0, y: 8)
+        /// password Save / prompt cards, dark tone — `macos/Sources/Melon/UI/GlassBackdrop.swift:37-39`
+        static let glassCard = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.35), radius: 18, x: 0, y: 6)
+        /// `macos/Sources/Melon/UI/GlassBackdrop.swift:37-39`
+        static let glassCardLight = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.18), radius: 18, x: 0, y: 6)
+        /// `macos/Sources/Melon/Browser/TabHostView.swift:683-685`
+        static let pageCard = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.2), radius: 4, x: 0, y: 1)
         /// `macos/Sources/Melon/UI/InWindowPanel.swift:54-56`
         static let popoverLegacy = ShadowToken(color: RGBA(hex: 0x000000, alpha: 0.32), radius: 22, x: 0, y: 8)
         /// `macos/Sources/Melon/UI/Brand.swift:160`

@@ -113,6 +113,12 @@ const GLYPHS = {
   "arrow.clockwise": { s: "M12.8 9.3A4.8 4.8 0 1 1 10 4.5M7.8 1.6l2.7 2.7-2.7 2.7", w: "medium" },
   "arrow.up.right": "M3.4 12.6 12.4 3.6M5.4 3.4h7.2v7.2",
   "arrow.down": { s: "M8 1.6v12.6M3.1 9.3 8 14.2l4.9-4.9", w: "semibold" },
+  "arrow.right": "M1.6 8h12.6M9.3 3.1 14.2 8l-4.9 4.9",
+  // The Return key: a hook down and back to the left, with its arrowhead.
+  return: "M13.4 2.6v5.6a1.8 1.8 0 0 1-1.8 1.8H2.8M6.2 6.4 2.6 10l3.6 3.6",
+  "arrow.up": { s: "M8 14.4V1.8M3.1 6.7 8 1.8l4.9 4.9", w: "semibold" },
+  // A U-turn arrow pointing back (Back to Pinned URL).
+  "arrow.uturn.backward": { s: "M5.2 3.4 2.2 6.4l3 3M2.6 6.4h6.9a4 4 0 0 1 0 8H7.4", w: "semibold" },
   "arrow.down.circle": `${circle(8, 8, 6.7)}M8 4.3v7.2M5 8.6l3 3 3-3`,
   "arrow.down.circle.fill": { f: circle(8, 8, 7.1), c: "M8 4.2v7.2M5 8.5l3 3 3-3" },
   "arrow.right.circle": `${circle(8, 8, 6.7)}M4.4 8h7.2M8.4 5l3 3-3 3`,
@@ -177,6 +183,8 @@ const GLYPHS = {
   },
   video: "M1 5c0-1 .8-1.8 1.8-1.8h6.6c1 0 1.8.8 1.8 1.8v6c0 1-.8 1.8-1.8 1.8H2.8C1.8 12.8 1 12 1 11zM11.2 6.8l3-2.1c.4-.3.8 0 .8.4v5.8c0 .4-.4.7-.8.4l-3-2.1",
   mic: `${rr(5.6, 1.1, 4.8, 8.6, 2.4)}M3.5 7.4a4.5 4.5 0 0 0 9 0M8 11.9v2.6M5.7 14.5h4.6`,
+  "mic.fill": { f: rr(5.6, 1.1, 4.8, 8.6, 2.4), s: "M3.5 7.4a4.5 4.5 0 0 0 9 0M8 11.9v2.6M5.7 14.5h4.6" },
+  "video.fill": { f: "M1 5c0-1 .8-1.8 1.8-1.8h6.6c1 0 1.8.8 1.8 1.8v6c0 1-.8 1.8-1.8 1.8H2.8C1.8 12.8 1 12 1 11zM11.9 6.5l2.3-1.8c.4-.3.8 0 .8.4v5.8c0 .4-.4.7-.8.4l-2.3-1.8z" },
   bell: "M8 1.6c-2.6 0-4.4 2.1-4.4 4.7v2.6c0 .9-.4 1.7-1 2.3l-.5.5v.7h11.8v-.7l-.5-.5c-.6-.6-1-1.4-1-2.3V6.3c0-2.6-1.8-4.7-4.4-4.7zM6.3 14.1a1.8 1.8 0 0 0 3.4 0",
   "lock.fill": { s: LOCK_SHACKLE, f: LOCK_BODY, w: "semibold" },
   "lock.open.fill": { s: "M8.6 7.2V4.6a2.8 2.8 0 0 1 5.6 0v1.4", f: rr(1.4, 7, 9.6, 7.8, 1.6), w: "medium" },
@@ -217,6 +225,8 @@ const GLYPHS = {
     os: "M2.6 2.2 13.4 13.8",
   },
   "play.rectangle": { s: rr(0.9, 2.3, 14.2, 11.4, 2.5), f: "M6.3 5.7c0-.5.5-.8.9-.5l3.4 2.3c.4.3.4.8 0 1.1l-3.4 2.3c-.4.3-.9 0-.9-.5z" },
+  // A screen open at its foot, with a triangle rising into it (AirPlay video / Cast).
+  airplayvideo: { s: "M4.6 11.8H2.6c-.9 0-1.6-.7-1.6-1.6V3.4c0-.9.7-1.6 1.6-1.6h10.8c.9 0 1.6.7 1.6 1.6v6.8c0 .9-.7 1.6-1.6 1.6h-2", f: "M7.6 9.3c.2-.3.6-.3.8 0l3 3.8c.2.3 0 .7-.4.7H5c-.4 0-.6-.4-.4-.7z" },
   "tv.and.mediabox": { s: TV, cf: rr(8.4, 8.5, 7.6, 6.3, 1.8), gap: 0, f: rr(9.2, 9.3, 6.3, 4.8, 1.2), c: "M11.2 11.7h2.4", cw: 0.8 },
   pip: `M7.6 11.6H2.7c-1 0-1.8-.8-1.8-1.8V3.9c0-1 .8-1.8 1.8-1.8h8.5c1 0 1.8.8 1.8 1.8v3.4${rr(7.6, 7.4, 7.5, 6.3, 1.6)}`,
   "macwindow.on.rectangle": {
@@ -296,6 +306,53 @@ const GLYPHS = {
   "server.rack": { s: `${rr(1.2, 1.4, 13.6, 3.9, 1.2)}${rr(1.2, 6.05, 13.6, 3.9, 1.2)}${rr(1.2, 10.7, 13.6, 3.9, 1.2)}`, f: `${circle(11.9, 3.35, 0.7)}${circle(11.9, 8, 0.7)}${circle(11.9, 12.65, 0.7)}` },
   laptopcomputer: `${rr(2.4, 2.6, 11.2, 8, 1.2)}M0.8 13h14.4`,
   iphone: `${rr(4.2, 1.2, 7.6, 13.6, 1.8)}M7 3h2`,
+  // Connections window (UI/ConnectionsSettings.swift).
+  "plus.circle": `${circle(8, 8, 6.7)}M8 5v6M5 8h6`,
+  "gearshape.arrow.triangle.2.circlepath": {
+    s: `M2.4 6.6A5.8 5.8 0 0 1 12.8 4.6M13.6 9.4A5.8 5.8 0 0 1 3.2 11.4${circle(8, 8, 1.6)}M8 4.9v1.2M8 9.9v1.2M4.9 8h1.2M9.9 8h1.2`,
+    f: "M14.2 2.2v3.6h-3.6zM1.8 13.8v-3.6h3.6z",
+  },
+  pc: `${rr(1.2, 1.8, 13.6, 9.2, 1.4)}M8 11v2.6M5 13.8h6`,
+  ipad: `${rr(2.4, 1.2, 11.2, 13.6, 1.8)}M7.2 12.6h1.6`,
+  nosign: `${circle(8, 8, 6.7)}M3.3 3.3l9.4 9.4`,
+  "circle.dashed": { d: circle(8, 8, 6.6) },
+  "bolt.fill": { f: "M9.6 1 3 9.2h4.4L6.4 15l6.6-8.4H8.6z" },
+  "doc.on.doc": `${rr(5, 4.2, 8.8, 10.6, 1.6)}M3.2 11.6c-.7-.2-1.2-.8-1.2-1.6V2.8c0-.9.7-1.6 1.6-1.6h5.6c.8 0 1.4.5 1.6 1.2`,
+  "exclamationmark.shield.fill": {
+    f: "M8 1 13.6 3.1v4.3c0 3.6-2.3 6.2-5.6 7.6-3.3-1.4-5.6-4-5.6-7.6V3.1z",
+    c: "M8 4.4v4.2",
+    cf: circle(8, 11, 0.9),
+  },
+  "xmark.circle.fill": { f: circle(8, 8, 7.2), c: "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8", cw: 1.1 },
+  "exclamationmark.circle.fill": { f: circle(8, 8, 7.2), c: "M8 4.2v4.6", cf: circle(8, 11.3, 0.95) },
+  // Settings ▸ Account and the recovery key (UI/AccountSettings.swift, UI/VaultViews.swift).
+  "arrow.triangle.2.circlepath.icloud.fill": {
+    f: "M4.4 13.6a3.6 3.6 0 0 1-.5-7.2 4.6 4.6 0 0 1 8.8-.7 3.9 3.9 0 0 1 .2 7.9z",
+    c: "M5.6 9.2a2.5 2.5 0 0 1 4.4-1.4M10.4 9.6A2.5 2.5 0 0 1 6 11",
+    cf: "M10.9 6.4v2.1H8.8zM5.1 12.4v-2.1h2.1z",
+    cw: 0.8,
+  },
+  // The first-run guide's account step (UI/Onboarding.swift AccountStep).
+  desktopcomputer: `${rr(1, 1.6, 14, 9.6, 1.4)}M1 8.8h14M6.6 11.2l-.6 2.8M9.4 11.2l.6 2.8M4.6 14.2h6.8`,
+  macbook: `${rr(2.6, 3, 10.8, 7.6, 1)}M0.8 12.4h14.4a1 1 0 0 1-1 1H1.8a1 1 0 0 1-1-1z`,
+  "square.and.arrow.down":"M5.4 6H4.2c-1 0-1.8.8-1.8 1.8v5.4c0 1 .8 1.8 1.8 1.8h7.6c1 0 1.8-.8 1.8-1.8V7.8c0-1-.8-1.8-1.8-1.8h-1.2M8 1.2V10M5.4 7.4 8 10l2.6-2.6",
+  "clock.badge.exclamationmark": { s: `${circle(7, 8.6, 5.6)}M7 5.8v2.8h2.3M13.4 1.4v3.4`, f: circle(13.4, 6.9, 0.85) },
+
+  // Menu rows (split menus: UI/SidebarView.swift:998-1072, UI/ContentTopBar.swift:336-344).
+  "speaker.wave.2": `${SPEAKER}M10.6 5.6a3.4 3.4 0 0 1 0 4.8M12.4 3.8a6 6 0 0 1 0 8.4`,
+  "speaker.slash": `${SPEAKER}M1.6 1.6l12.8 12.8`,
+  "rectangle.split.1x2": `${WIDE}M0.9 8h14.2`,
+  "rectangle.split.2x1.slash": `${WIDE}M8 2.3v3.2M8 10.5v3.2M2.4 1.4l11.2 13.2`,
+  "plus.rectangle.on.rectangle": `${rr(3.6, 4.6, 11.4, 9.4, 2)}M2.4 10.8c-.8-.2-1.4-.9-1.4-1.8V3.8c0-1 .8-1.8 1.8-1.8h7.6c.9 0 1.6.6 1.8 1.4M9.3 6.8v5M6.8 9.3h5`,
+  "plus.square.on.square": `${rr(4.6, 4.6, 10.4, 10.4, 2)}M2.6 11.4c-.9-.1-1.6-.9-1.6-1.8V3c0-1.1.9-2 2-2h6.6c.9 0 1.7.7 1.8 1.6M9.8 7.4v4.8M7.4 9.8h4.8`,
+  "arrow.right.square": `${rr(1.6, 1.6, 12.8, 12.8, 2.6)}M4.6 8h6.6M8.6 5.2 11.4 8l-2.8 2.8`,
+  "arrow.down.to.line": "M8 1.8v9M4.4 7.4 8 11l3.6-3.6M2.6 14.2h10.8",
+  "rectangle.badge.minus": `M14.2 7V5c0-1.4-1.1-2.5-2.5-2.5H3.4C2 2.5.9 3.6.9 5v6c0 1.4 1.1 2.5 2.5 2.5h4.4${circle(12, 11.6, 3)}M10.5 11.6h3`,
+  "text.badge.plus": "M1.4 3.4h9.4M1.4 6.6h9.4M1.4 9.8h5.6M1.4 13h4.4M12 8.6v6M9 11.6h6",
+  "rectangle.lefthalf.inset.filled": { s: WIDE, f: rr(2.4, 3.8, 5.2, 8.4, 1.2) },
+  "rectangle.righthalf.inset.filled": { s: WIDE, f: rr(8.4, 3.8, 5.2, 8.4, 1.2) },
+  "rectangle.tophalf.inset.filled": { s: WIDE, f: rr(2.4, 3.8, 11.2, 3.8, 1.2) },
+  "rectangle.bottomhalf.inset.filled": { s: WIDE, f: rr(2.4, 8.4, 11.2, 3.8, 1.2) },
 
   // Windows caption buttons (no macOS counterpart: the traffic lights).
   "window.minimize": { s: "M3 8h10", fixed: 1 },

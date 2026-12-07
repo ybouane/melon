@@ -1,8 +1,19 @@
 import { resolveInput, type Tab } from "@melon/shell-model";
 import { Fragment, forwardRef, useMemo, useState } from "react";
 import { Favicon, Icon, type IconName } from "./icons.js";
+import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } from "./keywordEngines.js";
 import { askURL, isQuestion } from "./settings.js";
 import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
+
+/** Where a row leads, as Arc shows it: no scheme, no "www.", no trailing slash (CommandBar.Row.shownURL). */
+const shortURL = (raw: string) => {
+  try {
+    const u = new URL(raw);
+    return (u.hostname.replace(/^www\./, "") + u.pathname).replace(/\/$/, "");
+  } catch {
+    return raw;
+  }
+};
 
 /** Chrome's own pages, which Melon reuses. */
 const PAGES: { url: string; title: string; icon: IconName }[] = [
@@ -48,6 +59,8 @@ interface Props {
   peek(url: string): void;
   /** Settings ▸ General ▸ Ask questions with ("Off" always searches). */
   ask?: string;
+  /** Chrome's search engines (TemplateURLService), when the engine reports them; Melon's own are always there. */
+  engines?: readonly KeywordEngine[];
   close(): void;
 }
 
@@ -55,11 +68,22 @@ interface Props {
 export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(props, ref) {
   const [text, setText] = useState(props.initial);
   const [picked, setPicked] = useState(0);
+  // Tab-to-search: the engine the bar searches instead of the usual results (CommandBar.engineMode).
+  const [engine, setEngine] = useState<KeywordEngine>();
+  const engines = useMemo(() => engineList(props.engines), [props.engines]);
+  // The engine's own icon when Chrome reports one (the shell can't fetch a site's favicon itself).
+  const engineIcon = (e: KeywordEngine) => e.faviconURL;
   const query = text.trim();
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
     const q = query.toLowerCase();
+    if (engine) {
+      // Only the engine's search for what's typed.
+      if (!query) return [];
+      const url = engineURL(engine, query);
+      return [{ key: `engine:${engine.keyword}`, icon: "magnifyingglass", favicon: engineIcon(engine), title: query, hint: `Search ${engine.name}`, run: () => props.openURL(url, "here") }];
+    }
     if (query && query !== props.initial.trim()) {
       const url = resolveInput(query, props.search);
       const search = url.startsWith(props.search.split("%s")[0]!);
@@ -129,12 +153,17 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     }
     out.push(...shownCommands);
     return out;
-  }, [query, props]);
+  }, [query, props, engine]);
 
   const index = Math.min(picked, rows.length - 1);
+  // The engine Tab would search: what's typed, or the site of the highlighted tab.
+  const tabEngine = engine ? undefined : tabTarget(text, rows[index]?.tab?.url, engines);
   const run = (row: Row | undefined, event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
     if (!row) return;
-    if (row.key === "go") {
+    if (row.key.startsWith("engine:")) {
+      const url = engineURL(engine!, query);
+      props.openURL(url, event.altKey ? "split" : event.ctrlKey || event.metaKey ? "background" : "here");
+    } else if (row.key === "go") {
       const url = resolveInput(query, props.search);
       props.openURL(url, event.altKey ? "split" : event.ctrlKey || event.metaKey ? "background" : "here");
     } else if (row.key.startsWith("chrome://")) {
@@ -148,9 +177,29 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
   return (
     <div
       ref={ref}
-      className="command-bar"
+      className="command-bar glass"
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && tabEngine) {
+          // Tab on text that names an engine searches that engine instead.
+          e.preventDefault();
+          setEngine(tabEngine);
+          setText("");
+          setPicked(0);
+        } else if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          // Otherwise Tab and Shift+Tab move the highlight, and typing stays in the field.
+          e.preventDefault();
+          if (rows.length) setPicked(e.shiftKey ? Math.max(index - 1, 0) : Math.min(index + 1, rows.length - 1));
+        } else if (e.key === "Backspace" && engine && !text) {
+          // Delete on an empty query goes back to the usual results.
+          e.preventDefault();
+          setEngine(undefined);
+        } else if (e.key === "Escape" && engine) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.nativeEvent.stopImmediatePropagation();
+          setEngine(undefined);
+          setText("");
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           setPicked((index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
         } else if (e.key === "Enter") {
@@ -160,45 +209,98 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       }}
     >
       <div className="bar-input">
-        <Icon name="magnifyingglass" size={18} weight="medium" />
+        <Icon name="magnifyingglass" size={16} weight="medium" />
+        {engine && (
+          <span className="engine-chip" aria-label={`Searching ${engine.name}`}>
+            {engineIcon(engine) && <Favicon src={engineIcon(engine)!} size={16} />}
+            {engine.name}
+          </span>
+        )}
         <input
           autoFocus
           value={text}
-          placeholder="Search or enter address..."
+          aria-label={engine ? `Search ${engine.name}` : props.initial ? "Edit address" : "Search or enter address"}
+          placeholder={engine ? "Search…" : "Search or enter address…"}
           onFocus={(e) => e.target.select()}
           onChange={(e) => {
-            setText(e.target.value);
+            const v = e.target.value;
+            // Typing a whole keyword and a space picks that engine, as in Chrome.
+            const typed = !engine && v.endsWith(" ") ? exactEngine(v.slice(0, -1), engines) : undefined;
+            if (typed && v.slice(0, -1).trim() === v.slice(0, -1)) {
+              setEngine(typed);
+              setText("");
+            } else setText(v);
             setPicked(0);
           }}
         />
+        {tabEngine && (
+          <span className="tab-hint" aria-label={`Press Tab to search ${tabEngine.name}`}>
+            Search {tabEngine.name}
+            <span className="key">Tab</span>
+          </span>
+        )}
       </div>
-      <ul className="bar-rows" role="listbox">
-        {rows.map((row, i) => (
-          <Fragment key={row.key}>
-            {row.hint === "Run" && rows[i - 1]?.hint !== "Run" && <li className="bar-section" role="presentation">Commands</li>}
-            <li
-              role="option"
-              aria-selected={i === index}
-              className={i === index ? "bar-row selected" : "bar-row"}
-              onPointerMove={() => setPicked(i)}
-              onClick={(e) => run(row, e)}
-            >
-              {row.favicon ? <Favicon src={row.favicon} size={18} /> : <Icon name={row.icon} size={18} />}
-              <span>{row.title}</span>
-              {i === index && <small className="act">{row.hint}</small>}
-              <em className="ret">↩</em>
-            </li>
-          </Fragment>
-        ))}
-      </ul>
-      <div className="bar-hints">
-        <span>↩ {rows[index]?.hint ?? "Run"}</span>
-        <span>⌥ Split</span>
-        <span>Ctrl New Tab</span>
-        <span className="esc">
-          <kbd>esc</kbd> Close
-        </span>
-      </div>
+      {rows.length > 0 && (
+        <ul className="bar-rows" role="listbox">
+          {rows.map((row, i) => {
+            const role = row.key.startsWith("tab-") ? "tab" : row.key === "go" || row.key === "ask" ? row.key : "command";
+            const prev = rows[i - 1];
+            const prevRole = prev ? (prev.key.startsWith("tab-") ? "tab" : prev.key === "go" || prev.key === "ask" ? prev.key : "command") : undefined;
+            // Headers only for the launcher (nothing typed): "Recent Tabs" and "Commands" (CommandBar.sections).
+            const header = !query && role !== prevRole ? (role === "tab" ? "Recent Tabs" : "Commands") : undefined;
+            const where = row.tab && !toolFor(row.tab.url) && !isStartURL(row.tab.url) ? shortURL(row.tab.url) : "";
+            const selected = i === index;
+            // A tab always says "Switch to Tab"; Ask and search name themselves; the rest only on the chosen row.
+            const showAct = selected || role === "tab" || role === "ask" || row.hint === "Search";
+            return (
+              <Fragment key={row.key}>
+                {header && (
+                  <li className="bar-section" role="presentation">
+                    {header}
+                  </li>
+                )}
+                <li
+                  role="option"
+                  aria-selected={selected}
+                  className={`bar-row${selected ? " selected" : ""}${role === "ask" ? " ask" : ""}`}
+                  onPointerMove={() => setPicked(i)}
+                  onClick={(e) => run(row, e)}
+                >
+                  <span className="lead">{row.favicon ? <Favicon src={row.favicon} size={18} /> : <Icon name={row.icon} size={14} weight="medium" />}</span>
+                  <span className="title">{row.title}</span>
+                  {where && where !== row.title && <span className="where">— {where}</span>}
+                  <span className="fill" />
+                  {showAct && (
+                    <small className="act">
+                      {row.hint}
+                      <Icon name={selected ? "return" : "arrow.right"} size={10} weight="semibold" />
+                    </small>
+                  )}
+                </li>
+              </Fragment>
+            );
+          })}
+        </ul>
+      )}
+      {rows.length > 0 && (
+        <div className="bar-hints">
+          <span>
+            <Icon name="return" size={9} weight="semibold" /> {rows[index]?.hint ?? "Open"}
+          </span>
+          <span>
+            <span className="key">Alt</span> Split
+          </span>
+          <span>
+            <span className="key">Ctrl</span> New Tab
+          </span>
+          <span>
+            <span className="key">Shift</span> Little Melon
+          </span>
+          <span className="grow" />
+          <kbd>esc</kbd>
+          <span>Close</span>
+        </div>
+      )}
     </div>
   );
 });

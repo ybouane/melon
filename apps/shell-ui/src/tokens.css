@@ -51,6 +51,9 @@
   --m-color-tab-switcher-selected: rgb(255 255 255 / 10%);
   --m-color-tab-switcher-tint: rgb(25.5 25.5 25.5);
   --m-color-hover-tip-stroke: rgb(255 255 255 / 16%);
+  --m-color-glass-symbol: rgb(140.25 198.9 114.75);
+  --m-color-dialog-glass-tint: rgb(0 0 0 / 25%);
+  --m-color-page-hairline: rgb(0 0 0 / 14%);
   --m-color-insecure-on-dark: #ffc069;
   --m-color-insecure-on-light: #b4690e;
   --m-color-warning: #ffb86b;
@@ -209,6 +212,19 @@
   --m-metric-brand-press-scale: 0.985;
   --m-metric-disabled-opacity: 0.45;
   --m-metric-address-unfocused-opacity: 0.8;
+  --m-metric-panel-glass-tint-scale-dark: 0.75;
+  --m-metric-panel-glass-tint-scale-light: 0.7;
+  --m-metric-panel-glass-tint-max: 0.6;
+  --m-metric-panel-glass-accent-mix: 0.35;
+  --m-metric-glass-card-tint-dark: 0.62;
+  --m-metric-glass-card-tint-light: 0.55;
+  --m-metric-permission-banner-tint: 0.12;
+  --m-metric-split-ring-alpha: 0.7;
+  --m-metric-split-ring-width: 2px;
+  --m-metric-load-fill-start: 0.08;
+  --m-metric-load-fill-end: 0.2;
+  --m-metric-load-fill-line: 0.55;
+  --m-metric-load-fill-min: 0.06;
   --m-radius-default: 9px;
   --m-radius-small: 7px;
   --m-radius-page: 11px;
@@ -307,6 +323,9 @@
   --m-shadow-find-bar: 0px 5px 18px rgb(0 0 0 / 32%);
   --m-shadow-find-bar-light: 0px 5px 18px rgb(0 0 0 / 16%);
   --m-shadow-popover: 0px 8px 44px rgb(0 0 0 / 22%);
+  --m-shadow-glass-card: 0px 6px 36px rgb(0 0 0 / 35%);
+  --m-shadow-glass-card-light: 0px 6px 36px rgb(0 0 0 / 18%);
+  --m-shadow-page-card: 0px 1px 8px rgb(0 0 0 / 20%);
   --m-shadow-popover-legacy: 0px 8px 44px rgb(0 0 0 / 32%);
   --m-shadow-brand-button: 0px 8px 36px rgb(26 27 29 / 22%);
   --m-shadow-brand-button-hover: 0px 8px 36px rgb(26 27 29 / 32%);
@@ -410,6 +429,7 @@
   --m-color-glass-backdrop: rgb(229.5 229.5 232.05);
   --m-color-sidebar-card-fill: rgb(255 255 255 / 60%);
   --m-color-hover-tip-stroke: rgb(0 0 0 / 9%);
+  --m-color-glass-symbol: rgb(51 140.25 61.2);
 }
 
 @media (prefers-contrast: more) {

@@ -1,36 +1,58 @@
 import type { PaneEdge } from "@melon/shell-model";
 import { showMenu } from "./menu.js";
+import { pageControlsMore, paneMenu } from "./menus/contextMenus.js";
+import { useMenus, type MenuBase } from "./menus/useMenus.js";
+import "./menus/menus.css";
 import type { Host, Material } from "@melon/bridge";
-import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
+import { canSplitPane, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
-import { DEFAULT_BACKGROUND, parseBackground, surfaceFor } from "./spaceBackground.js";
+import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, meshPalette, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { PageControls } from "./PageControls.js";
 import { useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
-import { SettingsPanel } from "./SettingsPanel.js";
+import { SettingsPanel, type SettingsPane } from "./SettingsPanel.js";
 import { searchURL, useSettings } from "./settings.js";
 import { StartPage } from "./StartPage.js";
-import { SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
+import { nudgeEditor, SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
+import { DownloadFly, DownloadToast, FLY_MS } from "./DownloadArrival.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
-import { describe } from "./permissions.js";
+import { ToolbarContext } from "./Toolbar.js";
 import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
 
-/** The window's outline with the page area cut out, as a clip-path. */
-const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
-  `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
-/** The strip above each pane of a split: its tab's name, and closing it. */
-const HEADER_HEIGHT = 28;
-// Between a lower pane's header and its page.
-const HEADER_GAP = 4;
+/** The window's outline with each page cut out, in the pages' rounded corners, as a clip-path: the shell's frame
+ * never covers a page when the shell is raised over the pages for a card. */
+const holeOf = (panes: readonly { x: number; y: number; width: number; height: number }[], r: number) => {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const round = ({ x, y, width: w, height: h }: { x: number; y: number; width: number; height: number }) => {
+    const k = Math.max(0, Math.min(r, w / 2, h / 2));
+    return `M${x + k} ${y}H${x + w - k}A${k} ${k} 0 0 1 ${x + w} ${y + k}V${y + h - k}A${k} ${k} 0 0 1 ${x + w - k} ${y + h}H${x + k}A${k} ${k} 0 0 1 ${x} ${y + h - k}V${y + k}A${k} ${k} 0 0 1 ${x + k} ${y}Z`;
+  };
+  return `path(evenodd, "M0 0H${W}V${H}H0Z${panes.map(round).join("")}")`;
+};
+/** Where a panel opens from its button, as InWindowPanel: right-aligned under it 10 below, or beside a button too far
+ * left for that (the sidebar's). */
+const anchorFor = (selector: string, width: number) => {
+  const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0);
+  if (!el) return undefined;
+  const a = el.getBoundingClientRect();
+  const margin = 8;
+  if (a.right - width < margin) return { left: a.right + margin, top: a.top };
+  return { left: Math.min(a.right - width, window.innerWidth - width - margin), top: a.bottom + 10 };
+};
+/** The row above each pane of a split (Theme.addressRowHeight): its address, and in the focused pane its controls. */
+const HEADER_HEIGHT = 34;
+// Between a lower pane's header and its page: the header row hugs the page, as on macOS.
+const HEADER_GAP = 0;
 // The window's own buttons at the title strip's right end, which a top pane's header stops before.
 const WINDOW_BUTTONS = 3 * 46 + 8;
 const BAR_RADIUS = 12;
@@ -43,6 +65,10 @@ export function App({ host }: { host: Host }) {
   // What the window wears while the Space editor is open: the edited look, before it is saved.
   const [preview, setPreview] = useState<SpaceLook>();
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsPane, setSettingsPane] = useState<SettingsPane>();
+  useEffect(() => {
+    if (!showSettings) setSettingsPane(undefined);
+  }, [showSettings]);
   // The window's material follows the Space's background (below), not Settings alone.
   const keepMaterial = useCallback((_: Material) => {}, []);
   const { settings, change } = useSettings(keepMaterial, host);
@@ -55,6 +81,9 @@ export function App({ host }: { host: Host }) {
   const [showControls, setShowControls] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
   const [collapsed, setCollapsed] = useState(false);
+  // The hidden sidebar floats in over the page while the pointer is at the window's left edge (MainWindowController.swift:2312-2398).
+  const [peek, setPeek] = useState(false);
+  useEffect(() => { if (!collapsed) setPeek(false); }, [collapsed]);
   // The title strip drags the window except where there are buttons and the address field.
   const noDrag = useRef("");
   useEffect(() => {
@@ -94,8 +123,12 @@ export function App({ host }: { host: Host }) {
   const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
-  const background =
-    parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND;
+  // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
+  const reducedTransparency = useReducedTransparency();
+  const background = effectiveBackground(
+    parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
+    reducedTransparency,
+  );
   const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
   // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
   const material: Material = background.style === "glass" ? settings.material : "none";
@@ -177,23 +210,83 @@ export function App({ host }: { host: Host }) {
   const ask = permissions.find((p) => p.page === activeId);
   const save = passwords.find((p) => p.page === activeId);
   const askId = ask?.id ?? (save ? `save:${save.page}` : undefined);
+  // A permission request opens the page controls, where it is answered (macOS's PermissionRequestBanner).
+  useEffect(() => {
+    if (ask) setShowControls(true);
+  }, [ask?.id]);
+  // Panels open from their buttons (InWindowPanel), placed when they open.
+  const [anchor, setAnchor] = useState<{ left: number; top: number }>();
+  useLayoutEffect(() => {
+    if (showControls) setAnchor(anchorFor(".pane-header.current .page-controls, .page-controls", 320));
+    else if (showDownloads) setAnchor(anchorFor(".downloads-button", 384));
+  }, [showControls, showDownloads]);
+  // A download starting: its icon flies into the Downloads button, then a card under the button shows it
+  // (DownloadArrival). Only while nothing else floats over the window, which has one overlay at a time.
+  const [arrival, setArrival] = useState<{ id: string; phase: "fly" | "card" | "leaving"; to: DOMRect }>();
+  const seenDownloads = useRef<Set<string>>();
+  const arrivalHover = useRef(false);
+  const arrivalTimer = useRef<ReturnType<typeof setTimeout>>();
+  const hideArrival = useCallback((after: number) => {
+    clearTimeout(arrivalTimer.current);
+    arrivalTimer.current = setTimeout(() => {
+      if (arrivalHover.current) return;
+      setArrival((a) => (a ? { ...a, phase: "leaving" } : a));
+      arrivalTimer.current = setTimeout(() => setArrival(undefined), 220);
+    }, after);
+  }, []);
+  useEffect(() => {
+    const seen = (seenDownloads.current ??= new Set(downloads.map((d) => d.id)));
+    const fresh = downloads.find((d) => !seen.has(d.id));
+    for (const d of downloads) seen.add(d.id);
+    if (!fresh || fresh.state !== "active") return;
+    // A beat for the Downloads button to appear (it shows with the first download). Not cleared by the next progress
+    // report, which comes sooner.
+    setTimeout(() => {
+      const button = [...document.querySelectorAll<HTMLElement>(".downloads-button")].find((b) => b.getBoundingClientRect().width > 0);
+      if (!button) return;
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      arrivalHover.current = false;
+      setArrival({ id: fresh.id, phase: reduce ? "card" : "fly", to: button.getBoundingClientRect() });
+      clearTimeout(arrivalTimer.current);
+      if (reduce) hideArrival(3000);
+      else
+        arrivalTimer.current = setTimeout(() => {
+          setArrival((a) => (a ? { ...a, phase: "card" } : a));
+          hideArrival(3000);
+        }, FLY_MS - 30);
+    }, 80);
+  }, [downloads, hideArrival]);
+  const arrived = arrival && downloads.find((d) => d.id === arrival.id);
+  const showArrival = !!arrived && !panel && !bar && !askId && !finding && !showSettings && !switcher && !welcome && !peek;
+
   const barOpen = bar?.target;
   useLayoutEffect(() => {
-    const box = welcome ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : card.current;
+    const box = welcome ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : null));
     if (!box) return command({ type: "overlay.set", rect: null });
-    const { x, y, width, height } = box.getBoundingClientRect();
-    command({
-      type: "overlay.set",
-      rect: {
-        x: Math.round(x),
-        y: Math.round(y),
-        width: Math.round(width),
-        height: Math.round(height),
-        // Settings has the macOS dialog's rounder corners.
-        radius: showSettings && box === card.current && !welcome ? 16 : BAR_RADIUS,
-      },
-    });
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome]);
+    const place = () => {
+      const { x, y, width, height } = box.getBoundingClientRect();
+      command({
+        type: "overlay.set",
+        rect: {
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.round(width),
+          height: Math.round(height),
+          // The blur behind follows the card's own corners (14 for panels, 18 for the command bar, 16 for dialogs…).
+          radius: Math.round(parseFloat(getComputedStyle(box).borderTopLeftRadius) || parseFloat(getComputedStyle(box).borderTopRightRadius) || BAR_RADIUS),
+        },
+      });
+    };
+    place();
+    // Again once it has settled: it appears with a small drop, and grows with its content.
+    const observer = new ResizeObserver(place);
+    observer.observe(box);
+    const settled = setTimeout(place, 220);
+    return () => {
+      observer.disconnect();
+      clearTimeout(settled);
+    };
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -224,6 +317,7 @@ export function App({ host }: { host: Host }) {
         setSwitcher(null);
         setShowDownloads(false);
         setShowArchive(false);
+        setShowControls(false);
         setShowSettings(false);
       } else if (name === "settings") setShowSettings(true);
       else if (name === "closeTab" && activeId) dispatch({ type: "close", id: activeId });
@@ -257,39 +351,6 @@ export function App({ host }: { host: Host }) {
     },
     [activeId, active, command, dispatch, newTab, tabs],
   );
-  useEffect(() => host.listen((e) => e.type === "shortcut" && run(e.name)), [host, run]);
-  // The same shortcuts while the UI itself has the keyboard; pages pass theirs through the native shell.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase();
-      const name =
-        key === "escape"
-          ? "dismiss"
-          : e.ctrlKey && e.key === ","
-            ? "settings"
-            : e.ctrlKey &&
-            (e.shiftKey && key === "t"
-              ? "reopenTab"
-              : e.key === "Tab"
-                ? e.shiftKey
-                  ? "prevTab"
-                  : "nextTab"
-                : /^[1-9]$/.test(key)
-                  ? `tab${key}`
-                  : ({ t: "newTab", k: "newTab", l: "location", w: "closeTab", r: "reload", f: "find" } as const)[key as "t"]);
-      if (!name) return;
-      e.preventDefault();
-      run(name);
-    };
-    const onUp = (e: KeyboardEvent) => e.key === "Control" && run("ctrlUp");
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("keyup", onUp);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("keyup", onUp);
-    };
-  }, [run]);
-
   // A new tab, in front, behind the current one, or split with it.
   const openTab = (url: string, how: "here" | "tab" | "background" | "split") => {
     const id = crypto.randomUUID();
@@ -327,15 +388,85 @@ export function App({ host }: { host: Host }) {
     element.onlostpointercapture = () => (element.onpointermove = null);
   };
 
+  /** A new blank pane on a side of a tab (macOS's addPaneOnEdge), focused. */
+  const splitEdge = (target: string, edge: PaneEdge) => {
+    if (!canSplitPane(tabs, target, edge)) return;
+    const id = crypto.randomUUID();
+    dispatch({ type: "open", id, url: "melon://start", background: true });
+    dispatch({ type: "update", id, title: "New Tab" });
+    dispatch({ type: "split", id, target, edge });
+    dispatch({ type: "select", id });
+  };
+
   const splitWithPrevious = () => {
     const onScreenNow = new Set(shown ? leaves(shown) : []);
     const other = [...tabs.tabs].reverse().find((t) => t.space === tabs.space && !onScreenNow.has(t.id));
     if (other && activeId) dispatch({ type: "split", id: other.id, target: activeId, edge: "right" });
   };
 
+  // The shortcut table, the main menu and the context menus all run the same commands (menus/commands.ts).
+  const menuBase: MenuBase = {
+    command,
+    tabs,
+    dispatch,
+    spaces,
+    pages,
+    newTab,
+    openLocation: () => run(active ? "location" : "newTab"),
+    newSpace: () => setBar({ target: "space" }),
+    openTab,
+    navigate,
+    showSettings: (pane) => {
+      setSettingsPane(pane);
+      setShowSettings(true);
+    },
+    showArchive: () => setShowArchive(true),
+    toggleSidebar: () => setCollapsed((now) => !now),
+    find: (again) => {
+      if (!activeId) return;
+      const text = menus.lastFind.current;
+      if (again && text) command({ type: "find.start", page: activeId, text, forward: again === "next" });
+      else setFinding(true);
+    },
+    switcher: (name) => run(name === "switcherNext" ? "nextTab" : name === "switcherPrevious" ? "prevTab" : "ctrlUp"),
+    dismiss: () => run("dismiss"),
+    reload: (id) => command({ type: "page.reload", page: id }),
+    mute: (id, muted) => command({ type: "page.mute", page: id, muted }),
+    // The sidebar fills in its own rename and new-folder rows.
+    renameTab: () => {},
+    renameFolder: () => {},
+    renameSpace: () => {},
+    newFolder: () => {},
+    editSpace: (id) => setBar({ target: "space", id }),
+    deleteSpace: (id) => void remove(id).catch((error) => console.error(error)),
+    hideSidebar: () => setCollapsed(true),
+    setConnected: (id, on) => void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: id }, 90_000).catch(() => {}),
+  };
+  const menus = useMenus(menuBase, host, !!switcher, (args) => {
+    // The --melon-* launch flags (macOS's test hooks): open a surface for a screenshot. Surfaces with their own state
+    // (the guide's --melon-onboarding-step) read them from this event.
+    (window as { melonLaunch?: readonly string[] }).melonLaunch = args;
+    window.dispatchEvent(new CustomEvent("melon:launch", { detail: args }));
+    if (args.includes("--melon-onboarding-step")) setWelcome(true);
+    const value = (flag: string) => {
+      const i = args.indexOf(flag);
+      return i >= 0 ? args[i + 1] : undefined;
+    };
+    const url = value("--melon-open");
+    if (url) openTab(url, "tab");
+    if (args.includes("--melon-open-settings")) menus.ctx.showSettings(value("--melon-settings-pane") as SettingsPane | undefined);
+    if (args.includes("--melon-edit-space") && space) setBar({ target: "space", id: space.id });
+    const debug = value("--melon-debug");
+    if (debug === "commandbar") newTab();
+    if (debug === "find") setFinding(true);
+    if (debug === "archive") setShowArchive(true);
+    const menu = value("--melon-show-menu");
+    if (menu === "main") setTimeout(() => void menus.openMainMenu({ clientX: 172, clientY: 44 }), 600);
+  });
+
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
@@ -343,7 +474,15 @@ export function App({ host }: { host: Host }) {
           "--grain": surface.grain,
           "--page-margin": `${settings.pageMargin}px`,
           "--page-radius": `${settings.pageCorners}px`,
-          "--hole": (ask || save || panel || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
+          "--hole": !welcome && area.width ? holeOf(
+                  (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).filter(
+                    (f) => !isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? ""),
+                  ),
+                  PAGE_RADIUS,
+                ) : "none",
+          // The command bar's selected row: a readable version of the Space's hue (Theme.selectionFill).
+          "--selection": css(meshPalette(preview ? preview.accent : space?.accent, null, false).primary),
+          "--surface-solid": css(frameColor(accentRGB(preview ? preview.accent : space?.accent), background.tone === "light")),
         } as React.CSSProperties
       }
     >
@@ -355,6 +494,17 @@ export function App({ host }: { host: Host }) {
           onClick={() => setCollapsed(!collapsed)}
         >
           <Icon name="sidebar.left" />
+        </button>
+        <button
+          className="toggle menu-button"
+          aria-label="Menu"
+          title={`Menu (Alt+F)`}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            void menus.openMainMenu({ clientX: r.left, clientY: r.bottom + 4 });
+          }}
+        >
+          <Icon name="line.3.horizontal" />
         </button>
         <div className="window-buttons">
           <button aria-label="Minimize" onClick={() => command({ type: "window.minimize" })}>
@@ -371,12 +521,21 @@ export function App({ host }: { host: Host }) {
           </button>
         </div>
       </header>
-      {(
+      {collapsed && !peek && !welcome && <div className="sb-edge" onPointerEnter={() => setPeek(true)} />}
+      <ToolbarContext.Provider
+        value={{
+          asking: !!ask,
+          splitEdge: (edge) => activeId && splitEdge(activeId, edge),
+          canSplit: (edge) => !!activeId && canSplitPane(tabs, activeId, edge),
+        }}
+      >
         <Sidebar
           hideSidebar={() => setCollapsed(true)}
           slot={settings.addressBar === "top" ? slot : undefined}
           addressBar={settings.addressBar}
-          hidden={collapsed}
+          hidden={collapsed && !peek}
+          floating={collapsed && peek}
+          unfloat={() => setPeek(false)}
           tabs={tabs}
           spaces={spaces}
           space={space}
@@ -386,6 +545,9 @@ export function App({ host }: { host: Host }) {
           setConnected={(on) => remoteId && void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: remoteId }, 90_000).catch(() => {})}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
+          renameSpace={(id, name) => void update(id, { name }).catch((error) => console.error(error))}
+          reorderSpaces={(order) => void callCore(host, "spaces.reorder", { order }).then(reload, (error) => console.error(error))}
+          goTo={(id, url) => navigate(id, url)}
           openSettings={() => setShowSettings(true)}
           pages={pages}
           extensions={(activeId && extensions[activeId]) || []}
@@ -394,6 +556,7 @@ export function App({ host }: { host: Host }) {
           dragging={setDragTab}
           mute={(id, muted) => command({ type: "page.mute", page: id, muted })}
           menu={(at, entries) => showMenu(command, at, entries)}
+          menus={menus.ctx}
           page={page}
           dispatch={dispatch}
           newTab={newTab}
@@ -411,7 +574,7 @@ export function App({ host }: { host: Host }) {
           }}
           media={(id, action) => command({ type: "page.media", page: id, action })}
         />
-      )}
+      </ToolbarContext.Provider>
       <main ref={content}>
         {!shown && <StartPage empty search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
         {(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
@@ -430,9 +593,19 @@ export function App({ host }: { host: Host }) {
           ) : null,
         )}
       </main>
+      {/* The page card's soft shadow and hairline, and in a split the focused pane's accent ring (TabHostView). */}
+      {!dragTab &&
+        (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
+          isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") && !(split && f.page === activeId) ? null : (
+            <div
+              key={f.page}
+              className={split && f.page === activeId ? "page-card focused" : "page-card"}
+              style={{ left: f.x, top: f.y, width: f.width, height: f.height }}
+            />
+          ),
+        )}
       {split &&
         HEADER > 0 &&
-        !dragTab &&
         layout.panes.map((p) => {
           const tab = tabs.tabs.find((t) => t.id === p.tab);
           const current = p.tab === activeId;
@@ -445,9 +618,38 @@ export function App({ host }: { host: Host }) {
             <div
               key={p.tab}
               className={current ? "pane-header current" : "pane-header"}
-              style={{ left, top: top ? 10 : p.y, width: Math.max(0, right - left), height: HEADER }}
+              // Hidden, not removed, while a tab is dragged: the header that started the drag must still get its end.
+              style={{ left: left + 8, top: top ? 7 : p.y, width: Math.max(0, right - left - 16), height: HEADER, visibility: dragTab ? "hidden" : undefined }}
               onPointerDown={() => dispatch({ type: "select", id: p.tab })}
+              // Dragging a pane's header moves the pane to an edge of another (TabHostView pane-header drag).
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/melon-tab", p.tab);
+                e.dataTransfer.effectAllowed = "move";
+                setTimeout(() => setDragTab(true));
+              }}
+              onDragEnd={() => {
+                setDragTab(false);
+                setEdge(null);
+              }}
             >
+              {current && (
+                <>
+                  <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })}>
+                    <Icon name="chevron.backward" size={13} weight="medium" />
+                  </button>
+                  <button aria-label="Forward" title="Forward" disabled={!pages[p.tab]?.canGoForward} onClick={() => command({ type: "page.forward", page: p.tab })}>
+                    <Icon name="chevron.forward" size={13} weight="medium" />
+                  </button>
+                  <button
+                    aria-label={pages[p.tab]?.loading ? "Stop Loading" : "Reload"}
+                    title={pages[p.tab]?.loading ? "Stop Loading" : "Reload"}
+                    onClick={() => command({ type: pages[p.tab]?.loading ? "page.stop" : "page.reload", page: p.tab })}
+                  >
+                    <Icon name={pages[p.tab]?.loading ? "xmark" : "arrow.clockwise"} size={13} weight="medium" />
+                  </button>
+                </>
+              )}
               <button
                 className="pill"
                 title={tab?.url}
@@ -459,23 +661,24 @@ export function App({ host }: { host: Host }) {
                 {tab && isStartURL(tab.url) ? "New Tab" : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
               </button>
               {current && (
-                <button aria-label="Page controls" title="Page controls" onClick={() => setShowControls((open) => !open)}>
-                  <Icon name="slider.horizontal.3" size={15} />
+                <button
+                  aria-label="Controls and Extensions"
+                  title="Controls & Extensions"
+                  className={ask ? "page-controls asking" : "page-controls"}
+                  onClick={() => setShowControls((open) => !open)}
+                >
+                  <Icon name="slider.horizontal.3" size={13} weight="medium" />
                 </button>
               )}
               <button
-                aria-label="Split layout"
-                title="Split layout"
+                aria-label="Split options"
+                title="Split options"
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
-                  showMenu(command, { clientX: r.left, clientY: r.bottom + 4 }, [
-                    { label: "Move Out of Split", run: () => dispatch({ type: "unsplit", id: p.tab }) },
-                    null,
-                    { label: "Close Tab", run: () => dispatch({ type: "close", id: p.tab }) },
-                  ]);
+                  showMenu(command, { clientX: r.left, clientY: r.bottom + 4 }, paneMenu(menus.ctx, p.tab));
                 }}
               >
-                <Icon name="square.split.2x2" size={14} />
+                <Icon name="square.split.2x2" size={13} weight="medium" />
               </button>
             </div>
           );
@@ -522,6 +725,7 @@ export function App({ host }: { host: Host }) {
           <div className="scrim" onPointerDown={() => setShowSettings(false)} />
           <SettingsPanel
             ref={card}
+            initialPane={settingsPane}
             host={host}
             update={appUpdate}
             quit={() => command({ type: "window.close" })}
@@ -550,11 +754,31 @@ export function App({ host }: { host: Host }) {
           />
         </>
       )}
+      {showArrival && arrival && arrived && arrival.phase === "fly" && <DownloadFly ref={card} item={arrived} to={arrival.to} />}
+      {showArrival && arrival && arrived && arrival.phase !== "fly" && (
+        <DownloadToast
+          ref={card}
+          item={arrived}
+          under={arrival.to}
+          leaving={arrival.phase === "leaving"}
+          hover={(inside) => {
+            arrivalHover.current = inside;
+            if (inside) clearTimeout(arrivalTimer.current);
+            else hideArrival(1200);
+          }}
+          open={() => {
+            clearTimeout(arrivalTimer.current);
+            setArrival(undefined);
+            setShowDownloads(true);
+          }}
+        />
+      )}
       {showDownloads && !bar && (
         <>
           <div className="scrim" onPointerDown={() => setShowDownloads(false)} />
           <Downloads
             ref={card}
+            at={anchor}
             items={downloads}
             act={(id, action) => host.send({ type: "download.act", id, action })}
           />
@@ -565,6 +789,9 @@ export function App({ host }: { host: Host }) {
           <div className="scrim" onPointerDown={() => setShowControls(false)} />
           <PageControls
             ref={card}
+            at={anchor}
+            request={ask}
+            answer={(allow) => ask && answer(ask.id, allow)}
             page={page ?? {}}
             extensions={(activeId && extensions[activeId]) || []}
             runExtension={(id, rect) => command({ type: "extension.act", page: activeId ?? "", id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
@@ -591,13 +818,7 @@ export function App({ host }: { host: Host }) {
               setTimeout(() => command({ type: "page.screenshot", page: activeId ?? "" }), 120);
             }}
             more={(at) => {
-              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, [
-                { label: "Open Web Store", run: () => openTab("https://chromewebstore.google.com", "tab") },
-                { label: "Manage Extensions", run: () => openTab("chrome://extensions", "tab") },
-                null,
-                { label: "Show History", run: () => openTab("chrome://history", "tab") },
-                { label: "Clear Browsing Data…", run: () => openTab("chrome://settings/clearBrowserData", "tab") },
-              ]);
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, {}));
             }}
             devtools={() => {
               setShowControls(false);
@@ -626,17 +847,21 @@ export function App({ host }: { host: Host }) {
           ref={card}
           at={(() => {
             const f = (JSON.parse(frames) as { page: string; x: number; y: number; width: number }[]).find((p) => p.page === activeId);
-            return f ? { top: f.y + 18, right: Math.max(0, window.innerWidth - (f.x + f.width) + 18) } : undefined;
+            return f ? { top: f.y + 10, right: Math.max(0, window.innerWidth - (f.x + f.width) + 18) } : undefined;
           })()}
           matches={found?.page === activeId ? found.matches : -1}
           active={found?.page === activeId ? found.active : 0}
-          search={(text, forward) => command({ type: "find.start", page: activeId, text, forward })}
+          search={(text, forward) => {
+            menus.search(text);
+            command({ type: "find.start", page: activeId, text, forward });
+          }}
           close={() => {
             command({ type: "find.stop", page: activeId });
             setFinding(false);
           }}
         />
       )}
+      {menus.holding && <div className="quit-hud">Hold Ctrl+Shift+Q to Quit</div>}
       {welcome && (
         <Onboarding
           ref={card}
@@ -667,43 +892,47 @@ export function App({ host }: { host: Host }) {
         </div>
       )}
       {save && !ask && !bar && !panel && !finding && !showSettings && (
-        <div ref={card} className="permission" role="dialog">
-          <p className="who">{save.update ? "Update password?" : "Save password?"}</p>
-          <p>
-            {save.username || "No username"} on {save.site}
-          </p>
-          <div className="buttons" style={{ marginTop: 14 }}>
-            <button onClick={() => passwordAct(save.page, "never")}>Never</button>
-            <button onClick={() => passwordAct(save.page, "dismiss")}>Not now</button>
-            <button className="primary" onClick={() => passwordAct(save.page, "save")}>
+        // PasswordSaveBanner: a glass card over the top right of the page.
+        <div
+          ref={card}
+          className="prompt-card card-glass"
+          role="dialog"
+          aria-label={`${save.update ? "Update" : "Save"} password for ${save.username ? `${save.username} on ` : ""}${save.site}`}
+          tabIndex={-1}
+          onKeyDown={(e) => e.key === "Escape" && passwordAct(save.page, "dismiss")}
+          style={(() => {
+            const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
+            // macOS pins it 16 from the content view's top-right corner, which puts its right edge 8 inside the page's;
+            // here the window's own buttons hold that corner, so it hangs 8 inside the page's top-right instead.
+            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+          })()}
+        >
+          <div className="head">
+            <Icon name="key.fill" size={15} weight="semibold" />
+            {save.update ? "Update password?" : "Save password?"}
+          </div>
+          <p className="sub">{save.username ? `${save.username} · ${save.site}` : save.site}</p>
+          <div className="buttons">
+            <button className="primary" autoFocus onClick={() => passwordAct(save.page, "save")}>
               {save.update ? "Update" : "Save"}
             </button>
+            <button onClick={() => passwordAct(save.page, "dismiss")}>Not now</button>
+            {!save.update && <button onClick={() => passwordAct(save.page, "never")}>Never</button>}
           </div>
-        </div>
-      )}
-      {ask && !bar && !panel && !finding && !showSettings && (
-        <div ref={card} className="permission" role="dialog">
-          <p className="who">{new URL(ask.origin).host || ask.origin}</p>
-          <p>wants to</p>
-          <ul>
-            {ask.kinds.map((kind) => (
-              <li key={kind}>
-                <Icon name={describe(kind).icon} size={16} />
-                {describe(kind).ask}
-              </li>
-            ))}
-          </ul>
-          <div className="buttons">
-            <button onClick={() => answer(ask.id, false)}>Block</button>
-            <button className="primary" onClick={() => answer(ask.id, true)}>
-              Allow
-            </button>
-          </div>
+          <button className="dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => passwordAct(save.page, "dismiss")}>
+            <Icon name="xmark" size={11} weight="semibold" />
+          </button>
         </div>
       )}
       {bar && (
         <>
-          <div className="scrim" onPointerDown={() => setBar(null)} />
+          {/* The command bar dims the window (WindowScrim, 24 %, no fade); the Space editor floats with nothing dimmed. */}
+          <div
+            className={bar.target === "space" ? "scrim" : "scrim dim"}
+            // A click outside the Space editor never discards the edits: the card nudges to say Save or Cancel
+            // (SpaceEditor.swift:190-244).
+            onPointerDown={() => (bar.target === "space" ? nudgeEditor(barBox.current) : setBar(null))}
+          />
           {bar.target === "space" ? (
             <SpaceEditor
               ref={barBox}

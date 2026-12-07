@@ -1,0 +1,1760 @@
+/*
+ * The window chrome over the pages and every floating surface, ported from the macOS views value by value:
+ * the toolbar (ContentTopBar.swift), the page card (TabHostView.swift), the page controls and downloads panels
+ * (InWindowPanel.swift, BrowserControls.swift, DownloadsPopover.swift), the find bar (FindController.swift), the command
+ * bar (CommandBar.swift), the glass cards (GlassBackdrop.swift), the ⌃Tab switcher (TabSwitcher.swift) and the window
+ * dim (WindowScrim.swift). Values come from tokens.css (design/tokens.json); see design/README.md.
+ *
+ * macOS's Liquid Glass is a blur of what's behind with a veil of the surface colour over it. Here the veil is a
+ * translucent fill; what's behind is blurred twice over: the native layer under the overlay's rectangle blurs the pages
+ * (shell_view.cc SetOverlay), and backdrop-filter blurs the shell's own sidebar and frame.
+ */
+
+/* ── Shared ink and glass ──────────────────────────────────────────────────────────────────────────────────────── */
+
+.shell {
+  /* Ink on the Space frame (Theme.frameText…: by whether the frame reads light, the shell's `.light`). */
+  --fr-text: var(--m-color-frame-text-on-dark);
+  --fr-muted: var(--m-color-frame-text-muted-on-dark);
+  --fr-faint: var(--m-color-frame-text-faint-on-dark);
+  --fr-field: var(--m-color-frame-field-on-dark);
+  --fr-field-hover: var(--m-color-frame-field-hover-on-dark);
+  --fr-pill-hover: var(--m-color-frame-pill-hover-on-dark);
+  --fr-pill-active: var(--m-color-frame-pill-active-on-dark);
+  --fr-insecure: var(--m-color-insecure-on-dark);
+  /* Glass: the blur, and how much of the raised colour veils it (InWindowPanel.glassTint, GlassBackdrop). */
+  --glass-filter: blur(30px) saturate(1.6);
+  --card-tint: var(--m-metric-glass-card-tint-dark);
+  --card-shadow: var(--m-shadow-glass-card);
+  --find-shadow: var(--m-shadow-find-bar);
+  /* The glass's lit rim, which Liquid Glass draws itself. */
+  --glass-rim: inset 0 0 0 0.5px var(--m-color-raised-border);
+  /* Liquid Glass frosts what it veils: measured on macOS (same flat Space, dark and white pages behind), a panel at
+     veil 0.72 reads as this colour at this opacity, and the command and find bars (veil 0.84) as the second pair.
+     The veils scale these for other surfaces. */
+  --frost-panel: rgb(62 62 66);
+  --frost-panel-alpha: 0.81;
+  --frost-bar: rgb(53 53 57);
+  --frost-bar-alpha: 0.93;
+}
+.shell.light {
+  --fr-text: var(--m-color-frame-text-on-light);
+  --fr-muted: var(--m-color-frame-text-muted-on-light);
+  --fr-faint: var(--m-color-frame-text-faint-on-light);
+  --fr-field: var(--m-color-frame-field-on-light);
+  --fr-field-hover: var(--m-color-frame-field-hover-on-light);
+  --fr-pill-hover: var(--m-color-frame-pill-hover-on-light);
+  --fr-pill-active: var(--m-color-frame-pill-active-on-light);
+  --fr-insecure: var(--m-color-insecure-on-light);
+  --card-tint: var(--m-metric-glass-card-tint-light);
+  --card-shadow: var(--m-shadow-glass-card-light);
+  --find-shadow: var(--m-shadow-find-bar-light);
+  --frost-panel: rgb(248 241 230);
+  --frost-panel-alpha: 0.76;
+  --frost-bar: rgb(247 247 245);
+  --frost-bar-alpha: 0.96;
+}
+/* Reduce Transparency: the veil goes (nearly) opaque, as Theme.glassSurface does. */
+@media (prefers-reduced-transparency: reduce) {
+  .shell {
+    --glass-filter: none;
+  }
+}
+
+/* Theme.glassSurface(veil:): the raised colour at `--veil` over the glass. */
+.glass {
+  color: var(--m-color-text);
+  background: color-mix(in srgb, var(--frost-bar) calc(min(1, var(--frost-bar-alpha) * var(--veil) / 0.84) * 100%), transparent);
+  backdrop-filter: var(--glass-filter);
+  box-shadow:
+    var(--m-shadow-glass-surface),
+    var(--glass-rim);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .panel-glass,
+  .card-glass {
+    background: color-mix(in srgb, var(--m-color-raised) calc(var(--m-metric-veil-reduce-transparency) * 100%), transparent) !important;
+  }
+}
+/* InWindowPanel: native glass tinted by the raised colour at min(0.6, veil × 0.75 | 0.7), the Space colour mixed in
+   when the panel asks for it (`--panel-tint`). Liquid Glass adds its own frost on top, so the fill is the measured
+   frost (above); a lower veil (downloads 0.58) shows in Liquid Glass as more tint, not as more see-through. */
+.panel-glass {
+  --veil: var(--m-metric-veil-popover);
+  color: var(--m-color-text);
+  border-radius: var(--m-radius-popover);
+  background: color-mix(
+    in srgb,
+    var(--panel-color, var(--frost-panel)) calc(var(--frost-panel-alpha) * 100%),
+    transparent
+  );
+  backdrop-filter: var(--glass-filter);
+  box-shadow:
+    var(--m-shadow-popover),
+    var(--glass-rim);
+}
+/* GlassBackdrop: the password Save banner and prompt cards. */
+.card-glass {
+  color: var(--m-color-text);
+  border-radius: var(--m-radius-toast);
+  background: color-mix(in srgb, var(--m-color-raised) calc(var(--card-tint) * 100%), transparent);
+  backdrop-filter: var(--glass-filter);
+  box-shadow:
+    var(--card-shadow),
+    var(--glass-rim);
+}
+
+/* InWindowPanel appears: a fade with a 5 pt drop, 0.14 s. */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    translate: 0 -5px;
+  }
+}
+/* Dialogs fade in, 0.18 s (DialogStyle, WindowScrim). */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel-glass {
+    animation: panel-in var(--m-motion-panel-in-duration) var(--m-motion-panel-in-easing);
+  }
+  .card-glass {
+    animation: fade-in var(--m-motion-standard-duration) var(--m-motion-standard-easing);
+  }
+}
+
+/* WindowScrim: a click-catcher over the window; it dims only for the command bar (24 %, no fade). Panels and dialogs
+   don't dim on macOS. */
+.scrim {
+  position: fixed;
+  inset: 0;
+}
+.scrim.dim {
+  background: var(--m-color-scrim-command-bar);
+}
+
+/* ── Toolbar (PaneHeader) ──────────────────────────────────────────────────────────────────────────────────────── */
+
+.toolbar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 8px;
+}
+.toolbar .controls {
+  display: flex;
+  gap: 1px;
+}
+/* ChromeButtonStyle: a 30-pt icon button, a hover plate inset by 2, a shrink to 0.92 while pressed. */
+.toolbar button:not(.copy),
+.pane-header > button:not(.pill) {
+  position: relative;
+  width: var(--m-metric-toolbar-button);
+  height: var(--m-metric-toolbar-button);
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--m-radius-chrome-button);
+  color: color-mix(in srgb, var(--fr-text) 82%, transparent);
+  background: none;
+}
+.toolbar button:disabled,
+.pane-header > button:disabled {
+  opacity: 1;
+  color: var(--fr-faint);
+}
+.toolbar button:not(:disabled):hover,
+.pane-header > button:not(:disabled):hover {
+  background: none;
+}
+.toolbar button:not(.copy)::before,
+.pane-header > button:not(.pill)::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--m-radius-chrome-button);
+  background: var(--fr-pill-hover);
+  opacity: 0;
+}
+.toolbar button:not(:disabled):hover::before,
+.pane-header > button:not(:disabled):hover::before {
+  opacity: 1;
+}
+.toolbar button:not(:disabled):active::before,
+.pane-header > button:not(:disabled):active::before {
+  opacity: 1;
+  background: var(--fr-pill-active);
+}
+.toolbar button:not(:disabled):active,
+.pane-header > button:not(:disabled):active {
+  scale: var(--m-metric-press-scale);
+}
+.toolbar button > svg,
+.pane-header > button > svg {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toolbar button,
+  .pane-header > button {
+    transition: scale var(--m-motion-press-duration) var(--m-motion-press-easing);
+  }
+  .toolbar button::before,
+  .pane-header > button::before {
+    transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+  }
+}
+/* A pending permission makes the controls button glow in the accent. */
+.toolbar button.asking,
+.pane-header > button.asking {
+  color: var(--accent);
+}
+.toolbar button.asking::after,
+.pane-header > button.asking::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+/* The address capsule: 28 tall, radius 9, the host in the frame's ink and the path dimmed, a fixed 18-pt slot either
+   side so the address stays centred. */
+.toolbar .address {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  /* Not the sidebar rows' 38 (styles.css `.address, .row`): the capsule is 28 tall. */
+  min-height: 0;
+  height: var(--m-metric-address-field-height);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 var(--m-metric-address-field-padding-x);
+  overflow: hidden;
+  border-radius: var(--m-radius-address-field);
+  font-size: var(--m-font-address-size);
+  color: var(--fr-text);
+  background: var(--fr-field);
+  cursor: default;
+}
+.toolbar .address:hover {
+  background: var(--fr-field-hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toolbar .address {
+    transition: background var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+  }
+}
+.address .slot {
+  position: relative;
+  width: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--fr-muted);
+}
+.address .slot.insecure {
+  color: var(--fr-insecure);
+}
+.address .middle {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.address .text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.address .text .path,
+.address .text.empty {
+  color: var(--fr-faint);
+}
+.address .gap {
+  width: 20px;
+  flex: none;
+}
+/* Copy Link: right before the address, shown while the capsule is hovered and while it says "Copied". */
+.address .copy {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  color: var(--fr-muted);
+  background: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.toolbar .address:hover .copy,
+.address .copy.copied {
+  opacity: 1;
+  pointer-events: auto;
+}
+.address .copy:not(:disabled):hover {
+  background: var(--fr-pill-hover);
+}
+.address .copy:active {
+  scale: var(--m-metric-press-scale);
+}
+.address .copy.copied {
+  color: var(--fr-text);
+}
+.address .copied-tag {
+  position: absolute;
+  left: 23px;
+  top: 50%;
+  translate: 0 -50%;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--surface-solid, #121214);
+  background: var(--fr-text);
+  pointer-events: none;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .address .copy {
+    transition: opacity var(--m-motion-reveal-duration) var(--m-motion-reveal-easing);
+  }
+  .address .copied-tag {
+    animation: copied-in var(--m-motion-reveal-duration) var(--m-motion-reveal-easing);
+  }
+}
+@keyframes copied-in {
+  from {
+    opacity: 0;
+    scale: 0.85;
+    transform-origin: left center;
+  }
+}
+/* Loading sweeps across the address (AddressLoadFill): a gradient of the frame's ink brightening toward its leading
+   edge, with a 2-pt line along its bottom; it fades out when the page is done. */
+.address .load {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--progress, 0) * 100%);
+  pointer-events: none;
+  opacity: 0;
+  background:
+    linear-gradient(var(--fr-load-line), var(--fr-load-line)) bottom / 100% 2px no-repeat,
+    linear-gradient(90deg, var(--fr-load-start), var(--fr-load-end));
+}
+.address .load {
+  --fr-load-start: color-mix(in srgb, var(--fr-text) calc(var(--m-metric-load-fill-start) * 100%), transparent);
+  --fr-load-end: color-mix(in srgb, var(--fr-text) calc(var(--m-metric-load-fill-end) * 100%), transparent);
+  --fr-load-line: color-mix(in srgb, var(--fr-text) calc(var(--m-metric-load-fill-line) * 100%), transparent);
+}
+.address .load.on {
+  opacity: 1;
+}
+/* No progress reported yet: it creeps on its own, slower and slower. */
+.address .load.on.guess {
+  animation: load-guess 8s cubic-bezier(0.1, 0.6, 0.3, 1) forwards;
+}
+@keyframes load-guess {
+  from {
+    width: calc(var(--m-metric-load-fill-min) * 100%);
+  }
+  to {
+    width: 80%;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .address .load {
+    transition:
+      width var(--m-motion-load-progress-duration) var(--m-motion-load-progress-easing),
+      opacity var(--m-motion-load-end-duration) var(--m-motion-load-end-easing);
+  }
+  .address .load.on {
+    transition:
+      width var(--m-motion-load-progress-duration) var(--m-motion-load-progress-easing),
+      opacity var(--m-motion-load-start-duration) var(--m-motion-load-start-easing);
+  }
+}
+/* Pinned extensions. */
+.toolbar .extensions {
+  display: flex;
+  gap: 1px;
+}
+.toolbar .extensions img {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+/* Downloads: arrow.down.circle, filled while one is running; it pops and rings when one arrives (DownloadArrivalPulse). */
+.toolbar .downloads-button {
+  color: var(--fr-muted);
+}
+.toolbar .downloads-button.busy {
+  color: var(--fr-text);
+}
+.downloads-button .ring {
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .downloads-button.arrived > svg {
+    animation:
+      dl-pop var(--m-motion-spring-download-pop-duration) var(--m-motion-spring-download-pop-easing),
+      dl-settle var(--m-motion-spring-download-settle-duration) var(--m-motion-spring-download-settle-easing)
+        var(--m-motion-spring-download-pop-duration);
+  }
+  .downloads-button.arrived .ring {
+    animation: dl-ring 0.65s ease-out;
+  }
+}
+@keyframes dl-pop {
+  from {
+    scale: 1;
+  }
+  to {
+    scale: 1.3;
+  }
+}
+@keyframes dl-settle {
+  from {
+    scale: 1.3;
+  }
+  to {
+    scale: 1;
+  }
+}
+@keyframes dl-ring {
+  from {
+    opacity: 0.9;
+    scale: 0.8;
+  }
+  to {
+    opacity: 0;
+    scale: 1.9;
+  }
+}
+
+/* ── Pane headers of a split ───────────────────────────────────────────────────────────────────────────────────── */
+
+.pane-header {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--fr-muted);
+}
+.pane-header .pill {
+  flex: 1;
+  min-width: 0;
+  height: var(--m-metric-address-field-height);
+  display: block;
+  padding: 0 var(--m-metric-address-field-padding-x);
+  border-radius: var(--m-radius-address-field);
+  font-size: var(--m-font-address-size);
+  line-height: var(--m-metric-address-field-height);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fr-text);
+  background: var(--fr-field);
+  opacity: var(--m-metric-address-unfocused-opacity);
+}
+.pane-header.current .pill {
+  opacity: 1;
+}
+.pane-header .pill .path {
+  color: var(--fr-faint);
+}
+.pane-header .pill:not(:disabled):hover {
+  background: var(--fr-field-hover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pane-header .pill {
+    transition: background var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+  }
+}
+
+/* ── The page card: a soft shadow, a 0.5-pt edge, and in a split the focused pane's accent ring ────────────────── */
+
+.page-card {
+  position: fixed;
+  pointer-events: none;
+  border-radius: var(--page-radius);
+  box-shadow:
+    var(--m-shadow-page-card),
+    0 0 0 var(--m-metric-hairline) var(--m-color-page-hairline);
+}
+.page-card.focused {
+  box-shadow:
+    var(--m-shadow-page-card),
+    0 0 0 var(--m-metric-split-ring-width) color-mix(in srgb, var(--accent) calc(var(--m-metric-split-ring-alpha) * 100%), transparent);
+}
+/* Drop-to-split: a white outline over the pane's edge, in the page's corners (TabHostView DropHint). */
+.edge {
+  position: fixed;
+  border-radius: var(--page-radius);
+}
+.edge.hot {
+  background: rgb(255 255 255 / 12%);
+  outline: 2px solid rgb(255 255 255 / 85%);
+  outline-offset: -2px;
+}
+
+/* ── Page controls (BrowserControlsPopover in an InWindowPanel, 320 wide) ─────────────────────────────────────── */
+
+.controls-pop {
+  position: fixed;
+  z-index: 40;
+  width: var(--m-metric-popover-width);
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+  padding-bottom: 2px;
+  font-size: 12px;
+}
+.controls-pop button {
+  color: inherit;
+  background: none;
+}
+.controls-pop button:not(:disabled):hover {
+  background: none;
+}
+.controls-pop button:disabled {
+  opacity: 0.4;
+}
+/* The live permission request at the top (PermissionRequestBanner). */
+.controls-pop .ask {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--accent) calc(var(--m-metric-permission-banner-tint) * 100%), transparent);
+  border-bottom: 1px solid var(--m-color-separator);
+}
+.controls-pop .ask .what {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.controls-pop .ask .what > span:first-child {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--m-color-elevated);
+}
+.controls-pop .ask .what b {
+  font-weight: 600;
+}
+.controls-pop .ask .answer {
+  display: flex;
+  gap: 8px;
+}
+.controls-pop .ask .answer button {
+  flex: 1;
+  padding: 7px 0;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--m-color-elevated);
+}
+.controls-pop .ask .answer button.allow,
+.controls-pop .ask .answer button.allow:not(:disabled):hover {
+  color: #fff;
+  background: var(--accent);
+}
+.controls-pop .quick {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 12px 12px 10px;
+}
+.controls-pop .quick button {
+  height: 38px;
+  border-radius: var(--m-radius-default);
+  display: grid;
+  place-items: center;
+  color: var(--m-color-text);
+  background: var(--m-color-elevated);
+}
+.controls-pop .quick button:not(:disabled):hover {
+  background: var(--m-color-elevated-hover);
+}
+.controls-pop h6,
+.controls-pop .ext-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 14px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--m-color-text-faint);
+}
+.controls-pop .ext-head {
+  width: 100%;
+  text-align: left;
+}
+.controls-pop .ext-head .manage {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  font-size: 9.5px;
+  font-weight: 500;
+  text-transform: none;
+}
+.controls-pop .ext-head:hover {
+  color: var(--m-color-text-muted);
+}
+.controls-pop .ext-head:hover .manage {
+  display: inline-flex;
+}
+.controls-pop h6 {
+  padding-top: 4px;
+}
+.controls-pop hr {
+  border: 0;
+  border-top: 1px solid var(--m-color-separator);
+  margin: 6px 12px;
+}
+.controls-pop .exts {
+  display: grid;
+  grid-template-columns: repeat(5, 46px);
+  gap: 8px;
+  padding: 0 12px 10px;
+}
+.controls-pop .exts.empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.controls-pop .exts .none {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--m-color-text-muted);
+}
+.controls-pop .exts .none svg {
+  color: var(--m-color-text-faint);
+}
+.controls-pop .exts .tile,
+.controls-pop .exts .add {
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  color: var(--m-color-text-muted);
+  background: var(--m-color-elevated);
+}
+.controls-pop .exts.empty .add {
+  width: 22px;
+  height: 22px;
+  margin-left: 6px;
+  border-radius: 6px;
+  background: none;
+}
+.controls-pop .exts .tile img {
+  width: 22px;
+  height: 22px;
+}
+.controls-pop .exts .tile:not(:disabled):hover,
+.controls-pop .exts .add:not(:disabled):hover {
+  background: var(--m-color-elevated-hover);
+}
+.controls-pop .row {
+  position: relative;
+  /* Not the sidebar rows' 38 (styles.css `.address, .row`): ControlsTapRow is 7 + text + 7. */
+  min-height: 0;
+  overflow: visible;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 14px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--m-color-text);
+}
+.controls-pop .row > svg:first-child {
+  width: 22px;
+  flex: none;
+  color: var(--m-color-text-muted);
+}
+.controls-pop .row .label {
+  flex: 1;
+}
+/* ContentBlockingRow: padding 14 × 5 and a mini switch (.controlSize(.mini), system blue when on). */
+.controls-pop .row.block-ads {
+  padding: 5px 14px 9px;
+}
+.controls-pop .sd-switch {
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 15px;
+  border-radius: 8px;
+  background: var(--m-color-elevated-hover);
+  box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
+}
+/* NSColor.controlAccentColor (system blue): #0A84FF on dark ink, #007AFF on light. */
+.controls-pop .sd-switch.on {
+  background: #0a84ff;
+}
+.shell.light .controls-pop .sd-switch.on {
+  background: #007aff;
+}
+.controls-pop .sd-switch i {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 35%);
+}
+.controls-pop .sd-switch.on i {
+  translate: 11px 0;
+}
+.controls-pop .sd-switch:disabled {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .controls-pop .sd-switch,
+  .controls-pop .sd-switch i {
+    transition:
+      background-color var(--m-motion-switch-duration),
+      translate var(--m-motion-switch-duration) ease-out;
+  }
+}
+/* ControlsTapRow: a hover plate inset by 6. */
+.controls-pop .row.tap::before {
+  content: "";
+  position: absolute;
+  inset: 0 6px;
+  border-radius: var(--m-radius-small);
+  background: var(--m-color-elevated-hover);
+  opacity: 0;
+}
+.controls-pop .row.tap:not(:disabled):hover::before {
+  opacity: 1;
+}
+.controls-pop .row.tap > * {
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .controls-pop .row.tap::before {
+    transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+  }
+}
+.controls-pop .row.disclose {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.controls-pop .row.disclose::before {
+  display: none;
+}
+.controls-pop .row.perm {
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+.controls-pop .faint {
+  color: var(--m-color-text-faint);
+  font-size: 11px;
+  display: inline-flex;
+}
+.controls-pop .chev {
+  display: inline-flex;
+  color: var(--m-color-text-faint);
+}
+.controls-pop .chev.open {
+  rotate: 90deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .controls-pop .chev {
+    transition: rotate 0.16s ease-out;
+  }
+}
+.controls-pop .zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.controls-pop .zoom button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--m-color-text);
+  background: var(--m-color-elevated);
+}
+.controls-pop .zoom button:not(:disabled):hover {
+  background: var(--m-color-elevated-hover);
+}
+.controls-pop .zoom .pct,
+.controls-pop .zoom .pct:not(:disabled):hover {
+  width: 40px;
+  background: none;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--m-color-text-muted);
+}
+.controls-pop .choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.controls-pop select.choice {
+  appearance: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--m-color-text-muted);
+  background: none;
+  border: 0;
+  outline: 0;
+  text-align: right;
+  cursor: default;
+}
+.controls-pop select.choice.allow {
+  color: var(--m-color-status-done-unseen);
+}
+.controls-pop select.choice.block {
+  color: var(--m-color-status-needs-you);
+}
+.controls-pop select.choice option {
+  color: initial;
+}
+.controls-pop .foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 12px;
+}
+.controls-pop .sec {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--m-color-text);
+}
+.controls-pop .sec > svg {
+  color: var(--m-color-text-muted);
+}
+.controls-pop .sec.ok > svg {
+  color: var(--m-color-status-done-unseen);
+}
+.controls-pop .sec.warn > svg {
+  color: var(--m-color-status-needs-you);
+}
+.controls-pop .more {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--m-color-text-muted);
+}
+.controls-pop .more:not(:disabled):hover {
+  background: var(--m-color-elevated-hover);
+}
+
+/* ── Downloads (DownloadsPopover: 384 wide, veil 0.58, the Space colour in the glass) ─────────────────────────── */
+
+.dl-pop {
+  --veil: var(--m-metric-veil-downloads);
+  --panel-color: color-mix(in srgb, var(--frost-panel) calc(100% - var(--m-metric-panel-glass-accent-mix) * 100%), var(--accent));
+  position: fixed;
+  z-index: 40;
+  width: var(--m-metric-popover-width-downloads);
+  max-height: calc(100vh - 60px);
+  display: flex;
+  flex-direction: column;
+}
+.dl-pop button {
+  color: inherit;
+}
+.dl-pop header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px 9px;
+}
+.dl-pop header > div {
+  flex: 1;
+  min-width: 0;
+}
+.dl-pop h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.dl-pop header small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--m-color-text-muted);
+  white-space: nowrap;
+}
+.dl-pop header .glass-buttons {
+  display: flex;
+  gap: 6px;
+}
+/* GlassPillStyle: small interactive-glass capsules, muted ink that brightens on hover. */
+.dl-pop .pill,
+.dl-pop .round {
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--m-color-text-muted);
+  background: var(--m-color-elevated);
+  box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
+}
+.dl-pop .pill {
+  padding: 0 10px;
+}
+.dl-pop .round {
+  width: 26px;
+}
+.dl-pop li .round {
+  width: 24px;
+  height: 24px;
+}
+.dl-pop .pill:not(:disabled):hover,
+.dl-pop .round:not(:disabled):hover {
+  color: var(--m-color-text);
+  background: var(--m-color-elevated-hover);
+}
+.dl-pop .pill:active,
+.dl-pop .round:active {
+  opacity: 0.7;
+}
+.dl-pop .empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px 0 26px;
+  margin: 0;
+}
+.dl-pop .empty svg {
+  color: var(--m-color-text-faint);
+}
+.dl-pop .empty b {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--m-color-text-muted);
+}
+.dl-pop .empty span {
+  font-size: 11px;
+  color: var(--m-color-text-faint);
+}
+.dl-pop ul {
+  margin: 0;
+  padding: 0 6px 6px;
+  list-style: none;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+.dl-pop li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px 7px 8px;
+  border-radius: 10px;
+}
+.dl-pop li.leaving {
+  opacity: 0;
+  transition: opacity 0.18s ease-out;
+}
+.dl-pop li:hover {
+  background: var(--m-color-elevated-hover);
+}
+.dl-pop li.selected {
+  background: var(--m-color-active-pill);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dl-pop li {
+    transition: background var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+  }
+}
+.dl-pop .actions {
+  width: 64px;
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.dl-pop li .later {
+  display: none;
+}
+.dl-pop li:hover .later,
+.dl-pop li.selected .later {
+  display: grid;
+}
+.dl-pop .what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.dl-pop strong {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-pop li.gone strong {
+  color: var(--m-color-text-muted);
+}
+.dl-pop .what small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--m-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-pop .what small.warn {
+  color: var(--m-color-status-needs-you);
+}
+.dl-pop .bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--m-color-active-pill);
+  overflow: hidden;
+}
+.dl-pop .bar div {
+  min-width: 4px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.dl-pop li.paused .bar div {
+  background: var(--m-color-text-faint);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dl-pop .bar div {
+    transition: width var(--m-motion-progress-duration) var(--m-motion-progress-easing);
+  }
+}
+.dl-pop .file {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.dl-pop .file svg {
+  width: 28px;
+  height: 34px;
+  overflow: visible;
+}
+.dl-pop li.active .file svg,
+.dl-pop li.paused .file svg {
+  opacity: 0.75;
+}
+.dl-pop li.gone .file svg {
+  opacity: 0.45;
+}
+.dl-pop .file .sheet {
+  fill: rgb(255 255 255 / 92%);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-pop .file .fold {
+  fill: rgb(0 0 0 / 6%);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-pop .file .mark {
+  fill: none;
+  stroke: rgb(0 0 0 / 38%);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dl-pop .file text {
+  font-size: 4.2px;
+  font-weight: 600;
+  fill: rgb(0 0 0 / 38%);
+}
+/* The state badge (DownloadThumb): a progress ring on the raised colour, or the failure mark. */
+.dl-pop .badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-style: normal;
+  color: var(--m-color-text-muted);
+  background: var(--m-color-raised);
+}
+.dl-pop .badge svg.ring {
+  position: absolute;
+  inset: 2px;
+  width: 12px;
+  height: 12px;
+  rotate: -90deg;
+}
+.dl-pop .badge .track {
+  fill: none;
+  stroke: var(--m-color-active-pill);
+  stroke-width: 2;
+}
+.dl-pop .badge .done {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.dl-pop li.paused .badge .done {
+  stroke: var(--m-color-text-faint);
+}
+.dl-pop .badge.failed {
+  font: 700 10px/1 var(--m-font-system);
+  color: #fff;
+  background: var(--m-color-status-needs-you);
+  box-shadow: 0 0 0 1px var(--m-color-raised);
+}
+.dl-pop .badge.failed.cancelled {
+  background: var(--m-color-text-faint);
+}
+.dl-pop .show-all {
+  margin: 0 14px 10px;
+  align-self: flex-start;
+  font-size: 12px;
+  color: var(--accent);
+}
+.dl-pop .show-all:not(:disabled):hover {
+  background: none;
+  text-decoration: underline;
+}
+
+/* ── Archive (ArchivePopover: an opaque panel on the sidebar's top colour) ─────────────────────────────────────── */
+
+.downloads.archive {
+  position: fixed;
+  left: 12px;
+  bottom: 48px;
+  width: var(--m-metric-popover-width);
+  padding: 12px 10px 6px;
+  border-radius: var(--m-radius-popover);
+  color: var(--m-color-text);
+  background: var(--m-color-sidebar-top);
+  box-shadow:
+    var(--m-shadow-popover),
+    var(--glass-rim);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .downloads.archive {
+    animation: panel-in var(--m-motion-panel-in-duration) var(--m-motion-panel-in-easing);
+  }
+}
+.downloads.archive h3 {
+  margin: 0 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.downloads.archive .empty {
+  margin: 20px 4px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--m-color-text-muted);
+}
+.downloads.archive ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.downloads.archive li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+}
+.downloads.archive .what {
+  flex: 1;
+  min-width: 0;
+}
+.downloads.archive strong,
+.downloads.archive small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.downloads.archive strong {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.downloads.archive small {
+  font-size: 11px;
+  color: var(--m-color-text-muted);
+}
+.downloads.archive li:hover {
+  border-radius: 8px;
+  background: var(--m-color-elevated-hover);
+}
+
+.downloads.archive input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--m-color-text);
+  background: var(--m-color-elevated);
+  border: 0;
+  box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
+}
+.downloads.archive li button.what {
+  background: none;
+  text-align: left;
+  padding: 0;
+}
+.downloads.archive .wide {
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px;
+  font-size: 11px;
+  color: var(--m-color-text-muted);
+  background: none;
+}
+.downloads.archive .wide:not(:disabled):hover {
+  color: var(--m-color-text);
+  background: var(--m-color-elevated-hover);
+}
+
+/* ── Find bar (FindBarView: a 360 × 40 capsule, veil 0.84, radius 12) ─────────────────────────────────────────── */
+
+.findbar {
+  --veil: var(--m-metric-veil-find-bar);
+  position: fixed;
+  z-index: 30;
+  box-sizing: border-box;
+  width: var(--m-metric-find-bar-width);
+  height: var(--m-metric-find-bar-height);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: var(--m-radius-find-bar);
+  font-size: var(--m-font-find-field-size);
+  box-shadow:
+    var(--find-shadow),
+    var(--glass-rim);
+}
+.findbar > svg {
+  color: var(--m-color-text);
+}
+.findbar input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--m-color-text);
+  background: none;
+  border: 0;
+  padding: 0;
+  outline: 0;
+}
+.findbar input::placeholder {
+  color: var(--m-color-text-muted);
+}
+.findbar .count {
+  color: var(--m-color-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.findbar button {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--m-color-text-muted);
+  border-radius: 6px;
+}
+.findbar button:not(:disabled):hover {
+  color: var(--m-color-text);
+  background: var(--m-color-elevated-hover);
+}
+
+/* ── Command bar (CommandBar.swift: 760 wide, radius 18, veil 0.84) ───────────────────────────────────────────── */
+
+.command-bar {
+  --veil: var(--m-metric-veil-command-bar);
+  position: fixed;
+  top: max(80px, 16vh);
+  left: 50%;
+  width: min(var(--m-metric-command-bar-width), calc(100% - 48px));
+  translate: -50% 0;
+  border-radius: var(--m-radius-command-bar);
+  overflow: hidden;
+}
+.bar-input {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--m-metric-command-bar-input-height);
+  padding: 0 var(--m-metric-command-bar-input-padding-x);
+}
+.bar-input > svg {
+  width: 22px;
+  flex: none;
+  color: var(--m-color-text-muted);
+}
+.bar-input input {
+  flex: 1;
+  min-width: 0;
+  font: var(--m-font-command-input-weight) var(--m-font-command-input-size) var(--m-font-system);
+  color: var(--m-color-text);
+  background: none;
+  border: 0;
+  outline: 0;
+  padding: 0;
+}
+.bar-input input::placeholder {
+  color: var(--m-color-text-muted);
+}
+.bar-input input:focus-visible {
+  outline: 0;
+}
+/* Tab-to-search (CommandBar.EngineChip): the engine's name in a 32-tall capsule, 15 semibold, popping in 0.18 s. */
+.bar-input .engine-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font: 600 15px var(--m-font-system);
+  color: var(--m-color-text);
+  background: var(--m-color-elevated);
+  white-space: nowrap;
+}
+.bar-input .engine-chip img {
+  border-radius: 3px;
+}
+@keyframes chip-in {
+  from {
+    opacity: 0;
+    scale: 0.85;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bar-input .engine-chip {
+    animation: chip-in 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+}
+/* "Search ‹engine›" and a Tab key cap, at the field's end (14 faint; the cap 12 semibold muted on elevated, r5). */
+.bar-input .tab-hint {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--m-color-text-faint);
+  white-space: nowrap;
+}
+.bar-input .tab-hint .key {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m-color-text-muted);
+  background: var(--m-color-elevated);
+}
+.bar-rows {
+  display: grid;
+  gap: var(--m-metric-command-bar-row-gap);
+  margin: 0;
+  padding: var(--m-metric-command-bar-list-inset);
+  list-style: none;
+  border-top: var(--m-metric-hairline) solid var(--m-color-separator);
+  overflow-y: auto;
+  /* Nine rows, and half of a tenth peeking when there are more (CommandBar.listHeight). */
+  max-height: calc(var(--m-metric-command-bar-list-inset) * 2 + 9.5 * var(--m-metric-command-bar-row-height) + 9 * var(--m-metric-command-bar-row-gap));
+  scrollbar-width: none;
+}
+.bar-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--m-metric-command-bar-row-height);
+  padding: 0 12px;
+  border-radius: var(--m-radius-command-bar-row);
+  font-size: var(--m-font-command-row-title-size);
+  font-weight: var(--m-font-command-row-title-weight);
+  color: var(--m-color-text);
+}
+.bar-row:hover {
+  background: var(--m-color-elevated-hover);
+}
+.bar-row > .lead {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--m-color-text-muted);
+}
+.bar-row.ask > .lead {
+  color: var(--accent);
+}
+.bar-row > .lead img {
+  border-radius: 4px;
+}
+.bar-row .title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar-row .where {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: clip;
+  font-size: var(--m-font-command-row-detail-size);
+  font-weight: 400;
+  color: var(--m-color-text-faint);
+}
+.bar-row .fill {
+  flex: 1;
+  min-width: 10px;
+}
+.bar-row .act {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--m-color-text-faint);
+}
+.bar-row.selected {
+  font-weight: 600;
+  color: #fff;
+  background: var(--selection, var(--accent));
+}
+.bar-row.selected > .lead,
+.bar-row.selected .where,
+.bar-row.selected .act {
+  color: rgb(255 255 255 / 78%);
+}
+.bar-row.selected > .lead {
+  color: #fff;
+}
+.bar-section {
+  height: var(--m-metric-command-bar-section-height);
+  display: flex;
+  align-items: flex-end;
+  padding: 4px 12px 0;
+  box-sizing: border-box;
+  font-size: var(--m-font-command-section-size);
+  font-weight: var(--m-font-command-section-weight);
+  color: var(--m-color-text-faint);
+}
+.bar-hints {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--m-metric-command-bar-hints-height);
+  padding: 0 16px;
+  font-size: 11px;
+  color: var(--m-color-text-faint);
+  border-top: var(--m-metric-hairline) solid var(--m-color-separator);
+}
+.bar-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.bar-hints .key {
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.bar-hints .grow {
+  flex: 1;
+}
+.bar-hints kbd {
+  font: 500 10px/1.3 var(--m-font-system);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--m-color-elevated);
+}
+
+/* ── Download arrival (DownloadArrival.swift): the flying file icon and the card under the button ─────────────── */
+
+.dl-fly-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.dl-fly {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  opacity: 0;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 25%));
+}
+.dl-fly .file {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+.dl-fly .file svg {
+  width: 36px;
+  height: 44px;
+}
+.dl-fly .file .sheet {
+  fill: rgb(255 255 255 / 92%);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-fly .file .fold {
+  fill: rgb(0 0 0 / 6%);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-fly .file .mark {
+  fill: none;
+  stroke: rgb(0 0 0 / 38%);
+  stroke-width: 1.1;
+}
+.dl-fly .file text {
+  font-size: 4.2px;
+  font-weight: 600;
+  fill: rgb(0 0 0 / 38%);
+}
+/* DownloadToastCard: 280 wide, padding 14 × 12, icon 30, radius 16; in 0.18 s, out 0.22 s. */
+.dl-pop.dl-toast {
+  width: 280px;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  cursor: default;
+}
+.dl-toast .file {
+  width: 30px;
+  height: 30px;
+}
+.dl-toast .file svg {
+  width: 25px;
+  height: 30px;
+}
+.dl-toast strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.dl-toast.leaving {
+  opacity: 0;
+  transition: opacity 0.22s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel-glass.dl-toast {
+    animation: fade-in 0.18s ease-out;
+  }
+}
+
+/* ── Glass cards: the password Save banner (PasswordSaveBanner, 330 wide) ─────────────────────────────────────── */
+
+.prompt-card {
+  position: fixed;
+  top: 56px;
+  right: 24px;
+  z-index: 30;
+  width: 330px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+}
+.prompt-card .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 22px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.prompt-card .head svg {
+  color: var(--m-color-glass-symbol);
+}
+.prompt-card .sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--m-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-card .buttons {
+  display: flex;
+  gap: 8px;
+}
+.prompt-card .buttons button {
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--m-color-text);
+  background: var(--m-color-elevated-hover);
+  box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
+}
+.prompt-card .buttons button:not(:disabled):hover {
+  background: var(--m-color-active-pill);
+}
+.prompt-card .buttons button.primary,
+.prompt-card .buttons button.primary:not(:disabled):hover {
+  margin: 0;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+}
+.prompt-card .dismiss {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--m-color-text-muted);
+}
+.prompt-card .dismiss:not(:disabled):hover {
+  background: var(--m-color-elevated-hover);
+}
+
+/* ── ⌃Tab switcher (TabSwitcher: glass tinted near-black at veil 0.42, radius 24; it appears without animating) ── */
+
+.switcher {
+  --veil: var(--m-metric-veil-tab-switcher);
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  display: flex;
+  gap: 4px;
+  max-width: calc(100% - 60px);
+  padding: 16px;
+  overflow: hidden;
+  border-radius: var(--m-radius-tab-switcher);
+  color: #fff;
+  background: color-mix(in srgb, var(--m-color-tab-switcher-tint) calc(var(--veil) * 100%), transparent);
+  backdrop-filter: var(--glass-filter);
+  box-shadow:
+    var(--m-shadow-glass-surface),
+    inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+}
+.switcher > div {
+  width: var(--m-metric-tab-switcher-card-width);
+  flex: none;
+  display: grid;
+  gap: 9px;
+  padding: 8px;
+  border-radius: var(--m-radius-tab-switcher-card);
+  color: rgb(255 255 255 / 72%);
+}
+.switcher > div.chosen {
+  background: var(--m-color-tab-switcher-selected);
+  color: #fff;
+  font-weight: 600;
+}
+.switcher .thumb {
+  height: var(--m-metric-tab-switcher-card-height);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--m-radius-tab-switcher-thumb);
+  background: rgb(255 255 255 / 8%);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+.switcher .chosen .thumb {
+  box-shadow:
+    0 0 0 2px rgb(255 255 255 / 55%),
+    0 1px 3px rgb(0 0 0 / 25%);
+}
+.switcher .thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.switcher .name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 13px;
+}
+.switcher .name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Reduce Motion turns every animation of the chrome off, as macOS's Motion does ────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  /* Spinners say something is working, so they keep turning (the system's do too). */
+  .shell *:not(.spinner),
+  .shell *::before,
+  .shell *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+  }
+}
