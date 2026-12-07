@@ -331,6 +331,24 @@ const GLYPHS = {
     cf: circle(8, 11, 0.9),
   },
   "xmark.circle.fill": { f: circle(8, 8, 7.2), c: "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8", cw: 1.1 },
+  // Remote setup and connection status (RemoteHostSetup.swift, SidebarView.swift ConnectionTipCard)
+  "questionmark.circle.fill": { f: circle(8, 8, 7.2), c: "M6.2 6.1a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.4", cf: circle(8, 11.6, 0.95), cw: 1.2 },
+  "exclamationmark.octagon.fill": {
+    f: "M5.3 1.1h5.4l3.9 3.9v5.4l-3.9 3.9H5.3l-3.9-3.9V5z",
+    c: "M8 4.4v4.4",
+    cf: circle(8, 11.2, 0.95),
+    cw: 1.25,
+  },
+  eye: `M.9 8C2.6 4.9 5.1 3.3 8 3.3s5.4 1.6 7.1 4.7C13.4 11.1 10.9 12.7 8 12.7S2.6 11.1.9 8z${circle(8, 8, 2.3)}`,
+  "eye.slash": `M2.6 5.6A9 9 0 0 0 .9 8c1.7 3.1 4.2 4.7 7.1 4.7 1 0 2-.2 2.9-.6M5.4 3.8c.8-.3 1.7-.5 2.6-.5 2.9 0 5.4 1.6 7.1 4.7-.5.9-1.1 1.7-1.7 2.3M6.5 6.4a2.3 2.3 0 0 0 3.1 3.2M1.8 1.8l12.4 12.4`,
+  "text.cursor": "M5.6 2h1.2c.7 0 1.2.5 1.2 1.2v9.6c0 .7.5 1.2 1.2 1.2h1.2M10.4 2H9.2C8.5 2 8 2.5 8 3.2M5.6 14h1.2c.7 0 1.2-.5 1.2-1.2M6.2 8h3.6",
+  cloud: CLOUD,
+  wifi: { s: "M1.4 6.1a9.4 9.4 0 0 1 13.2 0M3.6 8.4a6.2 6.2 0 0 1 8.8 0M5.8 10.6a3.1 3.1 0 0 1 4.4 0", f: circle(8, 12.9, 1.1) },
+  "arrow.left.arrow.right": "M1.8 5.3h11.6M10.6 2.5l2.8 2.8-2.8 2.8M14.2 10.7H2.6M5.4 7.9l-2.8 2.8 2.8 2.8",
+  "point.3.connected.trianglepath.dotted": {
+    s: "M8 4.4 4.2 11M8 4.4l3.8 6.6M5.6 12.2h4.8",
+    f: `${circle(8, 3, 1.7)}${circle(3.2, 12.2, 1.7)}${circle(12.8, 12.2, 1.7)}`,
+  },
   "exclamationmark.circle.fill": { f: circle(8, 8, 7.2), c: "M8 4.2v4.6", cf: circle(8, 11.3, 0.95) },
   // Settings ▸ Account and the recovery key (UI/AccountSettings.swift, UI/VaultViews.swift).
   "arrow.triangle.2.circlepath.icloud.fill": {
@@ -379,6 +397,12 @@ const GLYPHS = {
   "exclamationmark.bubble": {
     s: "M3 2.2h10c1 0 1.8.8 1.8 1.8v6.2c0 1-.8 1.8-1.8 1.8H8.2l-3.6 2.6V12H3c-1 0-1.8-.8-1.8-1.8V4c0-1 .8-1.8 1.8-1.8zM8 4.6v3.3",
     f: circle(8, 9.8, 0.85),
+  },
+  // Settings ▸ Privacy ▸ Help improve Melon.
+  "chart.bar.xaxis": `M1.4 14.2h13.2${rr(2.7, 8.6, 2.7, 3.6, 0.7)}${rr(6.65, 5, 2.7, 7.2, 0.7)}${rr(10.6, 1.8, 2.7, 10.4, 0.7)}`,
+  ladybug: {
+    s: `${circle(8, 9.8, 4.7)}M5.7 5.9a2.3 2.3 0 0 1 4.6 0M8 5.1v9.4M1.8 8.6h1.6M12.6 8.6h1.6M2.4 13.1l1.6-.8M13.6 13.1l-1.6-.8`,
+    f: `${circle(5.9, 8.7, 0.75)}${circle(10.1, 8.7, 0.75)}${circle(6.1, 11.8, 0.7)}${circle(9.9, 11.8, 0.7)}`,
   },
   "ladybug.fill": {
     f: `${circle(8, 9.7, 5.1)}${circle(8, 4.1, 2.2)}`,

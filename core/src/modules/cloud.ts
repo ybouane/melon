@@ -10,6 +10,9 @@ import type { RemoteChange, SyncSnapshot } from "../cloud/host.js";
 import { CloudService, type CloudServiceOptions } from "../cloud/service.js";
 import { CloudFeedback } from "../cloud/feedback.js";
 import { CloudMessages } from "../cloud/messages.js";
+import { CloudTelemetry } from "../cloud/telemetry.js";
+import { readFeedConfig } from "../appupdate/updater.js";
+import { arch, release } from "node:os";
 import { VaultFailure, type VaultIdentity } from "../cloud/vault.js";
 import { RecoveryWordsError } from "../cloud/bip39.js";
 import { loadOrCreateDevice } from "../remote/device.js";
@@ -24,6 +27,8 @@ export interface CloudModuleOptions {
   deviceRemoved?: (edPub: string) => Promise<void> | void;
   /** The announcements' pinned key, base64 (tests; default MELON_CLOUD_PUBKEY). */
   publicKey?: () => string | undefined;
+  /** Statistics timing (tests). */
+  telemetry?: { flushAfterMs?: number };
   /** The log attached to reports (tests; default MELON_LOG_FILE). */
   logFile?: () => string | undefined;
     /** Called with the service once built (tests). */
@@ -72,6 +77,9 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
   // Announcements and reports for a shell that doesn't talk to Melon Cloud itself (Windows; the Mac does it in Swift).
   const messages = new CloudMessages(service.client, { home: ctx.config.home, ...(opts.publicKey ? { publicKey: opts.publicKey } : {}) });
   const feedback = new CloudFeedback(service.client, { signedIn: () => !!service.account.session, ...(opts.logFile ? { logFile: opts.logFile } : {}) });
+  // Usage statistics and the crash reports' switch, for the same shell (the Mac keeps both in Swift).
+  const telemetry = new CloudTelemetry(service.client, { home: ctx.config.home, ...opts.telemetry });
+  let launched = false;
 
   const handlers = {
     "cloud.status": () => service.status(),
@@ -83,6 +91,26 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.messages.event": (p: P) => messages.event(str(p.id, "id"), str(p.event, "event")),
     /** Report a Problem / Request a Feature / feedback (`source: "user"`), or a crash (`source: "auto"`): `{id}`. */
     "cloud.feedback": (p: P) => feedback.submit(p ?? {}),
+    /** `{available, enabled, autoSend}`: whether statistics are shared and crash reports sent automatically. */
+    "cloud.telemetry.state": () => telemetry.state(),
+    /** Change `enabled` (statistics) and/or `autoSend` (crash reports); answers the new state. */
+    "cloud.telemetry.set": (p: P) => telemetry.set(p ?? {}),
+    /** Count one event `{name, params?}` (snake_case; short strings, numbers, booleans); nothing unless statistics are on. */
+    "cloud.telemetry.track": (p: P) => (telemetry.track(str(p?.name, "name"), p?.params), {}),
+    /** The launch event (`app_open`), once per run, with the coarse facts the counts are grouped by. */
+    "cloud.telemetry.launch": (p: P) => {
+      if (launched) return {};
+      launched = true;
+      const parts = release().split(".");
+      const appDir = process.env.MELON_APP_DIR;
+      telemetry.track("app_open", {
+        os_version: parts.slice(0, process.platform === "win32" ? 3 : 2).join("."),
+        arch: arch() === "arm64" ? "arm64" : "x64",
+        locale: (typeof p?.locale === "string" ? p.locale : "").split(/[-_]/)[0] ?? "",
+        channel: (appDir && readFeedConfig(appDir).channel) || "stable",
+      });
+      return {};
+    },
 
     // ── account ──
     "cloud.signIn.start": (p: P) => on(() => service.account.start(str(p.email, "email"))),
@@ -130,7 +158,7 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     service,
     handlers: handlers as unknown as Handlers,
     init: () => service.start(),
-    dispose: () => service.dispose(),
+    dispose: () => (telemetry.dispose(), service.dispose()),
   };
 }
 

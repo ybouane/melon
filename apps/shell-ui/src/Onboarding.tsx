@@ -3,6 +3,7 @@ import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { AccountSignInForm, useCloudStatus, type CloudStatus } from "./Account.js";
 import { Icon, type IconName } from "./icons.js";
 import { ImportPanel, useImport, type ImportModel } from "./ImportPanel.js";
+import { track, useTelemetry, type TelemetryState } from "./telemetry.js";
 
 /**
  * The first-run guide, as on macOS (Onboarding.swift): a 920×640 light glass card in melon.surf's look — Instrument
@@ -12,10 +13,24 @@ import { ImportPanel, useImport, type ImportModel } from "./ImportPanel.js";
 
 const KEY = "melon.onboarded";
 
+declare global {
+  interface Window {
+    /** The --melon-* launch flags, as the shell last received them (App.tsx). */
+    melonLaunch?: readonly string[];
+  }
+}
+
+/** The step `--melon-onboarding-step <step>` asks for, if any. */
+function launchStep(args: readonly string[] | undefined): Step | null {
+  const i = args?.indexOf("--melon-onboarding-step") ?? -1;
+  const asked = i >= 0 ? (args?.[i + 1] as Step | undefined) : undefined;
+  return asked && ALL_STEPS.includes(asked) ? asked : null;
+}
+
 export const needsOnboarding = () => localStorage.getItem(KEY) === null || location.hash === "#onboarding";
 
-type Step = "welcome" | "tour" | "terms" | "importing" | "account" | "ready";
-const ALL_STEPS: Step[] = ["welcome", "tour", "terms", "importing", "account", "ready"];
+type Step = "welcome" | "tour" | "terms" | "privacy" | "importing" | "account" | "ready";
+const ALL_STEPS: Step[] = ["welcome", "tour", "terms", "privacy", "importing", "account", "ready"];
 /** How long a step takes to slide out (the spring(0.5, 0.86) settles in about 0.7 s). */
 const SLIDE_MS = 701;
 
@@ -172,9 +187,9 @@ function Welcome() {
   );
 }
 
-function Tile({ icon, tint, size }: { icon: GlyphName; tint: string; size: number }) {
+function Tile({ icon, tint, size, glow }: { icon: GlyphName; tint: string; size: number; glow?: boolean }) {
   return (
-    <span className="ob-tile" style={{ width: size, height: size, borderRadius: size * 0.28, color: tint, ["--tint" as string]: tint }}>
+    <span className={glow ? "ob-tile glow" : "ob-tile"} style={{ width: size, height: size, borderRadius: size * 0.28, color: tint, ["--tint" as string]: tint }}>
       <Glyph name={icon} size={size * 0.46} />
     </span>
   );
@@ -244,6 +259,57 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
   );
 }
 
+/** "Help make Melon better" (PrivacyStep): the two opt-ins, both off until turned on. */
+function Privacy({ state, set }: { state: TelemetryState | null; set(patch: Partial<Pick<TelemetryState, "enabled" | "autoSend">>): void }) {
+  const choice = (icon: GlyphName, tint: string, title: string, text: string, never: string | null, on: boolean, change: (on: boolean) => void, delay: number) => (
+    <div className={on ? "ob-card ob-choice on rise" : "ob-card ob-choice rise"} style={{ animationDelay: `${delay}ms`, ["--tint" as string]: tint }}>
+      <Tile icon={icon} tint={tint} size={40} glow={on} />
+      <div className="ob-choicetext">
+        <b>{title}</b>
+        <span>{text}</span>
+        {never && (
+          <span className="ob-never">
+            <Glyph name="eye.slash" size={14} color={RIND_LIGHT} />
+            {never}
+          </span>
+        )}
+      </div>
+      <button className={on ? "ob-switch on" : "ob-switch"} role="switch" aria-checked={on} aria-label={title} onClick={() => change(!on)}>
+        <i />
+      </button>
+    </div>
+  );
+  return (
+    <div className="ob-step ob-privacy">
+      <Title title="Help make Melon better" subtitle="Both are off unless you turn them on, and you can change them anytime in Settings ▸ Privacy." />
+      <div className="ob-choices">
+        {state?.available &&
+          choice(
+            "chart.bar.xaxis",
+            RIND_LIGHT,
+            "Share anonymous usage statistics",
+            "Which features are used, which settings change, how many things were imported, and the app and system versions. Tied to a random id, not your account.",
+            "Never the pages you visit, what you search, your tabs, files or passwords.",
+            state.enabled,
+            (on) => set({ enabled: on }),
+            120,
+          )}
+        {state?.available &&
+          choice(
+            "ladybug.fill",
+            CREAM,
+            "Send crash reports automatically",
+            "When Melon crashes, a report says what crashed, in which part of Melon, and your Melon and system versions.",
+            null,
+            state.autoSend,
+            (on) => set({ autoSend: on }),
+            200,
+          )}
+      </div>
+    </div>
+  );
+}
+
 function Importing({ model }: { model: ImportModel }) {
   const done = model.phase === "done";
   const none = model.phase === "choosing" && model.browsers.length === 0;
@@ -268,7 +334,41 @@ function Importing({ model }: { model: ImportModel }) {
   );
 }
 
-const DEVICES: IconName[] = ["laptopcomputer", "desktopcomputer", "macbook"];
+type Device = "laptop" | "desktop" | "notebook";
+const DEVICES: Device[] = ["laptop", "desktop", "notebook"];
+
+/** A rounded rectangle path (x, y, width, height, radius). */
+const box = (x: number, y: number, w: number, h: number, r: number) =>
+  `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${h - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(w - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(h - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+
+/**
+ * The three computers around the sync arrows (AccountStep), our own drawings in points at the size the guide shows
+ * them: a solid frame and a tinted screen the backdrop shows through, as the Mac's symbols read there.
+ */
+function DeviceGlyph({ kind }: { kind: Device }) {
+  const [w, h] = kind === "desktop" ? [34, 29] : [40, 24];
+  let frame: string;
+  let screen: string;
+  let solid = "";
+  if (kind === "desktop") {
+    screen = box(2.4, 2.4, 29.2, 15.2, 1);
+    frame = box(0, 0, 34, 23, 3) + screen;
+    solid = "M13 23h8l.7 3.6h-9.4zM10.4 26.2h13.2a1.4 1.4 0 0 1 0 2.8H10.4a1.4 1.4 0 0 1 0-2.8z";
+  } else {
+    const t = kind === "laptop" ? 2.4 : 2.1;
+    screen = box(5 + t, t, 30 - 2 * t, 21 - t, 1);
+    frame = box(5, 0, 30, 21.4, 3) + screen;
+    solid = "M1.4 20.6h37.2a1.4 1.4 0 0 1 0 2.8H1.4a1.4 1.4 0 0 1 0-2.8z";
+    if (kind === "notebook") solid += "M16.6 1.6h6.8v1.2a.9.9 0 0 1-.9.9h-5a.9.9 0 0 1-.9-.9z";
+  }
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <path d={screen} fill="currentColor" opacity={0.18} />
+      <path d={frame} fill="currentColor" fillRule="evenodd" />
+      <path d={solid} fill="currentColor" />
+    </svg>
+  );
+}
 
 /** Signing in to sync (AccountStep): three devices around the sync arrows, which turn once signed in. */
 function Account({ host, status, refresh }: { host: Host; status: CloudStatus | null; refresh(): Promise<void> }) {
@@ -278,7 +378,7 @@ function Account({ host, status, refresh }: { host: Host; status: CloudStatus | 
       <div className="ob-devices" aria-hidden="true">
         {DEVICES.map((d, i) => (
           <span key={d} className="ob-device" style={{ ["--x" as string]: `${(i - 1) * 64}px`, ["--y" as string]: `${i === 1 ? -8 : 6}px`, animationDelay: `${i * 80}ms` }}>
-            <Icon name={d} size={36} weight="light" />
+            <DeviceGlyph kind={d} />
           </span>
         ))}
         <span className={signedIn ? "ob-syncarrows turned" : "ob-syncarrows"}>
@@ -370,10 +470,23 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
   const { send, listen } = props;
   const host = useMemo(() => ({ send, listen }) as unknown as Host, [send, listen]);
   const { status, refresh } = useCloudStatus(host);
-  // The account step only when this build has Melon Cloud (CloudAccount.available).
-  const steps = useMemo(() => ALL_STEPS.filter((s) => s !== "account" || status?.configured), [status?.configured]);
-  const asked = (new URLSearchParams(location.search).get("onboarding-step") ?? "") as Step;
-  const [step, setStep] = useState<Step>(ALL_STEPS.includes(asked) ? asked : "welcome");
+  const telemetry = useTelemetry(host);
+  // The account step only when this build has Melon Cloud (CloudAccount.available); the privacy step only when
+  // statistics or crash reports can go somewhere (Telemetry.available || Diagnostics.canSend: the same official build).
+  const steps = useMemo(
+    () => ALL_STEPS.filter((s) => (s !== "account" || status?.configured) && (s !== "privacy" || telemetry.state?.available)),
+    [status?.configured, telemetry.state?.available],
+  );
+  const [step, setStep] = useState<Step>(() => launchStep(window.melonLaunch) ?? launchStep(["--melon-onboarding-step", new URLSearchParams(location.search).get("onboarding-step") ?? ""]) ?? "welcome");
+  // --melon-onboarding-step <step> (the macOS test hook) while the guide is already open.
+  useEffect(() => {
+    const launch = (e: globalThis.Event) => {
+      const asked = launchStep((e as CustomEvent<readonly string[]>).detail);
+      if (asked) setStep(asked);
+    };
+    window.addEventListener("melon:launch", launch);
+    return () => window.removeEventListener("melon:launch", launch);
+  }, []);
   const [forward, setForward] = useState(true);
   /** The step sliding out while the next slides in (the asymmetric transition: both move at once). */
   const [leaving, setLeaving] = useState<{ step: Step; forward: boolean; n: number } | null>(null);
@@ -408,6 +521,7 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
     window.clearTimeout(leaveTimer.current);
     leaveTimer.current = window.setTimeout(() => setLeaving(null), SLIDE_MS);
     setStep(next);
+    if (fwd) track("onboarding_step", { step: next });
   };
   const finish = () => {
     if (closing) return;
@@ -436,6 +550,7 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
       actions = primary("Get Started", next, true);
       break;
     case "tour":
+    case "privacy":
       actions = primary("Continue", next);
       break;
     case "terms":
@@ -449,7 +564,10 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
           primary("Importing…", () => {}, false, true)
         ) : (
           <>
-            {secondary("Skip", next)}
+            {secondary("Skip", () => {
+              track("onboarding_import_skipped");
+              next();
+            })}
             {importer.browsers.length > 0 && primary("Import", importer.run, false, !importer.canImport)}
           </>
         );
@@ -470,6 +588,8 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
         return <Tour />;
       case "terms":
         return <Terms agreed={agreed} setAgreed={setAgreed} open={props.open} />;
+      case "privacy":
+        return <Privacy state={telemetry.state} set={telemetry.set} />;
       case "importing":
         return <Importing model={importer} />;
       case "account":

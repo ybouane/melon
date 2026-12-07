@@ -102,6 +102,10 @@
 .acct-field input::placeholder {
   color: var(--a-label, var(--m-color-dialog-label));
 }
+/* A floating dialog's field (Reset Sync, Delete Account): AppKit's dim placeholder on the dark sheet. */
+.acct-dialog .acct-field input::placeholder {
+  color: rgb(255 255 255 / 25%);
+}
 .acct-field.mono input {
   font: 500 15px "Cascadia Mono", Consolas, ui-monospace, monospace;
 }

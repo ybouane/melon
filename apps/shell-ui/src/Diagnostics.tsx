@@ -12,6 +12,7 @@ import type { Host } from "@melon/bridge";
 import { forwardRef, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
+import { autoSendCrashes } from "./telemetry.js";
 import "./diagnostics.css";
 
 // MARK: - Core status
@@ -85,20 +86,28 @@ export function CoreStatusBanner({ status, retry }: { status: CoreStatus; retry(
 
 export type Crash = { id: string; process: string; message: string };
 
-/** The last run's crash (`app.crashed`), until it is sent or dismissed. */
+const sendCrash = (host: Host, crash: Crash) =>
+  callCore(host, "cloud.feedback", { locale: navigator.language, kind: "error", source: "auto", title: `${crash.process}: ${crash.message}`, crashId: crash.id }, 60_000).catch(
+    () => undefined,
+  );
+
+/** The last run's crash (`app.crashed`), until it is sent or dismissed (or sent right away when that is the choice). */
 export function useCrashNotice(host: Host) {
   const [crash, setCrash] = useState<Crash | null>(null);
   const [sending, setSending] = useState(false);
   useEffect(() => {
     (globalThis as { __melonCrash?: unknown }).__melonCrash = setCrash;
-    return host.listen((e) => e.type === "app.crashed" && setCrash({ id: e.id, process: e.process, message: e.message }));
+    return host.listen((e) => {
+      if (e.type !== "app.crashed") return;
+      const crash = { id: e.id, process: e.process, message: e.message };
+      // Settings ▸ Privacy ▸ Send crash and error reports automatically: sent without asking (Diagnostics.swift).
+      void autoSendCrashes(host).then((auto) => (auto ? sendCrash(host, crash) : setCrash(crash)));
+    });
   }, [host]);
   const send = useCallback(() => {
     if (!crash) return;
     setSending(true);
-    callCore(host, "cloud.feedback", { locale: navigator.language, kind: "error", source: "auto", title: `${crash.process}: ${crash.message}`, crashId: crash.id }, 60_000)
-      .catch(() => undefined)
-      .finally(() => {
+    sendCrash(host, crash).finally(() => {
         setSending(false);
         setCrash(null);
       });

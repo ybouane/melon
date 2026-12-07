@@ -1,4 +1,4 @@
-import type { ChromePref, Host, Material } from "@melon/bridge";
+import type { ChromePref, ChromePrivacyPref, Host, Material } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Account } from "./Account.js";
 import { AgentsPane } from "./AgentsSettings.js";
@@ -8,6 +8,7 @@ import { showMenu } from "./menu.js";
 import { isCustomized, onShortcutsChange, resetAllShortcuts, resetShortcut, setCustomKeys, setCustomPriority } from "./shortcutPrefs.js";
 import { effectiveKeys, effectivePriority, keyLabel, SHORTCUTS as SHORTCUT_TABLE, type Combo, type Priority, type Shortcut } from "./shortcuts.js";
 import { callCore } from "./core.js";
+import { track, useTelemetry } from "./telemetry.js";
 import type { Update } from "./Updates.js";
 import { APPEARANCE_KEYS, ASK_PROVIDERS, DEFAULTS, ENGINES, type AskProvider, type Settings } from "./settings.js";
 import { accentOf, type Space } from "./spaces.js";
@@ -69,11 +70,14 @@ interface Props {
   close(): void;
   /** The pane it opens on (General when not given). */
   initialPane?: SettingsPane;
+  /** Report a problem (Settings ▸ Privacy), over Settings. */
+  reportProblem?(): void;
 }
 
 /** Melon's own settings, laid out as the macOS dialog: the panes in a sidebar, each a column of sections. */
 export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel(props, ref) {
   const [pane, setPaneState] = useState<SettingsPane>(props.initialPane ?? "general");
+  useEffect(() => track("settings_open", { pane }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const scroller = useRef<HTMLDivElement>(null);
   // Each pane opens at its top, as macOS swaps the scroll view's content.
   const setPane = (next: SettingsPane) => {
@@ -151,22 +155,30 @@ const ASK_OPTIONS: { id: AskProvider; title: string }[] = [...ASK_PROVIDERS.map(
 /** What Windows doesn't have yet, said the same way on every greyed-out row. */
 const NOT_YET = "Not available on Windows yet.";
 
-/** Chromium's own preferences (Memory Saver, search suggestions), as the engine has them; null until it answers. */
+/**
+ * Chromium's own preferences (Memory Saver, search suggestions, and the Privacy switches this build has: Safe Browsing,
+ * Translate, Cast), as the engine has them; null until it answers.
+ */
 function useChromePrefs(host: Host) {
-  const [prefs, setPrefs] = useState<Record<ChromePref, boolean> | null>(null);
+  const [prefs, setPrefs] = useState<(Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>) | null>(null);
   useEffect(() => {
     const stop = host.listen((e) => {
-      if (e.type === "prefs.state") setPrefs({ memorySaver: e.memorySaver, searchSuggestions: e.searchSuggestions });
+      if (e.type !== "prefs.state") return;
+      const { type: _, ...state } = e;
+      setPrefs(state);
+      launchPrefs ??= state;
     });
     host.send({ type: "prefs.get" });
     return stop;
   }, [host]);
-  const set = (name: ChromePref, value: boolean) => {
+  const set = (name: ChromePref | ChromePrivacyPref, value: boolean) => {
     setPrefs((now) => (now ? { ...now, [name]: value } : now));
     host.send({ type: "prefs.set", name, value });
   };
   return { prefs, set };
 }
+/** The engine's switches as this run started with them (Cast takes a change at the next launch). */
+let launchPrefs: Partial<Record<ChromePref | ChromePrivacyPref, boolean>> | undefined;
 
 function GeneralPane({ settings, change, host }: Props) {
   const chrome = useChromePrefs(host);
@@ -758,9 +770,38 @@ function ShortcutsPane({ host }: { host: Host }) {
 /** A switch for a row Windows doesn't have yet: off and greyed out. */
 const Off = ({ label }: { label: string }) => <Toggle label={label} disabled on={false} set={() => {}} />;
 
-function PrivacyPane({ open }: Props) {
+function PrivacyPane({ host, open, reportProblem }: Props) {
+  const telemetry = useTelemetry(host);
+  const chrome = useChromePrefs(host);
+  const t = telemetry.state;
+  const p = chrome.prefs;
+  const restartNote = (name: ChromePrivacyPref) => (p && launchPrefs && p[name] !== launchPrefs[name] ? " Changes when Melon restarts." : "");
   return (
     <>
+      {t?.available && (
+        <Section
+          title="Help improve Melon"
+          footer="Statistics say which features are used, never the pages you visit, what you search, your tabs, files or passwords. Crash reports say what crashed and your Melon and system versions."
+        >
+          <Card>
+            <Row
+              icon="chart.bar.xaxis"
+              title="Share anonymous usage statistics"
+              detail="Counts like how many Spaces you use and which settings you change, with a random id that isn't your account."
+            >
+              <Toggle label="Share anonymous usage statistics" on={t.enabled} set={(on) => telemetry.set({ enabled: on })} />
+            </Row>
+            <Row icon="ladybug" title="Send crash and error reports automatically">
+              <Toggle label="Send crash and error reports automatically" on={t.autoSend} set={(on) => telemetry.set({ autoSend: on })} />
+            </Row>
+            <Row icon="exclamationmark.bubble" title="Report a problem" detail="Tell us what went wrong, with a screenshot if you like.">
+              <SoftButton disabled={!reportProblem} onClick={reportProblem}>
+                Report…
+              </SoftButton>
+            </Row>
+          </Card>
+        </Section>
+      )}
       <Section
         title="Ads and trackers"
         footer="Requests to known ad and tracker domains are blocked when a page loads them from another site. If a site breaks, turn blocking off for it in the page's controls menu."
@@ -773,12 +814,21 @@ function PrivacyPane({ open }: Props) {
       </Section>
       <Section
         title="Safe Browsing"
-        footer="Melon's list of known malware and phishing sites is kept on this computer and updated daily. The sites you visit are never sent anywhere to be checked."
+        footer={
+          p?.safeBrowsing === undefined
+            ? "Melon's list of known malware and phishing sites is kept on this computer and updated daily. The sites you visit are never sent anywhere to be checked."
+            : "Melon's list of known malware and phishing sites is kept on this computer and updated daily. Google Safe Browsing keeps Google's lists on this computer too: when a site matches one, only a short piece of the site's hash goes to Google to confirm it, never its address."
+        }
       >
         <Card>
           <Row icon="exclamationmark.shield" title="Block dangerous sites with Melon's list" unavailable={NOT_YET}>
             <Off label="Block dangerous sites with Melon's list" />
           </Row>
+          {p?.safeBrowsing !== undefined && (
+            <Row icon="checkmark.shield" title="Also check sites with Google Safe Browsing" reset={() => chrome.set("safeBrowsing", false)}>
+              <Toggle label="Also check sites with Google Safe Browsing" on={p.safeBrowsing} set={(on) => chrome.set("safeBrowsing", on)} />
+            </Row>
+          )}
         </Card>
       </Section>
       <Section
@@ -786,9 +836,20 @@ function PrivacyPane({ open }: Props) {
         footer="Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, stay with Melon Cloud as anonymous daily counts."
       >
         <Card>
-          <Row icon="character.bubble" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
-            <Off label="Translate pages with Google Translate" />
-          </Row>
+          {p?.translate !== undefined ? (
+            <Row
+              icon="character.bubble"
+              title="Translate pages with Google Translate"
+              detail="A page's text goes to Google when you translate it."
+              reset={() => chrome.set("translate", false)}
+            >
+              <Toggle label="Translate pages with Google Translate" on={p.translate} set={(on) => chrome.set("translate", on)} />
+            </Row>
+          ) : (
+            <Row icon="character.bubble" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
+              <Off label="Translate pages with Google Translate" />
+            </Row>
+          )}
           <Row icon="text.bubble" title="Offer to translate pages in other languages" unavailable={NOT_YET}>
             <Off label="Offer to translate pages in other languages" />
           </Row>
@@ -808,9 +869,20 @@ function PrivacyPane({ open }: Props) {
           >
             <Off label="Extension updates from the Chrome Web Store" />
           </Row>
-          <Row icon="tv.and.mediabox" title="Cast to TVs and speakers" detail="Chromecast and other Google Cast devices on your network." unavailable={NOT_YET}>
-            <Off label="Cast to TVs and speakers" />
-          </Row>
+          {p?.cast !== undefined ? (
+            <Row
+              icon="tv.and.mediabox"
+              title="Cast to TVs and speakers"
+              detail={`Chromecast and other Google Cast devices on your network.${restartNote("cast")}`}
+              reset={() => chrome.set("cast", true)}
+            >
+              <Toggle label="Cast to TVs and speakers" on={p.cast} set={(on) => chrome.set("cast", on)} />
+            </Row>
+          ) : (
+            <Row icon="tv.and.mediabox" title="Cast to TVs and speakers" detail="Chromecast and other Google Cast devices on your network." unavailable={NOT_YET}>
+              <Off label="Cast to TVs and speakers" />
+            </Row>
+          )}
           <Row icon="play.rectangle" title="Play protected video (Widevine)" detail="Google's DRM module plays Netflix, Disney+ and Spotify." unavailable={NOT_YET}>
             <Off label="Play protected video (Widevine)" />
           </Row>
@@ -831,8 +903,8 @@ function PrivacyPane({ open }: Props) {
       </Section>
       <Section title="Logs">
         <Card>
-          <Row icon="folder" title="Melon's logs" detail="Kept on this device." unavailable={NOT_YET}>
-            <SoftButton disabled>Show in Explorer</SoftButton>
+          <Row icon="folder" title="Melon's logs" detail="Kept on this device.">
+            <SoftButton onClick={() => host.send({ type: "app.revealLogs" })}>Show in Explorer</SoftButton>
           </Row>
         </Card>
       </Section>
