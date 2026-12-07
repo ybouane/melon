@@ -7,6 +7,10 @@ interface Props {
   tabs: readonly Tab[];
   archive: readonly Archived[];
   open(url: string): void;
+  /** A Space with no tabs, as macOS's EmptyContentView: no field, just the way to the command bar. */
+  empty?: boolean;
+  /** Where a start tab's pane is, in the content area; without one the page fills it. */
+  frame?: { left: number; top: number; width: number; height: number };
 }
 
 const greeting = (now: Date) => {
@@ -75,7 +79,7 @@ function siteName(title: string, label: string) {
 const isAddress = (q: string) =>
   /^[a-z][a-z0-9+.-]*:\/\//i.test(q) || (!/\s/.test(q) && (/^localhost(:\d+)?(\/|$)/i.test(q) || /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(q)));
 
-export function StartPage({ search, tabs, archive, open }: Props) {
+export function StartPage({ search, tabs, archive, open, empty, frame }: Props) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60_000);
@@ -83,8 +87,26 @@ export function StartPage({ search, tabs, archive, open }: Props) {
   }, []);
   const [query, setQuery] = useState("");
   const sites = recentSites(tabs, archive, 6);
+  if (empty)
+    return (
+      <div className="start empty">
+        <div className="start-main">
+          <div className="date">{dateLine(now)}</div>
+          <h1>{greeting(now)}</h1>
+          <p className="none">This Space has no tabs yet.</p>
+          <div className="hints">
+            <span>
+              <kbd>Ctrl T</kbd> Command bar
+            </span>
+            <span>
+              <kbd>Ctrl L</kbd> Open a URL
+            </span>
+          </div>
+        </div>
+      </div>
+    );
   return (
-    <div className="start">
+    <div className={frame ? "start tab" : "start"} style={frame}>
       <div className="start-main">
         <div className="date">{dateLine(now)}</div>
         <h1>{greeting(now)}</h1>

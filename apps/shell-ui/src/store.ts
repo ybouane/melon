@@ -4,9 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
 import { picked } from "./menu.js";
-import { isToolURL } from "./tools.js";
+import { isStartURL, isToolURL } from "./tools.js";
+import { toolThemeFor } from "./settings.js";
 
 const KEY = "melon.shell.tabs";
+
+/** Set when nothing was saved: the first window opens one New Tab, as macOS's does without a session. */
+let fresh = false;
 
 function restore(): TabsState {
   try {
@@ -15,6 +19,7 @@ function restore(): TabsState {
   } catch {
     // Nothing saved yet, or not readable: start empty.
   }
+  fresh = true;
   return emptyTabs("");
 }
 
@@ -70,6 +75,15 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     };
   }, [host]);
 
+  useEffect(() => {
+    if (!fresh || !spaces.some((s) => s.id === tabs.space)) return;
+    fresh = false;
+    if (tabs.tabs.some((t) => t.space === tabs.space)) return;
+    const id = crypto.randomUUID();
+    dispatch({ type: "open", id, url: "melon://start" });
+    dispatch({ type: "update", id, title: "New Tab" });
+  }, [spaces, tabs, dispatch]);
+
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(tabs)), [tabs]);
 
   // A saved window may name a Space that is gone.
@@ -82,9 +96,10 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     for (const id of shown ? leaves(shown) : []) {
       const tab = tabs.tabs.find((t) => t.id === id);
       const space = spaces.find((s) => s.id === tab?.space);
-      if (!tab || !space || created.current.has(id)) continue;
+      if (!tab || !space || created.current.has(id) || isStartURL(tab.url)) continue;
       created.current.add(id);
-      const theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      // Settings ▸ Appearance ▸ Mini apps: dark, light, or matching the Space's background.
+      const theme = toolThemeFor(space);
       const context = isToolURL(tab.url) ? ({ spaceId: space.id, theme } as const) : undefined;
       host.send({ type: "page.create", page: id, profile: space.profileId, url: tab.url, context });
     }

@@ -484,18 +484,41 @@ kbd {
 main:has(.start) {
   position: relative;
   overflow: hidden;
+}
+.start {
   --ink: 255 255 255;
   background:
     linear-gradient(rgb(0 0 0 / 26%), rgb(0 0 0 / 0%) 6px),
     linear-gradient(90deg, rgb(0 0 0 / 12%), rgb(0 0 0 / 0%) 3px, rgb(0 0 0 / 0%) calc(100% - 3px), rgb(0 0 0 / 12%)),
     rgb(0 0 0 / 24%);
+  border-radius: var(--page-radius, 10px);
+  overflow: hidden;
 }
-.shell.light main:has(.start) {
+.shell.light .start {
   --ink: 22 22 28;
   background:
     linear-gradient(rgb(0 0 0 / 7%), rgb(0 0 0 / 0%) 5px),
     linear-gradient(90deg, rgb(0 0 0 / 3.5%), rgb(0 0 0 / 0%) 3px, rgb(0 0 0 / 0%) calc(100% - 3px), rgb(0 0 0 / 3.5%)),
     rgb(255 255 255 / 46%);
+}
+/* A Space with no tabs, as macOS's EmptyContentView. */
+.start.empty .start-main {
+  transform: translateY(-14px);
+}
+.start.empty h1 {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -1px;
+}
+.start.empty .none {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: rgb(var(--ink) / 62%);
+}
+.start.empty .hints {
+  position: static;
+  margin-top: 18px;
+  padding: 0;
 }
 .start {
   position: absolute;
@@ -605,13 +628,18 @@ main:has(.start) {
   box-shadow: inset 0 0 0 0.5px rgb(var(--ink) / 16%);
 }
 .start .tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
   width: 100%;
   margin-top: 22px;
 }
 .start .tile {
+  /* Not the sidebar's Favorites tile. */
+  width: 92px;
+  height: auto;
+  background: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -924,35 +952,61 @@ li.row.asleep {
     transform: rotate(360deg);
   }
 }
+/* A split's pane headers, as macOS's PaneHeader: the page's address as a pill, the page controls on the focused pane
+   and the layout menu. The top row's sit in the title strip, where the window-wide toolbar was. */
+.shell.split .toolbar > *,
+/* An empty Space has no page to steer, so no toolbar, as on macOS. */
+.shell.empty .toolbar > * {
+  display: none;
+}
 .pane-header {
   position: fixed;
+  z-index: 5;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 6px 0 10px;
-  border-radius: 10px 10px 0 0;
+  gap: 4px;
   color: var(--soft);
-  font-size: 12px;
-  background: var(--hover);
 }
-.pane-header.current {
-  color: var(--text);
-}
-.pane-header span {
+.pane-header .pill {
   flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: block;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 28px;
+  text-align: center;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  color: color-mix(in srgb, var(--text) 78%, transparent);
+  background: var(--hover);
+  transition: background 0.12s;
 }
-.pane-header button {
-  width: 22px;
-  height: 22px;
+.pane-header.current .pill {
+  color: var(--text);
+  background: color-mix(in srgb, var(--hover) 100%, rgb(255 255 255 / 10%));
+}
+.pane-header .pill .path {
+  opacity: 0.55;
+}
+.pane-header .pill:hover {
+  background: color-mix(in srgb, var(--hover) 100%, rgb(127 127 127 / 10%));
+}
+.pane-header > button:not(.pill) {
+  width: 28px;
+  height: 28px;
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 7px;
   color: inherit;
 }
-.pane-header button:hover {
+.pane-header.current > button:not(.pill) {
+  color: var(--text);
+}
+.pane-header > button:not(.pill):hover {
   background: var(--hover);
 }
 .edge {
@@ -1788,7 +1842,14 @@ li.row.asleep {
   margin: 0 0 0 14px;
   padding: 0;
   list-style: none;
-  border-left: 1px solid var(--hover);
+}
+/* A filled folder, as macOS's folder.fill. */
+.folder .title svg path {
+  fill: currentColor;
+}
+.sidebar h1.bare {
+  border-bottom: 0;
+  padding-bottom: 4px;
 }
 .sidebar .clear {
   align-self: stretch;
@@ -2507,8 +2568,12 @@ li.row.asleep {
   padding: 2px;
   box-sizing: border-box;
   border-radius: 50%;
-  color: var(--bar, #fff);
+  /* arrow.down.circle.fill: the arrow cut out of a circle in the text colour. */
+  color: #1d1d1f;
   background: var(--text);
+}
+.shell.light .downloads-button svg {
+  color: #fff;
 }
 .downloads-button.busy svg {
   animation: pulse 1.2s ease-in-out infinite;
@@ -2572,4 +2637,219 @@ li.row.asleep {
   max-height: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* The downloads popover, as macOS's: a glass card under the toolbar's downloads button. */
+.dl-pop {
+  --pop-text: #f4f3fa;
+  --pop-muted: rgb(244 243 250 / 62%);
+  --pop-faint: rgb(244 243 250 / 40%);
+  --pop-fill: rgb(255 255 255 / 9%);
+  --pop-fill-hover: rgb(255 255 255 / 15%);
+  --pop-sheet: rgb(255 255 255 / 92%);
+  position: fixed;
+  top: 52px;
+  right: 92px;
+  z-index: 40;
+  width: 382px;
+  max-height: calc(100% - 80px);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 14px 8px;
+  border-radius: 16px;
+  color: var(--pop-text);
+  background: rgb(40 39 46 / 92%);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow:
+    0 14px 40px rgb(0 0 0 / 30%),
+    inset 0 0 0 0.5px rgb(255 255 255 / 14%);
+  animation: pop-in 0.14s ease-out;
+}
+.shell.light .dl-pop {
+  --pop-text: #1d1c22;
+  --pop-muted: rgb(29 28 34 / 62%);
+  --pop-faint: rgb(29 28 34 / 40%);
+  --pop-fill: rgb(0 0 0 / 5.5%);
+  --pop-fill-hover: rgb(0 0 0 / 9%);
+  background: rgb(240 238 234 / 94%);
+  box-shadow:
+    0 14px 40px rgb(0 0 0 / 18%),
+    inset 0 0 0 0.5px rgb(0 0 0 / 10%);
+}
+.dl-pop button {
+  color: inherit;
+}
+.dl-pop header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 6px;
+}
+.dl-pop header > div {
+  flex: 1;
+  min-width: 0;
+}
+.dl-pop h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.dl-pop header small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--pop-muted);
+}
+.dl-pop .pill {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font-size: 12.5px;
+  font-weight: 500;
+  background: var(--pop-fill);
+}
+.dl-pop .pill:disabled {
+  opacity: 0.45;
+}
+.dl-pop .round {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--pop-fill);
+}
+.dl-pop .pill:hover:not(:disabled),
+.dl-pop .round:hover {
+  background: var(--pop-fill-hover);
+}
+.dl-pop .empty {
+  margin: 12px 2px 10px;
+  font-size: 12.5px;
+  color: var(--pop-muted);
+}
+.dl-pop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+.dl-pop li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 5px 2px;
+  border-radius: 10px;
+}
+.dl-pop li .reveal {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.dl-pop li:hover .reveal {
+  opacity: 1;
+}
+.dl-pop .what {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.dl-pop strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-pop .what small {
+  font-size: 12px;
+  color: var(--pop-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-pop .what small.warn {
+  color: #e8902a;
+}
+.dl-pop .bar {
+  height: 4px;
+  margin: 1px 0;
+  border-radius: 2px;
+  background: var(--pop-fill-hover);
+  overflow: hidden;
+}
+.dl-pop .bar div {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--pop-muted);
+  transition: width 0.3s ease-out;
+}
+.dl-pop .file {
+  position: relative;
+  width: 28px;
+  height: 34px;
+  flex: none;
+  margin: 0 4px 0 2px;
+}
+.dl-pop .file svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.dl-pop .file .sheet {
+  fill: var(--pop-sheet);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-pop .file .fold {
+  fill: rgb(0 0 0 / 6%);
+  stroke: rgb(0 0 0 / 14%);
+  stroke-width: 0.8;
+}
+.dl-pop .file .mark {
+  fill: none;
+  stroke: rgb(0 0 0 / 38%);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dl-pop .file text {
+  font-size: 4.2px;
+  font-weight: 600;
+  fill: rgb(0 0 0 / 38%);
+}
+.dl-pop .badge {
+  position: absolute;
+  right: -5px;
+  bottom: -3px;
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font: 700 10px/1 system-ui;
+  font-style: normal;
+  color: #fff;
+  background: var(--pop-text);
+  box-shadow: 0 0 0 1.5px rgb(240 238 234);
+}
+.dl-pop .badge.spin {
+  background: none;
+  border: 2px solid var(--pop-fill-hover);
+  border-top-color: var(--pop-muted);
+  box-shadow: none;
+  animation: dl-spin 0.9s linear infinite;
+}
+.dl-pop .badge.paused {
+  background: var(--pop-muted);
+}
+.dl-pop .badge.failed {
+  background: #e8902a;
+}
+@keyframes dl-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }

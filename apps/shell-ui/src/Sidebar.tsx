@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import type { Space } from "./spaces.js";
-import { isToolURL, toolFor } from "./tools.js";
+import { isStartURL, isToolURL, toolFor } from "./tools.js";
 
 interface Props {
   /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
@@ -48,17 +48,18 @@ interface Props {
 }
 
 /** The host in full colour, the path dimmed, like the macOS address bar. */
-function AddressText({ url }: { url: string }) {
-  const rest = url.replace(/^https?:\/\/(www\.)?/, "");
+export function AddressText({ url }: { url: string }) {
+  // A site's root reads as the bare host, as on macOS.
+  const rest = url.replace(/^https?:\/\/(www\.)?/, "").replace(/^([^/?#]+)\/$/, "$1");
   const i = rest.search(/[/?#]/);
   return i < 0 ? <>{rest}</> : <>{rest.slice(0, i)}<span className="path">{rest.slice(i)}</span></>;
 }
 
 /** A tool's address is never shown. */
-const label = (tab: Tab) => tab.title || (toolFor(tab.url)?.name ?? tab.url);
+const label = (tab: Tab) => tab.title || (isStartURL(tab.url) ? "New Tab" : (toolFor(tab.url)?.name ?? tab.url));
 
 /** What a tab shows when the pointer rests on it: its name, and where it is. */
-const hover = (tab: Tab) => (isToolURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
+const hover = (tab: Tab) => (isToolURL(tab.url) || isStartURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
 
 function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: boolean }) {
   if (loading) return <span className="spinner" style={{ width: size ?? 16, height: size ?? 16 }} />;
@@ -258,7 +259,8 @@ export function Sidebar(props: Props) {
       }}
     >
       {props.addressBar === "sidebar" && <div className="side-toolbar" ref={setInner} />}
-      <h1>
+      {/* As on macOS, the line under the Space's name is the one above New Tab when pinned tabs come between. */}
+      <h1 className={pinned.length > 0 || folders.length > 0 ? "bare" : undefined}>
         <span>{space?.icon}</span>
         {space?.name}
         {space?.folder?.environmentId && (
@@ -306,7 +308,7 @@ export function Sidebar(props: Props) {
         </button>
       </div>
       <button className="address" onClick={props.editAddress}>
-        {(active && !isToolURL(active.url) && <AddressText url={active.url} />) ||
+        {(active && !isToolURL(active.url) && !isStartURL(active.url) && <AddressText url={active.url} />) ||
           (active && toolFor(active.url)?.name) ||
           <>
             <Icon name="magnifyingglass" size={14} /> Search or enter address
@@ -368,8 +370,7 @@ export function Sidebar(props: Props) {
                 }}
               >
                 <button className="title" onClick={() => dispatch({ type: "folder.toggle", id: f.id })} onDoubleClick={() => setRenaming(f.id)}>
-                  <Icon name={f.collapsed ? "chevron.right" : "chevron.down"} size={12} />
-                  <Icon name="folder" size={15} />
+                  <Icon name="folder" size={16} />
                   {renaming === f.id ? (
                     <input
                       autoFocus

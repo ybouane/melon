@@ -36,3 +36,5 @@ export const internalPage = (url: string): string | "settings" | "start" | undef
   if (key === "melon://start") return "start";
   return INTERNAL[key];
 };
+/** A tab on Melon's start page: the shell draws it, no page is made for it (as macOS's EmptyContentView/StartPage). */
+export const isStartURL = (url: string) => internalPage(url) === "start";

@@ -1,58 +1,194 @@
 import type { DownloadState } from "@melon/bridge";
-import { forwardRef } from "react";
+import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 
-const size = (bytes: number) =>
-  bytes < 0 ? "" : bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder";
 
 interface Props {
   items: readonly DownloadState[];
-  act(id: string, action: "cancel" | "pause" | "resume" | "open" | "show" | "remove"): void;
+  act(id: string, action: Action): void;
 }
 
-/** The downloads list, as on macOS: what is coming, what came, and what to do with it. */
-export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act }, ref) {
+/** Sizes as macOS writes them (ByteCountFormatter, file style): "1 byte", "12 KB", "201.3 MB", "1.07 GB". */
+export function bytes(n: number): string {
+  if (n < 0) return "";
+  if (n < 1000) return `${n} ${n === 1 ? "byte" : "bytes"}`;
+  if (n < 1e6) return `${Math.round(n / 1e3)} KB`;
+  if (n < 1e9) return `${(n / 1e6).toFixed(1)} MB`;
+  return `${(n / 1e9).toFixed(2)} GB`;
+}
+
+const left = (seconds: number) =>
+  seconds < 60 ? `${Math.max(1, Math.round(seconds))}s left` : seconds < 3600 ? `${Math.round(seconds / 60)} min left` : `${Math.round(seconds / 3600)} h left`;
+
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+/** Speeds from the last two reports of each download, smoothed a little. */
+function useSpeeds(items: readonly DownloadState[]) {
+  const last = useRef(new Map<string, { at: number; received: number; speed: number }>());
+  const [, tick] = useState(0);
+  const now = performance.now();
+  for (const d of items) {
+    const prev = last.current.get(d.id);
+    if (!prev) {
+      last.current.set(d.id, { at: now, received: d.received, speed: 0 });
+    } else if (d.received !== prev.received && now - prev.at > 200) {
+      const instant = ((d.received - prev.received) * 1000) / (now - prev.at);
+      last.current.set(d.id, { at: now, received: d.received, speed: prev.speed ? prev.speed * 0.6 + instant * 0.4 : instant });
+    }
+  }
+  // A download that stalls reads as stalled, not as its last speed.
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (d: DownloadState) => {
+    const s = last.current.get(d.id);
+    return s && performance.now() - s.at < 3000 ? s.speed : 0;
+  };
+}
+
+const KIND: Record<string, string> = {
+  zip: "zip", gz: "zip", "7z": "zip", rar: "zip", tar: "zip", dmg: "disk", iso: "disk", img: "disk", exe: "app", msi: "app",
+  jpg: "image", jpeg: "image", png: "image", gif: "image", webp: "image", svg: "image", heic: "image",
+  pdf: "doc", doc: "doc", docx: "doc", txt: "doc", md: "doc", rtf: "doc",
+  xls: "sheet", xlsx: "sheet", csv: "sheet", mp4: "video", mov: "video", mkv: "video", mp3: "audio", wav: "audio",
+};
+
+/** A page with its corner folded, its kind drawn on it, and the download's state as a badge. */
+function FileTile({ name, state }: { name: string; state: DownloadState["state"] }) {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const kind = KIND[ext] ?? "file";
   return (
-    <div ref={ref} className="downloads" role="dialog" aria-label="Downloads">
-      <h3>Downloads</h3>
-      {items.length === 0 && <p className="empty">Nothing downloaded yet</p>}
+    <span className="file">
+      <svg viewBox="0 0 28 34" aria-hidden="true">
+        <path className="sheet" d="M3 1.5h15.500L25.500 8.500V32.500H3z" />
+        <path className="fold" d="M18.500 1.500V8.500h7" />
+        {kind === "zip" && <path className="mark" d="M14 4v2M14 7.500v2M14 11v2M12.500 14.500h3v4h-3z" />}
+        {kind === "image" && <path className="mark" d="M8 14h12v9H8zM8 21l3.500-3.500 3 3 2-2L20 21" />}
+        {kind === "doc" && <path className="mark" d="M8 14h12M8 17h12M8 20h12M8 23h7" />}
+        {kind === "sheet" && <path className="mark" d="M8 14h12v10H8zM8 17.500h12M8 21h12M12 14v10M16 14v10" />}
+        {kind === "disk" && <path className="mark" d="M14 13v7M11 17.500l3 3 3-3M9.500 23h9" />}
+        {kind === "video" && <path className="mark" d="M11 14.500v8l6.500-4z" />}
+        {kind === "audio" && <path className="mark" d="M12 22v-8l7-1.500v8M12 22a1.500 1.500 0 1 1-3 0 1.500 1.500 0 0 1 3 0zM19 20.500a1.500 1.500 0 1 1-3 0 1.500 1.500 0 0 1 3 0z" />}
+        {kind === "app" && <path className="mark" d="M9 14h10v9H9zM9 16.500h10" />}
+        {ext && kind !== "file" && (
+          <text x="14" y="30" textAnchor="middle">
+            {ext.slice(0, 4).toUpperCase()}
+          </text>
+        )}
+      </svg>
+      {state === "active" && <i className="badge spin" />}
+      {state === "paused" && (
+        <i className="badge paused">
+          <Icon name="pause" size={8} />
+        </i>
+      )}
+      {state === "failed" && <i className="badge failed">!</i>}
+    </span>
+  );
+}
+
+/** The downloads popover, as macOS's: a summary, Clear and the folder, then each download with what can be done. */
+export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act }, ref) {
+  const speedOf = useSpeeds(items);
+  const shown = items.filter((d) => d.state !== "cancelled").slice(0, 12);
+  const live = shown.filter((d) => d.state === "active");
+  const total = live.reduce((sum, d) => sum + speedOf(d), 0);
+  const summary =
+    live.length > 0
+      ? `${live.length} ${live.length === 1 ? "download" : "downloads"}${total > 0 ? ` · ${bytes(Math.round(total))}/s` : ""}`
+      : shown.length > 0
+        ? `${shown.length} ${shown.length === 1 ? "item" : "items"}`
+        : "";
+  return (
+    <div ref={ref} className="dl-pop" role="dialog" aria-label="Downloads">
+      <header>
+        <div>
+          <h3>Downloads</h3>
+          {summary && <small>{summary}</small>}
+        </div>
+        <button
+          className="pill"
+          disabled={!shown.some((d) => d.state === "done" || d.state === "failed")}
+          onClick={() => shown.filter((d) => d.state === "done" || d.state === "failed").forEach((d) => act(d.id, "remove"))}
+        >
+          Clear
+        </button>
+        <button className="round" aria-label="Show Downloads folder" title="Show Downloads folder" onClick={() => act("", "folder")}>
+          <Icon name="folder" size={15} />
+        </button>
+      </header>
+      {shown.length === 0 && <p className="empty">No downloads</p>}
       <ul>
-        {items.slice(0, 8).map((d) => {
-          const live = d.state === "active" || d.state === "paused";
+        {shown.map((d) => {
+          const going = d.state === "active" || d.state === "paused";
+          const speed = speedOf(d);
+          const status =
+            d.state === "active"
+              ? [
+                  d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received),
+                  speed > 0 ? `${bytes(Math.round(speed))}/s` : "",
+                  speed > 0 && d.total > 0 ? left((d.total - d.received) / speed) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : d.state === "paused"
+                ? `Paused · ${d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received)}`
+                : d.state === "failed"
+                  ? "Failed · Network error"
+                  : [bytes(d.total >= 0 ? d.total : d.received), host(d.url)].filter(Boolean).join(" · ");
           return (
-            <li key={d.id}>
-              <Icon name="arrow.down" size={18} />
+            <li
+              key={d.id}
+              className={d.state}
+              onDoubleClick={() => d.state === "done" && act(d.id, "open")}
+              title={d.state === "done" ? "Double-click to open" : undefined}
+            >
+              <FileTile name={d.name} state={d.state} />
               <div className="what">
                 <strong title={d.path}>{d.name || "Download"}</strong>
-                <small>
-                  {live
-                    ? `${size(d.received)}${d.total > 0 ? ` of ${size(d.total)}` : ""}${d.state === "paused" ? " · paused" : ""}`
-                    : d.state === "done"
-                      ? size(d.total >= 0 ? d.total : d.received)
-                      : d.state === "cancelled"
-                        ? "Cancelled"
-                        : "Failed"}
-                </small>
-                {live && d.total > 0 && (
+                {going && d.total > 0 && (
                   <div className="bar">
                     <div style={{ width: `${Math.min(100, (d.received / d.total) * 100)}%` }} />
                   </div>
                 )}
+                <small className={d.state === "failed" ? "warn" : undefined}>{status}</small>
               </div>
-              {live ? (
+              {going && (
                 <>
-                  <button onClick={() => act(d.id, d.state === "paused" ? "resume" : "pause")}>
-                    {d.state === "paused" ? "Resume" : "Pause"}
+                  <button
+                    className="round"
+                    aria-label={d.state === "paused" ? "Resume" : "Pause"}
+                    onClick={() => act(d.id, d.state === "paused" ? "resume" : "pause")}
+                  >
+                    <Icon name={d.state === "paused" ? "play" : "pause"} size={12} />
                   </button>
-                  <button onClick={() => act(d.id, "cancel")}>Cancel</button>
+                  <button className="round" aria-label="Cancel" onClick={() => act(d.id, "cancel")}>
+                    <Icon name="xmark" size={11} />
+                  </button>
                 </>
-              ) : d.state === "done" ? (
+              )}
+              {d.state === "failed" && (
                 <>
-                  <button onClick={() => act(d.id, "open")}>Open</button>
-                  <button onClick={() => act(d.id, "show")}>Show</button>
+                  <button className="round" aria-label="Retry" onClick={() => act(d.id, "resume")}>
+                    <Icon name="arrow.clockwise" size={12} />
+                  </button>
+                  <button className="round" aria-label="Remove" onClick={() => act(d.id, "remove")}>
+                    <Icon name="xmark" size={11} />
+                  </button>
                 </>
-              ) : (
-                <button onClick={() => act(d.id, "remove")}>Clear</button>
+              )}
+              {d.state === "done" && (
+                <button className="round reveal" aria-label="Show in folder" title="Show in folder" onClick={() => act(d.id, "show")}>
+                  <Icon name="magnifyingglass" size={12} />
+                </button>
               )}
             </li>
           );

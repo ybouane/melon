@@ -1,7 +1,8 @@
 import { resolveInput, type Tab } from "@melon/shell-model";
 import { Fragment, forwardRef, useMemo, useState } from "react";
 import { Favicon, Icon, type IconName } from "./icons.js";
-import { TOOLS, toolFor, toolURL, type ToolKind } from "./tools.js";
+import { askURL, isQuestion } from "./settings.js";
+import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 
 /** Chrome's own pages, which Melon reuses. */
 const PAGES: { url: string; title: string; icon: IconName }[] = [
@@ -45,6 +46,8 @@ interface Props {
   select(id: string): void;
   /** Looks at an address in Little Melon. */
   peek(url: string): void;
+  /** Settings ▸ General ▸ Ask questions with ("Off" always searches). */
+  ask?: string;
   close(): void;
 }
 
@@ -68,16 +71,10 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         run: () => props.openURL(url, "here"),
       });
     }
-    // A question, rather than a place or a name, can be put to an AI chat that answers in a small window.
-    if (query.split(/\s+/).length >= 3 || query.endsWith("?")) {
-      const ask = encodeURIComponent(query);
-      for (const [name, url] of [
-        ["Claude", `https://claude.ai/new?q=${ask}`],
-        ["ChatGPT", `https://chatgpt.com/?q=${ask}`],
-        ["Perplexity", `https://www.perplexity.ai/search?q=${ask}`],
-      ] as const) {
-        out.push({ key: `ask-${name}`, icon: "sparkles", title: `Ask ${name}`, hint: "Quick Ask", run: () => props.peek(url) });
-      }
+    // A question, rather than a place or a name, goes to the AI chat chosen in Settings ▸ General, in a small window.
+    const askAt = isQuestion(query) ? askURL(props.ask ?? "ChatGPT", query) : undefined;
+    if (askAt) {
+      out.push({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => props.peek(askAt) });
     }
     if (!query) {
       // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.
@@ -88,7 +85,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           key: `tab-${tab.id}`,
           icon: "globe",
           favicon: tab.icon,
-          title: tab.title || toolName || tab.url,
+          title: tab.title || toolName || (isStartURL(tab.url) ? "New Tab" : tab.url),
           hint: "Switch to Tab",
           run: () => props.select(tab.id),
           tab,
@@ -103,7 +100,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
           key: `tab-${tab.id}`,
           icon: "globe",
           favicon: tab.icon,
-          title: tab.title || toolName || tab.url,
+          title: tab.title || toolName || (isStartURL(tab.url) ? "New Tab" : tab.url),
           hint: "Switch to Tab",
           run: () => props.select(tab.id),
           tab,

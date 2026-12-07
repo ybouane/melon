@@ -4,7 +4,7 @@ import type { Host, Material } from "@melon/bridge";
 import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
-import { Sidebar } from "./Sidebar.js";
+import { AddressText, Sidebar } from "./Sidebar.js";
 import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
 import { callCore } from "./core.js";
 import { PageControls } from "./PageControls.js";
@@ -21,13 +21,17 @@ import { Downloads } from "./Downloads.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
-import { internalPage, isToolURL, toolFor, toolURL } from "./tools.js";
+import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
 
 /** The window's outline with the page area cut out, as a clip-path. */
 const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
   `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
 /** The strip above each pane of a split: its tab's name, and closing it. */
 const HEADER_HEIGHT = 28;
+// Between a lower pane's header and its page.
+const HEADER_GAP = 4;
+// The window's own buttons at the title strip's right end, which a top pane's header stops before.
+const WINDOW_BUTTONS = 3 * 46 + 8;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
@@ -38,7 +42,7 @@ export function App({ host }: { host: Host }) {
   const [preview, setPreview] = useState<string>();
   const [showSettings, setShowSettings] = useState(false);
   const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
-  const { settings, change } = useSettings(applyMaterial);
+  const { settings, change } = useSettings(applyMaterial, host);
   const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -52,7 +56,7 @@ export function App({ host }: { host: Host }) {
   const noDrag = useRef("");
   useEffect(() => {
     const report = () => {
-      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle")].map((el) => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button")].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
@@ -145,12 +149,19 @@ export function App({ host }: { host: Host }) {
     layout.panes.map(({ tab, ...box }) => ({
       page: tab,
       ...box,
-      y: split ? box.y + HEADER : box.y,
-      height: split ? box.height - HEADER : box.height,
+      y: split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y,
+      height: split && box.y > area.y ? box.height - HEADER - HEADER_GAP : box.height,
       radius: PAGE_RADIUS,
     })),
   );
-  useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames]);
+  // A start tab that goes somewhere gets its page now, which is placed by this frame list again.
+  const pagesShown = layout.panes.filter((p) => !isStartURL(tabs.tabs.find((t) => t.id === p.tab)?.url ?? "")).map((p) => p.tab).join();
+  useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames, pagesShown]);
+  // Pane headers in the title strip must take clicks there: report the window's no-drag areas again.
+  useEffect(() => {
+    const t = setTimeout(() => window.dispatchEvent(new Event("resize")), 50);
+    return () => clearTimeout(t);
+  }, [frames]);
 
   const panel = showDownloads || showArchive || showControls;
   const ask = permissions.find((p) => p.page === activeId);
@@ -197,7 +208,7 @@ export function App({ host }: { host: Host }) {
     (name: string) => {
       if (name === "newTab") newTab();
       else if (name === "location")
-        setBar({ target: "current", text: active && !isToolURL(active.url) ? active.url : "" });
+        setBar({ target: "current", text: active && !isToolURL(active.url) && !isStartURL(active.url) ? active.url : "" });
       else if (name === "dismiss") {
         setBar(null);
         setSwitcher(null);
@@ -273,10 +284,24 @@ export function App({ host }: { host: Host }) {
   const openTab = (url: string, how: "here" | "tab" | "background" | "split") => {
     const id = crypto.randomUUID();
     dispatch({ type: "open", id, url, background: how === "background" });
+    if (isStartURL(url)) dispatch({ type: "update", id, title: "New Tab" });
     if (how === "split" && activeId) dispatch({ type: "split", id, target: activeId, edge: "right" });
   };
 
   openTabRef.current = (url) => openTab(url, "tab");
+
+  /** A start tab has no page yet: going somewhere from it makes one, in the same tab. */
+  const navigate = (id: string, url: string) => {
+    const tab = tabs.tabs.find((t) => t.id === id);
+    if (tab && isStartURL(tab.url)) {
+      if (!isStartURL(url)) dispatch({ type: "update", id, url, title: "" });
+    } else if (isStartURL(url)) {
+      // A page's own tab can't go back to the shell's start page (its page would close the tab): a new one opens.
+      openTab(url, "tab");
+    } else {
+      command({ type: "page.navigate", page: id, url });
+    }
+  };
 
   const dragDivider = (divider: Divider) => (down: React.PointerEvent<HTMLDivElement>) => {
     const element = down.currentTarget;
@@ -300,7 +325,7 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ?? accentOf(space),
@@ -380,26 +405,69 @@ export function App({ host }: { host: Host }) {
         />
       )}
       <main ref={content}>
-        {!shown && <StartPage search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
+        {!shown && <StartPage empty search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
+        {(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
+          isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") ? (
+            <StartPage
+              key={f.page}
+              frame={{ left: f.x - area.x, top: f.y - area.y, width: f.width, height: f.height }}
+              search={searchURL(settings)}
+              tabs={tabs.tabs}
+              archive={tabs.archive}
+              open={(url) => {
+                dispatch({ type: "select", id: f.page });
+                navigate(f.page, url);
+              }}
+            />
+          ) : null,
+        )}
       </main>
       {split &&
         HEADER > 0 &&
         !dragTab &&
         layout.panes.map((p) => {
           const tab = tabs.tabs.find((t) => t.id === p.tab);
+          const current = p.tab === activeId;
+          // As on macOS, the top row's headers take the title strip (the toolbar goes away in a split); the others
+          // sit just above their page.
+          const top = p.y <= area.y;
+          const left = top && collapsed && p.x < 56 ? 56 : p.x;
+          const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
           return (
             <div
               key={p.tab}
-              className={p.tab === activeId ? "pane-header current" : "pane-header"}
-              style={{ left: p.x, top: p.y, width: p.width, height: HEADER }}
+              className={current ? "pane-header current" : "pane-header"}
+              style={{ left, top: top ? 10 : p.y, width: Math.max(0, right - left), height: HEADER }}
               onPointerDown={() => dispatch({ type: "select", id: p.tab })}
             >
-              <span>{tab ? (tab.title || tab.url) : ""}</span>
-              <button aria-label="Move out of the split" title="Move out of the split" onClick={() => dispatch({ type: "unsplit", id: p.tab })}>
-                <Icon name="rectangle.split.2x1" size={12} />
+              <button
+                className="pill"
+                title={tab?.url}
+                onClick={() => {
+                  dispatch({ type: "select", id: p.tab });
+                  run("location");
+                }}
+              >
+                {tab && isStartURL(tab.url) ? "New Tab" : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
               </button>
-              <button aria-label="Close tab" onClick={() => dispatch({ type: "close", id: p.tab })}>
-                <Icon name="xmark" size={11} />
+              {current && (
+                <button aria-label="Page controls" title="Page controls" onClick={() => setShowControls((open) => !open)}>
+                  <Icon name="sliders" size={15} />
+                </button>
+              )}
+              <button
+                aria-label="Split layout"
+                title="Split layout"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  showMenu(command, { clientX: r.left, clientY: r.bottom + 4 }, [
+                    { label: "Move Out of Split", run: () => dispatch({ type: "unsplit", id: p.tab }) },
+                    null,
+                    { label: "Close Tab", run: () => dispatch({ type: "close", id: p.tab }) },
+                  ]);
+                }}
+              >
+                <Icon name="square.grid.2x2" size={14} />
               </button>
             </div>
           );
@@ -455,6 +523,8 @@ export function App({ host }: { host: Host }) {
             currentSpace={tabs.space}
             tabCounts={tabs.tabs.reduce<Record<string, number>>((n, t) => ((n[t.space] = (n[t.space] ?? 0) + 1), n), {})}
             switchSpace={(id) => dispatch({ type: "space", space: id })}
+            reloadSpaces={reload}
+            deleteSpace={remove}
             profile={space?.profileId ?? space?.id ?? ""}
             newSpace={() => {
               setShowSettings(false);
@@ -661,17 +731,18 @@ export function App({ host }: { host: Host }) {
               openURL={(url, how) => {
                 const internal = internalPage(url);
                 if (internal === "settings") return setShowSettings(true);
-                if (internal === "start") return;
-                if (internal) url = internal;
-                else if (isToolURL(url)) return;
+                if (internal === "start" && how === "here" && bar.target === "current" && active && isStartURL(active.url)) return;
+                if (internal && internal !== "start") url = internal;
+                else if (!internal && isToolURL(url)) return;
                 if (how === "here" && bar.target === "current" && activeId) {
-                  command({ type: "page.navigate", page: activeId, url });
+                  navigate(activeId, url);
                 } else {
                   openTab(url, how);
                 }
               }}
               openTool={(kind, how) => openTab(toolURL(kind), how)}
               peek={(url) => activeId && command({ type: "page.peek", page: activeId, url })}
+              ask={settings.askProvider}
             />
           )}
         </>
