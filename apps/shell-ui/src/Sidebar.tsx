@@ -9,6 +9,7 @@ import { useSetting } from "./settings.js";
 import type { Space } from "./spaces.js";
 import { SplitGroupBody } from "./SplitGroup.js";
 import { SpaceSwitcher } from "./SpaceSwitcher.js";
+import { IS_PRIVATE, PRIVATE_FOOTNOTE } from "./windowRole.js";
 import { crossFadeBackground, reduceMotion, slideSpace, useGridMotion, useListMotion, usePillSlide } from "./sidebarMotion.js";
 import { Toolbar } from "./Toolbar.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
@@ -796,7 +797,13 @@ export function Sidebar(props: Props) {
     requestAnimationFrame(step);
   };
   // A tab coming to the front (Ctrl+Tab, the command bar, another Space) scrolls its row into view, 0.25s ease-in-out.
+  // A change only (macOS's onChange): at launch the list starts at the top, as the window may still be growing.
+  const firstActive = useRef(true);
   useEffect(() => {
+    if (firstActive.current) {
+      firstActive.current = false;
+      return;
+    }
     const t = setTimeout(() => scrollToRow(false, 250), 50);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1007,7 +1014,9 @@ export function Sidebar(props: Props) {
           )}
 
           <h1 className="sb-head">
-            <span className="sb-head-icon">{space?.icon && !space.icon.startsWith("img:") ? space.icon : "🍉"}</span>
+            <span className="sb-head-icon">
+              {IS_PRIVATE ? <Icon name="eyeglasses" size={16} /> : space?.icon && !space.icon.startsWith("img:") ? space.icon : "🍉"}
+            </span>
             {renamingSpace && space ? (
               <RenameField
                 initial={space.name}
@@ -1180,8 +1189,8 @@ export function Sidebar(props: Props) {
             New Melon Version Available
           </button>
         )}
-        {/* Always there, even with a single Space (SidebarView.swift:216,1370-1382). */}
-        <SpaceSwitcher
+        {/* Always there, even with a single Space (SidebarView.swift:216,1370-1382); a private window has none. */}
+        {IS_PRIVATE ? <p className="sb-private-note">{PRIVATE_FOOTNOTE}</p> : <SpaceSwitcher
           spaces={props.spaces}
           current={space?.id}
           orbs={orbs}
@@ -1194,7 +1203,7 @@ export function Sidebar(props: Props) {
           plusMenu={(e) => props.menu(e, newSpaceMenu(menus))}
           dropTab={(tab, to) => dispatch({ type: "move", id: tab, space: to })}
           reorder={props.reorderSpaces}
-        />
+        />}
       </footer>
       <div
         className="sb-resize"
