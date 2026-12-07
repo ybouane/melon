@@ -196,8 +196,18 @@ export function App({ host }: { host: Host }) {
   const page = activeId ? pages[activeId] : undefined;
   useEffect(() => {
     if (!activeId || page?.loading) return;
-    const t = setTimeout(() => host.send({ type: "page.thumbnail", page: activeId }), 650);
-    return () => clearTimeout(t);
+    let taken = false;
+    const take = () => {
+      taken = true;
+      host.send({ type: "page.thumbnail", page: activeId });
+    };
+    const t = setTimeout(take, 650);
+    // Leaving the tab before then: its picture now, while it is still on screen (the Mac caches on deactivate), so
+    // every visited tab has one.
+    return () => {
+      clearTimeout(t);
+      if (!taken && !isStartURL(tabs.tabs.find((x) => x.id === activeId)?.url ?? "")) take();
+    };
   }, [host, activeId, page?.loading, page?.url, switcher === null]);
   const shown = onScreen(tabs);
   // Melon's file picker (Open File… in a Space with a folder, Find File…), Report a Problem, the day-one check-in, and
@@ -1133,6 +1143,11 @@ export function App({ host }: { host: Host }) {
       {switcher && !bar && (
         <div ref={card} className="switcher" role="listbox">
           {switcher.list.map((id, i) => {
+            // As many cards as fit in the window (macOS: up to 8, 184 + 10 apart, 16 padding, 28 of air), the chosen
+            // one always among them.
+            const fit = Math.max(1, Math.min(8, Math.floor((window.innerWidth - 56 - 32 + 10) / 194)));
+            const first = Math.max(0, Math.min(switcher.at - fit + 1, switcher.list.length - fit));
+            if (i < first || i >= first + fit) return null;
             const t = tabs.tabs.find((x) => x.id === id);
             const tool = t && toolFor(t.url);
             return t ? (

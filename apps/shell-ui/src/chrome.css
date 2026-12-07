@@ -1747,7 +1747,7 @@
   left: 50%;
   translate: -50% -50%;
   display: flex;
-  gap: 4px;
+  gap: 10px;
   max-width: calc(100% - 60px);
   padding: 16px;
   overflow: hidden;
@@ -1760,6 +1760,7 @@
     inset 0 0 0 0.5px rgb(255 255 255 / 10%);
 }
 .switcher > div {
+  box-sizing: content-box;
   width: var(--m-metric-tab-switcher-card-width);
   flex: none;
   display: grid;
@@ -1799,11 +1800,14 @@
   pointer-events: none;
   background: var(--surface);
 }
+/* The page's own scrollbar is cut off the right edge of its picture (it read as a divider between cards). */
 .switcher .thumb img {
-  width: 100%;
+  width: calc(100% + 14px);
+  max-width: none;
+  justify-self: start;
   height: 100%;
   object-fit: cover;
-  object-position: top;
+  object-position: left top;
 }
 .switcher .name {
   display: flex;
