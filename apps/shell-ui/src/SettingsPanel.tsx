@@ -90,7 +90,8 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
           </div>
         ))}
         <span className="sd-grow" />
-        <span className="sd-version">{version ? `Melon ${version}` : "Melon"}</span>
+        {/* The product version, as macOS shows it; About has the Chromium base too. */}
+        <span className="sd-version">{version ? `Melon ${version.split("-").pop()}` : "Melon"}</span>
       </nav>
       <div className="sd-main">
         <header className="sd-head">
