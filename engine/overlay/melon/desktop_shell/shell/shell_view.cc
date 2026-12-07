@@ -60,14 +60,20 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/web_ui.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "ui/gfx/codec/jpeg_codec.h"
+#include "base/task/thread_pool.h"
+#include "net/base/filename_util.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "base/strings/stringprintf.h"
 #include "ui/gfx/geometry/size.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/aura/window.h"
@@ -186,6 +192,21 @@ class TitleStripTargeter : public aura::WindowTargeter {
     return aura::WindowTargeter::SubtreeShouldBeExploredForEvent(window, event);
   }
 };
+
+// The shell UI is the window's chrome, not a page: no Back / Save as / Inspect menu on it. Text fields keep theirs
+// (cut, copy, paste); the UI's own menus come from its contextmenu handlers, which cancel the page's.
+class ShellUIContentsDelegate : public content::WebContentsDelegate {
+ public:
+  bool HandleContextMenu(content::RenderFrameHost&,
+                         const content::ContextMenuParams& params) override {
+    return !params.is_editable;
+  }
+};
+
+ShellUIContentsDelegate* UIContentsDelegate() {
+  static base::NoDestructor<ShellUIContentsDelegate> delegate;
+  return delegate.get();
+}
 
 }  // namespace
 
@@ -346,6 +367,7 @@ void ShellView::Populate() {
       content::WebContents::CreateParams(profile_));
   ui_ = AddChildView(std::make_unique<views::WebView>(profile_));
   ui_->SetWebContents(ui_contents_.get());
+  ui_contents_->SetDelegate(UIContentsDelegate());
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
   ui_contents_->GetNativeView()->SetEventTargeter(
@@ -830,6 +852,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                               : name == "none"     ? Material::kNone
                                                    : Material::kAcrylic;
     ApplyWindowMaterial(widget, material);
+  } else if (type == "window.mode") {
+    SetGuideMode(String(command, "mode") == "guide");
   } else if (type == "window.close") {
     widget->Close();
   } else if (Page* page = Find(command)) {
@@ -885,6 +909,52 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                                         .Set("page", id)
                                         .Set("image", "data:image/jpeg;base64," + base::Base64Encode(*jpeg)));
                   }
+                },
+                weak_factory_.GetWeakPtr(), String(command, "page")));
+      }
+    } else if (type == "page.screenshot") {
+      // The page as it shows, at full size, saved to Downloads as a PNG; the UI opens it in a tab.
+      content::RenderWidgetHostView* rwhv = page->contents()->GetRenderWidgetHostView();
+      if (rwhv && rwhv->IsSurfaceAvailableForCopy()) {
+        rwhv->CopyFromSurface(
+            gfx::Rect(), gfx::Size(), base::Seconds(3),
+            base::BindOnce(
+                [](base::WeakPtr<ShellView> self, std::string id, const content::CopyFromSurfaceResult& result) {
+                  if (!self || !result.has_value()) {
+                    return;
+                  }
+                  std::optional<std::vector<uint8_t>> png =
+                      gfx::PNGCodec::EncodeBGRASkBitmap(result->bitmap, /*discard_transparency=*/true);
+                  if (!png) {
+                    return;
+                  }
+                  base::ThreadPool::PostTaskAndReplyWithResult(
+                      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+                      base::BindOnce(
+                          [](std::vector<uint8_t> data) -> base::FilePath {
+                            base::FilePath dir;
+                            if (!base::PathService::Get(chrome::DIR_DEFAULT_DOWNLOADS, &dir)) {
+                              return base::FilePath();
+                            }
+                            base::Time::Exploded t;
+                            base::Time::Now().LocalExplode(&t);
+                            const std::string name = base::StringPrintf(
+                                "Melon Screenshot %04d-%02d-%02d at %02d.%02d.%02d.png", t.year, t.month,
+                                t.day_of_month, t.hour, t.minute, t.second);
+                            const base::FilePath path =
+                                base::GetUniquePath(dir.AppendASCII(name));
+                            return !path.empty() && base::WriteFile(path, data) ? path : base::FilePath();
+                          },
+                          std::move(*png)),
+                      base::BindOnce(
+                          [](base::WeakPtr<ShellView> self, std::string id, base::FilePath path) {
+                            if (self && !path.empty()) {
+                              self->SendEvent(EventOf("page.screenshot")
+                                                  .Set("page", id)
+                                                  .Set("url", net::FilePathToFileURL(path).spec()));
+                            }
+                          },
+                          self, id));
                 },
                 weak_factory_.GetWeakPtr(), String(command, "page")));
       }
@@ -1201,6 +1271,69 @@ void ShellView::SendWindowState() {
                 .Set("active", widget->IsActive()));
 }
 
+namespace {
+
+// The window opened as the guide (a first start) has no browser bounds to go back to.
+bool InGuideBounds(const gfx::Rect& bounds) {
+  return bounds.width() == kGuideWidth && bounds.height() == kGuideHeight;
+}
+
+}  // namespace
+
+// The guide's card on the display the window is on, centered in its work area.
+static gfx::Rect GuideBounds(const gfx::Rect& near) {
+  const gfx::Rect area =
+      display::Screen::Get()->GetDisplayMatching(near).work_area();
+  gfx::Rect bounds(0, 0, std::min(kGuideWidth, area.width()),
+                   std::min(kGuideHeight, area.height()));
+  bounds.set_x(area.x() + (area.width() - bounds.width()) / 2);
+  bounds.set_y(area.y() + (area.height() - bounds.height()) / 2);
+  return bounds;
+}
+
+void ShellView::SetGuideMode(bool guide) {
+  views::Widget* widget = GetWidget();
+  if (!widget) {
+    return;
+  }
+  views::WidgetDelegate* delegate = widget->widget_delegate();
+  if (guide) {
+    if (!guide_ && !InGuideBounds(widget->GetRestoredBounds())) {
+      browser_bounds_ = widget->GetRestoredBounds();
+      browser_maximized_ = widget->IsMaximized();
+    }
+    guide_ = true;
+    delegate->SetCanResize(false);
+    delegate->SetCanMaximize(false);
+    if (widget->IsMaximized()) {
+      widget->Restore();
+    }
+    widget->SetBounds(GuideBounds(widget->GetWindowBoundsInScreen()));
+    return;
+  }
+  // A first start opens at the guide's size; with the guide already done (or skipped), it opens out too.
+  if (!guide_ && !InGuideBounds(widget->GetRestoredBounds())) {
+    return;
+  }
+  guide_ = false;
+  delegate->SetCanResize(true);
+  delegate->SetCanMaximize(true);
+  const gfx::Rect area = display::Screen::Get()
+                             ->GetDisplayMatching(widget->GetWindowBoundsInScreen())
+                             .work_area();
+  gfx::Rect bounds = browser_bounds_.value_or(gfx::Rect(0, 0, 1200, 760));
+  if (!browser_bounds_) {
+    bounds.set_size(gfx::Size(std::min(bounds.width(), area.width()),
+                              std::min(bounds.height(), area.height())));
+    bounds.set_x(area.x() + (area.width() - bounds.width()) / 2);
+    bounds.set_y(area.y() + (area.height() - bounds.height()) / 2);
+  }
+  widget->SetBounds(bounds);
+  if (browser_maximized_) {
+    widget->Maximize();
+  }
+}
+
 void ShellView::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
   SendWindowState();
 }
@@ -1218,18 +1351,21 @@ base::FilePath WindowStateFile() {
 }
 
 // Where the window was left: its restored bounds, and whether it was maximized.
-void SaveWindowState(views::Widget* widget) {
-  const gfx::Rect bounds = widget->GetRestoredBounds();
+void SaveWindowState(const gfx::Rect& bounds, bool maximized) {
   std::optional<std::string> json = base::WriteJson(
       base::DictValue()
           .Set("x", bounds.x())
           .Set("y", bounds.y())
           .Set("width", bounds.width())
           .Set("height", bounds.height())
-          .Set("maximized", widget->IsMaximized()));
+          .Set("maximized", maximized));
   if (json) {
     base::WriteFile(WindowStateFile(), *json);
   }
+}
+
+void SaveWindowState(views::Widget* widget) {
+  SaveWindowState(widget->GetRestoredBounds(), widget->IsMaximized());
 }
 
 // The saved bounds, if they still land on a screen.
@@ -1260,7 +1396,12 @@ std::optional<gfx::Rect> LoadWindowBounds(bool* maximized) {
 }  // namespace
 
 void ShellView::OnWidgetDestroying(views::Widget* widget) {
-  SaveWindowState(widget);
+  // Closed during the guide: the next start shows the guide again, so nothing is kept but what the browser had.
+  if (!guide_) {
+    SaveWindowState(widget);
+  } else if (browser_bounds_) {
+    SaveWindowState(*browser_bounds_, browser_maximized_);
+  }
   widget->RemoveObserver(this);
   web_ui_ = nullptr;
   while (!pages_.empty()) {
@@ -1282,7 +1423,8 @@ class ShellFrameView : public views::FrameView {
     return client_bounds;
   }
   int NonClientHitTest(const gfx::Point& p) override {
-    if (!GetWidget()->IsMaximized()) {
+    if (!GetWidget()->IsMaximized() &&
+        GetWidget()->widget_delegate()->CanResize()) {
       const bool left = p.x() < kResizeBorder;
       const bool right = p.x() >= width() - kResizeBorder;
       const bool top = p.y() < kResizeBorder;
@@ -1359,8 +1501,12 @@ void ShowShellWindow(Profile* profile,
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   params.delegate = window->delegate.get();
   bool maximized = false;
-  params.bounds =
-      LoadWindowBounds(&maximized).value_or(gfx::Rect(80, 60, 1200, 760));
+  // No saved window yet is a first start: open as the guide's card so no browser window shows behind it first.
+  std::optional<gfx::Rect> saved = LoadWindowBounds(&maximized);
+  params.bounds = saved ? *saved
+                        : GuideBounds(display::Screen::Get()
+                                          ->GetPrimaryDisplay()
+                                          .work_area());
   params.remove_standard_frame = true;
 #if !BUILDFLAG(IS_WIN)
   // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.

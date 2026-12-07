@@ -44,6 +44,9 @@ namespace melon {
 // The shell UI draws this far in from the window's edges: a web view's own child window takes the mouse where it is,
 // and an edge under one stops resizing.
 inline constexpr int kResizeBorder = 4;
+// The first-run guide's window, as macOS's.
+inline constexpr int kGuideWidth = 920;
+inline constexpr int kGuideHeight = 640;
 
 class Page;
 
@@ -122,6 +125,8 @@ class ShellView : public views::View,
   void CloseDevTools(const std::string& id);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
+  // The first-run guide is a window of its own, as on macOS: a fixed card, the browser's bounds kept for after.
+  void SetGuideMode(bool guide);
 
   // The profile the shell UI itself runs in.
   raw_ptr<Profile> profile_;
@@ -131,6 +136,9 @@ class ShellView : public views::View,
   std::map<Profile*, std::unique_ptr<DownloadWatcher>> downloads_;
   std::unique_ptr<BrowserImport> import_;
   raw_ptr<content::WebUI> web_ui_ = nullptr;
+  bool guide_ = false;
+  std::optional<gfx::Rect> browser_bounds_;
+  bool browser_maximized_ = false;
   std::unique_ptr<content::WebContents> ui_contents_;
   raw_ptr<views::WebView> ui_ = nullptr;
   raw_ptr<views::View> glass_ = nullptr;
