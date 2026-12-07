@@ -22,12 +22,9 @@ import { FindBar } from "./FindBar.js";
 import { describe } from "./permissions.js";
 import { internalPage, isToolURL, toolFor, toolURL } from "./tools.js";
 
-const GAP = 8;
-
 /** The window's outline with the page area cut out, as a clip-path. */
 const holeOf = (a: { x: number; y: number; width: number; height: number }) =>
   `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${a.x}px ${a.y}px, ${a.x}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y + a.height}px, ${a.x + a.width}px ${a.y}px, ${a.x}px ${a.y}px)`;
-const PAGE_RADIUS = 10;
 /** The strip above each pane of a split: its tab's name, and closing it. */
 const HEADER_HEIGHT = 28;
 const BAR_RADIUS = 12;
@@ -41,7 +38,7 @@ export function App({ host }: { host: Host }) {
   const [showSettings, setShowSettings] = useState(false);
   const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
   const { settings, change } = useSettings(applyMaterial);
-  const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces);
+  const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [finding, setFinding] = useState(false);
@@ -105,9 +102,23 @@ export function App({ host }: { host: Host }) {
     };
   }, [host, remoteId]);
   const activeId = tabs.active[tabs.space];
+  // The tab switcher's pictures: taken a moment after a tab shows (only a page on screen can be copied).
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  useEffect(
+    () => host.listen((e) => e.type === "page.thumbnail" && setThumbs((old) => ({ ...old, [e.page]: e.image }))),
+    [host],
+  );
   const active = tabs.tabs.find((t) => t.id === activeId);
   const page = activeId ? pages[activeId] : undefined;
+  useEffect(() => {
+    if (!activeId || page?.loading) return;
+    const t = setTimeout(() => host.send({ type: "page.thumbnail", page: activeId }), 650);
+    return () => clearTimeout(t);
+  }, [host, activeId, page?.loading, page?.url, switcher === null]);
   const shown = onScreen(tabs);
+  // The space around the page and between split panes, and the page's corners (Settings ▸ Appearance ▸ Layout).
+  const GAP = settings.pageMargin;
+  const PAGE_RADIUS = settings.pageCorners;
   const layout = shown ? paneFrames(shown, area, GAP) : { panes: [], dividers: [] };
 
   useLayoutEffect(() => {
@@ -151,7 +162,8 @@ export function App({ host }: { host: Host }) {
         y: Math.round(y),
         width: Math.round(width),
         height: Math.round(height),
-        radius: BAR_RADIUS,
+        // Settings has the macOS dialog's rounder corners.
+        radius: showSettings && box === card.current && !welcome ? 16 : BAR_RADIUS,
       },
     });
   }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome]);
@@ -280,7 +292,7 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""}`}
+      className={`shell${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ?? accentOf(space),
@@ -288,6 +300,8 @@ export function App({ host }: { host: Host }) {
           // A card over the page leaves the page itself as it is.
           "--tint": `${settings.tint}%`,
           "--grain": settings.grain / 100,
+          "--page-margin": `${settings.pageMargin}px`,
+          "--page-radius": `${settings.pageCorners}px`,
           "--hole": (ask || save || panel || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
         } as React.CSSProperties
       }
@@ -442,6 +456,10 @@ export function App({ host }: { host: Host }) {
             settings={settings}
             change={change}
             spaces={spaces}
+            currentSpace={tabs.space}
+            tabCounts={tabs.tabs.reduce<Record<string, number>>((n, t) => ((n[t.space] = (n[t.space] ?? 0) + 1), n), {})}
+            switchSpace={(id) => dispatch({ type: "space", space: id })}
+            profile={space?.profileId ?? space?.id ?? ""}
             newSpace={() => {
               setShowSettings(false);
               setBar({ target: "space" });
@@ -541,10 +559,16 @@ export function App({ host }: { host: Host }) {
         <div ref={card} className="switcher" role="listbox">
           {switcher.list.map((id, i) => {
             const t = tabs.tabs.find((x) => x.id === id);
+            const tool = t && toolFor(t.url);
             return t ? (
               <div key={id} className={i === switcher.at ? "chosen" : undefined} role="option" aria-selected={i === switcher.at}>
-                <span className="glyph">{toolFor(t.url) ? <Icon name={toolFor(t.url)!.icon} size={22} /> : <Favicon src={t.icon} size={22} />}</span>
-                <span className="name">{t.title || toolFor(t.url)?.name || t.url}</span>
+                <span className="thumb">
+                  {thumbs[id] ? <img src={thumbs[id]} alt="" /> : tool ? <Icon name={tool.icon} size={28} /> : <Favicon src={t.icon} size={28} />}
+                </span>
+                <span className="name">
+                  {tool ? <Icon name={tool.icon} size={14} /> : <Favicon src={t.icon} size={14} />}
+                  <span>{t.title || tool?.name || t.url}</span>
+                </span>
               </div>
             ) : null;
           })}

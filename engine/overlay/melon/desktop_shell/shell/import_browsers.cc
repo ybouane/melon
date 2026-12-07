@@ -33,8 +33,6 @@ const char* KindOf(user_data_importer::ImporterType type) {
       return "firefox";
     case user_data_importer::TYPE_IE:
       return "ie";
-    case user_data_importer::TYPE_SAFARI:
-      return "safari";
     case user_data_importer::TYPE_BOOKMARKS_FILE:
       return "file";
     default:

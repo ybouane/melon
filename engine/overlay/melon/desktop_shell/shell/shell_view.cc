@@ -65,6 +65,8 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/favicon/favicon_url.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/size.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -787,7 +789,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     const base::ListValue* items = command.FindList("items");
     HostBrowser* host = HostFor(String(command, "profile"));
     if (import_ && items && host) {
-      import_->Run(host->browser() ? host->browser()->profile() : nullptr, command.FindInt("index").value_or(-1), *items);
+      import_->Run(host->browser() ? host->browser()->GetProfile() : nullptr, command.FindInt("index").value_or(-1), *items);
     }
   } else if (type == "browser.default" || type == "browser.makeDefault") {
     auto reply = base::BindOnce(
@@ -863,6 +865,29 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         zoom::PageZoom::Zoom(page->contents(), content::PAGE_ZOOM_RESET);
       }
       page->SendStateNow();
+    } else if (type == "page.thumbnail") {
+      // A small picture of what the page shows, for the tab switcher; only a page on screen has frames to copy.
+      content::RenderWidgetHostView* rwhv = page->contents()->GetRenderWidgetHostView();
+      if (rwhv && rwhv->IsSurfaceAvailableForCopy()) {
+        const gfx::Size view = rwhv->GetViewBounds().size();
+        const int width = 480;
+        const int height = view.width() > 0 ? width * view.height() / view.width() : 300;
+        rwhv->CopyFromSurface(
+            gfx::Rect(), gfx::Size(width, height), base::Seconds(2),
+            base::BindOnce(
+                [](base::WeakPtr<ShellView> self, std::string id, const content::CopyFromSurfaceResult& result) {
+                  if (!self || !result.has_value()) {
+                    return;
+                  }
+                  std::optional<std::vector<uint8_t>> jpeg = gfx::JPEGCodec::Encode(result->bitmap, 82);
+                  if (jpeg) {
+                    self->SendEvent(EventOf("page.thumbnail")
+                                        .Set("page", id)
+                                        .Set("image", "data:image/jpeg;base64," + base::Base64Encode(*jpeg)));
+                  }
+                },
+                weak_factory_.GetWeakPtr(), String(command, "page")));
+      }
     } else if (type == "page.print") {
       printing::StartPrint(page->contents(), /*print_preview_disabled=*/false, /*has_selection=*/false);
     } else if (type == "page.permission") {
@@ -872,10 +897,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       if (url.SchemeIsHTTPOrHTTPS()) {
         auto* settings = HostContentSettingsMapFactory::GetForProfile(
             Profile::FromBrowserContext(page->contents()->GetBrowserContext()));
-        for (const auto& [name, type] : PermissionKinds()) {
+        for (const auto& [name, setting] : PermissionKinds()) {
           if (name == kind) {
             settings->SetContentSettingDefaultScope(
-                url, url, type,
+                url, url, setting,
                 value == "allow"   ? CONTENT_SETTING_ALLOW
                 : value == "block" ? CONTENT_SETTING_BLOCK
                                    : CONTENT_SETTING_DEFAULT);

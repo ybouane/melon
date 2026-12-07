@@ -67,6 +67,8 @@ export type Command =
   | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
   /** The browsers Chrome's importer finds here (answered by "import.sources"), and an import from one of them. */
+  /** A small JPEG of what the page shows (answered by "page.thumbnail"), for the tab switcher. */
+  | { type: "page.thumbnail"; page: PageId }
   | { type: "import.list" }
   | { type: "import.run"; index: number; items: ImportItem[]; profile: string }
   /** Whether Melon is the default browser (answered by "browser.default"); making it one opens Windows' settings. */
@@ -123,6 +125,7 @@ export type Event =
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
   /** `matches` and `active` (1-based) are -1 until the page has answered. */
   | { type: "find.result"; page: PageId; matches: number; active: number }
+  | { type: "page.thumbnail"; page: PageId; image: string }
   | { type: "import.sources"; sources: ImportSource[] }
   | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
   | { type: "import.done"; ok: boolean }
