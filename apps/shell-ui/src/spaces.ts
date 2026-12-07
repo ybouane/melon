@@ -9,13 +9,29 @@ export interface Space {
   icon?: string;
   accent?: string;
   accent2?: string | null;
+  /** The window background, as macOS stores it ("glass dark noise=0.50 see=0.50"); see spaceBackground.ts. */
+  background?: string | null;
   profileId: string;
-  folder?: { path?: string; environmentId?: string; ssh?: string };
+  folder?: { path?: string; environmentId?: string; ssh?: string } | null;
+  /** How the Space syncs to the account's other devices (packages/types SpaceSync). Absent: it syncs. */
+  sync?: SpaceSync;
+}
+
+/** Per-Space sync, as the Core stores it: `enabled:false` opts the Space out; `accountAccess` is "Available on all my devices". */
+export interface SpaceSync {
+  enabled: boolean;
+  ownerDeviceId?: string;
+  enabledAt?: number;
+  origin?: "local" | "remote";
+  detachedAt?: number;
+  accountAccess?: boolean;
 }
 
 /** The folder binding of an editor's input. */
 export const folderOf = (input: Pick<SpaceInput, "folder" | "server">) =>
-  input.folder ? { path: input.folder, ...(input.server ? { environmentId: input.server.environmentId, ssh: input.server.ssh } : {}) } : undefined;
+  input.folder || input.server
+    ? { path: input.folder || "~", ...(input.server ? { environmentId: input.server.environmentId, ...(input.server.ssh ? { ssh: input.server.ssh } : {}) } : {}) }
+    : undefined;
 
 /** A Space without a colour: the neutral grey of the macOS chrome over a plain desktop. */
 const COLOR = "#b4b4b2";
@@ -27,7 +43,36 @@ export interface SpaceInput {
   folder: string;
   /** A server (a Melon environment) the folder is on; absent: this computer. */
   server?: { environmentId: string; ssh?: string };
+  /** Its own isolated profile (the editor's "Own profile"); `profileId` names another one. */
   ownProfile: boolean;
+  /** A profile to use: the Default profile's id or a named one's. Absent with `ownProfile` false: the Default. */
+  profileId?: string;
+  /** The gradient's second color; null: one color. */
+  accent2?: string | null;
+  /** The window background, as stored (spaceBackground.ts `backgroundString`). */
+  background?: string;
+  /** The sync to store with the Space; undefined leaves it as it is. */
+  sync?: SpaceSync;
+  /** False when the location wasn't touched: an edit then leaves the folder binding as it is. */
+  locationChanged?: boolean;
+}
+
+/** What `spaces.update` takes: a Space's fields, with null clearing the folder. */
+export type SpacePatch = Partial<Omit<Space, "folder">> & { folder?: Space["folder"] };
+
+/** The patch an edit makes: every field the editor shows, the folder only when its location changed. */
+export function patchOf(input: SpaceInput): SpacePatch {
+  return {
+    name: input.name,
+    icon: input.icon,
+    accent: input.accent,
+    accent2: input.accent2 ?? null,
+    ...(input.background ? { background: input.background } : {}),
+    ...(input.ownProfile ? { profileId: "__own__" } : input.profileId ? { profileId: input.profileId } : {}),
+    ...(input.sync ? { sync: input.sync } : {}),
+    // null clears the binding (no project folder); undefined would be dropped on the way and change nothing.
+    ...(input.locationChanged === false ? {} : { folder: folderOf(input) ?? null }),
+  };
 }
 
 /** The gradient's far end: the Space's own, else a deeper teal-leaning mix of its accent. */
@@ -43,7 +88,10 @@ export function isLight(hex: string): boolean {
   return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.66;
 }
 
-export const accentOf = (space: Space | undefined) => space?.accent ?? COLOR;
+/** A color as CSS wants it: macOS stores Space colors without the "#". */
+export const hexColor = (hex: string) => (/^[0-9a-f]{3,8}$/i.test(hex) ? `#${hex}` : hex);
+
+export const accentOf = (space: Space | undefined) => (space?.accent ? hexColor(space.accent) : COLOR);
 
 /** The Spaces, which live in the Core. Empty until it has answered; a first run gets one. */
 export function useSpaces(host: Host) {
@@ -78,9 +126,12 @@ export function useSpaces(host: Host) {
         name: input.name,
         icon: input.icon,
         accent: input.accent,
+        accent2: input.accent2 ?? undefined,
+        background: input.background,
         folder: folderOf(input),
         // Without one the Space shares the default profile's cookies, logins and extensions.
-        profileId: input.ownProfile ? "__own__" : undefined,
+        profileId: input.ownProfile ? "__own__" : input.profileId || undefined,
+        sync: input.sync,
       });
       setSpaces((all) => [...all, space]);
       return space;
@@ -89,7 +140,7 @@ export function useSpaces(host: Host) {
   );
 
   const update = useCallback(
-    async (id: string, patch: Partial<Space>) => {
+    async (id: string, patch: SpacePatch) => {
       const space = await callCore<Space>(host, "spaces.update", { id, patch });
       setSpaces((all) => all.map((s) => (s.id === id ? space : s)));
       return space;
