@@ -15,6 +15,8 @@ export const ENGINES = [
 export interface Settings {
   /** Links from other apps open in Little Melon (Settings ▸ General ▸ Browsing); off opens them as tabs. */
   linksInLittleMelon: boolean;
+  /** A playing video moves to Picture in Picture when you switch away from its tab (Settings ▸ General ▸ Browsing). */
+  autoPictureInPicture: boolean;
   /** The window's glass: what shows through the sidebar and edges. */
   material: Material;
   /** How strongly the Space's color covers it, 0 to 100. */
@@ -96,6 +98,7 @@ export const LOOKS: { id: Look; name: string }[] = [
 const KEY = "melon.shell.settings";
 export const DEFAULTS: Settings = {
   linksInLittleMelon: true,
+  autoPictureInPicture: true,
   material: "acrylic",
   tint: 78,
   engine: ENGINES[0].name,
@@ -170,6 +173,7 @@ const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> =
   searchSuggestions: ["search_suggestions", String],
   archiveHours: ["auto_archive_hours", String],
   linksInLittleMelon: ["links_in_little_melon", String],
+  autoPictureInPicture: ["auto_pip", String],
   addressBar: ["address_placement", String],
   tabPill: ["tab_pill_style", String],
   spaceSwitcher: ["space_switcher", String],

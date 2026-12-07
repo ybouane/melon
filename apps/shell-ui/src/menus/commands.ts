@@ -91,10 +91,10 @@ export function canRun(id: string, ctx: CommandContext): boolean {
     case "previousSpace":
       return ctx.spaces.length > 1;
     case "readerMode":
+    case "installApp":
       return isRealSite(tab);
     // Not on Windows yet: their rows show greyed out (docs/WINDOWS-PARITY.md M-41, M-42).
     case "translatePage":
-    case "installApp":
       return false;
     default: {
       const space = /^space(\d)$/.exec(id);
@@ -135,7 +135,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
   const { id: activeId, tab } = activeOf(ctx);
   const page = activeId ? ctx.pages[activeId] : undefined;
   const web = isWebPage(tab);
-  const send = (type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.reader") => activeId && ctx.command({ type, page: activeId });
+  const send = (type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.reader" | "page.installApp") => activeId && ctx.command({ type, page: activeId });
   switch (id) {
     case "newTab":
       ctx.newTab();
@@ -224,6 +224,10 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
     case "readerMode":
       if (!isRealSite(tab)) return false;
       send("page.reader");
+      return true;
+    case "installApp":
+      if (!isRealSite(tab)) return false;
+      send("page.installApp");
       return true;
     case "find":
       if (!activeId) return false;

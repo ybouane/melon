@@ -90,7 +90,9 @@ class ShellView : public views::View,
   static const std::vector<ShellView*>& All();
   WindowRole role() const { return role_; }
   // Addresses from other apps or a second start of the program: opened as tabs, or in Little Melon (the UI decides).
-  void OpenFromOutside(const std::vector<std::string>& urls);
+  // `launch`: the addresses Melon was started with, which open as tabs (a Little Melon card would lose to the window
+  // coming up behind it).
+  void OpenFromOutside(const std::vector<std::string>& urls, bool launch = false);
   // Asks the window's pages whether they may close (beforeunload), one at a time; `done` gets true once all agreed.
   void AskPagesToClose(base::OnceCallback<void(bool)> done);
   // True when the window may close now; otherwise its pages are asked, and `close` runs once they all agreed.

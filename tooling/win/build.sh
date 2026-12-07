@@ -17,6 +17,24 @@ rsync -a --checksum --exclude BUILD.gn "$REPO/engine/overlay/melon/embedder/" "$
 ICON="$REPO/engine/overlay/melon/desktop_shell/resources/melon-titanium.ico"
 [ "${MELON_OFFICIAL:-0}" = "1" ] && ICON="$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico"
 for ico in chromium.ico chromium_doc.ico; do cp "$ICON" "$SRC/chrome/app/theme/chromium/win/$ico"; done
+# Windows names the program from its version resource (Task Manager, the notifications' sender, file properties) and keeps
+# its data under %LOCALAPPDATA%\<product>\User Data: both say Melon, as on macOS. Written only when they differ, so an
+# unchanged build does not rebuild what includes them.
+BRANDING="COMPANY_FULLNAME=The Melon Authors
+COMPANY_SHORTNAME=The Melon Authors
+PRODUCT_FULLNAME=Melon
+PRODUCT_SHORTNAME=Melon
+PRODUCT_INSTALLER_FULLNAME=Melon Installer
+PRODUCT_INSTALLER_SHORTNAME=Melon Installer
+COPYRIGHT=Copyright @LASTCHANGE_YEAR@ The Melon Authors. All rights reserved.
+MAC_BUNDLE_ID=org.chromium.Chromium
+MAC_CREATOR_CODE=Cr24
+MAC_TEAM_ID="
+[ "$(cat "$SRC/chrome/app/theme/chromium/BRANDING")" = "$BRANDING" ] || printf '%s\n' "$BRANDING" > "$SRC/chrome/app/theme/chromium/BRANDING"
+MODES="$SRC/chrome/install_static/chromium_install_modes.h"
+grep -q 'kProductPathName\[\] = L"Chromium"' "$MODES" &&
+  sed -i '' -e 's/kProductPathName\[\] = L"Chromium"/kProductPathName[] = L"Melon"/' \
+    -e 's/\.base_app_name = L"Chromium"/.base_app_name = L"Melon"/' -e 's/\.base_app_id = L"Chromium"/.base_app_id = L"Melon"/' "$MODES"
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
 # The shell UI, served from the folder beside the program.

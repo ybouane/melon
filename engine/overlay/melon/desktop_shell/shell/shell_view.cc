@@ -117,6 +117,12 @@
 #include "base/task/thread_pool.h"
 #include "net/base/filename_util.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "chrome/browser/web_applications/web_app_command_scheduler.h"
+#include "chrome/browser/web_applications/web_app_install_info.h"
+#include "chrome/browser/web_applications/web_app_install_params.h"
+#include "chrome/browser/web_applications/web_app_provider.h"
+#include "components/webapps/browser/install_result_code.h"
+#include "components/webapps/browser/installable/installable_metrics.h"
 #include "base/strings/stringprintf.h"
 #include "ui/gfx/geometry/size.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -227,6 +233,85 @@ std::string String(const base::DictValue& d, const char* key) {
 
 base::DictValue EventOf(const char* type) {
   return base::DictValue().Set("type", type);
+}
+
+// Install Page as App, the macOS way (melon_webapps.mm): Chrome's web-app system does the manifest, registry, icons and
+// OS integration; Mode B has no install dialog to anchor, so the shell UI asks (webapp.prompt → webapp.decide).
+struct PendingInstall {
+  web_app::WebAppInstallationAcceptanceCallback acceptance;
+  std::unique_ptr<web_app::WebAppInstallInfo> info;
+};
+std::map<std::string, PendingInstall>& PendingInstalls() {
+  static base::NoDestructor<std::map<std::string, PendingInstall>> pending;
+  return *pending;
+}
+
+void DecideInstall(const std::string& id, bool accept) {
+  auto it = PendingInstalls().find(id);
+  if (it == PendingInstalls().end()) {
+    return;
+  }
+  PendingInstall pending = std::move(it->second);
+  PendingInstalls().erase(it);
+  std::move(pending.acceptance)
+      .Run(accept, accept ? std::move(pending.info) : nullptr,
+           base::BindOnce([](bool, base::OnceClosure) {}));  // no app window to reparent into: it opens as a tab
+}
+
+void InstallPageAsApp(base::WeakPtr<ShellView> view, content::WebContents* contents) {
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  web_app::WebAppProvider* provider = web_app::WebAppProvider::GetForWebApps(profile);
+  if (!provider) {
+    view->SendEvent(EventOf("webapp.installed").Set("error", "Web apps are unavailable in this profile."));
+    return;
+  }
+  web_app::WebAppInstallDialogCallback dialog = base::BindOnce(
+      [](base::WeakPtr<ShellView> view, base::WeakPtr<web_app::WebAppScreenshotFetcher>, content::WebContents*,
+         std::unique_ptr<web_app::WebAppInstallInfo> info, web_app::WebAppInstallationAcceptanceCallback acceptance) {
+        static int next = 0;
+        const std::string id = base::NumberToString(++next);
+        base::DictValue event = EventOf("webapp.prompt")
+                                    .Set("id", id)
+                                    .Set("name", base::UTF16ToUTF8(info->title.value()))
+                                    .Set("url", info->start_url().spec());
+        const SkBitmap* best = nullptr;
+        for (const auto& [size, bitmap] : info->icon_bitmaps.any) {
+          if (!best || size > best->width()) {
+            best = &bitmap;
+          }
+        }
+        if (best && !best->drawsNothing()) {
+          if (std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(*best, false)) {
+            event.Set("icon", "data:image/png;base64," + base::Base64Encode(*png));
+          }
+        }
+        PendingInstalls()[id] = PendingInstall{std::move(acceptance), std::move(info)};
+        if (!view) {
+          DecideInstall(id, false);
+          return;
+        }
+        view->SendEvent(std::move(event));
+      },
+      view);
+  provider->scheduler().FetchManifestAndInstall(
+      webapps::WebappInstallSource::MENU_BROWSER_TAB, contents->GetWeakPtr(), std::move(dialog),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> view, const webapps::AppId& app, webapps::InstallResultCode code) {
+            if (!view) {
+              return;
+            }
+            base::DictValue event = EventOf("webapp.installed");
+            if (webapps::IsSuccess(code)) {
+              event.Set("app", app);
+            } else if (code == webapps::InstallResultCode::kUserInstallDeclined) {
+              event.Set("cancelled", true);
+            } else {
+              event.Set("error", "Install failed (" + base::NumberToString(static_cast<int>(code)) + ").");
+            }
+            view->SendEvent(std::move(event));
+          },
+          view),
+      web_app::FallbackBehavior::kUseFallbackInfoWhenNotInstallable);
 }
 
 // The site permissions the page controls list, with Chrome's content settings behind them.
@@ -1546,7 +1631,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
           urls.push_back(url.spec());
         }
       }
-      OpenFromOutside(urls);
+      OpenFromOutside(urls, true);
     }
   }
   const std::string type = String(command, "type");
@@ -1673,6 +1758,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         break;  // One folder window, not one per profile.
       }
     }
+  } else if (type == "webapp.decide") {
+    DecideInstall(String(command, "id"), command.FindBool("accept").value_or(false));
   } else if (type == "permission.respond") {
     RespondToPermission(String(command, "id"),
                         command.FindBool("allow").value_or(false));
@@ -2003,6 +2090,28 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       history.Reload(command.FindBool("bypassCache").value_or(false) ? content::ReloadType::BYPASSING_CACHE
                                                                      : content::ReloadType::NORMAL,
                      true);
+    } else if (type == "page.autoPip") {
+      // Arc's automatic Picture in Picture (macOS TabModel.swift autoPictureInPicture): leaving a tab whose video plays
+      // pops it out, as a user gesture; coming back puts it back. Skips playsinline, muted, small and opted-out videos.
+      const bool enter = command.FindBool("enter").value_or(false);
+      page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptWithUserGestureForTests(
+          enter ? uR"JS((function(){
+  if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return;
+  var vs = Array.prototype.filter.call(document.querySelectorAll('video'), function(v){
+    return !v.paused && !v.ended && v.readyState > 2 && !v.muted && v.volume > 0 && !v.hasAttribute('playsinline')
+      && !v.disablePictureInPicture && v.offsetWidth * v.offsetHeight > 200 * 120;
+  });
+  if (!vs.length) return;
+  vs.sort(function(a,b){ return b.offsetWidth * b.offsetHeight - a.offsetWidth * a.offsetHeight; });
+  vs[0].requestPictureInPicture().then(function(){ window.__melonAutoPip = true; }).catch(function(){});
+})())JS"
+                : uR"JS((function(){
+  if (window.__melonAutoPip && document.pictureInPictureElement) document.exitPictureInPicture().catch(function(){});
+  window.__melonAutoPip = false;
+})())JS",
+          base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+    } else if (type == "page.installApp") {
+      InstallPageAsApp(weak_factory_.GetWeakPtr(), page->contents());
     } else if (type == "page.reader") {
       // Reader Mode, the macOS app's script: toggles a clean reading view of the article; again reloads.
       page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
@@ -2498,7 +2607,7 @@ void ShellView::OnWidgetActivationChanged(views::Widget*, bool active) {
   SendWindowState();
 }
 
-void ShellView::OpenFromOutside(const std::vector<std::string>& urls) {
+void ShellView::OpenFromOutside(const std::vector<std::string>& urls, bool launch) {
   if (urls.empty()) {
     return;
   }
@@ -2506,7 +2615,7 @@ void ShellView::OpenFromOutside(const std::vector<std::string>& urls) {
   for (const std::string& url : urls) {
     list.Append(url);
   }
-  SendEvent(EventOf("app.open").Set("urls", std::move(list)));
+  SendEvent(EventOf("app.open").Set("urls", std::move(list)).Set("launch", launch));
 }
 
 void ShellView::CloseNow() {

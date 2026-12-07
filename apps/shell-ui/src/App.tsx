@@ -700,7 +700,7 @@ export function App({ host }: { host: Host }) {
         if (e.type !== "app.open") return;
         track("external_link_open", { little: outside.current.little });
         for (const url of e.urls) {
-          if (outside.current.little && /^https?:/i.test(url)) command({ type: "little.open", url, profile: outside.current.profile });
+          if (outside.current.little && !e.launch && /^https?:/i.test(url)) command({ type: "little.open", url, profile: outside.current.profile });
           else openTabRef.current(url);
         }
       }),

@@ -104,6 +104,10 @@ export type Command =
   | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
+  /** Automatic Picture in Picture on a tab switch: `enter` on the tab left behind, not on the one in front. */
+  | { type: "page.autoPip"; page: PageId; enter: boolean }
+  /** The answer to a webapp.prompt. */
+  | { type: "webapp.decide"; id: string; accept: boolean }
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
@@ -113,7 +117,7 @@ export type Command =
   /** Search the page; the same text again moves to the next match. */
   | { type: "find.start"; page: PageId; text: string; forward: boolean }
   | { type: "find.stop"; page: PageId }
-  | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus" | "page.reader"; page: PageId }
+  | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus" | "page.reader" | "page.installApp"; page: PageId }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
   /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
@@ -257,6 +261,10 @@ export type Event =
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */
   | { type: "permission.canceled"; id: string }
+  /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
+  | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
+  /** The install's end: the new app's id, or an error, or `cancelled`. */
+  | { type: "webapp.installed"; app?: string; error?: string; cancelled?: boolean }
   /** `reply` is absent when the Core could not be reached. */
   | { type: "core.result"; id: string; reply?: CoreReply }
   /** A key of the table (`keys.set`) or a fixed one ("switcherNext", "switcherPrevious", "ctrlUp"). `repeat` is a held key's
@@ -280,7 +288,8 @@ export type Event =
   /** A page's whole Back/Forward list (at most 50 entries) and where it is in it, kept with its tab. */
   | { type: "page.session"; page: PageId; entries: SessionEntry[]; index: number }
   /** Addresses from other apps (Melon is the default browser) or a second start of the program. */
-  | { type: "app.open"; urls: readonly string[] };
+  /** `launch`: the addresses Melon was started with (they open as tabs, not in Little Melon). */
+  | { type: "app.open"; urls: readonly string[]; launch?: boolean };
 
 export interface SessionEntry {
   url: string;

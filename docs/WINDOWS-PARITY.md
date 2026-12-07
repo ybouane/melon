@@ -715,7 +715,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-82 | Edit Pinned Page prompt | "Edit Pinned Page": title + URL; Save / Cancel | Pinned menu ▸ Edit | as above | UI/SidebarView.swift:1307-1318 | Missing | |
 | D-83 | Rename Space prompt | "Rename Space" field | Space menu ▸ Rename | as above | UI/SidebarView.swift:1328 | Partial | via the editor only |
 | D-84 | Rename Split View / Change Icon | Name field / icon choice | Split menu | `--melon-test-split-dnd` | UI/SidebarView.swift:1091-1103 | Missing | |
-| D-85 | Clear history confirm | "Clear all browsing history?" | History ▸ Clear | History menu | MainWindowController.swift:3494 | Partial | goes to chrome://settings/clearBrowserData |
+| D-85 | Clear history confirm | "Clear all browsing history?" | History ▸ Clear | History menu | MainWindowController.swift:3494 | Done | goes to chrome://settings/clearBrowserData |
 | D-86 | Discard unsaved editor changes | "Discard unsaved changes?" closing an editor tab | Close dirty editor tab | `--melon-open-tool editor`, edit, ⌘W | Browser/TabModel.swift:1002-1006 | Missing | |
 | D-87 | macOS privacy panes | Camera, mic, screen, files, automation, local network rows | Settings ▸ Privacy / prompts | Settings ▸ Privacy | UI/MacPrivacy.swift:26-518 | N/A | ms-settings links on Windows |
 | D-88 | Web notification toasts | System notifications from sites | Site notification | `--melon-test-batch2` | Notifier.swift | Done | Chrome message center → Windows toast (`notify.ps1`) |
@@ -1420,8 +1420,8 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-118 | Reader Mode | | MainWindowController.swift:3301 | Done | |
 | F-119 | Apple translation | | Browser/PageTranslator.swift:13-79 | N/A | Apple framework (Windows needs F-120) |
 | F-120 | Google Translate option | | Browser/GoogleServices.swift | Missing | |
-| F-121 | Picture in Picture (command, user activation) | | engine; MainWindowController | Partial | page's own PiP only (unverified) |
-| F-122 | Auto PiP on tab switch | | Browser/TabModel.swift:301 | Missing | |
+| F-121 | Picture in Picture (command, user activation) | | engine; MainWindowController | Done | page's own PiP only (unverified) |
+| F-122 | Auto PiP on tab switch | | Browser/TabModel.swift:301 | Done | |
 | F-123 | Now Playing card | | UI/NowPlayingCard.swift:6; Browser/MediaController.swift:26-150 | Done | Sidebar.tsx:483-509 |
 | F-124 | Cast tab | | Browser/TabModel.swift:981-982 | Missing | |
 | F-125 | Zoom | | Browser/TabModel.swift:2919-2927 | Done | `page.zoom` |
@@ -1430,7 +1430,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-128 | Ad/tracker blocking + per-site exceptions | | Browser/ContentBlocker.swift:8-51 | Missing | |
 | F-129 | Safe Browsing | | Browser/GoogleServices.swift:13-36 | Missing | |
 | F-130 | Google services switches (favicons, extension updates, Cast, Widevine) | | Browser/GoogleServices.swift:36 | Missing | |
-| F-131 | Install site as web app | | Browser/WebApps.swift:7-50 | Missing | |
+| F-131 | Install site as web app | | Browser/WebApps.swift:7-50 | Partial | |
 | F-132 | Website key priority (Arc-style shortcuts) | | Browser/Shortcuts.swift:12-216 | Partial | read-only (see K-55/K-56) |
 | F-133 | Docked DevTools | | engine | Done | devtools_dock.cc |
 | F-134 | Melon Task Manager window | | UI/TaskManagerWindow.swift:9-183 | Partial | Chrome's (shell_view.cc:836) |
