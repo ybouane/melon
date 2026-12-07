@@ -38,6 +38,12 @@ struct BrowserScreen: View {
         .overlay(alignment: .bottom) {
             BottomToolbar(page: page)
         }
+        // Over the bar while it is up, else at the bottom of the page.
+        .overlay(alignment: .bottom) {
+            DownloadToast()
+                .padding(.bottom, page.chrome == .full ? 74 : 12)
+        }
+        .downloadPrompt(model.downloads)
         .onAppear {
             showTab(page)
             // A screenshot offers the whole page while a page (not the drawer or the address field) is what's shown.
