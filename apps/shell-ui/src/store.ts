@@ -1,4 +1,4 @@
-import type { Command, DownloadState, Event, Host, PageState } from "@melon/bridge";
+import type { Command, DownloadState, Event, Host, PageState, SessionEntry } from "@melon/bridge";
 import { emptyTabs, leaves, onScreen, reduce, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
@@ -6,20 +6,49 @@ import type { Space } from "./spaces.js";
 import { picked } from "./menu.js";
 import { isStartURL, isToolURL } from "./tools.js";
 import { toolThemeFor } from "./settings.js";
+import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 
 const KEY = "melon.shell.tabs";
+/** Each tab's Back/Forward list, and the Reopen Closed Tab list (the first window's, as its tabs are the session). */
+const SESSIONS_KEY = "melon.shell.sessions";
+const CLOSED_KEY = "melon.shell.closed";
+type Session = { entries: SessionEntry[]; index: number };
+type Closed = { url: string; space: string; session?: Session };
+
+function load<T>(key: string, fallback: T): T {
+  if (WINDOW_ROLE !== "primary") return fallback;
+  try {
+    return (JSON.parse(localStorage.getItem(key) ?? "") as T) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 /** Set when nothing was saved: the first window opens one New Tab, as macOS's does without a session. */
 let fresh = false;
 
 function restore(): TabsState {
+  // A private window keeps nothing and starts from nothing (MainWindowController.Role.private).
+  if (IS_PRIVATE) return emptyTabs(PRIVATE_SPACE.id);
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? "") as TabsState;
-    if (Array.isArray(saved.tabs) && saved.space) return { ...saved, folders: saved.folders ?? [], archive: saved.archive ?? [] };
+    // Another window has the same Spaces with their Favorites, pinned tabs and folders, asleep, and none of the
+    // first window's other tabs (macOS adopts them from the main window).
+    if (WINDOW_ROLE === "secondary" && Array.isArray(saved.tabs)) {
+      const kept = saved.tabs.filter((t) => t.favorite || t.pinned).map((t) => ({ ...t, asleep: true }));
+      return { ...emptyTabs(saved.space), tabs: kept, folders: saved.folders ?? [], splitLabels: saved.splitLabels };
+    }
+    if (Array.isArray(saved.tabs) && saved.space) {
+      let state: TabsState = { ...saved, folders: saved.folders ?? [], archive: saved.archive ?? [] };
+      // A screenshot's or a recording's studio isn't brought back after a restart (TabModel.swift:2530).
+      for (const t of state.tabs.filter((t) => /^melon:\/\/(screenshot|videostudio)\//.test(t.url)))
+        state = reduce(state, { type: "close", id: t.id, force: true });
+      return state;
+    }
   } catch {
     // Nothing saved yet, or not readable: start empty.
   }
-  fresh = true;
+  fresh = WINDOW_ROLE === "primary";
   return emptyTabs("");
 }
 
@@ -39,19 +68,43 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
   const moving = useRef<(id: string) => void>(() => {});
-  const closed = useRef<{ url: string; space: string }[]>([]);
-  const dispatch = useCallback((action: TabsAction | { type: "reopen" }) => {
+  const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
+  const sessions = useRef<Record<string, Session>>(load<Record<string, Session>>(SESSIONS_KEY, {}));
+  const saveSessions = useRef<ReturnType<typeof setTimeout>>();
+  const keepSessions = useCallback(() => {
+    if (WINDOW_ROLE !== "primary" || saveSessions.current) return;
+    saveSessions.current = setTimeout(() => {
+      saveSessions.current = undefined;
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions.current));
+      localStorage.setItem(CLOSED_KEY, JSON.stringify(closed.current.slice(-25)));
+    }, 1000);
+  }, []);
+  const dispatch = useCallback((action: TabsAction | { type: "reopen" } | { type: "copySession"; from: string; to: string }) => {
+    if (action.type === "copySession") {
+      const session = sessions.current[action.from];
+      if (session) sessions.current[action.to] = session;
+      return;
+    }
     setTabs((state) => {
       // Another Space is another profile: the page is made again there.
       if (action.type === "move") moving.current(action.id);
       if (action.type === "reopen") {
         const last = closed.current.pop();
-        return last ? reduce(state, { type: "open", id: crypto.randomUUID(), url: last.url, space: last.space }) : state;
+        if (!last) return state;
+        // Back with its Back and Forward lists (macOS TabModel.reopenClosedTab).
+        const id = crypto.randomUUID();
+        if (last.session) sessions.current[id] = last.session;
+        keepSessions();
+        return reduce(state, { type: "open", id, url: last.url, space: last.space });
       }
       if (action.type === "close") {
         const tab = state.tabs.find((t) => t.id === action.id);
         // A tool tab is not brought back: its session is gone with it.
-        if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) closed.current.push({ url: tab.url, space: tab.space });
+        if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) {
+          closed.current.push({ url: tab.url, space: tab.space, session: sessions.current[tab.id] });
+          keepSessions();
+        }
+        if (tab && !tab.pinned && !tab.favorite) delete sessions.current[action.id];
       }
       // What a tab was last used is kept so the ones left alone can be archived.
       if (action.type === "select" || action.type === "open") return reduce(state, { ...action, at: Date.now() });
@@ -84,7 +137,20 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     dispatch({ type: "update", id, title: "New Tab" });
   }, [spaces, tabs, dispatch]);
 
-  useEffect(() => localStorage.setItem(KEY, JSON.stringify(tabs)), [tabs]);
+  // Only the first window's tabs are the session.
+  useEffect(() => {
+    if (WINDOW_ROLE === "primary") localStorage.setItem(KEY, JSON.stringify(tabs));
+  }, [tabs]);
+
+  // Another window opens on a new tab, or on the address it was opened for.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (WINDOW_ROLE === "primary" || opened.current || !spaces.some((s) => s.id === tabs.space)) return;
+    opened.current = true;
+    const id = crypto.randomUUID();
+    dispatch({ type: "open", id, url: OPEN_URL || "melon://start" });
+    if (!OPEN_URL) dispatch({ type: "update", id, title: "New Tab" });
+  }, [spaces, tabs.space, dispatch]);
 
   // A saved window may name a Space that is gone.
   useEffect(() => {
@@ -101,7 +167,9 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       // Settings ▸ Appearance ▸ Mini apps: dark, light, or matching the Space's background.
       const theme = toolThemeFor(space);
       const context = isToolURL(tab.url) ? ({ spaceId: space.id, theme } as const) : undefined;
-      host.send({ type: "page.create", page: id, profile: space.profileId, url: tab.url, context });
+      const session = sessions.current[id];
+      const history = session && session.entries[session.index]?.url === tab.url ? session : undefined;
+      host.send({ type: "page.create", page: id, profile: space.profileId, url: tab.url, context, history: history?.entries, historyIndex: history?.index });
     }
     for (const id of created.current) {
       if (tabs.tabs.some((t) => t.id === id && !t.asleep)) continue;
@@ -125,6 +193,9 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           dispatch({ type: "open", id: event.page, url: event.url, background: event.background });
         } else if (event.type === "page.closed") {
           dispatch({ type: "close", id: event.page });
+        } else if (event.type === "page.session") {
+          sessions.current[event.page] = { entries: event.entries, index: event.index };
+          keepSessions();
         } else if (event.type === "page.focused") {
           dispatch({ type: "select", id: event.page });
         } else if (event.type === "find.result") {
@@ -151,7 +222,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           setMaximized(event.maximized);
         }
       }),
-    [host, dispatch],
+    [host, dispatch, keepSessions],
   );
 
   const command = useCallback((c: Command) => host.send(c), [host]);

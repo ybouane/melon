@@ -111,6 +111,9 @@ No device available: `cloud.vault.recover { words }`.
 | `cloud.snapshot` (alias `cloud.sync.snapshot`) | snapshot → `{ queued, ignored? }` |
 | `cloud.sync.status` / `.pause` / `.now` | → status · `{paused?}` → status · → status |
 | `cloud.sync.pending` / `.redeliver` / `.ack` | → `{changes}` · → `{count}` · `{changes:[{collection,id,hlc}]}` → `{acked}` |
+| `cloud.messages` | `{app?, locale?}` → `{messages}`: the announcements signed by the pinned `MELON_CLOUD_PUBKEY` (cloud/messages.ts; the Windows shell's path, the Mac fetches them itself) |
+| `cloud.messages.event` | `{id, event: shown\|clicked\|dismissed}` → `{ok}` |
+| `cloud.feedback` | `{kind: bug\|feature\|feedback, comment, email?, screenshot? (data URL), includeLog?, locale?}` or `{source: "auto", title, errors?, crashReport?}` → `{id}` (cloud/feedback.ts, the Mac's payloads) |
 
 Events: `cloud.remote { changes }`, `cloud.status { …cloud.status }`.
 
@@ -118,7 +121,7 @@ Events: `cloud.remote { changes }`, `cloud.status { …cloud.status }`.
 
 Space sharing/grants (`/v1/shares`, `/v1/grants`), the `prefs`/`history`/`extensions`/`passwords` collections
 (`SyncExtras.swift`), Space `location` negotiation (`SpaceLocation.swift`: the shell puts `location` in the Space record),
-Core↔server session hand-off (`remote.cloudSession`), announcements (`CloudMessages.swift`) and telemetry.
+Core↔server session hand-off (`remote.cloudSession`) and telemetry.
 
 ## Testing
 

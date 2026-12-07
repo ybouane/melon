@@ -8,6 +8,8 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { RemoteChange, SyncSnapshot } from "../cloud/host.js";
 import { CloudService, type CloudServiceOptions } from "../cloud/service.js";
+import { CloudFeedback } from "../cloud/feedback.js";
+import { CloudMessages } from "../cloud/messages.js";
 import { VaultFailure, type VaultIdentity } from "../cloud/vault.js";
 import { RecoveryWordsError } from "../cloud/bip39.js";
 import { loadOrCreateDevice } from "../remote/device.js";
@@ -20,7 +22,11 @@ export interface CloudModuleOptions {
   service?: Partial<Pick<CloudServiceOptions, "client" | "sync" | "profile">>;
   /** Revoke a removed device's access on the servers of the account. */
   deviceRemoved?: (edPub: string) => Promise<void> | void;
-  /** Called with the service once built (tests). */
+  /** The announcements' pinned key, base64 (tests; default MELON_CLOUD_PUBKEY). */
+  publicKey?: () => string | undefined;
+  /** The log attached to reports (tests; default MELON_LOG_FILE). */
+  logFile?: () => string | undefined;
+    /** Called with the service once built (tests). */
   onService?: (s: CloudService) => void;
 }
 
@@ -63,9 +69,20 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
   });
   opts.onService?.(service);
   const on = <T>(f: () => Promise<T> | T) => wrap(() => (service.need(), f()));
+  // Announcements and reports for a shell that doesn't talk to Melon Cloud itself (Windows; the Mac does it in Swift).
+  const messages = new CloudMessages(service.client, { home: ctx.config.home, ...(opts.publicKey ? { publicKey: opts.publicKey } : {}) });
+  const feedback = new CloudFeedback(service.client, { signedIn: () => !!service.account.session, ...(opts.logFile ? { logFile: opts.logFile } : {}) });
 
   const handlers = {
     "cloud.status": () => service.status(),
+
+    // ── announcements and reports ──
+    /** The signed announcements to show (`{messages}`); none without the pinned key or the service. */
+    "cloud.messages": (p: P) =>
+      messages.list({ app: typeof p?.app === "string" ? p.app : undefined, locale: typeof p?.locale === "string" ? p.locale : undefined }),
+    "cloud.messages.event": (p: P) => messages.event(str(p.id, "id"), str(p.event, "event")),
+    /** Report a Problem / Request a Feature / feedback (`source: "user"`), or a crash (`source: "auto"`): `{id}`. */
+    "cloud.feedback": (p: P) => feedback.submit(p ?? {}),
 
     // ── account ──
     "cloud.signIn.start": (p: P) => on(() => service.account.start(str(p.email, "email"))),

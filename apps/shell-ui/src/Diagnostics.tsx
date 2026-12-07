@@ -96,7 +96,7 @@ export function useCrashNotice(host: Host) {
   const send = useCallback(() => {
     if (!crash) return;
     setSending(true);
-    callCore(host, "cloud.feedback", { kind: "error", source: "auto", title: `${crash.process}: ${crash.message}`, crashId: crash.id }, 60_000)
+    callCore(host, "cloud.feedback", { locale: navigator.language, kind: "error", source: "auto", title: `${crash.process}: ${crash.message}`, crashId: crash.id }, 60_000)
       .catch(() => undefined)
       .finally(() => {
         setSending(false);
@@ -175,7 +175,7 @@ export function useCloudNotice(host: Host, url: string, signedIn: boolean) {
   const [, tick] = useState(0);
   useEffect(() => {
     const load = () =>
-      callCore<{ messages?: CloudMessage[] }>(host, "cloud.messages", { app: "windows" })
+      callCore<{ messages?: CloudMessage[] }>(host, "cloud.messages", { app: "windows", locale: navigator.language })
         .then((r) => setMessages(Array.isArray(r?.messages) ? r.messages : []))
         .catch(() => undefined);
     load();
@@ -335,6 +335,7 @@ export const FeedbackDialog = forwardRef<
       host,
       "cloud.feedback",
       {
+        locale: navigator.language,
         kind,
         source: "user",
         comment,
@@ -551,7 +552,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
     if (!comment.trim() || sending) return;
     setSending(true);
     setError(undefined);
-    callCore(host, "cloud.feedback", { kind: "feedback", source: "user", comment: `[After a day with Melon] ${comment}`, ...(email.trim() ? { email: email.trim() } : {}), includeLog: false }, 60_000)
+    callCore(host, "cloud.feedback", { locale: navigator.language, kind: "feedback", source: "user", comment: `[After a day with Melon] ${comment}`, ...(email.trim() ? { email: email.trim() } : {}), includeLog: false }, 60_000)
       .then(() => setSent(true))
       .catch((e: Error) => setError(e.message))
       .finally(() => setSending(false));

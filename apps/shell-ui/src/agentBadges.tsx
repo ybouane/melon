@@ -43,7 +43,7 @@ export function badgeLabel(b: AgentBadge) {
 
 const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-// MARK: - The runs (one store per window; macOS's is the app's)
+// MARK: - The runs (one store per window, kept in step with the other windows; macOS's is the app's)
 
 interface Run {
   state: string;
@@ -54,6 +54,14 @@ const runStates = new Map<string, Run>();
 const unseen = new Map<string, Attention>();
 /** The runs whose tabs are on screen in this window while it has the focus. */
 let visible = new Set<string>();
+/**
+ * What the other windows show while they have the focus, from their messages: a run seen in any window is seen in all,
+ * and one that finishes while another window shows it isn't marked (AgentBadges.visibleProviders, across windows).
+ */
+const others = new Map<string, Set<string>>();
+const WINDOW_ID = crypto.randomUUID();
+const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("melon.agentBadges");
+const shownAnywhere = (id: string) => visible.has(id) || [...others.values()].some((runs) => runs.has(id));
 let version = 0;
 const listeners = new Set<() => void>();
 const changed = () => {
@@ -68,7 +76,7 @@ export function note(id: string, state: string, spaceId?: string) {
   runStates.set(id, { state, spaceId: spaceId ?? prev?.spaceId });
   if (prev?.state !== state) {
     if (BUSY.has(state)) unseen.delete(id);
-    else if (prev && BUSY.has(prev.state) && (state === "done" || state === "error") && !visible.has(id))
+    else if (prev && BUSY.has(prev.state) && (state === "done" || state === "error") && !shownAnywhere(id))
       unseen.set(id, state === "error" ? FAILED : DONE);
   }
   changed();
@@ -77,9 +85,26 @@ export function note(id: string, state: string, spaceId?: string) {
 /** The runs on screen: seen (AgentBadges.markRunsSeen), and not marked unseen when they finish. */
 export function setVisibleRuns(ids: readonly string[]) {
   visible = new Set(ids);
+  channel?.postMessage({ from: WINDOW_ID, runs: [...ids] });
+  markSeen(ids);
+}
+
+function markSeen(ids: Iterable<string>) {
   let cleared = false;
   for (const id of ids) cleared = unseen.delete(id) || cleared;
   if (cleared) changed();
+}
+
+if (channel) {
+  channel.onmessage = (e: MessageEvent<{ from?: string; runs?: string[] }>) => {
+    const { from, runs } = e.data ?? {};
+    if (!from || !Array.isArray(runs)) return;
+    if (runs.length) others.set(from, new Set(runs));
+    else others.delete(from);
+    markSeen(runs);
+  };
+  // A closing window shows nothing any more.
+  addEventListener("pagehide", () => channel.postMessage({ from: WINDOW_ID, runs: [] }));
 }
 
 export function badgeForRun(id: string): AgentBadge {
@@ -303,4 +328,4 @@ export function AgentBadgeView({
 }
 
 // The test harness's hook (tooling/win/scenarios/agents.ps1), as macOS's --melon-test-badges: badge states by hand.
-(globalThis as { __melonBadges?: unknown }).__melonBadges = { note, setVisibleRuns };
+(globalThis as { __melonBadges?: unknown }).__melonBadges = { note, setVisibleRuns, badgeForRun };
