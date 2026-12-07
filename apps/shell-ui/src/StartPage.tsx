@@ -1,3 +1,4 @@
+import { IS_PRIVATE, PRIVATE_FOOTNOTE } from "./windowRole.js";
 import type { Archived, Tab } from "@melon/shell-model";
 import { useEffect, useState } from "react";
 
@@ -108,8 +109,17 @@ export function StartPage({ search, tabs, archive, open, empty, frame }: Props) 
   return (
     <div className={frame ? "start tab" : "start"} style={frame}>
       <div className="start-main">
-        <div className="date">{dateLine(now)}</div>
-        <h1>{greeting(now)}</h1>
+        {IS_PRIVATE ? (
+          <>
+            <h1>Private window</h1>
+            <p className="private-note">{PRIVATE_FOOTNOTE} Downloads are kept.</p>
+          </>
+        ) : (
+          <>
+            <div className="date">{dateLine(now)}</div>
+            <h1>{greeting(now)}</h1>
+          </>
+        )}
         <form
           autoComplete="off"
           onSubmit={(e) => {
@@ -164,6 +174,9 @@ export function StartPage({ search, tabs, archive, open, empty, frame }: Props) 
       <div className="hints">
         <span>
           <kbd>Ctrl T</kbd> Command bar
+        </span>
+        <span>
+          <kbd>Ctrl Shift N</kbd> Private window
         </span>
       </div>
     </div>

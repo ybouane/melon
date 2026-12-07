@@ -14,6 +14,9 @@ import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
+import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
+import { CONNECTION_TIP } from "./RemotePill.js";
+import { followRemoteStatus, refreshRemoteStatus, useRemoteConn } from "./remoteStatus.js";
 import { PageControls } from "./PageControls.js";
 import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
 import { useCloudSync } from "./Sync.js";
@@ -162,22 +165,12 @@ export function App({ host }: { host: Host }) {
   const material: Material = background.style === "glass" ? settings.material : "none";
   useEffect(() => host.send({ type: "window.material", material }), [host, material]);
   // A Space on a server is brought online when it is opened, and its state is shown in the sidebar.
-  const [connection, setConnection] = useState<{ state: string; detail?: string } | null>(null);
-  const remoteId = space?.folder?.environmentId ? space.id : undefined;
+  useEffect(() => followRemoteStatus(host), [host]);
+  const asks = useRemoteAsks(host);
+  const remoteId = space?.folder?.environmentId || space?.folder?.ssh ? space.id : undefined;
+  const connection = useRemoteConn(remoteId) ?? null;
   useEffect(() => {
-    setConnection(null);
-    if (!remoteId) return;
-    let gone = false;
-    const poll = async () => {
-      const all = await callCore<{ spaceId: string; state: string; detail?: string }[]>(host, "remote.spaceStatus", {}, 5000).catch(() => []);
-      if (!gone) setConnection(all.find((c) => c.spaceId === remoteId) ?? null);
-    };
-    void callCore(host, "remote.connectSpace", { spaceId: remoteId }, 90_000).catch(() => {}).then(poll);
-    const timer = setInterval(() => void poll(), 4000);
-    return () => {
-      gone = true;
-      clearInterval(timer);
-    };
+    if (remoteId) void callCore(host, "remote.connectSpace", { spaceId: remoteId }, 90_000).catch(() => {}).then(() => refreshRemoteStatus(host));
   }, [host, remoteId]);
   const activeId = tabs.active[tabs.space];
   // The tab switcher's pictures: taken a moment after a tab shows (only a page on screen can be copied).
@@ -331,12 +324,19 @@ export function App({ host }: { host: Host }) {
   }, [arrivalUp]);
 
   const barOpen = bar?.target;
+  // Pieces that come and go on their own (the connection card, the remote approvals) ask for the overlay again.
+  const [overlayTick, setOverlayTick] = useState(0);
+  useEffect(() => {
+    const again = () => setOverlayTick((n) => n + 1);
+    window.addEventListener("melon-overlay-changed", again);
+    return () => window.removeEventListener("melon-overlay-changed", again);
+  }, []);
   useLayoutEffect(() => {
     // The region overlay is over the whole window, the page clear beneath it (RegionSelectWindow).
     if (capture === "region")
       return command({ type: "overlay.set", rect: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, radius: 0 }, blur: false });
     const hud = quitHud ? document.querySelector<HTMLElement>(".quit-hud") : null;
-    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : hoverPill.current)));
+    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : (document.getElementById(CONNECTION_TIP) ?? hoverPill.current))));
     if (!box) return command({ type: "overlay.set", rect: null });
     const place = () => {
       const { x, y, width, height } = box.getBoundingClientRect();
@@ -356,6 +356,8 @@ export function App({ host }: { host: Host }) {
         ...(arrivalUp ? { focus: false, blur: arrivalUp !== "fly" } : {}),
         // The link pill is only shown: the page under it keeps the mouse and the keyboard.
         ...(box === hoverPill.current ? { focus: false, blur: false, passthrough: true } : {}),
+        // So is the connection card under the sidebar's pill (a tooltip).
+        ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
       });
     };
     place();
@@ -367,7 +369,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, hoverURL]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, hoverURL, overlayTick]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -801,7 +803,14 @@ export function App({ host }: { host: Host }) {
                   run("location");
                 }}
               >
-                {tab && isStartURL(tab.url) ? "New Tab" : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
+                {tab && isStartURL(tab.url) ? (
+                  <>
+                    <span className="lead">
+                      <Icon name="magnifyingglass" size={10} />
+                    </span>
+                    <span className="empty">Search or enter address</span>
+                  </>
+                ) : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
               </button>
               {current && (
                 <button
@@ -1123,6 +1132,16 @@ export function App({ host }: { host: Host }) {
             ) : null;
           })}
         </div>
+      )}
+      {/* The Core's questions: an SSH password (modal, like the Mac's sheet), else the approval cards in the top right. */}
+      {asks.password && !feedback && !checkIn && !welcome ? (
+        <>
+          <div className="ssh-scrim" />
+          <SshPasswordDialog ref={card} host={host} request={asks.password} answer={(pw) => asks.answerPassword(asks.password!.requestId, pw)} />
+        </>
+      ) : (
+        asks.any &&
+        !save && !ask && !bar && !panel && !finding && !showSettings && !feedback && !checkIn && !welcome && !picker && !switcher && <ApprovalStack ref={card} host={host} asks={asks} />
       )}
       {save && !ask && !bar && !panel && !finding && !showSettings && (
         // PasswordSaveBanner: a glass card over the top right of the page.

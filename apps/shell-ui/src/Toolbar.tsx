@@ -3,6 +3,7 @@ import type { PaneEdge, TabsState } from "@melon/shell-model";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
+import type { MenuContext } from "./menus/contextMenus.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
 
 /** What the toolbar needs from the window beyond the sidebar's props. */
@@ -27,6 +28,39 @@ interface Props {
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
+  /** The window's menus: Back / Forward's history list. */
+  menus?: Pick<MenuContext, "backForwardMenu">;
+}
+
+/** Back / Forward's history list (HistoryMenu): on right-click, or on a long press like Chrome; the press then
+ *  doesn't also navigate. */
+function useHistoryMenu(open: ((dir: "back" | "forward", at: { clientX: number; clientY: number }) => void) | undefined) {
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const held = useRef(false);
+  return (dir: "back" | "forward") => ({
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      open?.(dir, e);
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0) return;
+      held.current = false;
+      const r = e.currentTarget.getBoundingClientRect();
+      timer.current = setTimeout(() => {
+        held.current = true;
+        open?.(dir, { clientX: r.left, clientY: r.bottom + 4 });
+      }, 500);
+    },
+    onPointerUp: () => clearTimeout(timer.current),
+    onPointerLeave: () => clearTimeout(timer.current),
+    onClickCapture: (e: React.MouseEvent) => {
+      if (!held.current) return;
+      held.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  });
 }
 
 /** The site (no scheme, no "www.") and then its path and query, as macOS's PaneHeader.addressParts. */
@@ -91,6 +125,7 @@ function useLoadFill(loading: boolean) {
 export function Toolbar(props: Props) {
   const { tabs, page } = props;
   const extras = useContext(ToolbarContext);
+  const historyMenu = useHistoryMenu(props.menus?.backForwardMenu);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
   const url = active?.url ?? "";
@@ -124,10 +159,10 @@ export function Toolbar(props: Props) {
   return (
     <>
       <div className="controls">
-        <button aria-label="Back" title="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
+        <button aria-label="Back" title="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")} {...historyMenu("back")}>
           <Icon name="chevron.backward" size={13} weight="medium" />
         </button>
-        <button aria-label="Forward" title="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
+        <button aria-label="Forward" title="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")} {...historyMenu("forward")}>
           <Icon name="chevron.forward" size={13} weight="medium" />
         </button>
         <button

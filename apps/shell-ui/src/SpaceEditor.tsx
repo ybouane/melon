@@ -9,9 +9,10 @@ import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties, t
 import { useCloudStatus } from "./Account.js";
 import type { Environment } from "./Connections.js";
 import { callCore } from "./core.js";
+import { editSshConfig, RemoteHostSetup } from "./RemoteHostSetup.js";
 import { showMenu, type MenuEntry } from "./menu.js";
 import { Line, type LineName } from "./settingsKit.js";
-import { backgroundString, DEFAULT_BACKGROUND, parseBackground, surfaceFor, type BackgroundStyle, type BackgroundTone, type SpaceBackground } from "./spaceBackground.js";
+import { backgroundString, DEFAULT_BACKGROUND, grainImage, parseBackground, surfaceFor, type BackgroundStyle, type BackgroundTone, type SpaceBackground } from "./spaceBackground.js";
 import type { Space, SpaceInput, SpaceSync } from "./spaces.js";
 import "./space-editor.css";
 
@@ -139,6 +140,10 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [spaces, setSpaces] = useState<readonly Space[]>([]);
   const [servers, setServers] = useState<readonly Environment[]>([]);
   const [sub, setSub] = useState<"local" | "remote" | null>(null);
+  // The test harness's way into the location dialogs (tooling/win/scenarios/remote.ps1).
+  useEffect(() => {
+    (globalThis as { __melonSpaceLocation?: unknown }).__melonSpaceLocation = setSub;
+  }, []);
 
   // Sync
   const wasSynced = space ? space.sync?.enabled !== false : true;
@@ -453,7 +458,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
               onClick={(e) =>
                 menuAt(e.currentTarget, [
                   { label: "Folder on This PC…", run: () => setSub("local") },
-                  { label: "Remote Server…", run: () => setSub("remote") },
+                  { label: "Remote Server (SSH)…", run: () => setSub("remote") },
                   ...(location.kind !== "none" ? [null, { label: "Remove Location", run: () => setLocation({ kind: "none" }) }] : []),
                 ])
               }
@@ -577,11 +582,12 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       {sub === "remote" && (
         <RemoteServerDialog
           host={host}
-          servers={servers}
           spaces={spaces}
           initial={location.kind === "server" ? location : undefined}
-          done={(env, path) => {
-            setLocation({ kind: "server", environmentId: env.environmentId, path, ssh: env.sshHost, name: env.name });
+          done={(ssh, path) => {
+            // Over SSH, as macOS's `.ssh(host, path)`: the Core finds (or sets up) the host's Melon Server.
+            const same = location.kind === "server" && location.ssh === ssh;
+            setLocation({ kind: "server", environmentId: same ? location.environmentId : "", path: path || "~", ssh, name: same ? location.name : undefined });
             setSub(null);
           }}
           cancel={() => setSub(null)}
@@ -672,36 +678,15 @@ function SpaceIcon({ icon, size }: { icon: string; size: number }) {
 
 // MARK: - Background previews (BackgroundPicker.swift)
 
-let grainURL: string | undefined;
-const GRAIN_PX = 256;
-/** Film grain as macOS makes it (Theme.makeGrain): soft Gaussian grey noise, one speck per device pixel. Made once. */
-function grain(): string {
-  if (grainURL) return grainURL;
-  const c = document.createElement("canvas");
-  c.width = c.height = GRAIN_PX;
-  const ctx = c.getContext("2d");
-  if (!ctx) return "";
-  const img = ctx.createImageData(GRAIN_PX, GRAIN_PX);
-  for (let i = 0; i < img.data.length; i += 4) {
-    // Irwin–Hall (four uniforms) is close to Gaussian: soft film grain rather than harsh salt-and-pepper.
-    const g = (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 0.577;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, 128 + g * 38));
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  grainURL = c.toDataURL();
-  return grainURL;
-}
-
 /** A background's surface on its own: Flat's tone or gradient under grain, or Glass over the desktop. */
 function Surface({ bg, hex, hex2 }: { bg: SpaceBackground; hex: string; hex2: string | null }) {
   const s = surfaceFor(hex, hex2, bg);
-  // The mesh is sized to the window (vw); in a preview it's sized to the preview.
-  const fill = s.fill.replace(/(\d+(?:\.\d+)?)vw/g, "$1cqw");
+  // The mesh is sized to the window (vw, vh); in a preview it's sized to the preview.
+  const fill = s.fill.replace(/(\d+(?:\.\d+)?)v([wh])/g, "$1cq$2");
   return (
     <span className={`se-surface ${bg.style}`}>
       <span className="se-surface-fill" style={{ background: fill }} />
-      {s.grain > 0 && <span className="se-surface-grain" style={{ backgroundImage: `url(${grain()})`, backgroundSize: GRAIN_PX / (window.devicePixelRatio || 1), opacity: s.grain }} />}
+      {s.grain > 0 && <span className="se-surface-grain" style={{ backgroundImage: `url(${grainImage().url})`, backgroundSize: grainImage().size, opacity: s.grain }} />}
     </span>
   );
 }
@@ -958,227 +943,35 @@ function LocalFolderDialog({ initial, recents, done, cancel }: { initial: string
   );
 }
 
-const live = (state: string) => state === "connected" || state === "ready";
-
-function RemoteServerDialog(p: {
-  host: Host;
-  servers: readonly Environment[];
-  spaces: readonly Space[];
-  initial?: Extract<Location, { kind: "server" }>;
-  done(env: Environment, path: string): void;
-  cancel(): void;
-}) {
-  const [envId, setEnvId] = useState(p.initial?.environmentId ?? "");
+/** The server a Space runs on, over SSH (SpaceLocationDialogs.swift RemoteServerDialog, 600×600). */
+function RemoteServerDialog(p: { host: Host; spaces: readonly Space[]; initial?: Extract<Location, { kind: "server" }>; done(ssh: string, path: string): void; cancel(): void }) {
+  const [ssh, setSsh] = useState(p.initial?.ssh ?? "");
   const [path, setPath] = useState(p.initial?.path && p.initial.path !== "~" ? p.initial.path : "");
-  const [picking, setPicking] = useState(!p.initial?.environmentId);
-  const [query, setQuery] = useState("");
-  const [highlighted, setHighlighted] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const env = p.servers.find((e) => e.environmentId === envId);
-  const q = query.trim().toLowerCase();
-  const matches = p.servers.filter((e) => !q || [e.name, e.sshHost ?? "", e.platform ?? ""].some((s) => s.toLowerCase().includes(q)));
-  const recents = useMemo(() => {
-    const seen = new Set<string>();
-    return p.spaces.flatMap((s) => (s.folder?.environmentId === envId && s.folder.path && !seen.has(s.folder.path) && seen.add(s.folder.path) ? [{ name: s.name, path: s.folder.path }] : []));
-  }, [p.spaces, envId]);
-
-  const run = async (method: string, params: object, timeout: number) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await callCore(p.host, method as never, params, timeout);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const pick = (e: Environment) => {
-    if (e.environmentId !== envId) setPath("");
-    setEnvId(e.environmentId);
-    setPicking(false);
-    setError(null);
-    if (!live(e.state)) void run("remote.connect", { environmentId: e.environmentId }, 90_000);
-  };
-  const detail = (e: Environment) =>
-    [e.active ? `${e.active.kind}${e.active.latencyMs ? ` · ${e.active.latencyMs} ms` : ""}` : e.sshHost ? `SSH · ${e.sshHost}` : undefined, e.platform]
-      .filter(Boolean)
-      .join(" · ") || e.state;
-
   return (
     <DialogFrame
       title="Remote Server"
-      subtitle="Terminals, agents and files in this Space run on the server."
+      subtitle="Terminals, agents and files in this Space run on the server, over SSH."
       glyph="server.rack"
       height={600}
       cancel={p.cancel}
-      submit={() => {
-        if (picking && matches[highlighted]) pick(matches[highlighted]!);
-        else if (env) p.done(env, path.trim() || "~");
-      }}
+      submit={() => ssh && p.done(ssh, path)}
       footer={
         <>
+          <button type="button" className="se-button" title="Open ~/.ssh/config in your text editor. Hosts you add there show up in the list." onClick={() => editSshConfig(p.host)}>
+            Edit SSH Config…
+          </button>
           <span className="se-grow" />
-          <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={p.cancel}>
+          <button type="button" className="se-button" style={{ minWidth: 88 }} onClick={p.cancel}>
             Cancel
           </button>
-          <button type="button" className="se-button prominent" style={{ minWidth: 128 }} disabled={!env} onClick={() => env && p.done(env, path.trim() || "~")}>
+          <button type="button" className="se-button prominent" style={{ minWidth: 120 }} disabled={!ssh} onClick={() => p.done(ssh, path)}>
             Use This Server
           </button>
         </>
       }
     >
-      <div className="se-step">
-        <h6>Server</h6>
-        <button
-          type="button"
-          className={`se-server${picking ? " open" : ""}${env ? " chosen" : ""}`}
-          onClick={() => {
-            setQuery("");
-            setHighlighted(0);
-            setPicking(!picking);
-          }}
-        >
-          <Line name="server.rack" size={13} />
-          {env ? (
-            <span className="se-server-text">
-              <strong>{env.name}</strong>
-              <small>{detail(env)}</small>
-            </span>
-          ) : (
-            <span className="se-server-placeholder">{p.initial?.ssh && !p.initial.environmentId ? p.initial.ssh : "Choose a server…"}</span>
-          )}
-          <span className="se-grow" />
-          <UpDownGlyph />
-        </button>
-        {picking && (
-          <div className="se-popover">
-            <label className="se-search">
-              <Line name="magnifyingglass" size={12} />
-              <input
-                autoFocus
-                value={query}
-                placeholder="Search servers"
-                spellCheck={false}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setHighlighted(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown") setHighlighted(Math.min(matches.length - 1, highlighted + 1));
-                  else if (e.key === "ArrowUp") setHighlighted(Math.max(0, highlighted - 1));
-                  else return;
-                  e.preventDefault();
-                }}
-              />
-            </label>
-            {matches.length === 0 ? (
-              <p className="se-empty">
-                {p.servers.length ? "No server matches." : "No Melon Servers yet. Add one in Settings ▸ Connections: over SSH, or pair with a link from another Melon."}
-              </p>
-            ) : (
-              <div className="se-popover-list">
-                <h6>Your servers</h6>
-                {matches.map((e, i) => (
-                  <button key={e.environmentId} type="button" className={i === highlighted ? "se-host-row hi" : "se-host-row"} onMouseEnter={() => setHighlighted(i)} onClick={() => pick(e)}>
-                    <span className={`se-dot ${live(e.state) ? "on" : e.state === "error" || e.state === "failed" ? "bad" : ""}`} />
-                    <span className="se-list-text">
-                      <strong>{e.name}</strong>
-                      <small>{detail(e)}</small>
-                    </span>
-                    {e.environmentId === envId && <Line name="checkmark" size={11} />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      {env ? (
-        <>
-          <div className="se-step">
-            <h6>Connection</h6>
-            <div className="se-status">
-              {serverStatus(env, busy, error, () => void run("remote.connect", { environmentId: env.environmentId }, 90_000), () =>
-                void run("remote.acceptIdentity", { environmentId: env.environmentId, edPub: env.keyChanged?.presented }, 30_000),
-              )}
-            </div>
-          </div>
-          <div className="se-step">
-            <h6>Project folder</h6>
-            <label className="se-input mono">
-              <Line name="folder" size={13} />
-              <input value={path} placeholder="~ (your home folder on the server)" spellCheck={false} onChange={(e) => setPath(e.target.value)} />
-            </label>
-            {recents.length > 0 && (
-              <div className="se-list">
-                {recents.map((r) => (
-                  <button key={r.path} type="button" className={r.path === path.trim() ? "se-list-row on" : "se-list-row"} title={r.path} onClick={() => setPath(r.path)}>
-                    <Line name="clock" size={13} />
-                    <span className="se-list-text">
-                      <strong>{r.name}</strong>
-                      <small>{r.path}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </>
-      ) : (
-        !picking && <p className="se-footnote">Melon Servers you've added in Settings ▸ Connections show up here. Terminals, agents and files run on the one you choose.</p>
-      )}
+      <RemoteHostSetup host={p.host} ssh={ssh} setSsh={setSsh} path={path} setPath={setPath} spaces={p.spaces} />
     </DialogFrame>
-  );
-}
-
-/** The chosen server's state, with what can be done about it. */
-function serverStatus(env: Environment, busy: boolean, error: string | null, connect: () => void, trust: () => void) {
-  if (env.keyChanged)
-    return (
-      <>
-        <StatusLine tint="#ff6b6b" glyph="exclamationmark.triangle.fill" text="The server's identity has changed" />
-        <p className="se-message">Melon won't connect until you trust its new key ({env.keyChanged.presentedFingerprint ?? "new key"}). Only do so if you know the server was reinstalled.</p>
-        <button type="button" className="se-button small" disabled={busy} onClick={trust}>
-          Trust the New Key
-        </button>
-      </>
-    );
-  if (busy || env.state === "connecting") return <StatusLine text={`Connecting to ${env.name}…`} />;
-  if (live(env.state))
-    return (
-      <StatusLine tint="#30c85a" glyph="checkmark.circle.fill" text={`Connected${env.platform ? ` · ${env.platform}` : ""}`}>
-        <button type="button" className="se-plain small" onClick={connect}>
-          Check Again
-        </button>
-      </StatusLine>
-    );
-  return (
-    <>
-      <StatusLine tint="#f5a524" glyph="exclamationmark.triangle.fill" text={env.state === "disconnected" || env.state === "idle" ? "Not connected" : "Couldn't connect"} />
-      {(error ?? env.lastError) && <p className="se-message">{error ?? env.lastError}</p>}
-      <button type="button" className="se-button small" onClick={connect}>
-        {env.state === "disconnected" || env.state === "idle" ? "Connect" : "Try Again"}
-      </button>
-    </>
-  );
-}
-
-function StatusLine({ text, glyph, tint, children }: { text: string; glyph?: LineName; tint?: string; children?: ReactNode }) {
-  return (
-    <div className="se-status-line">
-      {glyph ? (
-        <span style={{ color: tint }}>
-          <Line name={glyph} size={14} />
-        </span>
-      ) : (
-        <span className="se-spinner" />
-      )}
-      <span>{text}</span>
-      <span className="se-grow" />
-      {children}
-    </div>
   );
 }
 

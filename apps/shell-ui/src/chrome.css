@@ -482,6 +482,22 @@
 .pane-header .pill .path {
   color: var(--fr-faint);
 }
+/* A start tab's capsule: the magnifier at the left and the faint prompt, as the toolbar's empty address. */
+.pane-header .pill {
+  position: relative;
+}
+.pane-header .pill .lead {
+  position: absolute;
+  left: 9px;
+  top: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  color: var(--fr-muted);
+}
+.pane-header .pill .empty {
+  color: var(--fr-faint);
+}
 .pane-header .pill:not(:disabled):hover {
   background: var(--fr-field-hover);
 }
@@ -889,13 +905,9 @@
 
 .dl-pop {
   --veil: var(--m-metric-veil-downloads);
-  /* The raised colour with 35 % of the Space colour (InWindowPanel.glassTint), lit a little by the glass: measured on
-     macOS in a slate Space, 162,163,165 (light) and 63,64,67 (dark) over a #222 page. */
-  --panel-color: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--m-color-raised) calc(100% - var(--m-metric-panel-glass-accent-mix) * 100%), var(--accent)) var(--dl-lit, 97%),
-    white
-  );
+  /* The raised colour with 35 % of the Space colour (InWindowPanel.glassTint, mixed in Generic RGB: --panel-tint), lit a
+     little by the glass: measured on macOS in a slate Space, 161,162,164 (light) and 62,64,67 (dark) over a #222 page. */
+  --panel-color: color-mix(in srgb, var(--panel-tint) var(--dl-lit, 98%), white);
   position: fixed;
   z-index: 40;
   width: var(--m-metric-popover-width-downloads);
@@ -1173,7 +1185,7 @@
   text-decoration: underline;
 }
 
-/* ── Archive (ArchivePopover: an opaque panel on the sidebar's top colour) ─────────────────────────────────────── */
+/* ── Archive (ArchivePopover: an InWindowPanel, 320 wide, on the same frosted glass as the other panels) ───────── */
 
 .downloads.archive {
   position: fixed;
@@ -1183,7 +1195,8 @@
   padding: 12px 10px 6px;
   border-radius: var(--m-radius-popover);
   color: var(--m-color-text);
-  background: var(--m-color-sidebar-top);
+  background: color-mix(in srgb, var(--frost-panel) calc(var(--frost-panel-alpha) * 100%), transparent);
+  backdrop-filter: var(--glass-filter);
   box-shadow:
     var(--m-shadow-popover),
     var(--glass-rim);
@@ -1691,7 +1704,9 @@
 /* ── ⌃Tab switcher (TabSwitcher: glass tinted near-black at veil 0.42, radius 24; it appears without animating) ── */
 
 .switcher {
-  --veil: var(--m-metric-veil-tab-switcher);
+  /* macOS 26 draws it on dark Liquid Glass (no veil): measured 117 over a white page, so the tint covers 0.60 here
+     (the token's 0.42 is the pre-26 card's). */
+  --veil: 0.6;
   position: fixed;
   top: 50%;
   left: 50%;
@@ -1767,4 +1782,23 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0s !important;
   }
+}
+
+/* The hovered link (ContentContainerView's HoverLabel): 11 px muted text, 9 × 4 padding, on the sidebar's bottom tone,
+   its top-right corner rounded 8 and a hairline along its top, at the page's bottom left. */
+.hover-pill {
+  position: fixed;
+  z-index: 30;
+  transform: translateY(-100%);
+  padding: 4px 9px;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--m-color-text-muted);
+  background: var(--m-color-sidebar-bottom);
+  border-top-right-radius: 8px;
+  box-shadow: inset 0 1px 0 var(--m-color-separator);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }

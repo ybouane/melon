@@ -152,6 +152,10 @@ export function frameColor(accent: RGB, light: boolean): RGB {
   return blend([0x12 / 255, 0x12 / 255, 0x14 / 255], accent, 0.66);
 }
 
+/** InWindowPanel.glassTint's colour: the raised surface with 35 % of the Space colour, mixed like AppKit (Generic RGB). */
+export const panelTint = (accent: RGB, light: boolean): RGB =>
+  blend(light ? [0xfb / 255, 0xfa / 255, 0xf8 / 255] : [0x23 / 255, 0x23 / 255, 0x27 / 255], accent, 0.35);
+
 /** Glass's tint color: the frame tone leaning dark (so light text holds over a bright desktop) or pale. */
 export const glassInk = (accent: RGB, light: boolean): RGB =>
   blend(frameColor(accent, light), light ? [1, 1, 1] : [0, 0, 0], light ? 0.25 : 0.45);
@@ -177,12 +181,13 @@ function toHSB([r, g, b]: RGB): [number, number, number] {
   return [(((h / 6) % 1) + 1) % 1, max ? d / max : 0, max];
 }
 
+/** NSColor(calibratedHue:saturation:brightness:) in sRGB: the HSB is taken in Generic RGB, as AppKit does. */
 function fromHSB(h: number, s: number, v: number): RGB {
   const f = (n: number) => {
     const k = (n + h * 6) % 6;
     return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
   };
-  return [f(5), f(3), f(1)];
+  return fromGeneric([f(5), f(3), f(1)]);
 }
 
 /** Darkens until relative luminance is at or below `limit`, so a yellow and a blue feel equally deep. */

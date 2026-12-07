@@ -20,7 +20,7 @@ export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "
  * the MCP clients allowed to manage Melon's agents (Settings ▸ Agents), what runs where (the agents' badges), and a
  * Space's files (Melon's file picker).
  */
-export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search"}.${string}`;
+export type CoreMethod = `${"spaces" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search"}.${string}`;
 
 export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
 
@@ -111,6 +111,8 @@ export type Command =
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus"; page: PageId }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
+  /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
+  | { type: "app.editSshConfig" }
   /** Asks for the Back and Forward lists (answered by a `page.history` event). */
   | { type: "page.history.list"; page: PageId }
   /** Goes to an entry of those lists: `offset` as the list gave it (-1 is one back, 2 two forward). */
