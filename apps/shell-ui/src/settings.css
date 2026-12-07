@@ -982,3 +982,131 @@
 .sd .sd-legacy .check input:checked {
   background: var(--sd-blue) radial-gradient(circle at 24px 50%, #fff 7.5px, transparent 8px);
 }
+
+/* A row shown as on macOS but not on Windows yet: greyed out, with a short note under its title. */
+.sd .sd-row.unavailable .sd-label {
+  opacity: 0.55;
+}
+.sd .sd-row.unavailable > :not(.sd-label) {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.sd .sd-unavailable {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #f5c47d;
+}
+.sd .sd-seg.disabled,
+.sd .sd-popup.disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Settings ▸ Spaces: the drag grip, the row being dragged, and the inline delete confirmation. */
+.sd .sd-grip {
+  flex: none;
+  width: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--sd-label);
+  cursor: grab;
+}
+.sd .sd-spacerow.dragging {
+  background: var(--sd-card-hi);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
+}
+.sd .sd-spacerow.drop-before {
+  box-shadow: inset 0 2px 0 var(--sd-accent);
+}
+.sd .sd-spacerow.drop-after {
+  box-shadow: inset 0 -2px 0 var(--sd-accent);
+}
+.sd .sd-rowtools button.danger {
+  color: #ff8a80;
+}
+.sd .sd-rowtools button:disabled {
+  opacity: 0.3;
+}
+.sd .sd-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--sd-secondary);
+}
+
+/* Settings ▸ Shortcuts: the keys as the recorder button, and who wins when a page uses them. */
+.sd .sd-shortcut .sd-popup {
+  width: 150px;
+  justify-content: flex-end;
+}
+.sd .sd-shortcutbar {
+  display: flex;
+  gap: 10px;
+}
+.sd .sd-shortcutbar .sd-search {
+  flex: 1;
+}
+
+/* Settings ▸ Remote Access: the status pill. */
+.sd .sd-pill {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--c, var(--sd-label));
+  background: color-mix(in srgb, var(--c, transparent) 12%, transparent);
+}
+.sd .sd-lead-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.sd .sd-lead-row .sd-lead {
+  flex: 1;
+  margin: 0;
+}
+
+/* Settings ▸ Agents: the command to copy, and the token shown once. */
+.sd .sd-command {
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+.sd .sd-token {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 11px;
+  background: var(--sd-card);
+  box-shadow: inset 0 0 0 1px var(--sd-stroke);
+}
+.sd .sd-token header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sd .sd-token code {
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 11.5px;
+  word-break: break-all;
+  user-select: text;
+}
+.sd .sd-token p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--sd-label);
+}
+.sd .sd-inlinefields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

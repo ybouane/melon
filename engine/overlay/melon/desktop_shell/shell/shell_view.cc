@@ -48,6 +48,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/little_melon.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
+#include "melon/desktop_shell/shell/settings_prefs.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
@@ -827,6 +828,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     } else {
       worker->StartCheckIsDefault(std::move(reply));
     }
+  } else if (type == "prefs.get" || type == "prefs.set") {
+    HandleSettingsPrefs(command, base::BindRepeating(&ShellView::SendEvent, weak_factory_.GetWeakPtr()));
   } else if (type == "window.taskManager") {
     if (!hosts_.empty() && hosts_.begin()->second->browser()) {
       chrome::OpenTaskManager(hosts_.begin()->second->browser());
@@ -1024,7 +1027,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "pairing.", "devices.", "cloud.", "appupdate."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);

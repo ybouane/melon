@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Material } from "@melon/bridge";
+import type { Host, Material } from "@melon/bridge";
+import { accentOf, isLight, type Space } from "./spaces.js";
 
 export const ENGINES = [
   { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=%s" },
@@ -33,7 +34,46 @@ export interface Settings {
   pageCorners: number;
   /** Tabs left alone this many hours go to the archive; 0 never archives. */
   archiveHours: number;
+  /** The search engine's suggestions as you type (every Space's profile; never private windows). */
+  searchSuggestions: boolean;
+  /** Who a question typed in the command bar goes to, in Quick Ask; "Off" always searches. */
+  askProvider: AskProvider;
+  /** The page a new window or Space starts on; melon://start is Melon's start page. */
+  homepage: string;
+  /** The mini apps' theme (terminal, agent, editor…): Match follows the Space's background. */
+  toolTheme: "match" | "dark" | "light";
 }
+
+export const ASK_PROVIDERS = ["ChatGPT", "Claude", "Perplexity"] as const;
+export type AskProvider = (typeof ASK_PROVIDERS)[number] | "Off";
+
+/** The chat page that asks `q` right away, for the chosen provider (undefined when asking is off). */
+export function askURL(provider: string, q: string): string | undefined {
+  const ask = encodeURIComponent(q);
+  switch (provider) {
+    case "Claude":
+      return `https://claude.ai/new?q=${ask}`;
+    case "Perplexity":
+      return `https://www.perplexity.ai/search?q=${ask}`;
+    case "ChatGPT":
+      return `https://chatgpt.com/?q=${ask}`;
+    default:
+      return undefined;
+  }
+}
+
+/** Whether a command-bar query reads as a question for an AI rather than a search: five or more words, or a question
+ * mark at the end (as on macOS). */
+export const isQuestion = (q: string) => q.trim().split(/\s+/).length >= 5 || q.trim().endsWith("?");
+
+/** How macOS can draw a split in the sidebar (Settings ▸ Appearance ▸ Split tabs); Windows has the grid card only. */
+export type SplitTabStyle = "hybrid" | "map" | "rows" | "card";
+export const SPLIT_TAB_STYLES: { id: SplitTabStyle; title: string; summary: string }[] = [
+  { id: "hybrid", title: "Hybrid", summary: "Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix." },
+  { id: "map", title: "Mini-map", summary: "The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall." },
+  { id: "rows", title: "Rows", summary: "Like a folder: each pane is a full tab row with its title, marked with where it sits in the split." },
+  { id: "card", title: "Grid card", summary: "One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names." },
+];
 
 export type Look = "flat" | "gradient" | "aurora" | "glass" | "midnight" | "paper";
 export const LOOKS: { id: Look; name: string }[] = [
@@ -57,8 +97,12 @@ export const DEFAULTS: Settings = {
   tabPill: "soft",
   tabDensity: "regular",
   pageMargin: 8,
-  pageCorners: 10,
-  archiveHours: 12,
+  pageCorners: 11,
+  archiveHours: 168,
+  searchSuggestions: true,
+  askProvider: "ChatGPT",
+  homepage: "melon://start",
+  toolTheme: "match",
 };
 
 /** What Settings ▸ Appearance ▸ Reset Appearance to Defaults puts back. */
@@ -69,6 +113,7 @@ export const APPEARANCE_KEYS = [
   "pageMargin",
   "pageCorners",
   "paneHeaders",
+  "toolTheme",
   "material",
   "tint",
   "grain",
@@ -84,10 +129,19 @@ function load(): Settings {
 
 export const searchURL = (s: Settings) => (ENGINES.find((e) => e.name === s.engine) ?? ENGINES[0]).url;
 
-export function useSettings(apply: (material: Material) => void) {
+/** The mini apps' theme for a tool page opened in `space` (Settings ▸ Appearance ▸ Mini apps). */
+export function toolThemeFor(space: Space | undefined): "light" | "dark" {
+  const s = load();
+  if (s.toolTheme !== "match") return s.toolTheme;
+  return isLight(accentOf(space)) || s.look === "paper" ? "light" : "dark";
+}
+
+/** With `host`, Chromium's search-suggestions preference follows the setting (every Space's profile). */
+export function useSettings(apply: (material: Material) => void, host?: Host) {
   const [settings, setSettings] = useState(load);
   useEffect(() => localStorage.setItem(KEY, JSON.stringify(settings)), [settings]);
   useEffect(() => apply(settings.material), [apply, settings.material]);
+  useEffect(() => host?.send({ type: "prefs.set", name: "searchSuggestions", value: settings.searchSuggestions }), [host, settings.searchSuggestions]);
   const change = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
   return { settings, change };
 }

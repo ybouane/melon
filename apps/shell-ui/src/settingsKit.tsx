@@ -57,6 +57,27 @@ const LINES = {
   keyboard: "M2 4.5h12v7H2zM4.5 6.5h.1M6.8 6.5h.1M9.2 6.5h.1M11.5 6.5h.1M5 9.5h6",
   bug: "M5.5 6.5a2.5 2.5 0 0 1 5 0V10a2.5 2.5 0 0 1-5 0zM8 6.5v6M3 8h2.5M10.5 8H13M3.5 5l2 1.5M12.5 5l-2 1.5M3.5 12l2-1.5M12.5 12l-2-1.5",
   server: "M3 3h10v4H3zM3 9h10v4H3zM5 5h.1M5 11h.1",
+  sparkles: "M6.5 3.5 7.6 6.4l2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9-2.9-1.1 2.9-1.1zM12 2v2.5M10.8 3.2h2.4M12 10.5v3M10.5 12h3",
+  textsearch: "M6.5 10.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM9.4 9.4l4.1 4.1M4.8 5.5h3.4M4.8 7.5h2.4",
+  peek: "M2 3.5h9v7H2zM6.5 7.5h7.5v5H6.5z",
+  pip: "M2 3.5h12v9H2zM8 8h4.5v3H8z",
+  terminal: "M2 3.5h12v9H2zM4.5 6.5 6.5 8l-2 1.5M8 10h3",
+  orbs: "M5 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM11 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  drive: "M2.5 9.5 4 4h8l1.5 5.5M2.5 9.5h11v3h-11zM11 11h.1",
+  desktop: "M2 3h12v8H2zM6 13.5h4M8 11v2.5",
+  network: "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12zM2 8h12M8 2c1.8 1.6 2.6 3.6 2.6 6S9.8 12.4 8 14",
+  record: "M2.5 3.5h11v9h-11zM8 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
+  hand: "M5.5 8V4a1 1 0 0 1 2 0v3.5V3a1 1 0 0 1 2 0v4.5V4a1 1 0 0 1 2 0v5c0 2.5-1.7 4.5-4 4.5-1.4 0-2.4-.6-3.2-1.7L2.8 9.6a1 1 0 0 1 1.6-1.2z",
+  personkey: "M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.8 13c.5-2.2 2.2-3.5 4.2-3.5 1 0 1.9.3 2.6.8M11.5 9a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM11.5 12v2M11.5 13.2h1.2",
+  chart: "M2.5 13.5h11M4.5 11V8M7.5 11V5M10.5 11V7",
+  bubble: "M2.5 3.5h11v7H7l-3 2.5v-2.5H2.5z",
+  tv: "M2 3.5h12v8H2zM5.5 13.5h5",
+  play: "M2 3.5h12v9H2zM6.5 6v4l3.5-2z",
+  dashed: "M3 5V3.5h1.5M6.5 3.5h3M11.5 3.5H13V5M13 7v2M13 11v1.5h-1.5M9.5 12.5h-3M4.5 12.5H3V11M3 9V7",
+  chevronup: "M4.5 10 8 6.5l3.5 3.5",
+  chevrondown: "M4.5 6 8 9.5 11.5 6",
+  grip: "M3.5 5.5h9M3.5 8h9M3.5 10.5h9",
+  copy: "M5.5 5.5h7v8h-7zM3.5 10.5v-8h7",
 } as const;
 
 export type LineName = keyof typeof LINES;
@@ -230,6 +251,7 @@ export function Row({
   reset,
   children,
   onClick,
+  unavailable,
 }: {
   icon?: LineName;
   iconColor?: string;
@@ -238,9 +260,12 @@ export function Row({
   reset?: () => void;
   children?: ReactNode;
   onClick?: () => void;
+  /** Shown as on macOS but greyed out, with this short note under the title: Windows doesn't have it yet. */
+  unavailable?: string;
 }) {
   const [flash, setFlash] = useState(false);
   const timer = useRef<number>();
+  if (unavailable) reset = undefined;
   const label = (
     <div
       className={`sd-label${reset ? " resets" : ""}${flash ? " flash" : ""}`}
@@ -264,6 +289,7 @@ export function Row({
       <span className="sd-titles">
         <span className="sd-title">{title}</span>
         {detail && <span className="sd-detail">{detail}</span>}
+        {unavailable && <span className="sd-unavailable">{unavailable}</span>}
       </span>
     </div>
   );
@@ -275,7 +301,7 @@ export function Row({
       </button>
     );
   return (
-    <div className={detail ? "sd-row tall" : "sd-row"}>
+    <div className={`sd-row${detail || unavailable ? " tall" : ""}${unavailable ? " unavailable" : ""}`} aria-disabled={unavailable ? true : undefined}>
       {label}
       {children}
     </div>
@@ -315,18 +341,20 @@ export function Segmented<T extends string>({
   value,
   set,
   label,
+  disabled,
 }: {
   options: readonly { id: T; title: string }[];
   value: T;
   set(value: T): void;
   label?: string;
+  disabled?: boolean;
 }) {
   const at = Math.max(0, options.findIndex((o) => o.id === value));
   return (
-    <div className="sd-seg" role="radiogroup" aria-label={label} style={{ "--n": options.length, "--at": at } as React.CSSProperties}>
+    <div className={disabled ? "sd-seg disabled" : "sd-seg"} role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} style={{ "--n": options.length, "--at": at } as React.CSSProperties}>
       <span className="sd-seg-thumb" aria-hidden="true" />
       {options.map((o) => (
-        <button key={o.id} role="radio" aria-checked={o.id === value} className={o.id === value ? "on" : undefined} onClick={() => set(o.id)}>
+        <button key={o.id} role="radio" aria-checked={o.id === value} disabled={disabled} className={o.id === value ? "on" : undefined} onClick={() => set(o.id)}>
           {o.title}
         </button>
       ))}
@@ -340,19 +368,22 @@ export function Popup<T extends string | number>({
   value,
   set,
   label,
+  disabled,
 }: {
   options: readonly { id: T; title: string }[];
   value: T;
   set(value: T): void;
   label?: string;
+  disabled?: boolean;
 }) {
   const current = options.find((o) => o.id === value) ?? options[0];
   return (
-    <span className="sd-popup">
+    <span className={disabled ? "sd-popup disabled" : "sd-popup"}>
       <Line name="updown" size={11} />
       <span>{current?.title}</span>
       <select
         aria-label={label}
+        disabled={disabled}
         value={String(value)}
         onChange={(e) => {
           const picked = options.find((o) => String(o.id) === e.target.value);
@@ -448,6 +479,7 @@ export function Field({
   width,
   type = "text",
   autoFocus,
+  commit,
 }: {
   value: string;
   set(value: string): void;
@@ -457,11 +489,22 @@ export function Field({
   width?: number;
   type?: string;
   autoFocus?: boolean;
+  /** Called when the field loses focus or Enter is pressed. */
+  commit?: () => void;
 }) {
   return (
     <label className={mono ? "sd-field mono" : "sd-field"} style={width ? { width, flex: "none" } : undefined}>
       {icon && <Line name={icon} size={13} />}
-      <input type={type} value={value} placeholder={placeholder} autoFocus={autoFocus} onChange={(e) => set(e.target.value)} spellCheck={false} />
+      <input
+        type={type}
+        value={value}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        onChange={(e) => set(e.target.value)}
+        onBlur={commit}
+        onKeyDown={commit ? (e) => e.key === "Enter" && commit() : undefined}
+        spellCheck={false}
+      />
     </label>
   );
 }

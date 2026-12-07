@@ -15,8 +15,11 @@ export interface Rect {
 
 export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "blur";
 
-/** The Core methods the shell UI may call: Spaces, the remote environments, device pairing and the cloud account. */
-export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate"}.${string}`;
+/**
+ * The Core methods the shell UI may call: Spaces, the remote environments, device pairing, the cloud account, updates
+ * and the MCP clients allowed to manage Melon's agents (Settings ▸ Agents).
+ */
+export type CoreMethod = `${"spaces" | "remote" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp"}.${string}`;
 
 export interface PageContext {
   spaceId: string;
@@ -77,6 +80,9 @@ export type Command =
   | { type: "import.run"; index: number; items: ImportItem[]; profile: string }
   /** Whether Melon is the default browser (answered by "browser.default"); making it one opens Windows' settings. */
   | { type: "browser.default" | "browser.makeDefault" }
+  /** Chromium's own preferences behind Settings ▸ General (answered by "prefs.state"). */
+  | { type: "prefs.get" }
+  | { type: "prefs.set"; name: ChromePref; value: boolean }
   | { type: "window.material"; material: Material };
 
 export interface PageState {
@@ -135,6 +141,8 @@ export type Event =
   | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
   | { type: "import.done"; ok: boolean }
   | { type: "browser.default"; isDefault: boolean }
+  /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
+  | ({ type: "prefs.state" } & Record<ChromePref, boolean>)
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */
@@ -149,6 +157,9 @@ export interface Host {
   /** Returns the function that stops listening. */
   listen(listener: (event: Event) => void): () => void;
 }
+
+/** The Chromium preferences Settings shows: Memory Saver unloads tabs left alone; search suggestions as you type. */
+export type ChromePref = "memorySaver" | "searchSuggestions";
 
 /** One row of a native context menu. */
 export type MenuItem = { label: string; disabled?: boolean } | { separator: true };
