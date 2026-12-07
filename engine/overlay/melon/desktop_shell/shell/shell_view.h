@@ -19,6 +19,7 @@
 #include "base/values.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "melon/desktop_shell/shell/downloads.h"
+#include "melon/desktop_shell/shell/import_browsers.h"
 #include "melon/desktop_shell/shell/host_browser.h"
 #include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/platform/material.h"
@@ -128,6 +129,7 @@ class ShellView : public views::View,
   std::vector<std::unique_ptr<ScopedProfileKeepAlive>> profile_keep_alives_;
   std::map<Profile*, std::unique_ptr<HostBrowser>> hosts_;
   std::map<Profile*, std::unique_ptr<DownloadWatcher>> downloads_;
+  std::unique_ptr<BrowserImport> import_;
   raw_ptr<content::WebUI> web_ui_ = nullptr;
   std::unique_ptr<content::WebContents> ui_contents_;
   raw_ptr<views::WebView> ui_ = nullptr;

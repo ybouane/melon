@@ -527,7 +527,16 @@ export function App({ host }: { host: Host }) {
           }}
         />
       )}
-      {welcome && <Onboarding ref={card} finish={() => setWelcome(false)} />}
+      {welcome && (
+        <Onboarding
+          ref={card}
+          send={host.send}
+          listen={host.listen}
+          profile={space?.profileId ?? space?.id ?? ""}
+          open={(url) => openTab(url, "tab")}
+          finish={() => setWelcome(false)}
+        />
+      )}
       {switcher && !bar && (
         <div ref={card} className="switcher" role="listbox">
           {switcher.list.map((id, i) => {

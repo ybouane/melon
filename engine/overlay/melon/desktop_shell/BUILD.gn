@@ -78,6 +78,8 @@ source_set("melon_desktop") {
     "shell/extension_actions.h",
     "shell/downloads.h",
     "shell/host_browser.cc",
+    "shell/import_browsers.cc",
+    "shell/import_browsers.h",
     "shell/little_melon.cc",
     "shell/little_melon.h",
     "shell/permissions.cc",

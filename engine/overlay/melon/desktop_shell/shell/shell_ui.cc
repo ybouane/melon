@@ -28,8 +28,10 @@ constexpr char kHost[] = "melon-shell";
 
 bool IsFile(const std::string& path) {
   return path.empty() || path == "index.html" || path == "shell.js" ||
-         path == "shell.css" ||
-         path == "logo.png";
+         path == "shell.css" || path == "logo.png" || path == "appicon.png" ||
+         path == "InstrumentSerif-Regular.woff2" ||
+         path == "InstrumentSerif-Italic.woff2" ||
+         path == "Inter-Variable.woff2";
 }
 
 scoped_refptr<base::RefCountedMemory> ReadUIFile(const std::string& name) {

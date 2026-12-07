@@ -43,6 +43,7 @@
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/shell/extension_actions.h"
+#include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/little_melon.h"
@@ -776,6 +777,32 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     SetFrames(command);
   } else if (type == "overlay.set") {
     SetOverlay(command);
+  } else if (type == "import.list") {
+    if (!import_) {
+      import_ = std::make_unique<BrowserImport>(
+          base::BindRepeating(&ShellView::SendEvent, weak_factory_.GetWeakPtr()));
+    }
+    import_->List();
+  } else if (type == "import.run") {
+    const base::ListValue* items = command.FindList("items");
+    HostBrowser* host = HostFor(String(command, "profile"));
+    if (import_ && items && host) {
+      import_->Run(host->browser() ? host->browser()->profile() : nullptr, command.FindInt("index").value_or(-1), *items);
+    }
+  } else if (type == "browser.default" || type == "browser.makeDefault") {
+    auto reply = base::BindOnce(
+        [](base::WeakPtr<ShellView> self, shell_integration::DefaultWebClientState state) {
+          if (self) {
+            self->SendEvent(EventOf("browser.default").Set("isDefault", state == shell_integration::IS_DEFAULT));
+          }
+        },
+        weak_factory_.GetWeakPtr());
+    auto worker = base::MakeRefCounted<shell_integration::DefaultBrowserWorker>();
+    if (type == "browser.makeDefault") {
+      worker->StartSetAsDefault(std::move(reply));
+    } else {
+      worker->StartCheckIsDefault(std::move(reply));
+    }
   } else if (type == "window.taskManager") {
     if (!hosts_.empty() && hosts_.begin()->second->browser()) {
       chrome::OpenTaskManager(hosts_.begin()->second->browser());

@@ -66,6 +66,11 @@ export type Command =
   /** Where the UI has buttons in the title strip; the rest of the strip drags the window. */
   | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
+  /** The browsers Chrome's importer finds here (answered by "import.sources"), and an import from one of them. */
+  | { type: "import.list" }
+  | { type: "import.run"; index: number; items: ImportItem[]; profile: string }
+  /** Whether Melon is the default browser (answered by "browser.default"); making it one opens Windows' settings. */
+  | { type: "browser.default" | "browser.makeDefault" }
   | { type: "window.material"; material: Material };
 
 export interface PageState {
@@ -118,6 +123,10 @@ export type Event =
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
   /** `matches` and `active` (1-based) are -1 until the page has answered. */
   | { type: "find.result"; page: PageId; matches: number; active: number }
+  | { type: "import.sources"; sources: ImportSource[] }
+  | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
+  | { type: "import.done"; ok: boolean }
+  | { type: "browser.default"; isDefault: boolean }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */
@@ -135,3 +144,14 @@ export interface Host {
 
 /** One row of a native context menu. */
 export type MenuItem = { label: string; disabled?: boolean } | { separator: true };
+
+export type ImportItem = "favorites" | "history" | "passwords" | "search" | "autofill";
+
+/** A browser profile Chrome's importer can read. */
+export interface ImportSource {
+  index: number;
+  name: string;
+  profile: string;
+  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other";
+  items: ImportItem[];
+}
