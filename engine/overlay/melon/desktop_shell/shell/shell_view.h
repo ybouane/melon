@@ -4,6 +4,7 @@
 
 #include <map>
 #include "melon/desktop_shell/shell/devtools_dock.h"
+#include "melon/desktop_shell/shell/capture.h"
 #include <memory>
 #include <optional>
 #include <set>
@@ -30,9 +31,16 @@
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget_observer.h"
+#include "ui/gfx/geometry/rect.h"
+#include "url/gurl.h"
 
 class Profile;
 class ScopedProfileKeepAlive;
+
+namespace base {
+class CommandLine;
+class FilePath;
+}  // namespace base
 
 namespace content {
 class WebContents;
@@ -53,6 +61,11 @@ inline constexpr int kGuideWidth = 920;
 inline constexpr int kGuideHeight = 640;
 
 class Page;
+struct PeekOptions;
+
+// What a window is (macOS MainWindowController.Role): the first one, which keeps the session; another of the same
+// Spaces; or a private one, off the record.
+enum class WindowRole { kPrimary, kSecondary, kPrivate };
 
 class ShellView : public views::View,
                   public views::WidgetObserver,
@@ -60,7 +73,7 @@ class ShellView : public views::View,
                   public PermissionObserver,
                   public find_in_page::FindResultObserver {
  public:
-  explicit ShellView(Profile* profile);
+  ShellView(Profile* profile, WindowRole role, const GURL& open);
   ShellView(const ShellView&) = delete;
   ShellView& operator=(const ShellView&) = delete;
   ~ShellView() override;
@@ -70,6 +83,23 @@ class ShellView : public views::View,
 
   // The shell UI's WebUI, the only one commands are taken from.
   bool IsShellContents(content::WebContents* contents) const;
+  // The window whose shell UI `contents` is; the window showing page `contents`.
+  static ShellView* ForShellContents(content::WebContents* contents);
+  static ShellView* ForPage(content::WebContents* contents);
+  // Every open window, the most recently active first.
+  static const std::vector<ShellView*>& All();
+  WindowRole role() const { return role_; }
+  // Addresses from other apps or a second start of the program: opened as tabs, or in Little Melon (the UI decides).
+  void OpenFromOutside(const std::vector<std::string>& urls);
+  // Asks the window's pages whether they may close (beforeunload), one at a time; `done` gets true once all agreed.
+  void AskPagesToClose(base::OnceCallback<void(bool)> done);
+  // True when the window may close now; otherwise its pages are asked, and `close` runs once they all agreed.
+  bool ConfirmClose(base::OnceClosure close);
+  // Closes without asking again (they were asked already, on quit).
+  void CloseNow();
+  base::WeakPtr<ShellView> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+  // Where the UI has buttons in the title strip (client DIPs); the rest of the strip drags the window.
+  const std::vector<gfx::Rect>& no_drag() const { return no_drag_; }
   void Attach(content::WebUI* web_ui);
 
   void HandleCommand(const base::DictValue& command);
@@ -145,8 +175,31 @@ class ShellView : public views::View,
   void CheckPasswordPrompts();
 
  public:
-  // A link in a page was chosen for Little Melon.
-  void PeekAt(const std::string& page, const GURL& url);
+  // A link in a page was chosen for Little Melon; `context` is a tool page's (its Space and theme, JSON). With a
+  // `question` and `provider` it is Quick Ask instead.
+  void PeekAt(const std::string& page,
+              const GURL& url,
+              const std::string& context = std::string(),
+              const std::string& question = std::string(),
+              const std::string& provider = std::string());
+  // Little Melon (or Quick Ask) in `profile`; kept, the page becomes a tab beside `opener` (a page id, or none).
+  void Peek(Profile* profile,
+            const GURL& url,
+            const std::string& opener,
+            const std::string& context = std::string(),
+            const std::string& question = std::string(),
+            const std::string& provider = std::string());
+
+ private:
+  void ShowPeek(Profile* profile,
+                content::WebContents* contents,
+                const GURL& url,
+                const PeekOptions& options,
+                const std::string& opener);
+  // A peeked page kept: the same page becomes a tab (beside `opener`, in a split with it when `split`).
+  void AdoptPeek(content::WebContents* contents, const std::string& opener, bool split);
+
+ public:
 
  private:
   void PasswordAction(const base::DictValue& command);
@@ -163,6 +216,17 @@ class ShellView : public views::View,
 
   // The profile the shell UI itself runs in.
   raw_ptr<Profile> profile_;
+  const WindowRole role_;
+  // What a new window opens on (New Window with an address), if anything.
+  const GURL open_;
+  std::vector<gfx::Rect> no_drag_;
+  // Asking the pages before closing: the hosts still to ask, and who waits for the answer.
+  std::vector<Profile*> closing_hosts_;
+  base::OnceCallback<void(bool)> closing_done_;
+  base::RepeatingTimer closing_timer_;
+  std::string asking_page_;
+  bool close_confirmed_ = false;
+  void AskNextHost(bool proceed);
   // One per profile in use. The keep-alives outlive the browsers: declared first, destroyed last.
   std::vector<std::unique_ptr<ScopedProfileKeepAlive>> profile_keep_alives_;
   std::map<Profile*, std::unique_ptr<HostBrowser>> hosts_;
@@ -187,6 +251,8 @@ class ShellView : public views::View,
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
   int next_adopted_ = 0;
+  // The window's look (window.look): a light Space or a dark one, for what the shell draws itself.
+  bool light_ = false;
   // Pages that have been asked about saving a password, with what they were asked.
   std::map<std::string, std::string> password_asked_;
   base::RepeatingTimer password_timer_;
@@ -207,15 +273,28 @@ class ShellView : public views::View,
   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
   std::unique_ptr<ui::SimpleMenuModel::Delegate> menu_delegate_;
   std::unique_ptr<views::MenuRunner> menu_runner_;
+  // Screenshots and screen recordings (capture.* commands).
+  std::unique_ptr<Capture> capture_;
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 
-// Registers chrome://melon-shell for the shell UI of `view`.
-void RegisterShellUI(ShellView* view);
+// Registers chrome://melon-shell for every window's shell UI (once).
+void RegisterShellUI();
 
 void ShowShellWindow(Profile* profile,
                      Material material,
                      base::OnceClosure on_closed);
+
+// Another window beside `near` (New Window, New Private Window), opening `open` if it is set.
+void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellView* near);
+
+// Quit: each window asks its pages, the frontmost first; all close once every page agreed.
+void QuitAllWindows();
+
+// The addresses among a command line's arguments (URLs and files, as Chrome takes them).
+std::vector<std::string> URLsFromCommandLine(const base::CommandLine& line, const base::FilePath& cwd);
+// A link from another app, or the program started again: its addresses open in the frontmost ordinary window.
+void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd);
 
 }  // namespace melon
 

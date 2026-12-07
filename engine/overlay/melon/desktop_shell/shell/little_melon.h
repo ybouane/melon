@@ -1,29 +1,50 @@
-// Little Melon: a link opened in a small window of its own, to look at and either keep as a tab or close.
+// Little Melon and Quick Ask (macOS UI/LittleArc.swift, UI/QuickAsk.swift): a page floating over the window.
+//   Little Melon: a card centered on the dimmed window with a rail of round buttons on its right (Close, Open as Tab,
+//   Open in Split View, Copy Link). Esc, Ctrl+W close it; Ctrl+O keeps it as a tab; Ctrl+Shift+C copies its link.
+//   Quick Ask: an AI chat answering a question in a small card in the window's bottom-right corner, moved by its header
+//   and resized by its edges; its header hands the same page to Little Melon, a split or a tab.
 #ifndef MELON_DESKTOP_SHELL_SHELL_LITTLE_MELON_H_
 #define MELON_DESKTOP_SHELL_SHELL_LITTLE_MELON_H_
 
-#include "base/functional/callback.h"
-#include "ui/gfx/geometry/rect.h"
-#include "ui/gfx/native_ui_types.h"
-#include "url/gurl.h"
+#include <string>
 
-class Profile;
+#include "base/functional/callback.h"
+#include "url/gurl.h"
 
 namespace content {
 class WebContents;
 }
 
+namespace views {
+class Widget;
+}
+
 namespace melon {
 
-// Shows the window over `over` (the main window's bounds). `keep` runs with the page's address when the person chooses
-// to open it as a tab. Only one is open at a time: a new one replaces the old.
-void ShowLittleMelon(Profile* profile,
-                     gfx::NativeWindow parent,
+struct PeekOptions {
+  // Open in Split View is offered (a link looked at from a page; not a link from another app).
+  bool can_split = true;
+  // The window's look: a light Space or a dark one.
+  bool light = false;
+  // Quick Ask: what was asked, and of whom ("ChatGPT", "Claude", "Perplexity"). Empty for Little Melon.
+  std::string question;
+  std::string provider;
+};
+
+// Where the page goes when the person keeps it. The page stays alive: the caller adopts it.
+enum class PeekHandoff { kTab, kSplit, kLittleMelon };
+
+// Shows `contents` (already loading `url`) over `parent`. `handoff` runs when the person keeps the page; `closed` when
+// it is dismissed instead (the caller lets the page go). Only one is open at a time: a new one replaces the old.
+void ShowLittleMelon(views::Widget* parent,
                      content::WebContents* contents,
                      const GURL& url,
-                     const gfx::Rect& over,
-                     base::RepeatingCallback<void(const GURL&)> keep,
+                     const PeekOptions& options,
+                     base::OnceCallback<void(PeekHandoff)> handoff,
                      base::OnceClosure closed);
+
+// Closes what is open (animated), if anything; false when nothing was.
+bool CloseLittleMelon();
 
 }  // namespace melon
 

@@ -191,6 +191,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           // The page exists already: its tab takes the page's id, and no create is sent for it.
           created.current.add(event.page);
           dispatch({ type: "open", id: event.page, url: event.url, background: event.background });
+          if (event.split && event.opener) dispatch({ type: "split", id: event.page, target: event.opener, edge: "right" });
         } else if (event.type === "page.closed") {
           dispatch({ type: "close", id: event.page });
         } else if (event.type === "page.session") {

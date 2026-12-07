@@ -26,7 +26,13 @@ namespace {
 
 constexpr char kHost[] = "melon-shell";
 
-bool IsFile(const std::string& path) {
+// The path as Chrome gives it carries the address's query (?window=private): the file is what comes before.
+std::string FileOf(const std::string& path) {
+  return path.substr(0, path.find_first_of("?#"));
+}
+
+bool IsFile(const std::string& full_path) {
+  const std::string path = FileOf(full_path);
   return path.empty() || path == "index.html" || path == "shell.js" ||
          path == "shell.css" || path == "logo.png" || path == "appicon.png" ||
          path == "InstrumentSerif-Regular.woff2" ||
@@ -48,14 +54,15 @@ void Serve(const std::string& path,
            content::WebUIDataSource::GotDataCallback done) {
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock()},
-      base::BindOnce(&ReadUIFile, path.empty() ? "index.html" : path),
+      base::BindOnce(&ReadUIFile, FileOf(path).empty() ? "index.html" : FileOf(path)),
       std::move(done));
 }
 
 class ShellUI : public content::WebUIController {
  public:
-  ShellUI(content::WebUI* web_ui, ShellView* view)
-      : content::WebUIController(web_ui), view_(view) {
+  explicit ShellUI(content::WebUI* web_ui)
+      : content::WebUIController(web_ui),
+        view_(ShellView::ForShellContents(web_ui->GetWebContents())) {
     content::WebUIDataSource* source = content::WebUIDataSource::CreateAndAdd(
         web_ui->GetWebContents()->GetBrowserContext(), kHost);
     source->OverrideContentSecurityPolicy(
@@ -64,7 +71,7 @@ class ShellUI : public content::WebUIController {
     source->SetRequestFilter(base::BindRepeating(&IsFile),
                              base::BindRepeating(&Serve));
     // Commands only come from the window's own UI, never from this address opened anywhere else.
-    if (!view_->IsShellContents(web_ui->GetWebContents())) {
+    if (!view_) {
       return;
     }
     view_->Attach(web_ui);
@@ -75,35 +82,31 @@ class ShellUI : public content::WebUIController {
 
  private:
   void OnMessage(const base::ListValue& args) {
-    if (args.size() == 1 && args[0].is_dict()) {
+    if (view_ && args.size() == 1 && args[0].is_dict()) {
       view_->HandleCommand(args[0].GetDict());
     }
   }
 
+  // The window owns its UI's contents, so it outlives this.
   raw_ptr<ShellView> view_;
 };
 
 class ShellUIConfig : public content::WebUIConfig {
  public:
-  explicit ShellUIConfig(ShellView* view)
-      : content::WebUIConfig(content::kChromeUIScheme, kHost), view_(view) {}
+  ShellUIConfig() : content::WebUIConfig(content::kChromeUIScheme, kHost) {}
 
   std::unique_ptr<content::WebUIController> CreateWebUIController(
       content::WebUI* web_ui,
       const GURL&) override {
-    return std::make_unique<ShellUI>(web_ui, view_);
+    return std::make_unique<ShellUI>(web_ui);
   }
-
- private:
-  // One window for now, which lives as long as the program.
-  raw_ptr<ShellView, DisableDanglingPtrDetection> view_;
 };
 
 }  // namespace
 
-void RegisterShellUI(ShellView* view) {
+void RegisterShellUI() {
   content::WebUIConfigMap::GetInstance().AddWebUIConfig(
-      std::make_unique<ShellUIConfig>(view));
+      std::make_unique<ShellUIConfig>());
 }
 
 }  // namespace melon

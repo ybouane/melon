@@ -9,6 +9,9 @@
 #include "build/build_config.h"
 #include "chrome/app/startup_timestamps.h"
 #include "chrome/browser/chrome_browser_main.h"
+#include "chrome/browser/chrome_process_singleton.h"
+#include "base/functional/bind.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -69,10 +72,20 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
                     base::BindOnce(&ShellMainParts::OnClosed,
                                    base::Unretained(this)));
     profile_ = nullptr;
+    // Chrome hands the program started again (a link from another app, the taskbar) to itself right after this,
+    // which would open one of its own windows: once it has, the shell takes those over.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([] {
+      ChromeProcessSingleton::GetInstance()->Unlock(base::BindRepeating(
+          [](base::CommandLine command_line, const base::FilePath& cwd) {
+            OpenFromOtherApp(command_line, cwd);
+            return true;
+          }));
+    }));
   }
 
  private:
   void OnClosed() {
+    StopCore();
     profile_keep_alive_.reset();
     keep_alive_.reset();
   }

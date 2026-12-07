@@ -30,6 +30,17 @@ void ListenToCore(CoreEventCallback on_event);
 // The Core's log (Help ▸ Show Logs in Explorer).
 base::FilePath CoreLogFile();
 
+// The Core's health, as macOS's CoreProcess.Status: {state: starting|ready|restarting|failed, attempt?, delay?,
+// message?}. It restarts by itself after a crash, waiting longer each time, and gives up after 5 crashes in a row that
+// each came within 30 s of starting. `on_status` gets every change; CoreStatus() is the latest.
+using CoreStatusCallback = base::RepeatingCallback<void(const base::DictValue& status)>;
+void SetCoreStatusListener(CoreStatusCallback on_status);
+base::DictValue CoreStatus();
+// Starts it again after it gave up (the banner's Retry).
+void RetryCore();
+// The program is ending: an exit from now on is not a crash.
+void StopCore();
+
 }  // namespace melon
 
 #endif  // MELON_DESKTOP_SHELL_SHELL_CORE_PROCESS_H_

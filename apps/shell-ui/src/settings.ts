@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Host, Material } from "@melon/bridge";
 import { accentOf, isLight, type Space } from "./spaces.js";
+import { track, useTelemetryHost } from "./telemetry.js";
+import { WINDOW_ROLE } from "./windowRole.js";
 
 /** Settings ▸ General ▸ Search engine, in the macOS order with its default first (SettingsDialog.swift GeneralPane). */
 export const ENGINES = [
@@ -11,6 +13,8 @@ export const ENGINES = [
 ] as const;
 
 export interface Settings {
+  /** Links from other apps open in Little Melon (Settings ▸ General ▸ Browsing); off opens them as tabs. */
+  linksInLittleMelon: boolean;
   /** The window's glass: what shows through the sidebar and edges. */
   material: Material;
   /** How strongly the Space's color covers it, 0 to 100. */
@@ -91,6 +95,7 @@ export const LOOKS: { id: Look; name: string }[] = [
 
 const KEY = "melon.shell.settings";
 export const DEFAULTS: Settings = {
+  linksInLittleMelon: true,
   material: "acrylic",
   tint: 78,
   engine: ENGINES[0].name,
@@ -157,6 +162,22 @@ export function toolThemeFor(space: Space | undefined): "light" | "dark" {
   return isLight(accentOf(space)) || s.look === "paper" ? "light" : "dark";
 }
 
+/** The usage statistics' name for each choice that is counted (Prefs.changed on macOS; enumerated values only). */
+const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> = {
+  engine: ["search_engine", String],
+  homepage: ["homepage", (v: string) => (v === "melon://start" ? "start" : "custom")],
+  askProvider: ["ask_provider", String],
+  searchSuggestions: ["search_suggestions", String],
+  archiveHours: ["auto_archive_hours", String],
+  linksInLittleMelon: ["links_in_little_melon", String],
+  addressBar: ["address_placement", String],
+  tabPill: ["tab_pill_style", String],
+  spaceSwitcher: ["space_switcher", String],
+  tabDensity: ["tab_density", String],
+  toolTheme: ["tool_theme", String],
+  splitTabs: ["split_tab_style", String],
+};
+
 /** With `host`, Chromium's search-suggestions preference follows the setting (every Space's profile). */
 export function useSettings(apply: (material: Material) => void, host?: Host) {
   const [settings, setSettings] = useState(load);
@@ -167,6 +188,13 @@ export function useSettings(apply: (material: Material) => void, host?: Host) {
   }, [settings]);
   useEffect(() => apply(settings.material), [apply, settings.material]);
   useEffect(() => host?.send({ type: "prefs.set", name: "searchSuggestions", value: settings.searchSuggestions }), [host, settings.searchSuggestions]);
-  const change = useCallback((patch: Partial<Settings>) => setSettings((s) => ({ ...s, ...patch })), []);
+  useTelemetryHost(host, WINDOW_ROLE === "primary");
+  const change = useCallback((patch: Partial<Settings>) => {
+    for (const [key, value] of Object.entries(patch) as [keyof Settings, never][]) {
+      const counted = COUNTED[key];
+      if (counted && live[key] !== value) track("setting_change", { setting: counted[0], value: counted[1](value) });
+    }
+    setSettings((s) => ({ ...s, ...patch }));
+  }, []);
   return { settings, change };
 }

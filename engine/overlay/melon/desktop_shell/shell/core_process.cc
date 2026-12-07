@@ -1,5 +1,7 @@
 #include "melon/desktop_shell/shell/core_process.h"
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -17,6 +19,7 @@
 #include "base/process/launch.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
@@ -30,6 +33,8 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
+#include "net/http/http_response_headers.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -76,7 +81,61 @@ HANDLE ChildrenJob() {
 }
 #endif
 
-void Launch(const std::string& pipe) {
+// The Core's supervision, on the UI thread.
+struct Supervisor {
+  CoreStatusCallback on_status;
+  base::DictValue status = base::DictValue().Set("state", "starting");
+  int rapid_crashes = 0;
+  base::TimeTicks launched_at;
+  bool stopping = false;
+  bool running = false;
+};
+Supervisor& Core() {
+  static base::NoDestructor<Supervisor> core;
+  return *core;
+}
+
+void SetStatus(base::DictValue status) {
+  Core().status = std::move(status);
+  if (Core().on_status) {
+    Core().on_status.Run(Core().status);
+  }
+}
+
+void LaunchSupervised();
+
+// The Core ended (`code`), seen on the UI thread.
+void Exited(int code) {
+  Supervisor& core = Core();
+  core.running = false;
+  if (core.stopping) {
+    return;
+  }
+  const base::TimeDelta lived = base::TimeTicks::Now() - core.launched_at;
+  if (lived >= base::Seconds(30)) {
+    core.rapid_crashes = 0;
+  }
+  core.rapid_crashes++;
+  LOG(ERROR) << "[Melon] Core exited unexpectedly (status " << code << ", ran " << lived.InSeconds() << "s, crash #"
+             << core.rapid_crashes << ")";
+  if (core.rapid_crashes > 5) {
+    SetStatus(base::DictValue()
+                  .Set("state", "failed")
+                  .Set("message", "Core keeps crashing (" + base::NumberToString(core.rapid_crashes - 1) +
+                                      " restarts failed)"));
+    return;
+  }
+  const double delay = std::min(15.0, 0.5 * std::pow(2.0, core.rapid_crashes - 1));
+  SetStatus(base::DictValue().Set("state", "restarting").Set("attempt", core.rapid_crashes).Set("delay", delay));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([] {
+                                                                      if (!Core().stopping && !Core().running) {
+                                                                        LaunchSupervised();
+                                                                      }
+                                                                    }),
+                                                                  base::Seconds(delay));
+}
+
+base::Process Launch(const std::string& pipe) {
   const base::CommandLine& line = *base::CommandLine::ForCurrentProcess();
   base::FilePath assets;
   base::PathService::Get(base::DIR_ASSETS, &assets);
@@ -95,7 +154,7 @@ void Launch(const std::string& pipe) {
                                    .AppendASCII("index.js");
   if (!base::PathExists(node) || !base::PathExists(entry)) {
     LOG(ERROR) << "[Melon] no Core beside the program: the tools are unavailable";
-    return;
+    return base::Process();
   }
   bool fresh = false;
   const std::string key = MasterKeyBase64(KeyFile(), &fresh);
@@ -129,7 +188,31 @@ void Launch(const std::string& pipe) {
   if (line.HasSwitch("melon-home")) {
     set("MELON_HOME", line.GetSwitchValuePath("melon-home").value());
   }
+  // Melon Cloud: an official build carries cloud.json beside the program (tooling/win/stage.sh with MELON_OFFICIAL=1)
+  // and hands the Core its cloud, version and build key, as the Mac's CoreProcess does from Info.plist. A self-build
+  // has none, and the Core's cloud features stay off (its cloud.status says not configured).
+  std::string cloud_text;
+  if (base::ReadFileToString(assets.AppendASCII("cloud.json"), &cloud_text)) {
+    std::optional<base::DictValue> cloud = base::JSONReader::ReadDict(cloud_text, base::JSON_PARSE_RFC);
+    const std::string* url = cloud ? cloud->FindString("url") : nullptr;
+    const std::string* build_key = cloud ? cloud->FindString("buildKey") : nullptr;
+    std::string version;
+    base::ReadFileToString(assets.AppendASCII("version.txt"), &version);
+    version = std::string(base::TrimWhitespaceASCII(version, base::TRIM_ALL));
+    if (url && build_key && !version.empty()) {
+      set("MELON_CLOUD_URL", text(*url));
+      set("MELON_CLOUD_VERSION", text(version));
+      set("MELON_CLOUD_BUILD_KEY", text(*build_key));
+      if (const std::string* public_key = cloud->FindString("publicKey")) {
+        set("MELON_CLOUD_PUBKEY", text(*public_key));
+      }
+    } else {
+      LOG(ERROR) << "[Melon] cloud.json is incomplete: Melon Cloud is off";
+    }
+  }
   const base::FilePath log = CoreLogFile();
+  // Report a Problem attaches its last lines (core/src/cloud/feedback.ts).
+  set("MELON_LOG_FILE", log.value());
 #if BUILDFLAG(IS_WIN)
   SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
   base::win::ScopedHandle out(::CreateFileW(
@@ -146,14 +229,38 @@ void Launch(const std::string& pipe) {
 #else
   set("MELON_EXIT_WITH_PARENT", text("1"));
 #endif
-  if (!base::LaunchProcess(command, options).IsValid()) {
+  base::Process process = base::LaunchProcess(command, options);
+  if (!process.IsValid()) {
     LOG(ERROR) << "[Melon] could not start the Core";
   }
+  return process;
 }
 
 std::string& PipeName() {
   static base::NoDestructor<std::string> name;
   return *name;
+}
+
+// Starts the Core off the UI thread, then waits there for it to end.
+void LaunchSupervised() {
+  Core().running = true;
+  Core().launched_at = base::TimeTicks::Now();
+  if (Core().status.FindString("state") && *Core().status.FindString("state") == "failed") {
+    SetStatus(base::DictValue().Set("state", "starting"));
+  }
+  scoped_refptr<base::SequencedTaskRunner> ui = base::SequencedTaskRunner::GetCurrentDefault();
+  base::ThreadPool::PostTask(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(), base::TaskPriority::USER_BLOCKING},
+      base::BindOnce(
+          [](std::string pipe, scoped_refptr<base::SequencedTaskRunner> ui) {
+            base::Process process = Launch(pipe);
+            int code = -1;
+            if (process.IsValid()) {
+              process.WaitForExit(&code);
+            }
+            ui->PostTask(FROM_HERE, base::BindOnce(&Exited, code));
+          },
+          PipeName(), ui));
 }
 
 }  // namespace
@@ -175,9 +282,28 @@ void StartCore() {
   // The relay reads it with getenv, which sees the C runtime's copy of the environment.
   _putenv_s("MELON_SOCK", PipeName().c_str());
 #endif
-  base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
-      base::BindOnce(&Launch, PipeName()));
+  LaunchSupervised();
+}
+
+void SetCoreStatusListener(CoreStatusCallback on_status) {
+  Core().on_status = std::move(on_status);
+}
+
+base::DictValue CoreStatus() {
+  return Core().status.Clone();
+}
+
+void RetryCore() {
+  Core().stopping = false;
+  Core().rapid_crashes = 0;
+  if (!Core().running && !PipeName().empty()) {
+    SetStatus(base::DictValue().Set("state", "starting"));
+    LaunchSupervised();
+  }
+}
+
+void StopCore() {
+  Core().stopping = true;
 }
 
 void CallCore(const std::string& method,
@@ -256,6 +382,14 @@ class CoreEvents : public network::SimpleURLLoaderStreamConsumer {
     factory_ = std::make_unique<mojo::Remote<network::mojom::URLLoaderFactory>>(
         MelonURLLoaderFactory::Create(/*page_key=*/0));
     loader_ = network::SimpleURLLoader::Create(std::move(request), annotation);
+    // The Core answers its event stream once it is up: it is ready.
+    loader_->SetOnResponseStartedCallback(base::BindOnce(
+        [](const GURL&, const network::mojom::URLResponseHead& head) {
+          const std::string* state = Core().status.FindString("state");
+          if (head.headers && head.headers->response_code() == 200 && (!state || *state != "ready")) {
+            SetStatus(base::DictValue().Set("state", "ready"));
+          }
+        }));
     loader_->DownloadAsStream(factory_->get(), this);
   }
 

@@ -1,148 +1,844 @@
 #include "melon/desktop_shell/shell/little_melon.h"
 
+#include <algorithm>
 #include <memory>
+#include <utility>
+#include <vector>
 
+#include "base/containers/adapters.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/memory/ptr_util.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
-#include "chrome/browser/profiles/profile.h"
-#include "content/public/browser/web_contents.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/timer/timer.h"
+#include "base/values.h"
+#include "cc/paint/paint_flags.h"
+#include "chrome/app/vector_icons/vector_icons.h"
+#include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
-#include "ui/base/mojom/dialog_button.mojom.h"
-#include "ui/views/controls/button/md_text_button.h"
+#include "content/public/common/isolated_world_ids.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
+#include "ui/aura/window.h"
+#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#include "ui/base/cursor/cursor.h"
+#include "ui/base/cursor/mojom/cursor_type.mojom-shared.h"
+#include "ui/compositor/layer.h"
+#include "ui/compositor/scoped_layer_animation_settings.h"
+#include "ui/events/event.h"
+#include "ui/events/event_handler.h"
+#include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/gfx/shadow_value.h"
+#include "ui/gfx/skia_paint_util.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/button/button.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/controls/throbber.h"
 #include "ui/views/controls/webview/webview.h"
-#include "ui/views/layout/box_layout_view.h"
-#include "ui/views/layout/flex_layout.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
-#include "ui/views/window/dialog_delegate.h"
 #include "ui/views/widget/widget_observer.h"
-#include "base/no_destructor.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
 
 namespace melon {
 
 namespace {
 
-constexpr int kBar = 40;
+// LittleArc.swift: the rail beside the card, the card's title bar, the frame's and the page's corners.
+constexpr int kRailWidth = 54;
+constexpr int kRailButton = 36;
+constexpr int kToolbar = 30;
+constexpr int kSurfaceRadius = 16;
+constexpr int kCardRadius = 12;
+constexpr SkAlpha kScrim = 0x57;  // 0.34
+// QuickAsk.swift: the header, the corners, the edge that resizes it, its sizes and its spot from the bottom-right.
+constexpr int kAskHeader = 34;
+constexpr int kAskRadius = 14;
+constexpr int kAskCardRadius = 10;
+constexpr int kAskEdge = 6;
+constexpr int kAskButton = 22;
+// Room for the Quick Ask card's shadow inside its window.
+constexpr int kAskPad = 14;
+constexpr double kAskZoom = 0.85;
 
-class Window : public views::View, public content::WebContentsObserver {
+struct AskPlacement {
+  gfx::Size size{380, 520};
+  int right = 14;
+  int bottom = 14;
+};
+AskPlacement& Placement() {
+  static AskPlacement placement;
+  return placement;
+}
+const gfx::Size kAskMin(300, 320);
+
+// Theme.swift's colours for a light or a dark Space.
+struct Palette {
+  SkColor raised, border, text, muted, hover;
+};
+Palette ColorsFor(bool light) {
+  return light ? Palette{SkColorSetRGB(0xFB, 0xFA, 0xF8), SkColorSetA(SK_ColorBLACK, 0x1F), SkColorSetRGB(0x1D, 0x1D, 0x21),
+                         SkColorSetRGB(0x62, 0x62, 0x6A), SkColorSetA(SK_ColorBLACK, 0x12)}
+               : Palette{SkColorSetRGB(0x23, 0x23, 0x27), SkColorSetA(SK_ColorWHITE, 0x1A), SkColorSetRGB(0xEC, 0xEC, 0xEF),
+                         SkColorSetRGB(0x9B, 0x9B, 0xA3), SkColorSetA(SK_ColorWHITE, 0x12)};
+}
+
+gfx::FontList Font(int size, gfx::Font::Weight weight) {
+  return gfx::FontList({"Segoe UI"}, gfx::Font::NORMAL, size, weight);
+}
+
+// The chats trimmed to fit the small card (QuickAsk.swift css): their own landmarks, so a change on the site leaves the
+// page unstyled, never broken.
+std::string AskStyle(const std::string& provider) {
+  const std::string scrollbar =
+      "::-webkit-scrollbar{width:6px;height:6px}::-webkit-scrollbar-thumb{background:rgba(127,127,127,.35);"
+      "border-radius:3px}";
+  if (provider == "ChatGPT") {
+    return "#stage-slideover-sidebar,[data-testid=\"sidebar\"],nav[aria-label=\"Chat history\"]{display:none!important}"
+           "#thread-bottom-container .text-token-text-secondary.text-xs,#thread-bottom-container > "
+           "div:last-child:has(a[href*=\"help.openai.com\"]){display:none!important}" +
+           scrollbar;
+  }
+  if (provider == "Claude") {
+    return "nav[aria-label],[data-testid=\"sidebar\"]{display:none!important}" + scrollbar;
+  }
+  if (provider == "Perplexity") {
+    return "[data-testid=\"sidebar\"],aside,footer{display:none!important}" + scrollbar;
+  }
+  return std::string();
+}
+
+std::u16string JSString(const std::string& text) {
+  std::string json;
+  base::JSONWriter::Write(base::Value(text), &json);
+  return base::UTF8ToUTF16(json);
+}
+
+// A round button: the rail's 36 px glass circles, or Quick Ask's 22 px header buttons that only show a circle on hover.
+class RoundButton : public views::Button {
+  METADATA_HEADER(RoundButton, views::Button)
+
  public:
-  Window(Profile* profile,
-         content::WebContents* contents,
-         const GURL& url,
-         base::RepeatingCallback<void(const GURL&)> keep,
-         base::OnceClosure closed)
-      : content::WebContentsObserver(contents),
-        keep_(std::move(keep)),
-        closed_(std::move(closed)),
-        contents_(contents) {
-    contents_->GetController().LoadURL(url, content::Referrer(),
-                                       ui::PAGE_TRANSITION_LINK, std::string());
-
-    auto* bar = AddChildView(std::make_unique<views::BoxLayoutView>());
-    bar->SetInsideBorderInsets(gfx::Insets::VH(6, 10));
-    bar->SetBetweenChildSpacing(8);
-    address_ = bar->AddChildView(std::make_unique<views::Label>(
-        base::UTF8ToUTF16(url.host())));
-    bar->SetFlexForView(address_, 1);
-    bar->AddChildView(std::make_unique<views::MdTextButton>(
-        base::BindRepeating(&Window::Keep, base::Unretained(this)),
-        u"Open as tab"));
-    bar->AddChildView(std::make_unique<views::MdTextButton>(
-        base::BindRepeating(&Window::Dismiss, base::Unretained(this)),
-        u"Close"));
-    bar_ = bar;
-
-    web_view_ = AddChildView(std::make_unique<views::WebView>(profile));
-    web_view_->SetWebContents(contents_.get());
+  RoundButton(PressedCallback callback,
+              const gfx::VectorIcon& icon,
+              const std::u16string& label,
+              const Palette& colors,
+              bool rail)
+      : views::Button(std::move(callback)), icon_(&icon), colors_(colors), rail_(rail) {
+    SetTooltipText(label);
+    GetViewAccessibility().SetName(label);
+    SetFocusBehavior(FocusBehavior::NEVER);
+  }
+  void SetIcon(const gfx::VectorIcon& icon) {
+    icon_ = &icon;
+    SchedulePaint();
+  }
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override {
+    const int side = rail_ ? kRailButton : kAskButton;
+    return gfx::Size(side, side);
+  }
+  void StateChanged(ButtonState) override { SchedulePaint(); }
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const bool hover = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+    const gfx::RectF bounds(GetLocalBounds());
+    const float radius = std::min(bounds.width(), bounds.height()) / 2;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    if (rail_) {
+      // Theme.glassCircle without Liquid Glass: the raised colour, a hairline and a soft shadow.
+      flags.setColor(colors_.raised);
+      flags.setLooper(gfx::CreateShadowDrawLooper({gfx::ShadowValue(gfx::Vector2d(0, 2), 6, SkColorSetA(SK_ColorBLACK, 0x4D))}));
+      canvas->DrawCircle(bounds.CenterPoint(), radius - 3, flags);
+      flags.setLooper(nullptr);
+      if (hover) {
+        flags.setColor(colors_.hover);
+        canvas->DrawCircle(bounds.CenterPoint(), radius - 3, flags);
+      }
+      flags.setStyle(cc::PaintFlags::kStroke_Style);
+      flags.setStrokeWidth(1);
+      flags.setColor(colors_.border);
+      canvas->DrawCircle(bounds.CenterPoint(), radius - 3.5f, flags);
+    } else if (hover) {
+      flags.setColor(colors_.hover);
+      canvas->DrawCircle(bounds.CenterPoint(), radius, flags);
+    }
+    const int size = rail_ ? 16 : 13;
+    const gfx::ImageSkia image =
+        gfx::CreateVectorIcon(*icon_, size, rail_ || hover ? colors_.text : colors_.muted);
+    canvas->DrawImageInt(image, (width() - size) / 2, (height() - size) / 2);
   }
 
-  ~Window() override {
+ private:
+  raw_ptr<const gfx::VectorIcon> icon_;
+  Palette colors_;
+  bool rail_;
+};
+
+BEGIN_METADATA(RoundButton)
+END_METADATA
+
+class Peek;
+
+// The window a peek lives in, owned here so the peek closes on Melon's terms (after its fade, or when replaced).
+struct PeekWindow {
+  std::unique_ptr<views::WidgetDelegate> delegate;
+  std::unique_ptr<views::Widget> widget;
+  raw_ptr<Peek> view = nullptr;
+};
+PeekWindow* g_open = nullptr;
+
+void Destroy(PeekWindow* window) {
+  if (g_open == window) {
+    g_open = nullptr;
+  }
+  window->view = nullptr;
+  window->widget.reset();
+  delete window;
+}
+
+// The whole floating thing: for Little Melon a window over the parent's client area (the dim, the card, the rail); for
+// Quick Ask a window just around its card.
+class Peek : public views::View,
+             public content::WebContentsObserver,
+             public views::WidgetObserver,
+             public ui::EventHandler {
+  METADATA_HEADER(Peek, views::View)
+
+ public:
+  Peek(views::Widget* parent,
+       content::WebContents* contents,
+       const GURL& url,
+       const PeekOptions& options,
+       base::OnceCallback<void(PeekHandoff)> handoff,
+       base::OnceClosure closed)
+      : content::WebContentsObserver(contents),
+        parent_(parent),
+        contents_(contents),
+        url_(url),
+        options_(options),
+        colors_(ColorsFor(options.light)),
+        handoff_(std::move(handoff)),
+        closed_(std::move(closed)) {
+    title_ = AddChildView(std::make_unique<views::Label>());
+    title_->SetAutoColorReadabilityEnabled(false);
+    title_->SetBackgroundColor(colors_.raised);
+    title_->SetSubpixelRenderingEnabled(false);
+    if (ask()) {
+      title_->SetText(base::UTF8ToUTF16(options_.question));
+      title_->SetFontList(Font(12, gfx::Font::Weight::MEDIUM));
+      title_->SetEnabledColor(colors_.text);
+      title_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+      title_->SetElideBehavior(gfx::ELIDE_TAIL);
+      throbber_ = AddChildView(std::make_unique<views::Throbber>(12));
+      throbber_->SetVisible(false);
+      AddButton(vector_icons::kPictureInPictureAltIcon, u"Move to Little Melon", PeekHandoff::kLittleMelon);
+      AddButton(kSplitSceneIcon, u"Open in Split View", PeekHandoff::kSplit);
+      AddButton(kOpenInFullIcon, u"Expand to Tab", PeekHandoff::kTab);
+    } else {
+      // A Melon tool's address isn't shown: its page names itself.
+      title_->SetText(url.SchemeIs("melon") ? std::u16string() : base::UTF8ToUTF16(url.host()));
+      title_->SetFontList(Font(12, gfx::Font::Weight::MEDIUM));
+      title_->SetEnabledColor(colors_.muted);
+      title_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
+      title_->SetElideBehavior(gfx::ELIDE_MIDDLE);
+    }
+    close_ = AddChildView(std::make_unique<RoundButton>(base::BindRepeating(&Peek::Dismiss, base::Unretained(this)),
+                                                        vector_icons::kCloseIcon, u"Close (Esc)", colors_, !ask()));
+    if (!ask()) {
+      AddButton(kOpenInFullIcon, u"Open as Tab", PeekHandoff::kTab);
+      if (options_.can_split) {
+        AddButton(kSplitSceneIcon, u"Open in Split View", PeekHandoff::kSplit);
+      }
+      copy_ = AddChildView(std::make_unique<RoundButton>(base::BindRepeating(&Peek::Copy, base::Unretained(this)),
+                                                         vector_icons::kLinkIcon, u"Copy Link", colors_, true));
+      copy_->SetVisible(Copyable(url));
+    }
+
+    web_view_ = AddChildView(std::make_unique<views::WebView>(contents_->GetBrowserContext()));
+    web_view_->SetWebContents(contents_);
+    web_view_->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF(ask() ? kAskCardRadius : kCardRadius));
+
+    if (ask()) {
+      // The chat's sites rebuild their page as it loads: the compact styling is put back while it is open.
+      style_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&Peek::Restyle, base::Unretained(this)));
+    }
+  }
+
+  ~Peek() override {
+    if (parent_) {
+      parent_->RemoveObserver(this);
+    }
+    if (key_target_) {
+      key_target_->RemovePreTargetHandler(this);
+    }
+    if (web_view_) {
+      web_view_->SetWebContents(nullptr);
+    }
+    // Not kept: the page is let go (it lives in a tab of the host Browser, which is the one to close it).
+    if (closed_) {
+      std::move(closed_).Run();
+    }
+  }
+
+  void Open(PeekWindow* window) {
+    window_ = window;
+    window->view = this;
+    window->delegate = std::make_unique<views::WidgetDelegate>();
+    window->delegate->SetTitle(ask() ? u"Quick Ask" : u"Little Melon");
+    window->delegate->SetContentsView(base::WrapUnique(this));
+    window->widget = std::make_unique<views::Widget>();
+    views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                     views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+    params.delegate = window->delegate.get();
+    params.parent = parent_->GetNativeWindow();
+    params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+    params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+    params.activatable = views::Widget::InitParams::Activatable::kYes;
+    params.name = ask() ? "MelonQuickAsk" : "MelonLittleMelon";
+    params.bounds = WindowBounds();
+    views::Widget* widget = window->widget.get();
+    widget->Init(std::move(params));
+    parent_->AddObserver(this);
+    key_target_ = widget->GetNativeWindow();
+    key_target_->AddPreTargetHandler(this);
+    g_open = window;
+    if (gfx::Animation::ShouldRenderRichAnimation()) {
+      // LittleArc.swift: fades in over 0.18 s while settling from 96.5 % over 0.22 s; QuickAsk.swift: fades in over
+      // 0.16 s while rising 8 points over 0.2 s.
+      ui::Layer* layer = widget->GetNativeWindow()->layer();
+      layer->SetOpacity(0);
+      layer->SetTransform(EntranceTransform());
+      {
+        ui::ScopedLayerAnimationSettings fade(layer->GetAnimator());
+        fade.SetTransitionDuration(base::Milliseconds(ask() ? 160 : 180));
+        fade.SetTweenType(gfx::Tween::EASE_OUT);
+        layer->SetOpacity(1);
+      }
+      ui::ScopedLayerAnimationSettings settle(layer->GetAnimator());
+      settle.SetTransitionDuration(base::Milliseconds(ask() ? 200 : 220));
+      settle.SetTweenType(gfx::Tween::LINEAR_OUT_SLOW_IN);
+      layer->SetTransform(gfx::Transform());
+    }
+    widget->Show();
+    widget->Activate();
+    web_view_->RequestFocus();
+    contents_->Focus();
+  }
+
+  // Closes it, fading out over 0.12 s.
+  void Dismiss() {
+    if (dismissing_ || !GetWidget()) {
+      return;
+    }
+    dismissing_ = true;
+    if (g_open == window_) {
+      g_open = nullptr;
+    }
+    style_timer_.Stop();
+    const bool animate = gfx::Animation::ShouldRenderRichAnimation();
+    if (animate) {
+      ui::Layer* layer = GetWidget()->GetNativeWindow()->layer();
+      ui::ScopedLayerAnimationSettings fade(layer->GetAnimator());
+      fade.SetTransitionDuration(base::Milliseconds(120));
+      fade.SetTweenType(gfx::Tween::EASE_IN);
+      layer->SetOpacity(0);
+    }
+    DestroySoon(animate ? base::Milliseconds(130) : base::TimeDelta());
+  }
+
+  // Gives the live page away (no reload, nothing asked twice) and closes.
+  void Handoff(PeekHandoff kind) {
+    if (dismissing_ || !handoff_) {
+      return;
+    }
+    if (ask()) {
+      // Back to the site's own size and layout.
+      if (content::RenderFrameHost* frame = contents_->GetPrimaryMainFrame()) {
+        content::HostZoomMap::GetForWebContents(contents_)->ClearTemporaryZoomLevel(frame->GetGlobalId());
+        frame->ExecuteJavaScriptForTests(u"document.getElementById('melon-quick-ask')?.remove();",
+                                         base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+      }
+    }
+    closed_.Reset();
     web_view_->SetWebContents(nullptr);
-    // The page lives in a tab of the host Browser, which is the one to let it go.
-    std::move(closed_).Run();
+    Observe(nullptr);
+    auto handoff = std::move(handoff_);
+    Dismiss();
+    std::move(handoff).Run(kind);
   }
 
   // views::View:
   void Layout(PassKey) override {
-    gfx::Rect all = GetLocalBounds();
-    bar_->SetBounds(0, 0, all.width(), kBar);
-    web_view_->SetBounds(0, kBar, all.width(), std::max(0, all.height() - kBar));
+    if (ask()) {
+      const gfx::Rect s = Surface();
+      int right = s.right() - 6;
+      const std::vector<RoundButton*> buttons = header_buttons();
+      for (RoundButton* button : base::Reversed(buttons)) {
+        right -= kAskButton;
+        button->SetBounds(right, s.y() + (kAskHeader - kAskButton) / 2, kAskButton, kAskButton);
+        right -= 8;
+      }
+      int left = s.x() + 12 + 14 + 8;  // the spark, then the question
+      const int throbber = throbber_->GetVisible() ? 12 + 6 : 0;
+      title_->SetBounds(left, s.y(), std::max(0, right - 6 - left - throbber), kAskHeader);
+      throbber_->SetBounds(title_->bounds().right() + 6, s.y() + (kAskHeader - 12) / 2, 12, 12);
+      web_view_->SetBounds(s.x() + 5, s.y() + kAskHeader, std::max(0, s.width() - 10),
+                           std::max(0, s.height() - kAskHeader - 5));
+      return;
+    }
+    const gfx::Rect s = Surface();
+    title_->SetBounds(s.x() + 14, s.y(), std::max(0, s.width() - 28), kToolbar);
+    web_view_->SetBounds(s.x() + 4, s.y() + kToolbar, std::max(0, s.width() - 8), std::max(0, s.height() - kToolbar - 4));
+    int y = s.y() + 2;
+    for (views::View* child : children()) {
+      if (child == title_ || child == web_view_ || !child->GetVisible()) {
+        continue;
+      }
+      child->SetBounds(s.right() + (kRailWidth - kRailButton) / 2, y, kRailButton, kRailButton);
+      y += kRailButton + 8;
+    }
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    if (!ask()) {
+      // The dim over the window, inside its rounded corners.
+      flags.setColor(SkColorSetA(SK_ColorBLACK, kScrim));
+      const bool square = parent_ && (parent_->IsMaximized() || parent_->IsFullscreen());
+      canvas->DrawRoundRect(GetLocalBounds(), square ? 0 : 8, flags);
+    }
+    const gfx::Rect s = Surface();
+    const int radius = ask() ? kAskRadius : kSurfaceRadius;
+    // LittleArc.swift: shadow 0.4 black, 26 radius, 10 down; QuickAsk.swift: 0.22, 14 radius, 4 down.
+    flags.setColor(colors_.raised);
+    flags.setLooper(gfx::CreateShadowDrawLooper(
+        {ask() ? gfx::ShadowValue(gfx::Vector2d(0, 4), 14, SkColorSetA(SK_ColorBLACK, 0x38))
+               : gfx::ShadowValue(gfx::Vector2d(0, 10), 26, SkColorSetA(SK_ColorBLACK, 0x66))}));
+    canvas->DrawRoundRect(s, radius, flags);
+    flags.setLooper(nullptr);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1);
+    flags.setColor(colors_.border);
+    gfx::RectF hairline(s);
+    hairline.Inset(0.5f);
+    canvas->DrawRoundRect(hairline, radius - 0.5f, flags);
+    if (ask()) {
+      const gfx::ImageSkia spark = gfx::CreateVectorIcon(kTaskSparkIcon, 14, colors_.muted);
+      canvas->DrawImageInt(spark, s.x() + 12, s.y() + (kAskHeader - 14) / 2);
+    }
+  }
+
+  // Little Melon: a click on the dim (outside the card and its buttons) closes it. Quick Ask: the header moves the card,
+  // its edges resize it.
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    if (!ask()) {
+      if (!Surface().Contains(event.location())) {
+        LOG(ERROR) << "[Melon] Little Melon: a click outside the card";
+        Dismiss();
+      }
+      return true;
+    }
+    drag_edges_ = EdgesAt(event.location());
+    moving_ = drag_edges_ == 0 && InHeader(event.location());
+    if (GetWidget()) {
+      drag_start_ = GetWidget()->GetWindowBoundsInScreen().origin() + event.location().OffsetFromOrigin();
+      start_bounds_ = GetWidget()->GetWindowBoundsInScreen();
+    }
+    return moving_ || drag_edges_ != 0;
+  }
+  bool OnMouseDragged(const ui::MouseEvent& event) override {
+    if (!GetWidget() || (!moving_ && drag_edges_ == 0)) {
+      return false;
+    }
+    const gfx::Point now = GetWidget()->GetWindowBoundsInScreen().origin() + event.location().OffsetFromOrigin();
+    const gfx::Vector2d delta = now - drag_start_;
+    gfx::Rect bounds = start_bounds_;
+    if (moving_) {
+      bounds.Offset(delta);
+    } else {
+      const int min_w = kAskMin.width() + kAskPad * 2;
+      const int min_h = kAskMin.height() + kAskPad * 2;
+      if (drag_edges_ & kRight) {
+        bounds.set_width(std::max(min_w, start_bounds_.width() + delta.x()));
+      }
+      if (drag_edges_ & kLeft) {
+        bounds.set_width(std::max(min_w, start_bounds_.width() - delta.x()));
+        bounds.set_x(start_bounds_.right() - bounds.width());
+      }
+      if (drag_edges_ & kBottom) {
+        bounds.set_height(std::max(min_h, start_bounds_.height() + delta.y()));
+      }
+      if (drag_edges_ & kTop) {
+        bounds.set_height(std::max(min_h, start_bounds_.height() - delta.y()));
+        bounds.set_y(start_bounds_.bottom() - bounds.height());
+      }
+    }
+    placing_ = true;
+    GetWidget()->SetBounds(bounds);
+    placing_ = false;
+    return true;
+  }
+  void OnMouseReleased(const ui::MouseEvent&) override {
+    if (moving_ || drag_edges_ != 0) {
+      Remember();
+    }
+    moving_ = false;
+    drag_edges_ = 0;
+  }
+  ui::Cursor GetCursor(const ui::MouseEvent& event) override {
+    if (!ask()) {
+      return ui::Cursor();
+    }
+    switch (EdgesAt(event.location())) {
+      case kLeft:
+      case kRight:
+        return ui::Cursor(ui::mojom::CursorType::kEastWestResize);
+      case kTop:
+      case kBottom:
+        return ui::Cursor(ui::mojom::CursorType::kNorthSouthResize);
+      case kLeft | kTop:
+      case kRight | kBottom:
+        return ui::Cursor(ui::mojom::CursorType::kNorthWestSouthEastResize);
+      case kRight | kTop:
+      case kLeft | kBottom:
+        return ui::Cursor(ui::mojom::CursorType::kNorthEastSouthWestResize);
+    }
+    return ui::Cursor();
+  }
+
+  // ui::EventHandler: the peek's keys, taken before the page sees them (LittleArc.installKeys, PeekEscape).
+  void OnKeyEvent(ui::KeyEvent* event) override {
+    if (event->type() != ui::EventType::kKeyPressed || dismissing_) {
+      return;
+    }
+    const int mods = event->flags() & (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN);
+    const ui::KeyboardCode key = event->key_code();
+    bool handled = true;
+    if (key == ui::VKEY_ESCAPE && mods == 0 && !event->is_repeat()) {
+      Dismiss();
+    } else if (!ask() && key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
+      Dismiss();
+    } else if (!ask() && key == ui::VKEY_O && mods == ui::EF_CONTROL_DOWN) {
+      Handoff(PeekHandoff::kTab);
+    } else if (!ask() && key == ui::VKEY_C && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN) && copy_ &&
+               copy_->GetVisible()) {
+      Copy();
+    } else {
+      handled = false;
+    }
+    if (handled) {
+      event->StopPropagation();
+    }
+  }
+
+  // views::WidgetObserver (the parent window): the peek follows it, and goes when it goes.
+  void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect&) override {
+    if (widget == parent_ && GetWidget()) {
+      placing_ = true;
+      GetWidget()->SetBounds(WindowBounds());
+      placing_ = false;
+      SchedulePaint();
+    }
+  }
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
+    // Choosing the window behind (from the taskbar, Alt+Tab) closes Little Melon, as on the Mac.
+    if (widget == parent_ && active && !ask()) {
+      LOG(ERROR) << "[Melon] Little Melon: the window behind was chosen";
+      Dismiss();
+    }
+  }
+  void OnWidgetDestroying(views::Widget* widget) override {
+    if (widget == parent_) {
+      parent_->RemoveObserver(this);
+      parent_ = nullptr;
+      dismissing_ = true;
+      DestroySoon(base::TimeDelta());
+    }
   }
 
   // content::WebContentsObserver:
-  void DidFinishNavigation(content::NavigationHandle*) override { Refresh(); }
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted()) {
+      return;
+    }
+    if (ask()) {
+      // The chat reads at the size of the rest of the app; the zoom is this document's alone.
+      content::HostZoomMap::GetForWebContents(contents_)->SetTemporaryZoomLevel(
+          navigation->GetRenderFrameHost()->GetGlobalId(), blink::ZoomFactorToZoomLevel(kAskZoom));
+      Restyle();
+    }
+    Refresh();
+  }
   void TitleWasSet(content::NavigationEntry*) override { Refresh(); }
-
-  void set_delegate(views::DialogDelegate* delegate) { delegate_ = delegate; }
+  void DidStartLoading() override { SetLoading(true); }
+  void DidStopLoading() override {
+    SetLoading(false);
+    if (ask()) {
+      Restyle();
+      SubmitIfPrefilled();
+    }
+  }
 
  private:
+  enum Edge { kLeft = 1, kRight = 2, kTop = 4, kBottom = 8 };
+
+  bool ask() const { return !options_.provider.empty(); }
+
+  // The window goes (and this view with it) once the current call has returned.
+  void DestroySoon(base::TimeDelta delay) {
+    if (destroy_posted_ || !window_) {
+      return;
+    }
+    destroy_posted_ = true;
+    if (key_target_) {
+      key_target_->RemovePreTargetHandler(this);
+      key_target_ = nullptr;
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Destroy, window_.get()),
+                                                                    delay);
+  }
+
+  static bool Copyable(const GURL& url) { return url.SchemeIsHTTPOrHTTPS(); }
+
+  void AddButton(const gfx::VectorIcon& icon, const std::u16string& label, PeekHandoff kind) {
+    AddChildView(std::make_unique<RoundButton>(
+        base::BindRepeating(&Peek::Handoff, base::Unretained(this), kind), icon, label, colors_, !ask()));
+  }
+
+  std::vector<RoundButton*> header_buttons() {
+    std::vector<RoundButton*> buttons;
+    for (views::View* child : children()) {
+      if (child != title_ && child != web_view_ && child != throbber_ && child->GetVisible()) {
+        buttons.push_back(static_cast<RoundButton*>(child));
+      }
+    }
+    return buttons;  // Little Melon · Split · Expand · Close
+
+  }
+
+  gfx::Transform EntranceTransform() const {
+    gfx::Transform transform;
+    if (ask()) {
+      transform.Translate(0, 8);
+      return transform;
+    }
+    const gfx::Rect s = Surface();
+    const gfx::PointF center(s.CenterPoint());
+    transform.Translate(center.x(), center.y());
+    transform.Scale(0.965, 0.965);
+    transform.Translate(-center.x(), -center.y());
+    return transform;
+  }
+
+  // The card, in this view's coordinates.
+  gfx::Rect Surface() const {
+    const gfx::Rect all = GetLocalBounds();
+    if (ask()) {
+      gfx::Rect s = all;
+      s.Inset(kAskPad);
+      return s;
+    }
+    // LittleArc.frame(over:): centered with an even margin all round, the rail in the margin to its right.
+    const int margin = std::max(40, static_cast<int>(all.height() * 0.05 + 0.5));
+    const int w = std::max(320, std::min(static_cast<int>(all.width() * 0.8 + 0.5), all.width() - (kRailWidth + 14) * 2));
+    const int h = std::max(240, all.height() - margin * 2);
+    return gfx::Rect((all.width() - w) / 2, (all.height() - h) / 2, w, h);
+  }
+
+  gfx::Rect WindowBounds() const {
+    const gfx::Rect area = parent_->GetClientAreaBoundsInScreen();
+    if (!ask()) {
+      return area;
+    }
+    // QuickAsk.frame(over:): the remembered size and distance from the window's bottom-right, kept inside it.
+    const AskPlacement& p = Placement();
+    const int w = std::min(std::max(kAskMin.width(), p.size.width()), std::max(kAskMin.width(), area.width() - 16));
+    const int h = std::min(std::max(kAskMin.height(), p.size.height()), std::max(kAskMin.height(), area.height() - 60));
+    const int right = std::clamp(p.right, 0, std::max(0, area.width() - w));
+    const int bottom = std::clamp(p.bottom, 0, std::max(0, area.height() - h));
+    gfx::Rect card(area.right() - right - w, area.bottom() - bottom - h, w, h);
+    card.Outset(kAskPad);
+    return card;
+  }
+
+  // Where the person put Quick Ask, from the window's bottom-right so it follows the window.
+  void Remember() {
+    if (placing_ || !GetWidget() || !parent_) {
+      return;
+    }
+    gfx::Rect card = GetWidget()->GetWindowBoundsInScreen();
+    card.Inset(kAskPad);
+    const gfx::Rect area = parent_->GetClientAreaBoundsInScreen();
+    Placement() = {card.size(), area.right() - card.right(), area.bottom() - card.bottom()};
+  }
+
+  int EdgesAt(const gfx::Point& p) const {
+    const gfx::Rect s = Surface();
+    if (!ask() || !s.Contains(p)) {
+      return 0;
+    }
+    int edges = 0;
+    if (p.x() < s.x() + kAskEdge) {
+      edges |= kLeft;
+    } else if (p.x() >= s.right() - kAskEdge) {
+      edges |= kRight;
+    }
+    if (p.y() < s.y() + kAskEdge) {
+      edges |= kTop;
+    } else if (p.y() >= s.bottom() - kAskEdge) {
+      edges |= kBottom;
+    }
+    return edges;
+  }
+  bool InHeader(const gfx::Point& p) const {
+    const gfx::Rect s = Surface();
+    return s.Contains(p) && p.y() < s.y() + kAskHeader;
+  }
+
   void Refresh() {
-    address_->SetText(base::UTF8ToUTF16(contents_->GetVisibleURL().host()));
+    url_ = contents_->GetVisibleURL();
+    if (ask()) {
+      return;
+    }
     const std::u16string title = contents_->GetTitle();
-    if (delegate_) {
-      delegate_->SetTitle(title.empty() ? u"Little Melon" : title);
-    }
-  }
-  void Keep() {
-    keep_.Run(contents_->GetVisibleURL());
-    Dismiss();
-  }
-  void Dismiss() {
-    if (GetWidget()) {
-      GetWidget()->Close();
+    title_->SetText(!title.empty() ? title
+                    : url_.SchemeIs("melon") ? std::u16string()
+                                             : base::UTF8ToUTF16(url_.spec()));
+    if (copy_ && copy_->GetVisible() != Copyable(url_)) {
+      copy_->SetVisible(Copyable(url_));
+      InvalidateLayout();
     }
   }
 
-  base::RepeatingCallback<void(const GURL&)> keep_;
-  base::OnceClosure closed_;
+  void SetLoading(bool loading) {
+    if (!throbber_) {
+      return;
+    }
+    throbber_->SetVisible(loading);
+    if (loading) {
+      throbber_->Start();
+    } else {
+      throbber_->Stop();
+    }
+    InvalidateLayout();
+  }
+
+  void Copy() {
+    ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(url_.spec()));
+    copy_->SetIcon(kCheckIcon);
+    copied_timer_.Start(FROM_HERE, base::Milliseconds(1200),
+                        base::BindOnce([](RoundButton* button) { button->SetIcon(vector_icons::kLinkIcon); },
+                                       base::Unretained(copy_.get())));
+  }
+
+  void Restyle() {
+    const std::string css = AskStyle(options_.provider);
+    content::RenderFrameHost* frame = contents_ ? contents_->GetPrimaryMainFrame() : nullptr;
+    if (css.empty() || !frame) {
+      return;
+    }
+    frame->ExecuteJavaScriptForTests(
+        u"(()=>{let s=document.getElementById('melon-quick-ask');if(!s){s=document.createElement('style');"
+        u"s.id='melon-quick-ask';(document.head||document.documentElement).appendChild(s)}if(s.textContent!==" +
+            JSString(css) + u")s.textContent=" + JSString(css) + u";return {ok:true}})()",
+        base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+
+  // Claude and ChatGPT only prefill the composer from ?q=: once the question shows there on a new chat, press Send
+  // (QuickAsk.submitIfPrefilled). Once per document, gives up after 15 s, never sends anything but the question.
+  void SubmitIfPrefilled() {
+    content::RenderFrameHost* frame = contents_ ? contents_->GetPrimaryMainFrame() : nullptr;
+    if (!frame || options_.question.empty()) {
+      return;
+    }
+    frame->ExecuteJavaScriptForTests(
+        u"(()=>{if(window.__melonQuickAsk)return {ok:true};window.__melonQuickAsk=1;const q=" +
+            JSString(options_.question) +
+            u".trim();const t0=Date.now();"
+            u"const tick=()=>{if(Date.now()-t0>15000)return;const p=location.pathname;if(!(p==='/'||p.startsWith('/new')))"
+            u"return;const ed=document.querySelector('#prompt-textarea,div.ProseMirror[contenteditable=\"true\"],"
+            u"[contenteditable=\"true\"][role=\"textbox\"],div[contenteditable=\"true\"],textarea');"
+            u"if(!ed){setTimeout(tick,300);return}const txt=((ed.value!==undefined?ed.value:ed.innerText)||'').trim();"
+            u"if(!txt){setTimeout(tick,300);return}if(!txt.includes(q.slice(0,40)))return;"
+            u"const b=document.querySelector('#composer-submit-button,button[data-testid=\"send-button\"],"
+            u"button[aria-label=\"Send message\"],button[aria-label=\"Send prompt\"],button[aria-label*=\"Send\" i]');"
+            u"if(b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'){b.click();return}setTimeout(tick,300)};"
+            u"setTimeout(tick,500);return {ok:true}})()",
+        base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+
+  raw_ptr<PeekWindow> window_ = nullptr;
+  raw_ptr<aura::Window> key_target_ = nullptr;
+  bool destroy_posted_ = false;
+  raw_ptr<views::Widget> parent_;
   raw_ptr<content::WebContents> contents_;
+  GURL url_;
+  PeekOptions options_;
+  Palette colors_;
+  base::OnceCallback<void(PeekHandoff)> handoff_;
+  base::OnceClosure closed_;
+  raw_ptr<views::Label> title_ = nullptr;
+  raw_ptr<views::Throbber> throbber_ = nullptr;
+  raw_ptr<RoundButton> close_ = nullptr;
+  raw_ptr<RoundButton> copy_ = nullptr;
   raw_ptr<views::WebView> web_view_ = nullptr;
-  raw_ptr<views::View> bar_ = nullptr;
-  raw_ptr<views::Label> address_ = nullptr;
-  raw_ptr<views::DialogDelegate> delegate_ = nullptr;
+  base::RepeatingTimer style_timer_;
+  base::OneShotTimer copied_timer_;
+  bool dismissing_ = false;
+  bool moving_ = false;
+  bool placing_ = false;
+  int drag_edges_ = 0;
+  gfx::Point drag_start_;
+  gfx::Rect start_bounds_;
+  base::WeakPtrFactory<Peek> weak_factory_{this};
 };
 
-views::Widget* g_open = nullptr;
-
-class Closer : public views::WidgetObserver {
- public:
-  void OnWidgetDestroying(views::Widget*) override { g_open = nullptr; }
-};
+BEGIN_METADATA(Peek)
+END_METADATA
 
 }  // namespace
 
-void ShowLittleMelon(Profile* profile,
-                     gfx::NativeWindow parent,
+void ShowLittleMelon(views::Widget* parent,
                      content::WebContents* contents,
                      const GURL& url,
-                     const gfx::Rect& over,
-                     base::RepeatingCallback<void(const GURL&)> keep,
+                     const PeekOptions& options,
+                     base::OnceCallback<void(PeekHandoff)> handoff,
                      base::OnceClosure closed) {
   if (g_open) {
-    g_open->Close();
-    g_open = nullptr;
+    Destroy(g_open);
   }
-  auto delegate = std::make_unique<views::DialogDelegate>();
-  delegate->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
-  delegate->SetModalType(ui::mojom::ModalType::kNone);
-  delegate->SetTitle(u"Little Melon");
-  delegate->SetCanResize(true);
-  delegate->SetHasWindowSizeControls(true);
-  auto window = std::make_unique<Window>(profile, contents, url, std::move(keep), std::move(closed));
-  window->set_delegate(delegate.get());
-  delegate->SetContentsView(std::move(window));
-  views::Widget* widget =
-      views::DialogDelegate::CreateDialogWidget(std::move(delegate), nullptr, parent);
-  widget->SetBounds(gfx::Rect(over.x() + over.width() / 8,
-                              over.y() + over.height() / 12,
-                              over.width() * 3 / 4, over.height() * 5 / 6));
-  static base::NoDestructor<Closer> closer;
-  widget->AddObserver(closer.get());
-  g_open = widget;
-  widget->Show();
+  if (!parent || !contents) {
+    if (closed) {
+      std::move(closed).Run();
+    }
+    return;
+  }
+  auto* peek = new Peek(parent, contents, url, options, std::move(handoff), std::move(closed));
+  peek->Open(new PeekWindow());
+}
+
+bool CloseLittleMelon() {
+  if (!g_open || !g_open->view) {
+    return false;
+  }
+  g_open->view->Dismiss();
+  return true;
 }
 
 }  // namespace melon

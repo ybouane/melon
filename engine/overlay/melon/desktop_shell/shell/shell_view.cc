@@ -8,6 +8,24 @@
 
 #include <cmath>
 #include "base/no_destructor.h"
+#include "base/strings/escape.h"
+
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
+#include "ui/color/color_id.h"
+#include "net/base/filename_util.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
+#include "ui/shell_dialogs/select_file_policy.h"
+#include "extensions/browser/unpacked_installer.h"
+#include "ui/shell_dialogs/selected_file_info.h"
+#include "content/public/browser/navigation_details.h"
+#include "content/public/browser/navigation_entry_restore_context.h"
+#include "content/public/browser/restore_type.h"
+#include "third_party/blink/public/common/page_state/page_state.h"
+#include "chrome/browser/ui/unload_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/url_formatter/url_fixer.h"
 #include "base/command_line.h"
 #include "base/functional/callback_helpers.h"
 #include "chrome/browser/history/history_service_factory.h"
@@ -23,6 +41,8 @@
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
+#include "base/base_paths.h"
+#include "base/process/launch.h"
 #include "chrome/common/chrome_paths.h"
 #include "ui/display/screen.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -48,6 +68,18 @@
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "melon/desktop_shell/shell/capture_camera.h"
+#include "melon/desktop_shell/platform/crash_watch.h"
+#include "melon/desktop_shell/platform/taskbar.h"
+#include "base/files/file_util.h"
+#include "base/no_destructor.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_split.h"
+#include "base/task/sequenced_task_runner.h"
+#include "ui/message_center/public/cpp/notifier_id.h"
+#include "chrome/browser/status_icons/status_icon.h"
+#include "chrome/browser/status_icons/status_icon_observer.h"
+#include "chrome/browser/status_icons/status_tray.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
 #include "melon/desktop_shell/shell/extension_actions.h"
@@ -151,6 +183,42 @@ gfx::Rect RectFrom(const base::DictValue& d) {
                    std::max(0, d.FindInt("height").value_or(0)));
 }
 
+// The last run's crash, for the primary window's UI once it is up.
+std::optional<base::DictValue>& PreviousCrash() {
+  static base::NoDestructor<std::optional<base::DictValue>> crash;
+  return *crash;
+}
+
+// Melon's notifications: balloons from one notification-area icon, which works without the Start-menu shortcut and
+// app identity that Windows' own toasts need. A click brings the window that asked forward.
+class Notifier : public StatusIconObserver {
+ public:
+  static Notifier& Get() {
+    static base::NoDestructor<Notifier> notifier;
+    return *notifier;
+  }
+  void Show(const std::string& title, const std::string& body, base::WeakPtr<ShellView> from);
+  void OnStatusIconClicked() override { Raise(); }
+  void OnBalloonClicked() override { Raise(); }
+
+ private:
+  void Raise();
+  raw_ptr<StatusIcon> icon_ = nullptr;
+  base::WeakPtr<ShellView> from_;
+};
+
+// The taskbar badge last asked for, so a window opened later shows it too.
+struct Badge {
+  SkColor color = SK_ColorTRANSPARENT;
+  std::string text;
+  bool spinner = false;
+  std::string label;
+};
+Badge& CurrentBadge() {
+  static base::NoDestructor<Badge> badge;
+  return *badge;
+}
+
 std::string String(const base::DictValue& d, const char* key) {
   const std::string* value = d.FindString(key);
   return value ? *value : std::string();
@@ -172,13 +240,15 @@ const std::vector<std::pair<std::string, ContentSettingsType>>& PermissionKinds(
   return *kinds;
 }
 
-// Where the UI has buttons and fields in the title strip (client DIPs), reported by the UI: the rest of the strip drags the window.
-std::vector<gfx::Rect>& NoDragRects() {
-  static base::NoDestructor<std::vector<gfx::Rect>> rects;
-  return *rects;
+// Every window, the most recently active first.
+std::vector<ShellView*>& ShellViews() {
+  static base::NoDestructor<std::vector<ShellView*>> views;
+  return *views;
 }
-bool InNoDrag(const gfx::Point& point) {
-  for (const gfx::Rect& r : NoDragRects()) {
+
+// Where the UI has buttons and fields in the title strip (client DIPs), reported by the UI: the rest of the strip drags the window.
+bool InNoDrag(const std::vector<gfx::Rect>& rects, const gfx::Point& point) {
+  for (const gfx::Rect& r : rects) {
     if (r.Contains(point)) {
       return true;
     }
@@ -190,6 +260,7 @@ bool InNoDrag(const gfx::Point& point) {
 // drags and maximizes from it. The window buttons the UI draws at its right end stay the UI's.
 class TitleStripTargeter : public aura::WindowTargeter {
  public:
+  explicit TitleStripTargeter(const ShellView* view) : view_(view) {}
   bool SubtreeShouldBeExploredForEvent(
       aura::Window* window,
       const ui::LocatedEvent& event) override {
@@ -197,14 +268,18 @@ class TitleStripTargeter : public aura::WindowTargeter {
     if (window->parent()) {
       aura::Window::ConvertPointToTarget(window->parent(), window, &point);
     }
-    if (point.y() < kTitleBar && !InNoDrag(point) &&
-        (!NoDragRects().empty() ||
+    const std::vector<gfx::Rect>& rects = view_->no_drag();
+    if (point.y() < kTitleBar && !InNoDrag(rects, point) &&
+        (!rects.empty() ||
          (point.x() >= kLeadingButtons &&
           point.x() < window->bounds().width() - kWindowButtons))) {
       return false;
     }
     return aura::WindowTargeter::SubtreeShouldBeExploredForEvent(window, event);
   }
+
+ private:
+  raw_ptr<const ShellView> view_;
 };
 
 // The shell UI is the window's chrome, not a page: no Back / Save as / Inspect menu on it. Text fields keep theirs
@@ -214,6 +289,17 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
   bool HandleContextMenu(content::RenderFrameHost&,
                          const content::ContextMenuParams& params) override {
     return !params.is_editable;
+  }
+  // The record chooser's camera preview and device lists (CameraBubble::GrantAccess).
+  void RequestMediaAccessPermission(content::WebContents*,
+                                    const content::MediaStreamRequest& request,
+                                    content::MediaResponseCallback callback) override {
+    CameraBubble::GrantAccess(request, std::move(callback));
+  }
+  bool CheckMediaAccessPermission(content::RenderFrameHost*,
+                                  const url::Origin&,
+                                  blink::mojom::MediaStreamType) override {
+    return true;
   }
 };
 
@@ -227,6 +313,43 @@ ShellUIContentsDelegate* UIContentsDelegate() {
 // One web page: a tab of the host browser, the view showing it, and what it tells the UI.
 // Chrome tells a page's status bubble the link under the pointer (BrowserWebContentsDelegate::UpdateTargetURL). The
 // shell draws its own pill (macOS ContentContainerView's), so this one only passes the address on and never shows.
+// The system's file or folder picker (Open File…, Load Unpacked Extension…). Owns itself until the picker closes;
+// `chosen` runs only if something was picked.
+class FilePicker : public ui::SelectFileDialog::Listener {
+ public:
+  using Chosen = base::OnceCallback<void(const std::vector<base::FilePath>&)>;
+  static void Show(ui::SelectFileDialog::Type type, gfx::NativeWindow parent, Chosen chosen) {
+    auto* picker = new FilePicker(std::move(chosen));
+    picker->dialog_ = ui::SelectFileDialog::Create(picker, nullptr);
+    picker->dialog_->SelectFile(type, std::u16string(), base::FilePath(), nullptr, 0, base::FilePath::StringType(),
+                                parent);
+  }
+
+  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files) override {
+    std::vector<base::FilePath> paths;
+    for (const ui::SelectedFileInfo& file : files) {
+      paths.push_back(file.file_path);
+    }
+    if (chosen_) {
+      std::move(chosen_).Run(paths);
+    }
+    Done();
+  }
+  void FileSelected(const ui::SelectedFileInfo& file, int) override { MultiFilesSelected({file}); }
+  void FileSelectionCanceled() override { Done(); }
+  ~FilePicker() override = default;
+
+ private:
+  explicit FilePicker(Chosen chosen) : chosen_(std::move(chosen)) {}
+  void Done() {
+    dialog_->ListenerDestroyed();
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
+  }
+
+  Chosen chosen_;
+  scoped_refptr<ui::SelectFileDialog> dialog_;
+};
+
 class HoverBubble : public StatusBubbleViews {
  public:
   HoverBubble(views::View* page_view, base::RepeatingCallback<void(const GURL&)> on_url)
@@ -246,7 +369,7 @@ class HoverBubble : public StatusBubbleViews {
   GURL url_;
 };
 
-class Page : public content::WebContentsObserver {
+class Page : public content::WebContentsObserver, public MediaStreamCaptureIndicator::Observer {
  public:
   Page(ShellView* shell,
        std::string id,
@@ -257,6 +380,7 @@ class Page : public content::WebContentsObserver {
         id_(std::move(id)),
         view_(view) {
     view_->SetWebContents(contents);
+    CaptureIndicator()->AddObserver(this);
     hover_ = std::make_unique<HoverBubble>(
         view, base::BindRepeating(
                   [](ShellView* shell, std::string id, const GURL& url) {
@@ -266,7 +390,26 @@ class Page : public content::WebContentsObserver {
                   shell, id_));
   }
 
-  ~Page() override { view_->SetWebContents(nullptr); }
+  ~Page() override {
+    CaptureIndicator()->RemoveObserver(this);
+    view_->SetWebContents(nullptr);
+  }
+
+  // The camera, microphone and screen the page is using, for the sidebar's indicator (macOS TabInfo.isCapturing).
+  static MediaStreamCaptureIndicator* CaptureIndicator() {
+    return MediaCaptureDevicesDispatcher::GetInstance()->GetMediaStreamCaptureIndicator().get();
+  }
+  void CaptureChanged(content::WebContents* contents) {
+    if (contents == web_contents()) {
+      SendState();
+    }
+  }
+  void OnIsCapturingVideoChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+  void OnIsCapturingAudioChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+  void OnIsBeingMirroredChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+  void OnIsCapturingTabChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+  void OnIsCapturingWindowChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+  void OnIsCapturingDisplayChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
 
   views::WebView* view() { return view_; }
   StatusBubble* hover() { return hover_.get(); }
@@ -280,8 +423,53 @@ class Page : public content::WebContentsObserver {
                                         std::string());
   }
 
+  // A tab brought back (a restart, Reopen Closed Tab, Duplicate) gets its Back and Forward lists again. False if
+  // there is nothing to restore, and the caller loads the address instead.
+  bool Restore(const base::ListValue& list, int index) {
+    std::vector<std::unique_ptr<content::NavigationEntry>> entries;
+    std::unique_ptr<content::NavigationEntryRestoreContext> context = content::NavigationEntryRestoreContext::Create();
+    for (const base::Value& value : list) {
+      const base::DictValue* d = value.GetIfDict();
+      const GURL url(d ? String(*d, "url") : std::string());
+      if (!IsPageURL(url) && !IsToolURL(url)) {
+        return false;
+      }
+      std::unique_ptr<content::NavigationEntry> entry = content::NavigationController::CreateNavigationEntry(
+          url, content::Referrer(), std::nullopt, std::nullopt, ui::PAGE_TRANSITION_RELOAD, false, std::string(),
+          contents()->GetBrowserContext(), nullptr);
+      entry->SetPageState(blink::PageState::CreateFromURL(entry->GetURL()), context.get());
+      entry->SetTitle(base::UTF8ToUTF16(String(*d, "title")));
+      entries.push_back(std::move(entry));
+    }
+    if (entries.size() < 2 || index < 0 || index >= static_cast<int>(entries.size())) {
+      return false;
+    }
+    content::NavigationController& controller = contents()->GetController();
+    controller.Restore(index, content::RestoreType::kRestored, &entries);
+    controller.LoadIfNecessary();
+    return true;
+  }
+
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle*) override { SendState(); }
+  // The Back and Forward lists, kept with the tab so a restart or Reopen Closed Tab brings them back (at most 50).
+  void NavigationEntryCommitted(const content::LoadCommittedDetails&) override { SendSession(); }
+  void NavigationListPruned(const content::PrunedDetails&) override { SendSession(); }
+  void SendSession() {
+    content::NavigationController& controller = contents()->GetController();
+    const int count = controller.GetEntryCount();
+    const int current = controller.GetCurrentEntryIndex();
+    const int first = std::max(0, std::min(current - 40, count - 50));
+    const int last = std::min(count, first + 50);
+    base::ListValue entries;
+    for (int i = first; i < last; i++) {
+      content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
+      entries.Append(base::DictValue()
+                         .Set("url", entry->GetURL().spec())
+                         .Set("title", base::UTF16ToUTF8(entry->GetTitle())));
+    }
+    shell_->SendEvent(EventOf("page.session").Set("page", id_).Set("entries", std::move(entries)).Set("index", current - first));
+  }
   void DidStartLoading() override { SendState(); }
   void DidStopLoading() override {
     progress_ = 1;
@@ -295,7 +483,10 @@ class Page : public content::WebContentsObserver {
     progress_ = progress;
     shell_->SendEvent(EventOf("page.state").Set("page", id_).Set("progress", progress));
   }
-  void TitleWasSet(content::NavigationEntry*) override { SendState(); }
+  void TitleWasSet(content::NavigationEntry*) override {
+    SendState();
+    SendSession();
+  }
   void OnAudioStateChanged(bool) override { SendState(); }
   // Shift or Alt on a link looks at it in Little Melon instead of following it. The page cannot see this (it runs in
   // an isolated world); the link is left on the document for the shell to collect.
@@ -426,6 +617,13 @@ class Page : public content::WebContentsObserver {
       event.Set("url", url.spec());
       event.Set("secure", url.SchemeIs("https"));
     }
+    MediaStreamCaptureIndicator* capture = CaptureIndicator();
+    event.Set("capturing", base::DictValue()
+                               .Set("camera", capture->IsCapturingVideo(contents()))
+                               .Set("microphone", capture->IsCapturingAudio(contents()))
+                               .Set("screen", capture->IsBeingMirrored(contents()) ||
+                                                  capture->IsCapturingWindow(contents()) ||
+                                                  capture->IsCapturingDisplay(contents())));
     if (auto* zoom = zoom::ZoomController::FromWebContents(contents())) {
       event.Set("zoom", static_cast<int>(std::lround(zoom->GetZoomPercent())));
     }
@@ -453,10 +651,67 @@ class Page : public content::WebContentsObserver {
   base::WeakPtrFactory<Page> weak_factory_{this};
 };
 
-ShellView::ShellView(Profile* profile) : profile_(profile) {}
+ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
+    : profile_(profile), role_(role), open_(open) {
+  ShellViews().insert(ShellViews().begin(), this);
+}
 
 ShellView::~ShellView() {
-  SetPermissionObserver(nullptr);
+  std::erase(ShellViews(), this);
+}
+
+#if BUILDFLAG(IS_WIN)
+// From kernel32 and shell32, declared here rather than through <windows.h>, whose macros would rename functions below.
+extern "C" __declspec(dllimport) wchar_t* __stdcall GetCommandLineW();
+extern "C" __declspec(dllimport) wchar_t** __stdcall CommandLineToArgvW(const wchar_t* line, int* count);
+#endif
+
+namespace {
+
+// The program's arguments in the order they were given (Chrome's CommandLine puts switches first, which separates a
+// --melon-* flag from its value).
+std::vector<std::string> RawArgs() {
+  std::vector<std::string> args;
+#if BUILDFLAG(IS_WIN)
+  int count = 0;
+  if (wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &count)) {
+    for (int i = 1; i < count; i++) {
+      args.push_back(base::WideToUTF8(argv[i]));
+    }
+    // Kept: read once, at start.
+  }
+#else
+  const base::CommandLine::StringVector& argv = base::CommandLine::ForCurrentProcess()->argv();
+  args.assign(argv.begin() + 1, argv.end());
+#endif
+  return args;
+}
+
+}  // namespace
+
+// static
+const std::vector<ShellView*>& ShellView::All() {
+  return ShellViews();
+}
+
+// static
+ShellView* ShellView::ForShellContents(content::WebContents* contents) {
+  for (ShellView* view : ShellViews()) {
+    if (view->IsShellContents(contents)) {
+      return view;
+    }
+  }
+  return nullptr;
+}
+
+// static
+ShellView* ShellView::ForPage(content::WebContents* contents) {
+  for (ShellView* view : ShellViews()) {
+    if (!view->IdOf(contents).empty()) {
+      return view;
+    }
+  }
+  return nullptr;
 }
 
 void ShellView::Populate() {
@@ -468,7 +723,7 @@ void ShellView::Populate() {
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
   ui_contents_->GetNativeView()->SetEventTargeter(
-      std::make_unique<TitleStripTargeter>());
+      std::make_unique<TitleStripTargeter>(this));
 
   glass_ = AddChildView(std::make_unique<views::View>());
   glass_->SetPaintToLayer();
@@ -476,25 +731,41 @@ void ShellView::Populate() {
   glass_->layer()->SetBackgroundBlur(30);
   glass_->SetVisible(false);
 
-  RegisterShellUI(this);
-  SetPermissionObserver(this);
   // The Core's events the shell shows (connections, sign-in prompts, approvals, pairing, the account, updates), pushed
   // as they happen rather than polled.
   ListenToCore(base::BindRepeating(
-      [](base::WeakPtr<ShellView> self, const std::string& event, base::Value payload) {
+      [](const std::string& event, base::Value payload) {
         static constexpr std::string_view kShown[] = {"remote.", "space.", "ssh.", "pairing.", "cloud.",
                                                       "agentMcp.", "appupdate.", "privacy.", "notify",
                                                       "agent.updated", "agent.sessionsChanged", "activity."};
-        if (!self || !std::ranges::any_of(kShown, [&](std::string_view p) { return event.starts_with(p); })) {
+        if (!std::ranges::any_of(kShown, [&](std::string_view p) { return event.starts_with(p); })) {
           return;
         }
-        self->SendEvent(EventOf("core.event").Set("event", event).Set("payload", std::move(payload)));
-      },
-      weak_factory_.GetWeakPtr()));
+        // One stream for the program: every window hears it.
+        for (ShellView* view : ShellView::All()) {
+          view->SendEvent(EventOf("core.event").Set("event", event).Set("payload", payload.Clone()));
+        }
+      }));
+  // The Core's health for the banner (macOS CoreProcess.Status), to every window.
+  SetCoreStatusListener(base::BindRepeating([](const base::DictValue& status) {
+    for (ShellView* view : ShellView::All()) {
+      base::DictValue event = EventOf("core.status");
+      event.Merge(status.Clone());
+      view->SendEvent(std::move(event));
+    }
+  }));
   // Chrome's password manager decides when to offer saving; its bubble needs a toolbar, so the shell asks instead.
   password_timer_.Start(FROM_HERE, base::Milliseconds(400), this,
                         &ShellView::CheckPasswordPrompts);
-  ui_contents_->GetController().LoadURL(GURL(kShellURL), content::Referrer(),
+  // The UI learns what window it is from its address: the session is the first window's, a private one has its own.
+  std::string shell_url = kShellURL;
+  if (role_ != WindowRole::kPrimary) {
+    shell_url += role_ == WindowRole::kPrivate ? "?window=private" : "?window=secondary";
+    if (open_.is_valid()) {
+      shell_url += "&open=" + base::EscapeQueryParamValue(open_.spec(), /*use_plus=*/false);
+    }
+  }
+  ui_contents_->GetController().LoadURL(GURL(shell_url), content::Referrer(),
                                         ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
                                         std::string());
   GetWidget()->AddObserver(this);
@@ -578,11 +849,15 @@ void ShellView::OnPermissionRequest(const std::string& id,
 namespace {
 
 // Hands the chosen item (or nothing, when the menu is dismissed) back, and says which rows show a check mark.
+// How the last menu row was chosen (a middle click, Ctrl or Shift), for menu.picked.
+int g_menu_flags = 0;
+
 class MenuDelegate : public ui::SimpleMenuModel::Delegate {
  public:
   MenuDelegate(base::RepeatingCallback<void(int)> picked, const std::set<int>* checked)
       : picked_(std::move(picked)), checked_(checked) {}
   void ExecuteCommand(int command_id, int event_flags) override {
+    g_menu_flags = event_flags;
     picked_.Run(command_id);
   }
   bool IsCommandIdChecked(int command_id) const override {
@@ -612,9 +887,25 @@ std::optional<ui::ImageModel> IconFrom(const std::string& url) {
   return ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFromBitmap(bitmap, scale));
 }
 
+// A menu whose destructive rows (Delete, Close, Remove…) are drawn in red, as macOS's are.
+class RowsModel : public ui::SimpleMenuModel {
+ public:
+  using ui::SimpleMenuModel::SimpleMenuModel;
+  void SetDestructiveAt(size_t index) { destructive_.insert(index); }
+  std::optional<ui::ColorId> GetForegroundColorId(size_t index) override {
+    if (destructive_.contains(index) && IsEnabledAt(index)) {
+      return ui::kColorAlertHighSeverity;
+    }
+    return ui::SimpleMenuModel::GetForegroundColorId(index);
+  }
+
+ private:
+  std::set<size_t> destructive_;
+};
+
 // Adds the bridge's rows to `model`, numbering every row depth first (separators and submenu rows count), as the UI
 // does.
-void AddRows(ui::SimpleMenuModel* model,
+void AddRows(RowsModel* model,
              const base::ListValue& items,
              int* index,
              ui::SimpleMenuModel::Delegate* delegate,
@@ -634,7 +925,7 @@ void AddRows(ui::SimpleMenuModel* model,
     // A "&" is a mnemonic marker in a Views menu.
     base::ReplaceSubstringsAfterOffset(&label, 0, u"&", u"&&");
     if (const base::ListValue* sub = item->FindList("submenu")) {
-      auto submodel = std::make_unique<ui::SimpleMenuModel>(delegate);
+      auto submodel = std::make_unique<RowsModel>(delegate);
       AddRows(submodel.get(), *sub, index, delegate, submodels, checked);
       model->AddSubMenu(id, label, submodel.get());
       submodels->push_back(std::move(submodel));
@@ -649,6 +940,9 @@ void AddRows(ui::SimpleMenuModel* model,
     const size_t at = model->GetItemCount() - 1;
     if (item->FindBool("disabled").value_or(false)) {
       model->SetEnabledAt(at, false);
+    }
+    if (item->FindBool("destructive").value_or(false)) {
+      model->SetDestructiveAt(at);
     }
     if (const std::string* keys = item->FindString("accelerator")) {
       model->SetMinorText(at, base::UTF8ToUTF16(*keys));
@@ -675,9 +969,10 @@ void ShellView::RunMenu(const base::ListValue& items,
   menu_submodels_.clear();
   menu_checked_.clear();
   menu_delegate_ = std::make_unique<MenuDelegate>(std::move(picked), &menu_checked_);
-  menu_model_ = std::make_unique<ui::SimpleMenuModel>(menu_delegate_.get());
+  auto model = std::make_unique<RowsModel>(menu_delegate_.get());
   int index = 0;
-  AddRows(menu_model_.get(), items, &index, menu_delegate_.get(), &menu_submodels_, &menu_checked_);
+  AddRows(model.get(), items, &index, menu_delegate_.get(), &menu_submodels_, &menu_checked_);
+  menu_model_ = std::move(model);
   menu_runner_ = std::make_unique<views::MenuRunner>(
       menu_model_.get(), views::MenuRunner::CONTEXT_MENU, std::move(closed));
   menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(at, gfx::Size()),
@@ -698,7 +993,15 @@ void ShellView::ShowMenu(const base::DictValue& command) {
           base::BindRepeating(
               [](base::WeakPtr<ShellView> self, std::string token, int index) {
                 if (self) {
-                  self->SendEvent(EventOf("menu.picked").Set("token", token).Set("index", index));
+                  // A middle click or Ctrl opens a row's page in a new tab (history rows), as in Chrome's menus.
+                  base::DictValue event = EventOf("menu.picked").Set("token", token).Set("index", index);
+                  if (g_menu_flags & (ui::EF_MIDDLE_MOUSE_BUTTON | ui::EF_CONTROL_DOWN)) {
+                    event.Set("newTab", true);
+                  }
+                  if (g_menu_flags & ui::EF_SHIFT_DOWN) {
+                    event.Set("shift", true);
+                  }
+                  self->SendEvent(std::move(event));
                 }
               },
               weak_factory_.GetWeakPtr(), String(command, "token")));
@@ -850,43 +1153,95 @@ void ShellView::ShowToolContextMenu(content::WebContents* contents, const std::s
               contents->GetWeakPtr(), actions));
 }
 
-void ShellView::PeekAt(const std::string& page, const GURL& url) {
+void ShellView::PeekAt(const std::string& page,
+                       const GURL& url,
+                       const std::string& context,
+                       const std::string& question,
+                       const std::string& provider) {
   auto it = pages_.find(page);
-  if (it == pages_.end() || !GetWidget()) {
+  if (it == pages_.end()) {
     return;
   }
-  Profile* profile =
-      Profile::FromBrowserContext(it->second->contents()->GetBrowserContext());
+  Peek(Profile::FromBrowserContext(it->second->contents()->GetBrowserContext()), url, page, context, question,
+       provider);
+}
+
+void ShellView::Peek(Profile* profile,
+                     const GURL& url,
+                     const std::string& page,
+                     const std::string& context,
+                     const std::string& question,
+                     const std::string& provider) {
+  if (!profile || !GetWidget()) {
+    return;
+  }
   auto host = hosts_.find(profile);
   content::WebContents* contents =
       host != hosts_.end() ? host->second->AddTab() : nullptr;
   if (!contents) {
     return;
   }
+  if (!context.empty()) {
+    SetPageContext(contents, context);
+  }
+  contents->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_LINK, std::string());
+  PeekOptions options;
+  options.can_split = !page.empty();
+  options.light = light_;
+  options.question = question;
+  options.provider = provider;
+  ShowPeek(profile, contents, url, options, page);
+}
+
+void ShellView::ShowPeek(Profile* profile,
+                         content::WebContents* contents,
+                         const GURL& url,
+                         const PeekOptions& options,
+                         const std::string& page) {
   ShowLittleMelon(
-      profile, GetWidget()->GetNativeWindow(), contents, url, GetWidget()->GetWindowBoundsInScreen(),
-      base::BindRepeating(
-          [](base::WeakPtr<ShellView> self, std::string page, const GURL& url) {
-            if (self) {
-              self->SendEvent(EventOf("page.open")
-                                  .Set("opener", page)
-                                  .Set("url", url.spec())
-                                  .Set("background", false));
-            }
-          },
-          weak_factory_.GetWeakPtr(), page),
+      GetWidget(), contents, url, options,
       base::BindOnce(
-          [](base::WeakPtr<ShellView> self, Profile* profile,
-             content::WebContents* contents) {
-            if (!self) {
+          [](base::WeakPtr<ShellView> self, Profile* profile, base::WeakPtr<content::WebContents> contents,
+             std::string page, PeekOptions options, PeekHandoff kind) {
+            if (!self || !contents) {
+              return;
+            }
+            if (kind == PeekHandoff::kLittleMelon) {
+              // Quick Ask's answer moved into Little Melon: the same page, nothing asked again.
+              options.question.clear();
+              options.provider.clear();
+              self->ShowPeek(profile, contents.get(), contents->GetVisibleURL(), options, page);
+              return;
+            }
+            self->AdoptPeek(contents.get(), page, kind == PeekHandoff::kSplit);
+          },
+          weak_factory_.GetWeakPtr(), profile, contents->GetWeakPtr(), page, options),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> self, Profile* profile, base::WeakPtr<content::WebContents> contents) {
+            if (!self || !contents) {
               return;
             }
             auto host = self->hosts_.find(profile);
             if (host != self->hosts_.end()) {
-              host->second->Close(contents);
+              host->second->Close(contents.get());
             }
           },
-          weak_factory_.GetWeakPtr(), profile, contents));
+          weak_factory_.GetWeakPtr(), profile, contents->GetWeakPtr()));
+}
+
+void ShellView::AdoptPeek(content::WebContents* contents, const std::string& opener, bool split) {
+  const std::string id =
+      "adopted-" + base::NumberToString(base::Time::Now().ToTimeT()) + "-" + base::NumberToString(++next_adopted_);
+  AddPage(id, contents);
+  base::DictValue event = EventOf("page.adopted");
+  event.Set("page", id);
+  event.Set("opener", opener);
+  event.Set("url", contents->GetVisibleURL().spec());
+  event.Set("background", false);
+  if (split && !opener.empty()) {
+    event.Set("split", true);
+  }
+  SendEvent(std::move(event));
 }
 
 void ShellView::CheckPasswordPrompts() {
@@ -1046,6 +1401,10 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
   }
   const int modifiers = event.GetModifiers();
   const bool repeat = modifiers & blink::WebInputEvent::kIsAutoRepeat;
+  // Esc closes Little Melon or Quick Ask even when the window behind it has the keyboard.
+  if (key == ui::VKEY_ESCAPE && !repeat && !(modifiers & blink::WebInputEvent::kKeyModifiers) && CloseLittleMelon()) {
+    return Result::HANDLED;
+  }
   // Esc takes a page out of full screen (Chrome's BrowserView does this; there is none here).
   if (key == ui::VKEY_ESCAPE && !fullscreen_page_.empty() && contents) {
     contents->ExitFullscreen(/*will_cause_resize=*/true);
@@ -1098,15 +1457,91 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   if (!launch_sent_) {
     launch_sent_ = true;
     base::ListValue args;
-    const base::CommandLine::StringVector& argv = base::CommandLine::ForCurrentProcess()->argv();
-    for (size_t i = 1; i < argv.size(); i++) {
-#if BUILDFLAG(IS_WIN)
-      args.Append(base::WideToUTF8(argv[i]));
-#else
-      args.Append(argv[i]);
-#endif
+    const std::vector<std::string> raw = RawArgs();
+    for (const std::string& arg : raw) {
+      args.Append(arg);
     }
     SendEvent(EventOf("launch").Set("args", std::move(args)));
+    base::DictValue core_status = EventOf("core.status");
+    core_status.Merge(CoreStatus());
+    SendEvent(std::move(core_status));
+    if (role_ == WindowRole::kPrimary && PreviousCrash()) {
+      base::DictValue crashed = EventOf("app.crashed");
+      crashed.Merge(std::move(*PreviousCrash()));
+      PreviousCrash().reset();
+      SendEvent(std::move(crashed));
+    }
+    // Test hooks: --melon-test-badge=<attention>[,running][,<count>] and --melon-test-notify show them at once.
+    const base::CommandLine& line = *base::CommandLine::ForCurrentProcess();
+    if (role_ == WindowRole::kPrimary && line.HasSwitch("melon-test-badge")) {
+      base::DictValue test = EventOf("app.badge");
+      const std::vector<std::string> parts = base::SplitString(line.GetSwitchValueASCII("melon-test-badge"), ",",
+                                                               base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+      test.Set("attention", parts.empty() ? "needsYou" : parts[0]);
+      test.Set("running", false);
+      test.Set("label", "Test badge");
+      test.Set("test", true);
+      for (size_t i = 1; i < parts.size(); i++) {
+        int count = 0;
+        if (parts[i] == "running") {
+          test.Set("running", true);
+        } else if (base::StringToInt(parts[i], &count)) {
+          test.Set("count", count);
+        }
+      }
+      HandleCommand(test);
+    }
+    // --melon-test-littlearc=<url> and --melon-test-quickask=<question> open them over the focused page.
+    if (role_ == WindowRole::kPrimary &&
+        (line.HasSwitch("melon-test-littlearc") || line.HasSwitch("melon-test-quickask"))) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+          FROM_HERE,
+          base::BindOnce(
+              [](base::WeakPtr<ShellView> self) {
+                const base::CommandLine& line = *base::CommandLine::ForCurrentProcess();
+                if (!self) {
+                  return;
+                }
+                if (line.HasSwitch("melon-test-quickask")) {
+                  const std::string question = line.GetSwitchValueASCII("melon-test-quickask");
+                  self->PeekAt(self->focused_page_,
+                               GURL("https://chatgpt.com/?q=" + base::EscapeQueryParamValue(question, true)),
+                               std::string(), question, "ChatGPT");
+                } else {
+                  self->PeekAt(self->focused_page_, GURL(line.GetSwitchValueASCII("melon-test-littlearc")));
+                }
+              },
+              weak_factory_.GetWeakPtr()),
+          base::Seconds(5));
+    }
+    if (role_ == WindowRole::kPrimary && line.HasSwitch("melon-test-notify")) {
+      HandleCommand(EventOf("app.notify").Set("title", "Agent needs you").Set("body", "Test notification"));
+    }
+    const Badge& badge = CurrentBadge();
+    if (badge.color != SK_ColorTRANSPARENT) {
+      SetTaskbarBadge(GetWidget(), badge.color, badge.text, badge.spinner, badge.label);
+    }
+    static bool opened_from_command_line = false;
+    if (role_ == WindowRole::kPrimary && !opened_from_command_line) {
+      opened_from_command_line = true;
+      base::FilePath cwd;
+      base::GetCurrentDirectory(&cwd);
+      // The addresses Melon was started with; a --melon-* flag's value ("--melon-open <url>") is the flag's.
+      std::vector<std::string> urls;
+      for (size_t i = 0; i < raw.size(); i++) {
+        if (raw[i].starts_with("-")) {
+          continue;
+        }
+        if (i > 0 && raw[i - 1].starts_with("--melon-") && raw[i - 1].find('=') == std::string::npos) {
+          continue;
+        }
+        const GURL url = url_formatter::FixupRelativeFile(cwd, base::FilePath::FromUTF8Unsafe(raw[i]));
+        if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
+          urls.push_back(url.spec());
+        }
+      }
+      OpenFromOutside(urls);
+    }
   }
   const std::string type = String(command, "type");
   views::Widget* widget = GetWidget();
@@ -1159,6 +1594,36 @@ void ShellView::HandleCommand(const base::DictValue& command) {
             },
             weak_factory_.GetWeakPtr(), String(command, "profile")),
         &history_tracker_);
+  } else if (type == "app.editSshConfig") {
+    // ~/.ssh/config, where Melon finds SSH hosts, in a text editor; made first (owner-only folder, a commented example)
+    // when there's none (macOS SshConfigFile.open).
+    base::ThreadPool::PostTask(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce([] {
+          base::FilePath home;
+          if (!base::PathService::Get(base::DIR_HOME, &home)) {
+            return;
+          }
+          const base::FilePath config = home.AppendASCII(".ssh").AppendASCII("config");
+          base::CreateDirectory(config.DirName());
+          if (!base::PathExists(config)) {
+            base::WriteFile(config,
+                            "# Each Host here shows up in Melon when you set up a remote Space. For example:\n"
+                            "#\n"
+                            "# Host my-server\n"
+                            "#   HostName 203.0.113.10\n"
+                            "#   User me\n"
+                            "#   Port 22\n"
+                            "#   IdentityFile ~/.ssh/id_ed25519\n\n");
+          }
+#if BUILDFLAG(IS_WIN)
+          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("notepad.exe")));
+#else
+          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("xdg-open")));
+#endif
+          editor.AppendArgPath(config);
+          base::LaunchProcess(editor, base::LaunchOptions());
+        }));
   } else if (type == "app.revealLogs") {
     // Explorer with the log selected (macOS Diagnostics.revealLogs).
     const base::FilePath log = CoreLogFile();
@@ -1244,11 +1709,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       chrome::OpenTaskManager(hosts_.begin()->second->browser());
     }
   } else if (type == "window.noDrag") {
-    NoDragRects().clear();
+    no_drag_.clear();
     if (const base::ListValue* list = command.FindList("rects")) {
       for (const base::Value& v : *list) {
         if (const base::DictValue* d = v.GetIfDict()) {
-          NoDragRects().emplace_back(d->FindInt("x").value_or(0), d->FindInt("y").value_or(0),
+          no_drag_.emplace_back(d->FindInt("x").value_or(0), d->FindInt("y").value_or(0),
                                      d->FindInt("width").value_or(0), d->FindInt("height").value_or(0));
         }
       }
@@ -1268,13 +1733,89 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     SetGuideMode(String(command, "mode") == "guide");
   } else if (type == "window.close") {
     widget->Close();
+  } else if (type == "window.new") {
+    // New Window opens the same Spaces; a private window is off the record (macOS MainWindowController.Role).
+    OpenShellWindow(profile_->GetOriginalProfile(),
+                    command.FindBool("private").value_or(false) ? WindowRole::kPrivate : WindowRole::kSecondary,
+                    GURL(String(command, "url")), this);
+  } else if (type == "app.openFile") {
+    FilePicker::Show(ui::SelectFileDialog::SELECT_OPEN_MULTI_FILE, widget->GetNativeWindow(),
+                     base::BindOnce(
+                         [](base::WeakPtr<ShellView> self, const std::vector<base::FilePath>& paths) {
+                           std::vector<std::string> urls;
+                           for (const base::FilePath& path : paths) {
+                             urls.push_back(net::FilePathToFileURL(path).spec());
+                           }
+                           if (self) {
+                             self->OpenFromOutside(urls);
+                           }
+                         },
+                         weak_factory_.GetWeakPtr()));
+  } else if (type == "window.look") {
+    light_ = command.FindBool("light").value_or(false);
+  } else if (type == "core.retry") {
+    RetryCore();
+  } else if (type == "app.badge" && (command.FindBool("test").value_or(false) ||
+                                      !base::CommandLine::ForCurrentProcess()->HasSwitch("melon-test-badge"))) {
+    // DockBadge.swift: a dot in the attention's colour ("!" when it needs you or failed with nothing running, a
+    // spinner while an agent works, else the count); white while only running; nothing when quiet.
+    const std::string attention = String(command, "attention");
+    const bool running = command.FindBool("running").value_or(false);
+    Badge badge;
+    badge.label = String(command, "label");
+    badge.color = attention == "needsYou" ? SkColorSetRGB(0xFF, 0x9F, 0x0A)
+                  : attention == "failed" ? SkColorSetRGB(0xFF, 0x45, 0x3A)
+                  : attention == "done"   ? SkColorSetRGB(0x30, 0xD1, 0x58)
+                  : running               ? SK_ColorWHITE
+                                          : SK_ColorTRANSPARENT;
+    const bool bang = attention == "needsYou" || (attention == "failed" && !running);
+    badge.spinner = running && !bang;
+    if (bang) {
+      badge.text = "!";
+    } else if (std::optional<int> count = command.FindInt("count"); count && *count > 1 && !running) {
+      badge.text = base::NumberToString(std::min(*count, 99));
+    }
+    CurrentBadge() = badge;
+    for (ShellView* view : ShellView::All()) {
+      SetTaskbarBadge(view->GetWidget(), badge.color, badge.text, badge.spinner, badge.label);
+    }
+  } else if (type == "app.notify") {
+    // A Windows notification from Melon's notification-area icon (Chrome's StatusTray); clicking it brings this
+    // window forward.
+    Notifier::Get().Show(String(command, "title"), String(command, "body"), weak_factory_.GetWeakPtr());
+  } else if (type == "app.quit") {
+    QuitAllWindows();
+  } else if (type == "little.open") {
+    // A link from another app, with no page behind it: Little Melon in the Space's profile.
+    const GURL url(String(command, "url"));
+    HostBrowser* host = HostFor(String(command, "profile"));
+    if (host && host->browser() && url.SchemeIsHTTPOrHTTPS()) {
+      Peek(host->browser()->GetProfile(), url, std::string());
+    }
   } else if (Page* page = Find(command)) {
     content::NavigationController& history = page->contents()->GetController();
     if (type == "page.peek") {
       const GURL url(String(command, "url"));
       if (url.SchemeIsHTTPOrHTTPS()) {
-        PeekAt(String(command, "page"), url);
+        const base::DictValue* ask = command.FindDict("ask");
+        PeekAt(String(command, "page"), url, std::string(), ask ? String(*ask, "question") : std::string(),
+               ask ? String(*ask, "provider") : std::string());
       }
+    } else if (type == "extension.loadUnpacked") {
+      // Load Unpacked Extension…: a folder with a manifest.json, into the page's profile (chrome://extensions' own).
+      FilePicker::Show(ui::SelectFileDialog::SELECT_EXISTING_FOLDER, widget->GetNativeWindow(),
+                       base::BindOnce(
+                           [](base::WeakPtr<content::WebContents> contents, const std::vector<base::FilePath>& paths) {
+                             if (contents && !paths.empty()) {
+                               extensions::UnpackedInstaller::Create(contents->GetBrowserContext())->Load(paths[0]);
+                             }
+                           },
+                           page->contents()->GetWeakPtr()));
+    } else if (type == "page.share") {
+      // The system's share sheet (Windows Share), through the page's own Web Share, which Chrome wires to it.
+      page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptWithUserGestureForTests(
+          u"navigator.share&&navigator.share({title:document.title,url:location.href}).catch(()=>{})",
+          base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
     } else if (type == "page.devtools") {
       ToggleDevTools(String(command, "page"));
     } else if (type == "page.media") {
@@ -1324,6 +1865,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                 },
                 weak_factory_.GetWeakPtr(), String(command, "page")));
       }
+    } else if (type.starts_with("capture.")) {
+      if (!capture_) {
+        capture_ = std::make_unique<Capture>(this);
+      }
+      capture_->Handle(type, command, String(command, "page"), page->contents(), page->view());
     } else if (type == "page.screenshot") {
       // The page as it shows, at full size, saved to Downloads as a PNG; the UI opens it in a tab.
       content::RenderWidgetHostView* rwhv = page->contents()->GetRenderWidgetHostView();
@@ -1500,7 +2046,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "activity.", "fs.", "search."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);
@@ -1527,7 +2073,10 @@ void ShellView::OnCoreReply(const std::string& id,
 // cookies, storage and extensions are the Space's.
 HostBrowser* ShellView::HostFor(const std::string& profile_id) {
   Profile* profile = profile_;
-  if (!profile_id.empty() && profile_id != "default") {
+  // A private window's pages are all off the record, whatever Space the UI names.
+  if (role_ == WindowRole::kPrivate) {
+    profile = profile_->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  } else if (!profile_id.empty() && profile_id != "default") {
     std::string name = "melon-";
     for (char c : profile_id) {
       name += base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ? c : '_';
@@ -1538,7 +2087,7 @@ HostBrowser* ShellView::HostFor(const std::string& profile_id) {
   if (!profile) {
     return nullptr;
   }
-  ApplyProfileDefaults(profile);
+  ApplyProfileDefaults(profile->GetOriginalProfile());
   if (!downloads_.contains(profile)) {
     downloads_[profile] = std::make_unique<DownloadWatcher>(
         profile, base::BindRepeating(&ShellView::SendEvent,
@@ -1547,7 +2096,7 @@ HostBrowser* ShellView::HostFor(const std::string& profile_id) {
   std::unique_ptr<HostBrowser>& host = hosts_[profile];
   if (!host) {
     profile_keep_alives_.push_back(std::make_unique<ScopedProfileKeepAlive>(
-        profile, ProfileKeepAliveOrigin::kBrowserWindow));
+        profile->GetOriginalProfile(), ProfileKeepAliveOrigin::kBrowserWindow));
     host = std::make_unique<HostBrowser>(profile, this);
     if (GetWidget()) {
       host->SetNativeWindow(GetWidget()->GetNativeWindow());
@@ -1592,6 +2141,10 @@ void ShellView::CreatePage(const base::DictValue& command) {
   if (const base::DictValue* context = command.FindDict("context")) {
     std::optional<std::string> json = base::WriteJson(*context);
     SetPageContext(contents, json.value_or(std::string()));
+  }
+  const base::ListValue* history = command.FindList("history");
+  if (history && pages_[id]->Restore(*history, command.FindInt("historyIndex").value_or(-1))) {
+    return;
   }
   const bool allowed = IsPageURL(url) || IsToolURL(url);
   pages_[id]->Load(allowed ? url : GURL("about:blank"));
@@ -1712,6 +2265,14 @@ void ShellView::SetFrames(const base::DictValue& command) {
 // behind the overlay's rect by a layer between the two.
 void ShellView::SetOverlay(const base::DictValue& command) {
   const base::DictValue* rect = command.FindDict("rect");
+  // `passthrough: true` lifts the UI to draw over the pages without taking their clicks or the keyboard (the hovered
+  // link's address pill): the UI's window is left out of event targeting while it is up.
+  const bool passthrough = rect && command.FindBool("passthrough").value_or(false);
+  ui_->SetCanProcessEventsWithinSubtree(!passthrough);
+  if (aura::Window* window = ui_contents_->GetNativeView()) {
+    window->SetEventTargetingPolicy(passthrough ? aura::EventTargetingPolicy::kNone
+                                                : aura::EventTargetingPolicy::kTargetAndDescendants);
+  }
   if (rect) {
     // `blur: false` lifts the UI without the frosted glass under it (the hover-revealed sidebar has its own surface);
     // `focus: false` leaves the keyboard with the page.
@@ -1724,7 +2285,7 @@ void ShellView::SetOverlay(const base::DictValue& command) {
     overlay_ = true;
     ReorderChildView(glass_, children().size());
     ReorderChildView(ui_, children().size());
-    if (command.FindBool("focus").value_or(true)) {
+    if (!passthrough && command.FindBool("focus").value_or(true)) {
       ui_contents_->Focus();
     }
     return;
@@ -1868,8 +2429,100 @@ void ShellView::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
   SendWindowState();
 }
 
-void ShellView::OnWidgetActivationChanged(views::Widget*, bool) {
+void ShellView::OnWidgetActivationChanged(views::Widget*, bool active) {
+  if (active) {
+    std::erase(ShellViews(), this);
+    ShellViews().insert(ShellViews().begin(), this);
+  }
   SendWindowState();
+}
+
+void ShellView::OpenFromOutside(const std::vector<std::string>& urls) {
+  if (urls.empty()) {
+    return;
+  }
+  base::ListValue list;
+  for (const std::string& url : urls) {
+    list.Append(url);
+  }
+  SendEvent(EventOf("app.open").Set("urls", std::move(list)));
+}
+
+void ShellView::CloseNow() {
+  close_confirmed_ = true;
+  if (GetWidget()) {
+    GetWidget()->Close();
+  }
+}
+
+bool ShellView::ConfirmClose(base::OnceClosure close) {
+  if (close_confirmed_) {
+    return true;
+  }
+  AskPagesToClose(base::BindOnce(
+      [](base::WeakPtr<ShellView> self, base::OnceClosure close, bool ok) {
+        if (self && ok) {
+          self->close_confirmed_ = true;
+          base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(close));
+        }
+      },
+      weak_factory_.GetWeakPtr(), std::move(close)));
+  return false;
+}
+
+void ShellView::AskPagesToClose(base::OnceCallback<void(bool)> done) {
+  if (closing_done_) {
+    return;  // Already asking: the first request gets the answer.
+  }
+  closing_done_ = std::move(done);
+  closing_hosts_.clear();
+  for (auto& [profile, host] : hosts_) {
+    closing_hosts_.push_back(profile);
+  }
+  // The page asking is brought forward first, as on macOS (PageClose.swift).
+  closing_timer_.Start(
+      FROM_HERE, base::Milliseconds(100),
+      base::BindRepeating(
+          [](ShellView* self) {
+            auto* dialog = javascript_dialogs::AppModalDialogQueue::GetInstance()->active_dialog();
+            const std::string id = dialog && dialog->is_before_unload_dialog() ? self->IdOf(dialog->web_contents())
+                                                                                : std::string();
+            if (!id.empty() && id != self->asking_page_) {
+              self->asking_page_ = id;
+              self->SendEvent(EventOf("page.focused").Set("page", id));
+            }
+          },
+          base::Unretained(this)));
+  AskNextHost(true);
+}
+
+void ShellView::AskNextHost(bool proceed) {
+  if (!proceed || closing_hosts_.empty()) {
+    closing_timer_.Stop();
+    asking_page_.clear();
+    if (!proceed) {
+      // Stay: the pages that agreed are asked again next time.
+      for (auto& [profile, host] : hosts_) {
+        if (host->browser()) {
+          UnloadController::From(host->browser())->ResetBeforeUnloadForShutdown();
+        }
+      }
+    }
+    if (closing_done_) {
+      std::move(closing_done_).Run(proceed);
+    }
+    return;
+  }
+  Profile* profile = closing_hosts_.back();
+  closing_hosts_.pop_back();
+  auto it = hosts_.find(profile);
+  Browser* browser = it != hosts_.end() ? it->second->browser() : nullptr;
+  // Chrome's own close sequence asks the browser's pages one at a time and closes nothing (the shell closes them).
+  if (!browser || !UnloadController::From(browser)->RunBeforeUnloadForShutdown(
+                      /*skip_beforeunload=*/false,
+                      base::BindRepeating(&ShellView::AskNextHost, weak_factory_.GetWeakPtr()))) {
+    AskNextHost(true);
+  }
 }
 
 namespace {
@@ -1926,8 +2579,10 @@ std::optional<gfx::Rect> LoadWindowBounds(bool* maximized) {
 }  // namespace
 
 void ShellView::OnWidgetDestroying(views::Widget* widget) {
-  // Closed during the guide: the next start shows the guide again, so nothing is kept but what the browser had.
-  if (!guide_) {
+  // Only the first window's place is kept. Closed during the guide: the next start shows the guide again, so nothing
+  // is kept but what the browser had.
+  if (role_ != WindowRole::kPrimary) {
+  } else if (!guide_) {
     SaveWindowState(widget);
   } else if (browser_bounds_) {
     SaveWindowState(*browser_bounds_, browser_maximized_);
@@ -1971,9 +2626,15 @@ class ShellFrameView : public views::FrameView {
       if (bottom) return HTBOTTOM;
     }
     // The title strip drags the window, except under the UI's window buttons.
-    if (!NoDragRects().empty()) {
+    const ShellView* view = nullptr;
+    for (const ShellView* v : ShellView::All()) {
+      if (v->GetWidget() == GetWidget()) {
+        view = v;
+      }
+    }
+    if (view && !view->no_drag().empty()) {
       const gfx::Point ui(p.x() - kResizeBorder, p.y() - kResizeBorder);
-      return ui.y() < kTitleBar && !InNoDrag(ui) ? HTCAPTION : HTCLIENT;
+      return ui.y() < kTitleBar && !InNoDrag(view->no_drag(), ui) ? HTCAPTION : HTCLIENT;
     }
     return p.y() < kResizeBorder + kTitleBar &&
                    p.x() >= kResizeBorder + kLeadingButtons &&
@@ -1996,49 +2657,98 @@ class ShellDelegate : public views::WidgetDelegate {
   }
 };
 
+// Hands each page's permission request to the window showing it.
+class PermissionRouter : public PermissionObserver {
+ public:
+  void OnPermissionRequest(const std::string& id,
+                           content::WebContents* contents,
+                           const std::string& origin,
+                           const std::string& kinds) override {
+    ShellView* view = ShellView::ForPage(contents);
+    if (!view && !ShellView::All().empty()) {
+      view = ShellView::All().front();
+    }
+    if (view) {
+      view->OnPermissionRequest(id, contents, origin, kinds);
+    }
+  }
+  void OnPermissionCanceled(const std::string& id) override {
+    for (ShellView* view : ShellView::All()) {
+      view->OnPermissionCanceled(id);
+    }
+  }
+};
+
+// What runs once the last window has closed (the program ends), and how many are open.
+base::OnceClosure& AllClosed() {
+  static base::NoDestructor<base::OnceClosure> closed;
+  return *closed;
+}
+int g_windows = 0;
+Material g_material = Material::kAcrylic;
+
 struct ShellWindow {
   std::unique_ptr<ShellDelegate> delegate;
   std::unique_ptr<views::Widget> widget;
-  base::OnceClosure on_closed;
+  raw_ptr<ShellView> view = nullptr;
 
   void Close(views::Widget::ClosedReason) {
+    // Its pages are asked first (beforeunload); the window stays if one says Stay.
+    widget->MakeCloseSynchronous(base::BindOnce(&ShellWindow::Close, base::Unretained(this)));
+    if (!view->ConfirmClose(base::BindOnce(&ShellView::CloseNow, view->GetWeakPtr()))) {
+      return;
+    }
     // Not from inside the widget's own call stack.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](ShellWindow* self) {
                          self->widget.reset();
-                         base::OnceClosure done = std::move(self->on_closed);
                          delete self;
-                         std::move(done).Run();
+                         if (--g_windows == 0 && AllClosed()) {
+                           std::move(AllClosed()).Run();
+                         }
                        },
                        this));
   }
 };
 
-}  // namespace
-
-void ShowShellWindow(Profile* profile,
-                     Material material,
-                     base::OnceClosure on_closed) {
+void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::Rect* near) {
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    RegisterShellUI();
+    static base::NoDestructor<PermissionRouter> router;
+    SetPermissionObserver(router.get());
+  }
   auto* window = new ShellWindow;
+  g_windows++;
   window->delegate = std::make_unique<ShellDelegate>();
   window->widget = std::make_unique<views::Widget>();
-  window->on_closed = std::move(on_closed);
 
   // The contents go through the delegate (Widget::SetContentsView would drop the frame view).
   ShellView* view = window->delegate->SetContentsView(
-      std::make_unique<ShellView>(profile));
+      std::make_unique<ShellView>(profile, role, open));
+  window->view = view;
 
   views::Widget::InitParams params(
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   params.delegate = window->delegate.get();
   bool maximized = false;
-  // No saved window yet is a first start: open as the guide's card so no browser window shows behind it first.
-  std::optional<gfx::Rect> saved = LoadWindowBounds(&maximized);
-  params.bounds = saved ? *saved
-                        : GuideBounds(display::Screen::Get()
-                                          ->GetPrimaryDisplay()
-                                          .work_area());
+  if (near) {
+    // Another window: the same size, a little down and to the right (macOS cascades by 28 points).
+    params.bounds = *near + gfx::Vector2d(28, 28);
+    const gfx::Rect area = display::Screen::Get()->GetDisplayMatching(*near).work_area();
+    if (!area.Contains(params.bounds)) {
+      params.bounds.AdjustToFit(area);
+    }
+  } else {
+    // No saved window yet is a first start: open as the guide's card so no browser window shows behind it first.
+    std::optional<gfx::Rect> saved = LoadWindowBounds(&maximized);
+    params.bounds = saved ? *saved
+                          : GuideBounds(display::Screen::Get()
+                                            ->GetPrimaryDisplay()
+                                            .work_area());
+  }
   params.remove_standard_frame = true;
 #if !BUILDFLAG(IS_WIN)
   // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.
@@ -2049,7 +2759,7 @@ void ShowShellWindow(Profile* profile,
       base::BindOnce(&ShellWindow::Close, base::Unretained(window)));
 
   view->Populate();
-  if (!ApplyWindowMaterial(window->widget.get(), material)) {
+  if (!ApplyWindowMaterial(window->widget.get(), g_material)) {
     view->SetBackground(
         views::CreateSolidBackground(SkColorSetRGB(236, 234, 244)));
   }
@@ -2058,6 +2768,137 @@ void ShowShellWindow(Profile* profile,
   if (maximized) {
     window->widget->Maximize();
   }
+}
+
+// Asks each window in turn, then closes them all.
+void QuitNext(std::vector<base::WeakPtr<ShellView>> left, std::vector<base::WeakPtr<ShellView>> asked) {
+  while (!left.empty() && !left.front()) {
+    left.erase(left.begin());
+  }
+  if (left.empty()) {
+    for (const base::WeakPtr<ShellView>& view : asked) {
+      if (view) {
+        view->CloseNow();
+      }
+    }
+    return;
+  }
+  base::WeakPtr<ShellView> view = left.front();
+  left.erase(left.begin());
+  view->AskPagesToClose(base::BindOnce(
+      [](std::vector<base::WeakPtr<ShellView>> left, std::vector<base::WeakPtr<ShellView>> asked,
+         base::WeakPtr<ShellView> view, bool ok) {
+        if (!ok) {
+          return;  // Stay: nothing closes.
+        }
+        asked.push_back(view);
+        QuitNext(std::move(left), std::move(asked));
+      },
+      std::move(left), std::move(asked), view));
+}
+
+}  // namespace
+
+void Notifier::Show(const std::string& title, const std::string& body, base::WeakPtr<ShellView> from) {
+  from_ = from;
+  if (!icon_) {
+    StatusTray* tray = g_browser_process->status_tray();
+    if (!tray) {
+      return;
+    }
+    icon_ = tray->CreateStatusIcon(StatusTray::OTHER_ICON, AppIcon(), u"Melon");
+    if (!icon_) {
+      return;
+    }
+    icon_->AddObserver(this);
+  }
+  icon_->DisplayBalloon(gfx::ImageSkia(), base::UTF8ToUTF16(title), base::UTF8ToUTF16(body),
+                        message_center::NotifierId());
+}
+
+void Notifier::Raise() {
+  ShellView* view = from_ ? from_.get() : (ShellView::All().empty() ? nullptr : ShellView::All().front());
+  if (view && view->GetWidget()) {
+    view->GetWidget()->Show();
+    view->GetWidget()->Activate();
+  }
+}
+
+void ShowShellWindow(Profile* profile,
+                     Material material,
+                     base::OnceClosure on_closed) {
+  AllClosed() = std::move(on_closed);
+  // What the last run's crash noted (the sidebar's "Melon quit unexpectedly"), then watch this one.
+  base::FilePath dir;
+  base::PathService::Get(chrome::DIR_USER_DATA, &dir);
+  const base::FilePath crash_file = dir.AppendASCII("melon-crash.txt");
+  base::File::Info info;
+  std::string note;
+  if (base::GetFileInfo(crash_file, &info) && base::ReadFileToString(crash_file, &note)) {
+    base::DeleteFile(crash_file);
+    PreviousCrash() = base::DictValue()
+                          .Set("id", base::StrCat({"win-", base::NumberToString(
+                                                              info.last_modified.InMillisecondsSinceUnixEpoch())}))
+                          .Set("process", "Melon")
+                          .Set("message", note);
+  }
+  WatchForCrashes(crash_file);
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch("melon-test-crash")) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([] {
+      *static_cast<volatile int*>(nullptr) = 1;
+    }), base::Seconds(8));
+  }
+  g_material = material;
+  OpenWindow(profile, WindowRole::kPrimary, GURL(), nullptr);
+}
+
+void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellView* near) {
+  // With the first window gone, the next ordinary one keeps the session.
+  if (role == WindowRole::kSecondary &&
+      std::ranges::none_of(ShellView::All(), [](ShellView* v) { return v->role() == WindowRole::kPrimary; })) {
+    role = WindowRole::kPrimary;
+  }
+  const gfx::Rect bounds = near && near->GetWidget() ? near->GetWidget()->GetRestoredBounds() : gfx::Rect();
+  OpenWindow(profile, role, open, near && near->GetWidget() ? &bounds : nullptr);
+}
+
+void QuitAllWindows() {
+  std::vector<base::WeakPtr<ShellView>> views;
+  for (ShellView* view : ShellView::All()) {
+    views.push_back(view->GetWeakPtr());
+  }
+  QuitNext(std::move(views), {});
+}
+
+std::vector<std::string> URLsFromCommandLine(const base::CommandLine& line, const base::FilePath& cwd) {
+  std::vector<std::string> urls;
+  for (const base::CommandLine::StringType& arg : line.GetArgs()) {
+    const GURL url = url_formatter::FixupRelativeFile(cwd, base::FilePath(arg));
+    if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
+      urls.push_back(url.spec());
+    }
+  }
+  return urls;
+}
+
+void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd) {
+  // The most recent ordinary window takes them, and comes forward.
+  ShellView* view = nullptr;
+  for (ShellView* v : ShellView::All()) {
+    if (v->role() != WindowRole::kPrivate) {
+      view = v;
+      break;
+    }
+  }
+  if (!view || !view->GetWidget()) {
+    return;
+  }
+  view->OpenFromOutside(URLsFromCommandLine(line, cwd));
+  views::Widget* widget = view->GetWidget();
+  if (widget->IsMinimized()) {
+    widget->Restore();
+  }
+  widget->Activate();
 }
 
 }  // namespace melon

@@ -8,6 +8,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/values.h"
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/download_manager.h"
@@ -42,6 +43,7 @@ class DownloadWatcher : public content::DownloadManager::Observer,
   raw_ptr<Profile> profile_;
   raw_ptr<content::DownloadManager> manager_;
   Sink sink_;
+  base::WeakPtrFactory<DownloadWatcher> weak_factory_{this};
 };
 
 }  // namespace melon
