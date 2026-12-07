@@ -223,6 +223,8 @@ export interface RpcMethods {
   "ssh.pendingPasswords": { params: Record<string, never>; result: { requestId: string; host: string; attempt: number }[] };
   /** The app's answer to an `ssh.passwordRequest` event; null = cancelled. */
   "ssh.answerPassword": { params: { requestId: string; password: string | null }; result: { ok: boolean } };
+  /** This computer's public SSH key (id_ed25519, id_ecdsa or id_rsa), or null. */
+  "ssh.publicKey": { params: Record<string, never>; result: { key: string | null } };
   /** Facts about the environment this Core runs on (used to expand `~` for remote Spaces). */
   "remote.info": {
     params: Record<string, never>;

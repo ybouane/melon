@@ -457,3 +457,32 @@ test("account: refresh on 401, sign-in errors, device-flow approval, sign out an
     A.svc.dispose();
   }
 });
+
+test("a host that doesn't manage Space locations never drops one: a rename keeps the record's location", { timeout: 60_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const email4 = `location-${Date.now()}@example.com`;
+  const d = boot();
+  await d.svc.account.start(email4);
+  await d.svc.account.verify(cloud!.codeFor(email4));
+  await d.svc.sync.syncNow();
+  await d.svc.vault.createVault(true);
+  const agreed = () => JSON.parse((d.svc.sync as unknown as { state: { base: Record<string, { data: string }> } }).state.base["spaces/l1"]!.data) as RecordData;
+  try {
+    const location = { kind: "ssh", ssh: "prod-eu-1", folderPath: "~/app", v: 2, setBy: "mac-1", setAt: 1 };
+    // As another device wrote it (a Mac): its location and the older fields next to it.
+    d.shell.model.spaces.l1 = { name: "App", order: 1, location, ssh: "prod-eu-1", folderPath: "~/app", ownerDeviceId: "mac-1" };
+    d.shell.push();
+    await d.svc.sync.syncNow();
+    // This host only knows the name and order: renaming sends what it has.
+    d.shell.model.spaces.l1 = { name: "App (renamed)", order: 1 };
+    d.shell.push();
+    await d.svc.sync.syncNow();
+    const r = agreed();
+    assert.equal(r.name, "App (renamed)");
+    assert.deepEqual(r.location, location, "the location is carried");
+    assert.equal(r.ssh, "prod-eu-1");
+    assert.equal(r.ownerDeviceId, "mac-1");
+  } finally {
+    d.svc.dispose();
+  }
+});

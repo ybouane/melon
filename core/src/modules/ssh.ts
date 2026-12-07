@@ -23,7 +23,7 @@ import type { SshCheckResult, SshHost, SshResolved } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logUnlessMissing } from "../log.js";
-import { classifySshError, isSafeSshHost, sshExec, sshResolve } from "../remote/ssh.js";
+import { classifySshError, isSafeSshHost, sshBin, sshExec, sshResolve } from "../remote/ssh.js";
 import {
   allowSshPrompt,
   answerSshPassword,
@@ -42,6 +42,12 @@ async function checkHost(host: string, acceptNewHostKey = false): Promise<SshChe
     const r = await sshExec(host, "uname -sm", { connectTimeoutSec: 10, timeoutMs: 15_000, acceptNewHostKey });
     const signedIn = hasSshSecret(host);
     if (r.code === 0) return { ok: true, platform: r.stdout.trim().split("\n").pop() || undefined, signedIn };
+    // Signed in (255 is ssh's own failure), but no POSIX shell there: a Windows server answers through cmd.
+    if (r.code !== 255) {
+      const w = await sshExec(host, "cmd /c echo %OS% %PROCESSOR_ARCHITECTURE%", { connectTimeoutSec: 10, timeoutMs: 15_000 });
+      const m = /^"?Windows_NT\s+([^\s"]+)/.exec(w.stdout.trim());
+      if (w.code === 0 && m) return { ok: true, platform: `Windows ${m[1]}`, signedIn };
+    }
     const e = classifySshError(r.stderr, host);
     const d = (e.details ?? {}) as { kind?: SshCheckResult["kind"]; passwordAllowed?: boolean };
     return { ok: false, error: e.message, kind: d.kind ?? "ssh", passwordAllowed: d.passwordAllowed, signedIn };
@@ -109,7 +115,15 @@ async function setupKey(host: string, password: string): Promise<SshCheckResult 
   }
   // The askpass helper only echoes an environment variable: the password never touches the disk or a command line.
   // The host key must already be trusted: the helper answers a yes/no host-key question with "no".
-  const r = await run("ssh-copy-id", ["-i", pub, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host], {
+  // Windows has no ssh-copy-id: append the key the way it does.
+  const r = process.platform === "win32"
+    ? await run(sshBin(), ["-o", "BatchMode=no", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host,
+        "umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"], {
+        input: `${(await readFile(pub, "utf8")).trim()}\n`,
+        env: sshEnv(host, process.env, password),
+        timeoutMs: 45_000,
+      })
+    : await run("ssh-copy-id", ["-i", pub, "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "-o", "NumberOfPasswordPrompts=1", host], {
     env: sshEnv(host, process.env, password),
     timeoutMs: 45_000,
   });
@@ -132,7 +146,7 @@ async function listDir(host: string, path: string): Promise<{ path: string; dirs
     timeoutMs: 20_000,
   });
   if (r.code !== 0 && !r.stdout) throw classifySshError(r.stderr, host);
-  const [cwd = "~", ...rest] = r.stdout.split("\n").filter(Boolean);
+  const [cwd = "~", ...rest] = r.stdout.split(/\r?\n/).filter(Boolean);
   const dirs = rest.map((d) => d.replace(/\/$/, "")).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   return { path: cwd, dirs };
 }
@@ -289,6 +303,14 @@ export const sshModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       return signIn(host, String(password ?? ""));
     },
     "ssh.pendingPasswords": () => pendingSshPasswords(),
+    /** This computer's public key (the one key setup would send), to paste into a host's authorized_keys. */
+    "ssh.publicKey": async () => {
+      for (const n of ["id_ed25519", "id_ecdsa", "id_rsa"]) {
+        const key = await readFile(join(homedir(), ".ssh", `${n}.pub`), "utf8").catch(() => "");
+        if (key.trim()) return { key: key.trim() };
+      }
+      return { key: null };
+    },
     "ssh.signOut": ({ host }) => ({ ok: forgetSshSecret(String(host)) }),
     "ssh.answerPassword": ({ requestId, password }) => ({
       ok: answerSshPassword(String(requestId), typeof password === "string" ? password : null),

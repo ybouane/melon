@@ -24,6 +24,13 @@
   --m-color-status-running: #e7b85b;
   --m-color-status-needs-you: #e8924a;
   --m-color-status-done-unseen: #6fcf7f;
+  --m-color-connection-connected: #4dcc73;
+  --m-color-connection-busy: #f5b340;
+  --m-color-connection-offline: #f26159;
+  --m-color-system-green: #30d158;
+  --m-color-system-yellow: #ffd60a;
+  --m-color-system-orange: #ff9f0a;
+  --m-color-system-red: #ff453a;
   --m-color-accent-default: #6b7280;
   --m-color-accent-private: #4b3f72;
   --m-color-frame-base: #121214;

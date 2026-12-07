@@ -1,0 +1,346 @@
+/* The remote server setup inside the Space editor's dialog (RemoteHostSetup.swift; FolderBrowser in
+   SpaceLocationDialogs.swift). Sizes are the Mac's points, in DIPs; the dialog's own classes (.se-*) come from
+   space-editor.css. */
+.rh {
+  --rh-green: var(--m-color-system-green);
+  --rh-yellow: var(--m-color-system-yellow);
+  --rh-orange: var(--m-color-system-orange);
+  --rh-red: var(--m-color-system-red);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rh-intro {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--se-label);
+}
+.rh-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rh-grow {
+  flex: 1;
+}
+.rh-note {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--se-label);
+}
+.rh-error {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--rh-orange);
+}
+.se .rh-link {
+  --b: transparent;
+  --bh: transparent;
+  font-size: 11px;
+  color: var(--se-label);
+}
+.se .rh-link:hover {
+  color: var(--se-secondary);
+}
+.se-message code,
+.rh-keys code {
+  font: 10.5px ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+.rh-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border-radius: 7px;
+  background: rgb(0 0 0 / 20%);
+}
+.rh-keys div {
+  display: flex;
+  gap: 8px;
+}
+.rh-keys span {
+  width: 52px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--se-label);
+}
+.rh-keys code {
+  color: var(--se-text);
+  user-select: text;
+}
+/* SecureField(.roundedBorder) */
+.rh-secure {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 6%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+  font-size: 13px;
+  color: var(--se-text);
+}
+.se .rh-secure:focus-visible {
+  outline: 0;
+  box-shadow:
+    inset 0 0 0 1px rgb(111 211 168 / 70%),
+    0 0 0 3px rgb(111 211 168 / 25%);
+}
+/* Toggle(.checkbox).controlSize(.small) */
+.rh-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--se-secondary);
+}
+.rh-check input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: var(--se-green);
+}
+
+/* The host list popover (width 400, rows 38 tall, search 38). */
+.rh-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+/* Anchored to the field's middle, as the Mac's popover (arrow edge .top). */
+.se-popover.rh-popover {
+  z-index: 3;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.se .rh-host {
+  --bh: rgb(255 255 255 / 6%);
+}
+.rh-host-glyph {
+  display: inline-flex;
+  width: 16px;
+  justify-content: center;
+  color: var(--se-secondary);
+}
+.se .se-host-row .rh-host-glyph svg {
+  color: var(--se-secondary);
+}
+.rh-tick {
+  display: inline-flex;
+  color: var(--se-green);
+}
+.rh-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--se-label);
+}
+
+/* Folder browser: 250 tall, places column 138 wide, path bar 36. */
+.rh-browser {
+  display: flex;
+  height: 250px;
+  border-radius: 11px;
+  background: var(--se-card);
+  box-shadow: inset 0 0 0 1px var(--se-stroke);
+  overflow: hidden;
+}
+.rh-side {
+  flex: none;
+  width: 138px;
+  padding: 6px;
+  overflow-y: auto;
+  border-right: 1px solid var(--se-stroke);
+}
+.rh-places {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rh-places + .rh-places {
+  margin-top: 8px;
+}
+.rh-places h6 {
+  padding: 4px 8px 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--se-label);
+}
+.se .rh-places button {
+  --bh: rgb(255 255 255 / 6%);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--se-text);
+  text-align: left;
+}
+.rh-places button svg {
+  flex: none;
+  width: 15px;
+  color: var(--se-secondary);
+}
+.se .rh-places button.on {
+  --b: rgb(255 255 255 / 8%);
+}
+.rh-places button.on svg {
+  color: var(--se-green);
+}
+.rh-places button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rh-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rh-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--se-stroke);
+}
+.se .rh-icon {
+  --b: transparent;
+  --bh: rgb(255 255 255 / 6%);
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--se-secondary);
+}
+.se .rh-icon.on {
+  color: var(--se-green);
+}
+.se .rh-icon:disabled {
+  opacity: 0.4;
+}
+.rh-crumbs {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rh-crumb-wrap {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rh-sep {
+  padding: 0 1px;
+  font-size: 12px;
+  color: var(--se-label);
+}
+.se .rh-crumb {
+  --bh: rgb(255 255 255 / 6%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--se-secondary);
+  white-space: nowrap;
+}
+.se .rh-crumb.last {
+  font-weight: 600;
+  color: var(--se-text);
+}
+.rh-typed {
+  flex: 1;
+  min-width: 0;
+  font: 12px ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--se-text);
+}
+.se .rh-typed:focus-visible {
+  outline: 0;
+}
+.rh-folders {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rh-dirs {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px;
+}
+.se .rh-dirs button {
+  --bh: rgb(255 255 255 / 6%);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--se-text);
+}
+.rh-dirs button > svg:first-child {
+  flex: none;
+  color: color-mix(in srgb, var(--se-green) 90%, transparent);
+}
+.rh-dirs button.dot > svg:first-child {
+  color: var(--se-label);
+}
+.rh-dirs button > svg:last-child {
+  flex: none;
+  color: var(--se-label);
+}
+.rh-dirs button > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rh-loading {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+}
+.rh-center {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  font-size: 11.5px;
+  color: var(--se-label);
+  text-align: center;
+}
+.rh-center.row {
+  flex-direction: row;
+  gap: 8px;
+}
+.rh-warn {
+  display: inline-flex;
+  color: var(--rh-orange);
+}

@@ -1,0 +1,274 @@
+/* The Core's questions (RemoteApprovals.swift ApprovalCard/WordsBox, SshPasswordPrompt.swift's NSAlert). Dark like
+   macOS's (they force the dark appearance). Sizes are the Mac's points, in DIPs. */
+.approval-stack {
+  position: fixed;
+  z-index: 40;
+  top: 12px;
+  right: 12px;
+  width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-family: var(--m-font-system);
+  line-height: 1.2;
+  color: var(--m-color-dialog-text);
+  color-scheme: dark;
+}
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  /* dialogSurface() */
+  background:
+    linear-gradient(color-mix(in srgb, var(--m-color-dialog-bg) calc(var(--m-metric-dialog-veil) * 100%), transparent) 0 0),
+    var(--m-color-dialog-glass-tint);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow:
+    inset 0 0 0 1px var(--m-color-dialog-stroke),
+    0 12px 32px rgb(0 0 0 / 40%);
+  animation: ac-in 0.2s ease-out;
+}
+.approval-card:focus {
+  outline: 0;
+}
+@keyframes ac-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .approval-card {
+    animation: none;
+  }
+}
+.ac-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.ac-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--m-color-dialog-accent);
+}
+.ac-titles {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ac-titles strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ac-titles small {
+  font-size: 11.5px;
+  color: var(--m-color-dialog-secondary);
+}
+.approval-card .ac-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 6%);
+  color: var(--m-color-dialog-label);
+}
+.ac-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ac-body.tight {
+  gap: 8px;
+}
+/* WordsBox */
+.ac-words {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border-radius: 11px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+}
+.ac-words b {
+  font: 600 17px ui-monospace, "Cascadia Mono", Consolas, monospace;
+  user-select: text;
+}
+.ac-words small,
+.ac-note {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--m-color-dialog-label);
+}
+.ac-detail {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--m-color-dialog-secondary);
+}
+.ac-scopes {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11.5px;
+}
+.ac-scopes > span {
+  color: var(--m-color-dialog-secondary);
+}
+.ac-scopes label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ac-scopes input {
+  margin: 0;
+  accent-color: var(--m-color-dialog-accent);
+}
+/* DialogMenu */
+.ac-menu {
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 0;
+  background: var(--m-color-dialog-card-hi);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  color: var(--m-color-dialog-text);
+  font: inherit;
+  font-size: 12.5px;
+}
+.ac-error {
+  margin: 0;
+  font-size: 11px;
+  color: #ff8a80;
+}
+.ac-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ac-grow {
+  flex: 1;
+}
+.ac-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgb(255 255 255 / 20%);
+  border-top-color: var(--m-color-dialog-secondary);
+  animation: ac-spin 0.8s linear infinite;
+}
+@keyframes ac-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+/* SoftButton: 9 above and below SF 13's 16 line. */
+.approval-card .ac-button {
+  padding: 9px 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  background: var(--m-color-dialog-card-hi);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  color: var(--m-color-dialog-text);
+}
+.approval-card .ac-button.destructive {
+  color: #ff8a80;
+}
+.approval-card .ac-button.prominent {
+  background: var(--m-color-dialog-accent);
+  box-shadow: none;
+  color: rgb(0 0 0 / 85%);
+}
+.approval-card .ac-button:disabled {
+  opacity: 0.4;
+}
+
+/* The SSH sign-in alert: macOS 26's NSAlert (292 wide, 20 inset, the icon on top, the field and two equal buttons). */
+.ssh-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgb(0 0 0 / 35%);
+}
+.ssh-alert {
+  position: fixed;
+  z-index: 45;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 292px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 22px;
+  background: rgb(78 84 84 / 88%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 12%),
+    0 20px 50px rgb(0 0 0 / 40%);
+  color: rgb(255 255 255 / 95%);
+  font-family: var(--m-font-system);
+  font-size: 13px;
+  line-height: 1.3;
+  color-scheme: dark;
+  animation: ac-in 0.18s ease-out;
+}
+.ssh-alert-icon {
+  display: flex;
+  margin-bottom: 4px;
+  color: rgb(255 255 255 / 65%);
+}
+.ssh-alert strong {
+  font-weight: 700;
+}
+.ssh-alert p {
+  margin: 0;
+}
+.ssh-alert input {
+  height: 26px;
+  margin: 4px -7px 0;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 0;
+  background: rgb(0 0 0 / 45%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 10%);
+  color: inherit;
+  font: inherit;
+}
+.ssh-alert input:focus {
+  outline: 0;
+  box-shadow:
+    inset 0 0 0 1px rgb(10 132 255 / 80%),
+    0 0 0 3px rgb(10 132 255 / 45%);
+}
+.ssh-alert-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ssh-alert-buttons button {
+  flex: 1;
+  height: 28px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 14%);
+  color: inherit;
+  font-size: 13px;
+}
+.ssh-alert-buttons button.default {
+  background: #0a84ff;
+  color: #fff;
+}

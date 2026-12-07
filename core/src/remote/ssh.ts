@@ -142,7 +142,8 @@ export async function sshResolve(host: string): Promise<Record<string, string>> 
     p.on("error", () => resolve({}));
     p.on("close", () => {
       const cfg: Record<string, string> = {};
-      for (const l of out.split("\n")) {
+      // Windows' OpenSSH ends its lines with CRLF.
+      for (const l of out.split(/\r?\n/)) {
         const i = l.indexOf(" ");
         if (i > 0) cfg[l.slice(0, i)] = l.slice(i + 1);
       }

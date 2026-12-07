@@ -91,6 +91,20 @@ enum DesignTokens {
         static let statusNeedsYou = RGBA(hex: 0xE8924A)
         /// `macos/Sources/Melon/UI/Theme.swift:45`
         static let statusDoneUnseen = RGBA(hex: 0x6FCF7F)
+        /// remote Space pill / hover card / latency chip under 40 ms — `macos/Sources/Melon/UI/SidebarView.swift:3918`
+        static let connectionConnected = RGBA(hex: 0x4DCC73)
+        /// connecting, reconnecting; latency under 150 ms — `macos/Sources/Melon/UI/SidebarView.swift:3919`
+        static let connectionBusy = RGBA(hex: 0xF5B340)
+        /// offline; slow latency — `macos/Sources/Melon/UI/SidebarView.swift:3920`
+        static let connectionOffline = RGBA(hex: 0xF26159)
+        /// SwiftUI .green (dark appearance) — `macos/Sources/Melon/UI/RemoteHostSetup.swift:274`
+        static let systemGreen = RGBA(hex: 0x30D158)
+        /// SwiftUI .yellow (dark appearance) — `macos/Sources/Melon/UI/RemoteHostSetup.swift:342`
+        static let systemYellow = RGBA(hex: 0xFFD60A)
+        /// SwiftUI .orange (dark appearance) — `macos/Sources/Melon/UI/RemoteHostSetup.swift:298`
+        static let systemOrange = RGBA(hex: 0xFF9F0A)
+        /// SwiftUI .red (dark appearance) — `macos/Sources/Melon/UI/RemoteHostSetup.swift:293`
+        static let systemRed = RGBA(hex: 0xFF453A)
         /// a Space with no color — `macos/Sources/Melon/UI/Theme.swift:134`
         static let accentDefault = RGBA(hex: 0x6B7280)
         /// private windows' fixed color — `macos/Sources/Melon/UI/ChromeLook.swift:166`

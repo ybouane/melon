@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentBadgeView, badgeForSpace, useAgentBadges } from "./agentBadges.js";
+import { ConnectionBadgeView } from "./RemotePill.js";
+import { connectionProblem, stateColor, useRemoteConnections } from "./remoteStatus.js";
 import { Icon } from "./icons.js";
 import { accent2Of, accentOf, type Space } from "./spaces.js";
 
@@ -40,6 +42,7 @@ const hasIcon = (s: Space) => !!s.icon && !s.icon.startsWith("img:");
 
 export function SpaceSwitcher(props: Props) {
   useAgentBadges();
+  const connections = useRemoteConnections();
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(224);
@@ -155,6 +158,7 @@ export function SpaceSwitcher(props: Props) {
     const active = s.id === props.current;
     const icon = hasIcon(s);
     const orb = props.orbs && !icon;
+    const problem = connectionProblem(connections.get(s.id));
     return (
       <div
         key={s.id}
@@ -240,8 +244,15 @@ export function SpaceSwitcher(props: Props) {
             {s.name.slice(0, 1).toUpperCase()}
           </span>
         )}
-        {/* Its agents' badge at the top-right corner (SpaceTile: offset 3, -3; at least 10 across). */}
-        <AgentBadgeView badge={badgeForSpace(s.id)} size={Math.max(10, size * 0.38)} style={{ top: -3, right: -3 }} />
+        {/* A remote Space's connection trouble rings its dot (SpaceTile.remoteRing). */}
+        {problem && !icon && !(active && props.orbs) && (props.orbs || !active) && <i className="sw-conn-ring" style={{ color: stateColor(problem) }} />}
+        {/* One badge at the top-right corner (SpaceTile: offset 3, -3; at least 10 across): the connection when it has a
+            problem, else its agents'. */}
+        {problem ? (
+          <ConnectionBadgeView state={problem} size={Math.max(10, size * 0.38)} style={{ top: -3, right: -3 }} />
+        ) : (
+          <AgentBadgeView badge={badgeForSpace(s.id)} size={Math.max(10, size * 0.38)} style={{ top: -3, right: -3 }} />
+        )}
       </div>
     );
   });

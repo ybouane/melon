@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
 import type { Space } from "./spaces.js";
+import { applyIncoming, legacyFields, locationOf } from "./spaceLocation.js";
 import { toolFor, toolURL, type ToolKind } from "./tools.js";
 
 interface Change {
@@ -48,7 +49,12 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
       const saved = toSaved(sp);
       return { spaceId: spaceOfTab.get(leaves(sp)[0]!) ?? "", tree: saved, axisVertical: !!saved.vertical, fractions: saved.fractions };
     }),
-    spaces: rec(spaces, (s) => s.id, (s, order) => ({ name: s.name, icon: s.icon, accent: s.accent, accent2: s.accent2 ?? undefined, order })),
+    // A Space's location (the newest it has seen or set here) and the older fields derived from it; without one the Core
+    // keeps the record's as another device wrote them.
+    spaces: rec(spaces, (s) => s.id, (s, order) => {
+      const location = locationOf(s);
+      return { name: s.name, icon: s.icon, accent: s.accent, accent2: s.accent2 ?? undefined, order, ...(location ? { location, ...legacyFields(location) } : {}) };
+    }),
     folders: rec(tabs.folders, (f) => f.id, (f, order) => ({ spaceId: f.space, name: f.name, order, collapsed: !!f.collapsed, parentId: f.parent })),
     tabs: rec(tabs.tabs.filter(syncable), (t) => t.id, (t, order) => ({
       spaceId: t.space,
@@ -78,6 +84,8 @@ export function useCloudSync(
   const { status } = useCloudStatus(host, 5000);
   const on = !!status?.signedIn;
   const latest = useRef({ tabs, spaces });
+  const me = useRef<string | undefined>(undefined);
+  me.current = status?.deviceId ?? undefined;
   latest.current = { tabs, spaces };
   const busy = useRef(false);
 
@@ -105,8 +113,10 @@ export function useCloudSync(
         const known = new Set(latest.current.spaces.map((s) => s.id));
         for (const c of up("spaces")) {
           const d = c.data!;
-          const fields = { name: str(d.name) ?? "Space", icon: str(d.icon), accent: str(d.accent), accent2: str(d.accent2) };
-          await callCore(host, known.has(c.id as never) ? "spaces.update" : "spaces.create", known.has(c.id as never) ? { id: c.id, patch: fields } : { id: c.id, ...fields }, 8000).catch(() => undefined);
+          // Where it runs: a newer location someone chose rebinds the Space here (its folder, a server, or none).
+          const here = latest.current.spaces.find((s) => s.id === c.id);
+          const fields = { name: str(d.name) ?? "Space", icon: str(d.icon), accent: str(d.accent), accent2: str(d.accent2), ...applyIncoming(here, c.id, d, me.current) };
+          await callCore(host, known.has(c.id as never) ? "spaces.update" : "spaces.create", known.has(c.id as never) ? { id: c.id, patch: fields } : { id: c.id, ...fields, folder: fields.folder ?? undefined }, 8000).catch(() => undefined);
         }
         for (const id of gone("spaces")) if (known.has(id as never)) await callCore(host, "spaces.delete", { id }, 8000).catch(() => undefined);
         if (changes.some((c) => c.collection === "spaces")) await reloadSpaces();

@@ -551,6 +551,12 @@ export function App({ host }: { host: Host }) {
     openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
   };
+  const [editOnLoad, setEditOnLoad] = useState(false);
+  useEffect(() => {
+    if (!editOnLoad || !space) return;
+    setEditOnLoad(false);
+    setBar({ target: "space", id: space.id });
+  }, [editOnLoad, space]);
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const menus = useMenus(menuBase, host, !!switcher, (args) => {
@@ -566,7 +572,8 @@ export function App({ host }: { host: Host }) {
     const url = value("--melon-open");
     if (url) openTab(url, "tab");
     if (args.includes("--melon-open-settings")) menus.ctx.showSettings(value("--melon-settings-pane") as SettingsPane | undefined);
-    if (args.includes("--melon-edit-space") && space) setBar({ target: "space", id: space.id });
+    // The Spaces may still be loading (a fresh profile): the editor opens once there is one.
+    if (args.includes("--melon-edit-space")) setEditOnLoad(true);
     const debug = value("--melon-debug");
     if (debug === "commandbar") newTab();
     if (debug === "find") setFinding(true);

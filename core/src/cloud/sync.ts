@@ -88,6 +88,14 @@ const parse = (s: string | null | undefined): RecordData | null => {
   }
 };
 
+/**
+ * A Space record's fields about WHERE it runs (its explicit `location` and the older fields derived from it, docs/REMOTE-
+ * PROTOCOL.md §7.1) and its background. A host that doesn't manage them (Windows, Linux) leaves them out of its snapshot;
+ * they are carried from the last agreed record, so its own edits (a rename, a reorder) never drop a location another
+ * device chose.
+ */
+const CARRIED_SPACE_FIELDS = ["location", "environment", "folderPath", "ssh", "environmentId", "serverSpaceId", "serverName", "ownerDeviceId", "background"];
+
 export class CloudSync {
   private state: SyncState = freshState();
   private loaded = false;
@@ -271,7 +279,12 @@ export class CloudSync {
       for (const [id, data] of Object.entries(m)) {
         if (!id || id.length > 128 || !data || typeof data !== "object" || Array.isArray(data)) continue;
         if (excluded.has(spaceOf(col, id, data))) continue;
-        const text = canon(data);
+        let rec = data as RecordData;
+        if (col === "spaces") {
+          const agreed = parse(this.state.base[`${col}/${id}`]?.data);
+          for (const k of CARRIED_SPACE_FIELDS) if (rec[k] === undefined && agreed?.[k] !== undefined) rec = { ...rec, [k]: agreed[k] };
+        }
+        const text = canon(rec);
         if (text.length > MAX_DATA) {
           logWarn("cloud", `${col} record ${id} is too large to sync; skipped`);
           continue;

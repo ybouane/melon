@@ -40,13 +40,32 @@ if [ "\${MELON_SSH_SECRET+x}" = "x" ]; then printf '%s\\n' "$MELON_SSH_SECRET"; 
 exit 1
 `;
 
+// Windows' OpenSSH runs SSH_ASKPASS as a program: a .cmd that hands the prompt to this same Node, which answers the same
+// way (the secret is only read from the environment, never echoed through cmd, which would mangle ^ & | % and !).
+const ASKPASS_JS = `const q = process.argv.slice(2).join(" ");
+if (/yes\\/no/.test(q)) { process.stdout.write("no\\n"); process.exit(0); }
+if (/assphrase/.test(q)) process.exit(1);
+const s = process.env.MELON_SSH_SECRET;
+if (s === undefined) process.exit(1);
+process.stdout.write(s + "\\n");
+`;
+
 let helper: string | null = null;
 function askpassHelper(): string {
   if (helper && existsSync(helper)) return helper;
   const dir = mkdtempSync(join(tmpdir(), "melon-ssh-"));
   chmodSync(dir, 0o700);
-  const file = join(dir, "askpass.sh");
-  writeFileSync(file, ASKPASS, { mode: 0o700 });
+  let file: string;
+  if (process.platform === "win32") {
+    writeFileSync(join(dir, "askpass.js"), ASKPASS_JS);
+    file = join(dir, "askpass.cmd");
+    // A single-binary (Bun) server runs a script only when told to act as Bun itself.
+    const bun = (process.versions as { bun?: string }).bun ? "set BUN_BE_BUN=1& " : "";
+    writeFileSync(file, `@${bun}"${process.execPath}" "%~dp0askpass.js" %*\r\n`);
+  } else {
+    file = join(dir, "askpass.sh");
+    writeFileSync(file, ASKPASS, { mode: 0o700 });
+  }
   helper = file;
   return file;
 }

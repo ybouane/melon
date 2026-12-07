@@ -83,7 +83,10 @@ export type Command =
   /** Clicks an extension's action for a page. The rectangle is its button, which a popup opens beside. */
   | { type: "extension.act"; page: PageId; id: string; x: number; y: number; width: number; height: number }
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
-  | { type: "page.peek"; page: PageId; url: string }
+  /** Little Melon; with `ask`, Quick Ask (the question answered by `provider` in a small card). */
+  | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string } }
+  /** The window's look, for what the native shell draws itself (Little Melon, Quick Ask). */
+  | { type: "window.look"; light: boolean }
   | { type: "page.mute"; page: PageId; muted: boolean }
   | { type: "page.zoom"; page: PageId; action: "in" | "out" | "reset" | "refresh" }
   | { type: "page.print"; page: PageId }
@@ -98,7 +101,7 @@ export type Command =
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
   /** "folder" opens the Downloads folder (any id). */
-  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" }
+  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
@@ -211,6 +214,10 @@ export interface DownloadState {
   /** -1 when unknown. */
   total: number;
   dangerous: boolean;
+  /** The page the download started from. */
+  source?: string;
+  /** Finished, but the file is no longer where it was saved. */
+  missing?: boolean;
 }
 
 export type Event =
@@ -220,14 +227,16 @@ export type Event =
   | { type: "page.open"; opener: PageId; url: string; background: boolean }
   /** The browser opened a page by itself (a popup or a link, keeping its opener): the UI gives it a tab, and does not
    * create it. `opener` is empty when none is known. */
-  | { type: "page.adopted"; page: PageId; opener: string; url: string; background: boolean }
+  /** `split`: put it in a split beside its opener (Little Melon's and Quick Ask's Open in Split View). */
+  | { type: "page.adopted"; page: PageId; opener: string; url: string; background: boolean; split?: boolean }
   /** The page closed itself or its process is gone for good. */
   | { type: "page.closed"; page: PageId }
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
   | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; hasOptions?: boolean }[] }
-  | { type: "menu.picked"; token: string; index: number }
+  /** `newTab`: chosen with a middle click or Ctrl; `shift`: with Shift. */
+  | { type: "menu.picked"; token: string; index: number; newTab?: boolean; shift?: boolean }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
   /** `matches` and `active` (1-based) are -1 until the page has answered. */

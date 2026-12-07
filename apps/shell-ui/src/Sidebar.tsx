@@ -13,6 +13,8 @@ import { SpaceSwitcher } from "./SpaceSwitcher.js";
 import { IS_PRIVATE, PRIVATE_FOOTNOTE } from "./windowRole.js";
 import { crossFadeBackground, reduceMotion, slideSpace, useGridMotion, useListMotion, usePillSlide } from "./sidebarMotion.js";
 import { Toolbar } from "./Toolbar.js";
+import { RemotePill } from "./RemotePill.js";
+import type { SpaceConnection } from "./remoteStatus.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
 import "./sidebar-looks.css";
 import "./sidebar.css";
@@ -29,7 +31,7 @@ interface Props {
   tabs: TabsState;
   spaces: readonly Space[];
   space?: Space;
-  connection?: { state: string; detail?: string } | null;
+  connection?: SpaceConnection | null;
   setConnected(on: boolean): void;
   /** The version of an update that is ready to install. */
   update?: string;
@@ -774,12 +776,23 @@ export function Sidebar(props: Props) {
   const [scroll, setScroll] = useState({ top: 0, height: 0, view: 0 });
   const [scrolling, setScrolling] = useState(false);
   const hideScroller = useRef(0);
+  const [edge, setEdge] = useState<"up" | "down" | null>(null);
+  // The list's scroll position and the active row's edge, read once per frame: never set from inside a render's layout
+  // pass, where a value that moves between renders (a scroll settling, fractional DPI pixels) would loop until React
+  // gives up ("Maximum update depth exceeded").
+  const scrollFrame = useRef(0);
   const readScroll = () => {
-    const el = list.current;
-    if (!el) return;
-    setScroll((old) => {
-      const next = { top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight };
-      return old.top === next.top && old.height === next.height && old.view === next.view ? old : next;
+    if (scrollFrame.current) return;
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = 0;
+      const el = list.current;
+      if (!el) return;
+      const next = { top: Math.round(el.scrollTop), height: Math.round(el.scrollHeight), view: Math.round(el.clientHeight) };
+      setScroll((old) => (old.top === next.top && old.height === next.height && old.view === next.view ? old : next));
+      const row = el.querySelector<HTMLElement>(".row.active, .split-group.on");
+      const top = row ? row.offsetTop - next.top : 0;
+      const side = !row ? null : top + row.offsetHeight < 6 ? "up" : top > next.view - 6 ? "down" : null;
+      setEdge((old) => (old === side ? old : side));
     });
   };
   useLayoutEffect(readScroll);
@@ -788,17 +801,12 @@ export function Sidebar(props: Props) {
     if (!el) return;
     const ro = new ResizeObserver(readScroll);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+    };
   }, []);
-  const [edge, setEdge] = useState<"up" | "down" | null>(null);
-  useLayoutEffect(() => {
-    const el = list.current;
-    const row = el?.querySelector<HTMLElement>(".row.active, .split-group.on");
-    if (!el || !row) return setEdge(null);
-    const top = row.offsetTop - el.scrollTop;
-    const next = top + row.offsetHeight < 6 ? "up" : top > el.clientHeight - 6 ? "down" : null;
-    setEdge((old) => (old === next ? old : next));
-  });
   const scrollToRow = (center: boolean, ms: number) => {
     const el = list.current;
     const row = el?.querySelector<HTMLElement>(".row.active, .split-group.on");
@@ -1059,7 +1067,7 @@ export function Sidebar(props: Props) {
                 {space?.name ?? "Melon"}
               </span>
             )}
-            {space?.folder?.environmentId && (
+            {(space?.folder?.environmentId || space?.folder?.ssh) && (
               <RemotePill
                 connection={props.connection}
                 popMenu={(e, entries) => props.menu(e, entries)}
@@ -1249,53 +1257,6 @@ export function Sidebar(props: Props) {
 }
 
 /** An in-place name field: Enter or leaving it keeps the name, Esc puts the old one back. */
-/**
- * The Space's connection in its header (SidebarView.swift RemoteStatusPill:3890-4000): a coloured dot that, connected,
- * shows only itself until hovered, then grows to the label (spring .3/.86); a spinner while connecting; a click pops
- * the connection's menu.
- */
-function RemotePill(props: {
-  connection?: { state: string; detail?: string } | null;
-  popMenu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
-  connect(): void;
-  disconnect(): void;
-}) {
-  const c = props.connection;
-  const state = c?.state;
-  const busy = state === "connecting" || state === "reconnecting";
-  const step = c?.detail?.trim() && c.detail.trim().length <= 60 ? (c.detail.trim().endsWith("…") ? c.detail.trim() : `${c.detail.trim()}…`) : undefined;
-  const text = !c
-    ? "Checking…"
-    : state === "connected"
-      ? "Connected"
-      : state === "connecting"
-        ? (step ?? "Connecting…")
-        : state === "reconnecting"
-          ? (step ?? "Reconnecting…")
-          : state === "disconnected"
-            ? "Disconnected"
-            : "Offline";
-  return (
-    <button
-      className={`remote ${state ?? "none"}${state === "connected" ? " quiet" : ""}`}
-      aria-label={text}
-      onClick={(e) => {
-        e.stopPropagation();
-        const first = state === "connected" ? "Reconnect Now" : busy ? "Retry Now" : "Connect";
-        const entries: MenuEntry[] = [{ label: first, run: props.connect }];
-        if (state !== "disconnected") entries.push({ label: busy ? "Stop Connecting" : "Disconnect", run: props.disconnect });
-        if (c?.detail && state !== "connected") entries.push(null, { label: c.detail, disabled: true });
-        props.popMenu(e, entries);
-      }}
-    >
-      {busy ? <span className="spinner" /> : <i className="remote-dot" />}
-      <span className="remote-label">
-        <span>{text}</span>
-      </span>
-    </button>
-  );
-}
-
 function RenameField(props: { initial: string; placeholder?: string; commit(name: string, changed: boolean): void; cancel(): void }) {
   const done = useRef(false);
   return (
