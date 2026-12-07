@@ -1,18 +1,11 @@
-# The glass: a bright striped window is put behind the shell, and its colours must show through the sidebar.
+# A Glass Space: the window's backdrop, tint and caption area; then the taskbar button still minimizes it.
 Clear-Overlays
-$form = New-Object System.Windows.Forms.Form
-$form.FormBorderStyle = 'None'; $form.StartPosition = 'Manual'
-$form.Location = New-Object System.Drawing.Point 0, 0; $form.Size = New-Object System.Drawing.Size 1500, 860
-$i = 0
-foreach ($c in 'Red', 'Lime', 'Blue', 'Yellow', 'Magenta', 'Cyan') {
-  $panel = New-Object System.Windows.Forms.Panel
-  $panel.BackColor = [System.Drawing.Color]::$c; $panel.Bounds = New-Object System.Drawing.Rectangle 0, ($i * 144), 1500, 144
-  $form.Controls.Add($panel); $i++
-}
-$form.Show(); [System.Windows.Forms.Application]::DoEvents()
-Start-Sleep -Seconds 1
-Add-Type -Name F -Namespace Drive -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'
-Click 600 20; [void][Drive.F]::SetForegroundWindow((Handle)); Click 600 20
-foreach ($n in 1..10) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
-State "over stripes"; Shot "01-over-stripes"
-$form.Close()
+Start-Sleep -Seconds 8
+Shot "l0-glass"
+$style = [Drive.N]::GetWindowLong((Handle), -16)
+Note ("style=0x{0:X}" -f $style)
+# The taskbar button (the last one, Melon's) minimizes and restores it.
+[void][Drive.N]::SetCursorPos(975, 920); [Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Seconds 1
+Note ("minimized=" + [Drive.N]::IsIconic((Handle)))
+[Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Seconds 1
+Note ("restored=" + -not [Drive.N]::IsIconic((Handle)))
