@@ -51,18 +51,15 @@ input:focus-visible {
   color: var(--text);
   /* The native material shows through; the Space's color tints it. */
 }
-/* The Space's color; a card over a page cuts the page out so the page isn't tinted. */
+/* The Space's background (spaceBackground.ts): Flat's tone or mesh, or Glass's tint over the system blur. A card over a
+   page cuts the page out so the page isn't tinted. */
 .shell::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
   clip-path: var(--hole, none);
-  background: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--accent) var(--tint, 78%), transparent),
-    color-mix(in srgb, var(--accent2) var(--tint, 82%), transparent)
-  );
+  background: var(--surface);
 }
 .titlebar {
   grid-column: 2;
@@ -939,9 +936,6 @@ li.row[data-over] {
   color: var(--soft);
   border: 1px dashed var(--soft);
   border-radius: 10px;
-}
-.shell.solid::before {
-  background-color: #17161f;
 }
 .pinned {
   flex: none;
@@ -2473,32 +2467,6 @@ li.row.asleep {
   background: var(--pop-fill);
 }
 
-/* Background styles, as on macOS. The Space's colors drive each one. */
-.shell.look-flat::before {
-  background: color-mix(in srgb, var(--accent) var(--tint, 78%), transparent);
-}
-.shell.look-aurora::before {
-  background:
-    radial-gradient(60% 55% at 12% 10%, color-mix(in srgb, var(--accent) 85%, transparent), transparent 70%),
-    radial-gradient(55% 60% at 90% 15%, color-mix(in srgb, #8b5cf6 60%, var(--accent2)), transparent 70%),
-    radial-gradient(70% 60% at 60% 100%, color-mix(in srgb, var(--accent2) 80%, #ec4899), transparent 72%),
-    color-mix(in srgb, #20202c 60%, var(--accent));
-}
-.shell.look-glass::before {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 38%, transparent), color-mix(in srgb, var(--accent2) 30%, transparent));
-}
-.shell.look-midnight::before {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #0a0d12), color-mix(in srgb, var(--accent2) 14%, #05070a));
-}
-.shell.look-midnight {
-  --text: #f4f3fa;
-  --soft: rgb(244 243 250 / 62%);
-  --hover: rgb(255 255 255 / 9%);
-  --chosen: rgb(255 255 255 / 16%);
-}
-.shell.look-paper::before {
-  background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 22%, #ffffff), color-mix(in srgb, var(--accent2) 20%, #f4fffb));
-}
 /* Film grain over the background. */
 .shell::after {
   content: "";
@@ -2506,7 +2474,8 @@ li.row.asleep {
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  opacity: calc(var(--grain, 0.5) * 0.35);
+  /* Flat's film grain, at the strength macOS gives it (grainOpacity), in overlay so it only adds texture. */
+  opacity: var(--grain, 0);
   mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 0 0.5  0 0 0 1.1 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
 }

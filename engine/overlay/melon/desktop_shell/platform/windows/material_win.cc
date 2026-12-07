@@ -21,13 +21,26 @@ LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
                                         WPARAM w_param,
                                         LPARAM l_param,
                                         UINT_PTR id,
-                                        DWORD_PTR) {
+                                        DWORD_PTR glass) {
   if (message == WM_NCACTIVATE) {
     ::DefWindowProcW(hwnd, message, w_param, -1);
+  } else if (message == WM_STYLECHANGING && glass && w_param == GWL_STYLE) {
+    // Over glass the frame is extended across the whole window, and DWM would draw its own caption buttons in it
+    // (faintly, under the shell's). Without a system menu it draws none.
+    reinterpret_cast<STYLESTRUCT*>(l_param)->styleNew &= ~WS_SYSMENU;
   } else if (message == WM_NCDESTROY) {
     ::RemoveWindowSubclass(hwnd, &TellDwmAboutActivation, id);
+    return ::DefSubclassProc(hwnd, message, w_param, l_param);
   }
-  return ::DefSubclassProc(hwnd, message, w_param, l_param);
+  const LRESULT result = ::DefSubclassProc(hwnd, message, w_param, l_param);
+  // Glass: the backdrop only shows in the client area where the frame is extended over all of it. Views puts its own
+  // one-pixel extension back on activation and resizes, so it is extended again after each.
+  if (glass && (message == WM_ACTIVATE || message == WM_NCACTIVATE || message == WM_SIZE ||
+                message == WM_WINDOWPOSCHANGED || message == WM_DWMCOMPOSITIONCHANGED)) {
+    const MARGINS all = {-1, -1, -1, -1};
+    ::DwmExtendFrameIntoClientArea(hwnd, &all);
+  }
+  return result;
 }
 
 }  // namespace
@@ -61,17 +74,25 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none,
                             sizeof(none));
+    ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, /*glass=*/0);
+    ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_SYSMENU);
+    const MARGINS one = {0, 0, 1, 0};
+    ::DwmExtendFrameIntoClientArea(hwnd, &one);
     return false;
   }
   const DWM_SYSTEMBACKDROP_TYPE type =
       material == Material::kMica      ? DWMSBT_MAINWINDOW
       : material == Material::kMicaAlt ? DWMSBT_TABBEDWINDOW
                                        : DWMSBT_TRANSIENTWINDOW;
-  ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, 0);
+  ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, /*glass=*/1);
+  ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_SYSMENU);
   ::DefWindowProcW(hwnd, WM_NCACTIVATE, ::GetForegroundWindow() == hwnd, -1);
-  // No frame extension: it would add the system's caption buttons over the shell's own.
-  return SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE,
-                                           &type, sizeof(type)));
+  const bool applied = SUCCEEDED(::DwmSetWindowAttribute(
+      hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
+  // The whole client area is frame, so the backdrop shows wherever the shell draws nothing.
+  const MARGINS all = {-1, -1, -1, -1};
+  ::DwmExtendFrameIntoClientArea(hwnd, &all);
+  return applied;
 }
 
 }  // namespace melon

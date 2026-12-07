@@ -11,7 +11,6 @@ import { SplitStylePicker } from "./SplitGroup.js";
 import {
   Card,
   Field,
-  Filled,
   Line,
   PageRow,
   PointsSlider,
@@ -22,25 +21,24 @@ import {
   SoftButton,
   Toggle,
   type LineName,
-  type NavGlyph,
 } from "./settingsKit.js";
 import "./settings.css";
 
 /** The panes, in the macOS order, with its icon tiles and their colours (SettingsDialog.Pane). */
 const PANES = [
-  { id: "general", title: "General", glyph: "gear", tint: "#9AA4B2" },
-  { id: "appearance", title: "Appearance", glyph: "palette", tint: "#F0A0C8" },
-  { id: "spaces", title: "Spaces", glyph: "grid", tint: "#8FD1C7" },
-  { id: "shortcuts", title: "Shortcuts", glyph: "keyboard", tint: "#F5A97D", gap: true },
-  { id: "account", title: "Account & Sync", glyph: "person", tint: "#7DB7F5" },
-  { id: "privacy", title: "Privacy", glyph: "hand", tint: "#6FD3A8" },
-  { id: "importing", title: "Import", glyph: "import", tint: "#F5C47D" },
+  { id: "general", title: "General", glyph: "gearshape.fill", tint: "#9AA4B2" },
+  { id: "appearance", title: "Appearance", glyph: "paintpalette.fill", tint: "#F0A0C8" },
+  { id: "spaces", title: "Spaces", glyph: "square.grid.2x2.fill", tint: "#8FD1C7" },
+  { id: "shortcuts", title: "Shortcuts", glyph: "keyboard.fill", tint: "#F5A97D", gap: true },
+  { id: "account", title: "Account & Sync", glyph: "person.crop.circle.fill", tint: "#7DB7F5" },
+  { id: "privacy", title: "Privacy", glyph: "hand.raised.fill", tint: "#6FD3A8" },
+  { id: "importing", title: "Import", glyph: "square.and.arrow.down.fill", tint: "#F5C47D" },
   { id: "connections", title: "Connections", glyph: "network", tint: "#A8A0F5" },
-  { id: "remoteAccess", title: "Remote Access", glyph: "lockshield", tint: "#8FC7E8" },
+  { id: "remoteAccess", title: "Remote Access", glyph: "lock.shield.fill", tint: "#8FC7E8" },
   { id: "agents", title: "Agents", glyph: "sparkles", tint: "#C7A0F0", gap: true },
-  { id: "about", title: "About Melon", glyph: "info", tint: "#8FD19E" },
-  { id: "advanced", title: "Advanced", glyph: "sliders", tint: "#B9B9C2" },
-] as const satisfies readonly { id: string; title: string; glyph: NavGlyph; tint: string; gap?: boolean }[];
+  { id: "about", title: "About Melon", glyph: "info.circle.fill", tint: "#8FD19E" },
+  { id: "advanced", title: "Advanced", glyph: "slider.horizontal.3", tint: "#B9B9C2" },
+] as const satisfies readonly { id: string; title: string; glyph: LineName; tint: string; gap?: boolean }[];
 
 export type SettingsPane = (typeof PANES)[number]["id"];
 
@@ -83,8 +81,8 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
         {PANES.map((p) => (
           <div key={p.id} className="sd-navslot" style={"gap" in p && p.gap ? { marginBottom: 10 } : undefined}>
             <button className={p.id === pane ? "sd-navitem on" : "sd-navitem"} aria-current={p.id === pane ? "page" : undefined} onClick={() => setPane(p.id)}>
-              <span className="sd-navtile" style={{ background: p.tint }}>
-                <Filled name={p.glyph} fg="rgb(0 0 0 / 75%)" bg={p.tint} size={13} />
+              <span className="sd-navtile" style={{ background: p.tint, color: "rgb(0 0 0 / 75%)" }}>
+                <Line name={p.glyph} size={13} weight="semibold" />
               </span>
               <span>{p.title}</span>
             </button>
@@ -98,7 +96,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
         <header className="sd-head">
           <h2 key={pane}>{current.title}</h2>
           <button className="sd-close" aria-label="Close Settings" title="Close Settings" onClick={props.close}>
-            <Line name="xmark" size={12} />
+            <Line name="xmark" size={12} weight="bold" />
           </button>
         </header>
         <div className="sd-scroll">
@@ -166,11 +164,11 @@ function GeneralPane({ settings, change, host }: Props) {
     <>
       <Section title="Search" footer="Type five or more words, or end with a question mark, and the command bar offers to ask it in a small Quick Ask window. Shorter queries search the web.">
         <Card>
-          <Row icon="search" title="Search engine" reset={() => change({ engine: DEFAULTS.engine })}>
+          <Row icon="magnifyingglass" title="Search engine" reset={() => change({ engine: DEFAULTS.engine })}>
             <Popup label="Search engine" options={ENGINES.map((e) => ({ id: e.name as string, title: e.name }))} value={settings.engine} set={(engine) => change({ engine })} />
           </Row>
           <Row
-            icon="textsearch"
+            icon="text.magnifyingglass"
             title="Search suggestions"
             detail={`Suggestions from ${settings.engine} as you type. Never in private windows.`}
             reset={() => change({ searchSuggestions: DEFAULTS.searchSuggestions })}
@@ -214,7 +212,7 @@ function GeneralPane({ settings, change, host }: Props) {
       </Section>
       <Section title="Browsing">
         <Card>
-          <Row icon="peek" title="Open links from other apps in Little Melon" detail="Off opens them as tabs." unavailable={NOT_YET}>
+          <Row icon="macwindow.on.rectangle" title="Open links from other apps in Little Melon" detail="Off opens them as tabs." unavailable={NOT_YET}>
             <Toggle label="Open links from other apps in Little Melon" disabled on={false} set={() => {}} />
           </Row>
           <Row icon="pip" title="Picture in Picture when you switch tabs" detail="A playing video keeps playing in a small window." unavailable={NOT_YET}>
@@ -262,7 +260,7 @@ function DefaultBrowser({ host }: { host: Host }) {
         >
           {isDefault ? (
             <span className="sd-ok">
-              <Line name="check" size={14} />
+              <Line name="checkmark.circle.fill" size={14} />
             </span>
           ) : (
             <SoftButton
@@ -287,13 +285,13 @@ const MATERIALS: { id: Material; title: string }[] = [
   { id: "acrylic", title: "Acrylic" },
   { id: "mica", title: "Mica" },
   { id: "mica-alt", title: "Mica Alt" },
-  { id: "none", title: "Solid" },
+  { id: "none", title: "Clear" },
 ];
 const MATERIAL_NOTE: Partial<Record<Material, string>> = {
   acrylic: "Frosted glass that blurs the desktop.",
   mica: "Soft, tinted by your wallpaper.",
   "mica-alt": "A deeper Mica.",
-  none: "No transparency.",
+  none: "See-through without blur, for PCs that can't blur.",
 };
 
 function AppearancePane({ settings, change }: Props) {
@@ -305,7 +303,7 @@ function AppearancePane({ settings, change }: Props) {
         footer="Each Space has its own color: right-click it in the sidebar to edit it. Double-click a setting to put it back to its default."
       >
         <Card>
-          <Row icon="addressbar" title="Address bar" reset={reset("addressBar")}>
+          <Row icon="rectangle.topthird.inset.filled" title="Address bar" reset={reset("addressBar")}>
             <Segmented
               label="Address bar"
               options={[
@@ -317,7 +315,7 @@ function AppearancePane({ settings, change }: Props) {
             />
           </Row>
           {settings.addressBar === "sidebar" && (
-            <Row icon="split" title="In the sidebar" detail="The address, back, forward and reload sit at the top of the sidebar, for the tab in front." />
+            <Row icon="sidebar.left" title="In the sidebar" detail="The address, back, forward and reload sit at the top of the sidebar, for the tab in front." />
           )}
           <Row icon="capsule" title="Active tab" reset={reset("tabPill")}>
             <Segmented
@@ -330,7 +328,7 @@ function AppearancePane({ settings, change }: Props) {
               set={(tabPill) => change({ tabPill })}
             />
           </Row>
-          <Row icon="listbullet" title="Tab rows" reset={reset("tabDensity")}>
+          <Row icon="list.bullet" title="Tab rows" reset={reset("tabDensity")}>
             <Segmented
               label="Tab rows"
               options={[
@@ -342,7 +340,7 @@ function AppearancePane({ settings, change }: Props) {
               set={(tabDensity) => change({ tabDensity })}
             />
           </Row>
-          <Row icon="orbs" title="Space switcher" reset={reset("spaceSwitcher")}>
+          <Row icon="circle.grid.2x1" title="Space switcher" reset={reset("spaceSwitcher")}>
             <Segmented
               label="Space switcher"
               options={[
@@ -353,10 +351,10 @@ function AppearancePane({ settings, change }: Props) {
               set={(spaceSwitcher) => change({ spaceSwitcher })}
             />
           </Row>
-          <Row icon="margin" title="Page margin" reset={reset("pageMargin")}>
+          <Row icon="rectangle.inset.filled" title="Page margin" reset={reset("pageMargin")}>
             <PointsSlider label="Page margin" min={3} max={18} value={settings.pageMargin} set={(pageMargin) => change({ pageMargin })} />
           </Row>
-          <Row icon="corners" title="Page corners" reset={reset("pageCorners")}>
+          <Row icon="app" title="Page corners" reset={reset("pageCorners")}>
             <PointsSlider label="Page corners" min={0} max={22} value={settings.pageCorners} set={(pageCorners) => change({ pageCorners })} />
           </Row>
         </Card>
@@ -364,7 +362,7 @@ function AppearancePane({ settings, change }: Props) {
       <Section title="Split tabs">
         <Card>
           <SplitStylePicker label="In the sidebar" value={settings.splitTabs} set={(splitTabs) => change({ splitTabs })} />
-          <Row icon="header" title="Show a header above each pane" detail="The tab's name, with buttons to take it out of the split or close it." reset={reset("paneHeaders")}>
+          <Row icon="menubar.rectangle" title="Show a header above each pane" detail="The tab's name, with buttons to take it out of the split or close it." reset={reset("paneHeaders")}>
             <Toggle label="Show a header above each pane" on={settings.paneHeaders} set={(paneHeaders) => change({ paneHeaders })} />
           </Row>
         </Card>
@@ -385,16 +383,10 @@ function AppearancePane({ settings, change }: Props) {
           </Row>
         </Card>
       </Section>
-      <Section title="Window" footer="What shows through the sidebar and around the page, and how strongly the Space's color covers it.">
+      <Section title="Glass" footer="How Spaces with a Glass background show the desktop. Each Space sets its own color and see-through in Edit Space.">
         <Card>
-          <Row icon="window" title="Material" detail={MATERIAL_NOTE[settings.material]} reset={reset("material")}>
+          <Row icon="macwindow" title="Material" detail={MATERIAL_NOTE[settings.material]} reset={reset("material")}>
             <Segmented label="Material" options={MATERIALS} value={settings.material} set={(material) => change({ material })} />
-          </Row>
-          <Row icon="drop" title="Space color" reset={reset("tint")}>
-            <PointsSlider label="Space color" min={0} max={100} unit="%" ticks={false} value={settings.tint} set={(tint) => change({ tint })} />
-          </Row>
-          <Row icon="grain" title="Grain" reset={reset("grain")}>
-            <PointsSlider label="Grain" min={0} max={100} unit="%" ticks={false} value={settings.grain} set={(grain) => change({ grain })} />
           </Row>
         </Card>
       </Section>
@@ -514,7 +506,7 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
                   onClick={() => deleting !== s.id && editSpace(s.id)}
                 >
                   <span className="sd-grip" title="Drag up or down to reorder">
-                    <Line name="grip" size={13} />
+                    <Line name="line.3.horizontal" size={13} weight="semibold" />
                   </span>
                   <span className="sd-spaceicon">{s.icon || s.name.slice(0, 1).toUpperCase()}</span>
                   <span className="sd-titles">
@@ -541,14 +533,14 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
                   ) : (
                     <span className="sd-rowtools" onClick={(e) => e.stopPropagation()}>
                       <button title="Move up" aria-label="Move up" disabled={index === 0} onClick={() => move(s.id, -1)}>
-                        <Line name="chevronup" size={14} />
+                        <Line name="chevron.up" size={14} />
                       </button>
                       <button title="Move down" aria-label="Move down" disabled={index === list.length - 1} onClick={() => move(s.id, 1)}>
-                        <Line name="chevrondown" size={14} />
+                        <Line name="chevron.down" size={14} />
                       </button>
                       {!active && (
                         <button title="Switch to this Space" aria-label="Switch to this Space" onClick={() => switchSpace(s.id)}>
-                          <Line name="arrowright" size={14} />
+                          <Line name="arrow.right.circle" size={14} />
                         </button>
                       )}
                       <button title="Edit name, icon, colours and location" aria-label="Edit" onClick={() => editSpace(s.id)}>
@@ -572,7 +564,7 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
         )}
         {error && (
           <p className="sd-error">
-            <Line name="warning" size={12} /> {error}
+            <Line name="exclamationmark.triangle.fill" size={12} /> {error}
           </p>
         )}
       </Section>
@@ -660,7 +652,7 @@ function ShortcutsPane() {
     <>
       <div className="sd-shortcutbar">
         <div className="sd-search">
-          <Field value={query} set={setQuery} placeholder="Search by name or keys (Ctrl+T, ctrl shift t)" icon="search" />
+          <Field value={query} set={setQuery} placeholder="Search by name or keys (Ctrl+T, ctrl shift t)" icon="magnifyingglass" />
         </div>
         <SoftButton disabled>Reset All</SoftButton>
       </div>
@@ -705,7 +697,7 @@ function PrivacyPane({ open }: Props) {
         footer="Requests to known ad and tracker domains are blocked when a page loads them from another site. If a site breaks, turn blocking off for it in the page's controls menu."
       >
         <Card>
-          <Row icon="shield" title="Block ads and trackers" unavailable={NOT_YET}>
+          <Row icon="shield.lefthalf.filled" title="Block ads and trackers" unavailable={NOT_YET}>
             <Off label="Block ads and trackers" />
           </Row>
         </Card>
@@ -715,7 +707,7 @@ function PrivacyPane({ open }: Props) {
         footer="Melon's list of known malware and phishing sites is kept on this computer and updated daily. The sites you visit are never sent anywhere to be checked."
       >
         <Card>
-          <Row icon="warning" title="Block dangerous sites with Melon's list" unavailable={NOT_YET}>
+          <Row icon="exclamationmark.shield" title="Block dangerous sites with Melon's list" unavailable={NOT_YET}>
             <Off label="Block dangerous sites with Melon's list" />
           </Row>
         </Card>
@@ -725,14 +717,14 @@ function PrivacyPane({ open }: Props) {
         footer="Each of these sends something to Google or runs Google's code. Melon works without them."
       >
         <Card>
-          <Row icon="language" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
+          <Row icon="character.bubble" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
             <Off label="Translate pages with Google Translate" />
           </Row>
-          <Row icon="bubble" title="Offer to translate pages in other languages" unavailable={NOT_YET}>
+          <Row icon="text.bubble" title="Offer to translate pages in other languages" unavailable={NOT_YET}>
             <Off label="Offer to translate pages in other languages" />
           </Row>
           <Row
-            icon="dashed"
+            icon="app.dashed"
             title="Site icons from Google"
             detail="When a site has no icon of its own, ask Google's favicon service. Google sees the site's name."
             unavailable={NOT_YET}
@@ -740,17 +732,17 @@ function PrivacyPane({ open }: Props) {
             <Off label="Site icons from Google" />
           </Row>
           <Row
-            icon="puzzle"
+            icon="puzzlepiece.extension"
             title="Extension updates from the Chrome Web Store"
             detail="Every few hours, asks Google for newer versions of your extensions. Off keeps the versions you have."
             unavailable={NOT_YET}
           >
             <Off label="Extension updates from the Chrome Web Store" />
           </Row>
-          <Row icon="tv" title="Cast to TVs and speakers" detail="Chromecast and other Google Cast devices on your network." unavailable={NOT_YET}>
+          <Row icon="tv.and.mediabox" title="Cast to TVs and speakers" detail="Chromecast and other Google Cast devices on your network." unavailable={NOT_YET}>
             <Off label="Cast to TVs and speakers" />
           </Row>
-          <Row icon="play" title="Play protected video (Widevine)" detail="Google's DRM module plays Netflix, Disney+ and Spotify." unavailable={NOT_YET}>
+          <Row icon="play.rectangle" title="Play protected video (Widevine)" detail="Google's DRM module plays Netflix, Disney+ and Spotify." unavailable={NOT_YET}>
             <Off label="Play protected video (Widevine)" />
           </Row>
         </Card>
@@ -759,15 +751,15 @@ function PrivacyPane({ open }: Props) {
         <Card>
           <PageRow icon="trash" title="Clear browsing data" open={() => open("chrome://settings/clearBrowserData")} />
           <PageRow icon="key" title="Passwords" detail="Saved on this computer, encrypted." open={() => open("chrome://password-manager/passwords")} />
-          <PageRow icon="lockshield" title="Site settings and permissions" open={() => open("chrome://settings/content")} />
+          <PageRow icon="lock.shield" title="Site settings and permissions" open={() => open("chrome://settings/content")} />
           <PageRow icon="cookie" title="Cookies and site data" open={() => open("chrome://settings/cookies")} />
-          <PageRow icon="shield" title="Security" open={() => open("chrome://settings/security")} />
+          <PageRow icon="checkmark.shield" title="Security" open={() => open("chrome://settings/security")} />
         </Card>
       </Section>
       <Section title="Legal">
         <Card>
-          <PageRow icon="doc" title="Privacy Policy" open={() => open("https://melon.surf/privacy")} />
-          <PageRow icon="doc" title="Terms of Service" open={() => open("https://melon.surf/terms")} />
+          <PageRow icon="doc.text" title="Privacy Policy" open={() => open("https://melon.surf/privacy")} />
+          <PageRow icon="doc.plaintext" title="Terms of Service" open={() => open("https://melon.surf/terms")} />
         </Card>
       </Section>
       <Section title="Logs">
@@ -783,12 +775,12 @@ function PrivacyPane({ open }: Props) {
 
 // MARK: - Import
 
-const ITEMS: Record<ImportItem, { icon: "doc" | "clock" | "key" | "search" | "listbullet"; title: string }> = {
-  favorites: { icon: "doc", title: "Bookmarks" },
-  history: { icon: "clock", title: "History" },
-  passwords: { icon: "key", title: "Passwords" },
-  search: { icon: "search", title: "Search engines" },
-  autofill: { icon: "listbullet", title: "Autofill" },
+const ITEMS: Record<ImportItem, { icon: LineName; title: string }> = {
+  favorites: { icon: "bookmark.fill", title: "Bookmarks" },
+  history: { icon: "clock.fill", title: "History" },
+  passwords: { icon: "key.fill", title: "Passwords" },
+  search: { icon: "magnifyingglass", title: "Search engines" },
+  autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill" },
 };
 
 function ImportPane({ host, profile }: { host: Host; profile: string }) {
@@ -821,7 +813,7 @@ function ImportPane({ host, profile }: { host: Host; profile: string }) {
       {sources === null && <p className="sd-lead">Looking for other browsers…</p>}
       {sources?.length === 0 && (
         <Card>
-          <Row icon="info" title="No other browser found" detail="Melon didn't find another browser on this computer." />
+          <Row icon="info.circle" title="No other browser found" detail="Melon didn't find another browser on this computer." />
         </Card>
       )}
       {sources && sources.length > 0 && (
@@ -832,7 +824,7 @@ function ImportPane({ host, profile }: { host: Host; profile: string }) {
                 <Row key={s.index} icon="globe" title={s.name} detail={s.profile || `${s.items.length} kinds of data`} onClick={() => phase !== "running" && pick(s)}>
                   {s.index === source && (
                     <span className="sd-ok">
-                      <Line name="check" size={14} />
+                      <Line name="checkmark.circle.fill" size={14} />
                     </span>
                   )}
                 </Row>
@@ -891,7 +883,7 @@ function ConnectionsPane({ host, go }: { host: Host; go(pane: SettingsPane): voi
     <>
       <Section title="Remote work" footer="Run Spaces on your servers over SSH, pair devices with this computer and approve who can use it.">
         <Card>
-          <Row icon="lockshield" title="Prepare this computer for remote access" detail="What your other devices can open here while you're away.">
+          <Row icon="lock.shield" title="Prepare this computer for remote access" detail="What your other devices can open here while you're away.">
             <SoftButton onClick={() => go("remoteAccess")}>Review…</SoftButton>
           </Row>
         </Card>
@@ -919,7 +911,7 @@ const PERMISSIONS: { section: string; footer: string; items: { icon: LineName; t
     footer: "macOS needs Full Disk Access for Melon to reach every folder without a prompt. Windows has no such switch.",
     items: [
       {
-        icon: "drive",
+        icon: "internaldrive",
         title: "Full Disk Access",
         detail: "Every folder on this computer, with no prompt: Desktop, Documents, Downloads, OneDrive and drives.",
         status: "Not needed",
@@ -931,22 +923,22 @@ const PERMISSIONS: { section: string; footer: string; items: { icon: LineName; t
     footer:
       "If Windows Security's Controlled folder access is on, it can still stop Melon from changing files in protected folders: allow Melon there (Virus & threat protection ▸ Ransomware protection).",
     items: [
-      { icon: "desktop", title: "Desktop", detail: "Files on the Desktop.", status: "Allowed", color: ALLOWED },
+      { icon: "menubar.dock.rectangle", title: "Desktop", detail: "Files on the Desktop.", status: "Allowed", color: ALLOWED },
       { icon: "doc", title: "Documents", detail: "The Documents folder.", status: "Allowed", color: ALLOWED },
-      { icon: "download", title: "Downloads", detail: "The Downloads folder.", status: "Allowed", color: ALLOWED },
-      { icon: "folder", title: "OneDrive", detail: "Files in OneDrive.", status: "Allowed", color: ALLOWED },
-      { icon: "drive", title: "External drives", detail: "USB drives, SD cards and disk images.", status: "Allowed", color: ALLOWED },
-      { icon: "network", title: "Network drives", detail: "Shared folders mapped from other computers.", status: "Allowed", color: ALLOWED },
+      { icon: "arrow.down.circle", title: "Downloads", detail: "The Downloads folder.", status: "Allowed", color: ALLOWED },
+      { icon: "icloud", title: "OneDrive", detail: "Files in OneDrive.", status: "Allowed", color: ALLOWED },
+      { icon: "externaldrive", title: "External drives", detail: "USB drives, SD cards and disk images.", status: "Allowed", color: ALLOWED },
+      { icon: "externaldrive.connected.to.line.below", title: "Network drives", detail: "Shared folders mapped from other computers.", status: "Allowed", color: ALLOWED },
     ],
   },
   {
     section: "Other permissions",
     footer: "Windows asks once, through Windows Defender Firewall, when a command first listens for connections from other devices.",
     items: [
-      { icon: "terminal", title: "Control other apps", detail: "Scripts and agents that drive other apps (PowerShell, COM automation).", status: "Allowed", color: ALLOWED },
+      { icon: "applescript", title: "Control other apps", detail: "Scripts and agents that drive other apps (PowerShell, COM automation).", status: "Allowed", color: ALLOWED },
       { icon: "network", title: "Local network", detail: "Commands that reach other devices on your network, such as a dev server or a printer.", status: "Allowed", color: ALLOWED },
-      { icon: "record", title: "Screen recording", detail: "Agents and commands that take screenshots.", status: "Allowed", color: ALLOWED },
-      { icon: "hand", title: "Accessibility", detail: "Tools that click and type for you (UI automation), except in apps running as administrator.", status: "Allowed", color: ALLOWED },
+      { icon: "rectangle.dashed.badge.record", title: "Screen recording", detail: "Agents and commands that take screenshots.", status: "Allowed", color: ALLOWED },
+      { icon: "accessibility", title: "Accessibility", detail: "Tools that click and type for you (UI automation), except in apps running as administrator.", status: "Allowed", color: ALLOWED },
     ],
   },
 ];
@@ -1006,12 +998,12 @@ function AboutPane({ update, quit, open }: Props) {
       <Section title="Links">
         <Card>
           <PageRow icon="globe" title="melon.surf" open={() => open("https://melon.surf")} />
-          <PageRow icon="code" title="Source code on GitHub" open={() => open("https://github.com/ybouane/melon")} />
+          <PageRow icon="chevron.left.forwardslash.chevron.right" title="Source code on GitHub" open={() => open("https://github.com/ybouane/melon")} />
           <PageRow icon="at" title="@ybouane on X" open={() => open("https://x.com/ybouane")} />
-          <PageRow icon="doc" title="Privacy Policy" open={() => open("https://melon.surf/privacy")} />
-          <PageRow icon="doc" title="Terms of Service" open={() => open("https://melon.surf/terms")} />
-          <PageRow icon="info" title="Version details" open={() => open("chrome://version")} />
-          <PageRow icon="doc" title="Open source licenses" open={() => open("chrome://credits")} />
+          <PageRow icon="doc.text" title="Privacy Policy" open={() => open("https://melon.surf/privacy")} />
+          <PageRow icon="doc.plaintext" title="Terms of Service" open={() => open("https://melon.surf/terms")} />
+          <PageRow icon="info.circle" title="Version details" open={() => open("chrome://version")} />
+          <PageRow icon="doc.text" title="Open source licenses" open={() => open("chrome://credits")} />
         </Card>
       </Section>
     </>
@@ -1080,7 +1072,7 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
       </div>
       {status.release?.notes && status.phase !== "unavailable" && <p className="sd-notes">{status.release.notes}</p>}
       {status.phase !== "unavailable" && (
-        <Row icon="download" title="Download updates automatically">
+        <Row icon="arrow.down.circle" title="Download updates automatically">
           <Toggle label="Download updates automatically" on={status.autoDownload} set={(on) => void update.setAuto(on)} />
         </Row>
       )}
@@ -1094,12 +1086,12 @@ function AdvancedPane({ open }: Props) {
   return (
     <Section title="Chromium" footer="These open Chromium's own settings pages in a new tab.">
       <Card>
-        <PageRow icon="gears" title="Advanced settings" open={() => open("chrome://settings")} />
-        <PageRow icon="puzzle" title="Extensions" open={() => open("chrome://extensions")} />
+        <PageRow icon="gearshape.2" title="Advanced settings" open={() => open("chrome://settings")} />
+        <PageRow icon="puzzlepiece.extension" title="Extensions" open={() => open("chrome://extensions")} />
         <PageRow icon="flag" title="Experimental features" open={() => open("chrome://flags")} />
         <PageRow icon="folder" title="Downloads location" open={() => open("chrome://settings/downloads")} />
-        <PageRow icon="language" title="Languages and spelling" open={() => open("chrome://settings/languages")} />
-        <PageRow icon="clock" title="History" open={() => open("chrome://history")} />
+        <PageRow icon="character.bubble" title="Languages and spelling" open={() => open("chrome://settings/languages")} />
+        <PageRow icon="clock.arrow.circlepath" title="History" open={() => open("chrome://history")} />
       </Card>
     </Section>
   );

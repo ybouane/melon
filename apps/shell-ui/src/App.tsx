@@ -5,7 +5,8 @@ import { leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
-import { accent2Of, accentOf, folderOf, isLight, useSpaces } from "./spaces.js";
+import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
+import { DEFAULT_BACKGROUND, parseBackground, surfaceFor } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { PageControls } from "./PageControls.js";
 import { useCloudSync } from "./Sync.js";
@@ -15,7 +16,7 @@ import { CommandBar } from "./CommandBar.js";
 import { SettingsPanel } from "./SettingsPanel.js";
 import { searchURL, useSettings } from "./settings.js";
 import { StartPage } from "./StartPage.js";
-import { SpaceEditor } from "./SpaceEditor.js";
+import { SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
@@ -39,10 +40,12 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?:
 
 export function App({ host }: { host: Host }) {
   const { spaces, create, update, remove, reload } = useSpaces(host);
-  const [preview, setPreview] = useState<string>();
+  // What the window wears while the Space editor is open: the edited look, before it is saved.
+  const [preview, setPreview] = useState<SpaceLook>();
   const [showSettings, setShowSettings] = useState(false);
-  const applyMaterial = useCallback((material: Material) => host.send({ type: "window.material", material }), [host]);
-  const { settings, change } = useSettings(applyMaterial, host);
+  // The window's material follows the Space's background (below), not Settings alone.
+  const keepMaterial = useCallback((_: Material) => {}, []);
+  const { settings, change } = useSettings(keepMaterial, host);
   const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -90,6 +93,13 @@ export function App({ host }: { host: Host }) {
 
   const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
+  // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
+  const background =
+    parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND;
+  const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
+  // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
+  const material: Material = background.style === "glass" ? settings.material : "none";
+  useEffect(() => host.send({ type: "window.material", material }), [host, material]);
   // A Space on a server is brought online when it is opened, and its state is shown in the sidebar.
   const [connection, setConnection] = useState<{ state: string; detail?: string } | null>(null);
   const remoteId = space?.folder?.environmentId ? space.id : undefined;
@@ -325,14 +335,12 @@ export function App({ host }: { host: Host }) {
 
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${isLight(preview ?? accentOf(space)) || settings.look === "paper" ? " light" : ""} look-${settings.look}${settings.material === "none" ? " solid" : ""} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
-          "--accent": preview ?? accentOf(space),
-          "--accent2": preview ? accent2Of({ ...space!, accent: preview, accent2: null }) : accent2Of(space),
-          // A card over the page leaves the page itself as it is.
-          "--tint": `${settings.tint}%`,
-          "--grain": settings.grain / 100,
+          "--accent": preview ? hexColor(preview.accent) : accentOf(space),
+          "--surface": surface.fill,
+          "--grain": surface.grain,
           "--page-margin": `${settings.pageMargin}px`,
           "--page-radius": `${settings.pageCorners}px`,
           "--hole": (ask || save || panel || finding || showSettings) && !bar && area.width ? holeOf(area) : "none",
@@ -359,7 +367,7 @@ export function App({ host }: { host: Host }) {
             <Icon name={maximized ? "window.restore" : "window.maximize"} />
           </button>
           <button aria-label="Close" className="close" onClick={() => command({ type: "window.close" })}>
-            <Icon name="xmark" />
+            <Icon name="window.close" />
           </button>
         </div>
       </header>
@@ -452,7 +460,7 @@ export function App({ host }: { host: Host }) {
               </button>
               {current && (
                 <button aria-label="Page controls" title="Page controls" onClick={() => setShowControls((open) => !open)}>
-                  <Icon name="sliders" size={15} />
+                  <Icon name="slider.horizontal.3" size={15} />
                 </button>
               )}
               <button
@@ -467,7 +475,7 @@ export function App({ host }: { host: Host }) {
                   ]);
                 }}
               >
-                <Icon name="square.grid.2x2" size={14} />
+                <Icon name="square.split.2x2" size={14} />
               </button>
             </div>
           );
@@ -701,14 +709,17 @@ export function App({ host }: { host: Host }) {
               ref={barBox}
               host={host}
               space={spaces.find((x) => x.id === bar.id)}
-              preview={setPreview}
+              preview={(accent, look) => {
+                const editing = spaces.find((x) => x.id === bar.id);
+                setPreview(look ?? { accent, accent2: editing?.accent2 ?? null, background: editing?.background ?? "" });
+              }}
               cancel={() => {
                 setPreview(undefined);
                 setBar(null);
               }}
               save={(input) => {
                 const done = bar.id
-                  ? update(bar.id, { name: input.name, icon: input.icon, accent: input.accent, folder: folderOf(input) })
+                  ? update(bar.id, patchOf(input))
                   : create(input).then((made) => dispatch({ type: "space", space: made.id }));
                 done.catch((error) => console.error(error));
                 setPreview(undefined);
