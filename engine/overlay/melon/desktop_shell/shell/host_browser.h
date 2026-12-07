@@ -3,6 +3,8 @@
 #ifndef MELON_DESKTOP_SHELL_SHELL_HOST_BROWSER_H_
 #define MELON_DESKTOP_SHELL_SHELL_HOST_BROWSER_H_
 
+#include <vector>
+
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -11,6 +13,7 @@
 
 class Browser;
 class Profile;
+class StatusBubble;
 
 namespace content {
 class WebContents;
@@ -37,6 +40,13 @@ class HostBrowser : public TabStripModelObserver {
     virtual content::KeyboardEventProcessingResult OnPageKey(
         content::WebContents* contents,
         const input::NativeWebKeyboardEvent& event) = 0;
+    // A key the page didn't use; true if the shell took it.
+    virtual bool OnUnhandledPageKey(content::WebContents* contents,
+                                    const input::NativeWebKeyboardEvent& event) = 0;
+    // A page asked for full screen (a video, requestFullscreen), or left it.
+    virtual void OnPageFullscreen(content::WebContents* contents, bool on) = 0;
+    // Where Chrome reports the link under the pointer, one per page.
+    virtual std::vector<StatusBubble*> PageStatusBubbles() = 0;
 
    protected:
     virtual ~Delegate() = default;

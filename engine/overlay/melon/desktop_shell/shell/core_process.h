@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/values.h"
 
@@ -20,6 +21,14 @@ void StartCore();
 void CallCore(const std::string& method,
               base::DictValue params,
               base::OnceCallback<void(std::optional<base::DictValue>)> done);
+
+// The Core's bus events as they happen (GET /__melon/events), for as long as `on_event` stays non-null: `event` is the
+// bus name, `payload` its body. The stream opens again if it ends (the Core started late or restarted).
+using CoreEventCallback = base::RepeatingCallback<void(const std::string& event, base::Value payload)>;
+void ListenToCore(CoreEventCallback on_event);
+
+// The Core's log (Help ▸ Show Logs in Explorer).
+base::FilePath CoreLogFile();
 
 }  // namespace melon
 

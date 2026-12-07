@@ -8,6 +8,14 @@
 
 #include <cmath>
 #include "base/no_destructor.h"
+#include "base/command_line.h"
+#include "base/functional/callback_helpers.h"
+#include "chrome/browser/history/history_service_factory.h"
+#include "components/history/core/browser/history_service.h"
+#include "components/history/core/browser/history_types.h"
+#include "components/keyed_service/core/service_access_type.h"
+#include "ui/base/models/image_model.h"
+#include "ui/gfx/image/image_skia.h"
 #include "base/base64.h"
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #include "components/password_manager/core/browser/password_form.h"
@@ -50,6 +58,7 @@
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "content/public/common/isolated_world_ids.h"
+#include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -59,6 +68,7 @@
 #include "build/build_config.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
@@ -92,6 +102,8 @@
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/window/frame_view.h"
 #include "url/gurl.h"
+#include "chrome/browser/platform_util.h"
+#include "chrome/browser/ui/views/status_bubble_views.h"
 
 namespace melon {
 namespace {
@@ -122,8 +134,9 @@ bool IsPageURL(const GURL& url) {
   if (url.SchemeIs("view-source")) {
     return GURL(url.GetContent()).SchemeIsHTTPOrHTTPS();
   }
+  // An extension's own pages (its options page, from its menu).
   return url.SchemeIsHTTPOrHTTPS() || url.SchemeIs("file") ||
-         url.SchemeIs("data") || url.IsAboutBlank();
+         url.SchemeIs("data") || url.SchemeIs("chrome-extension") || url.IsAboutBlank();
 }
 
 // A tool tab's address: one of Melon's own pages. Only the shell UI asks for one.
@@ -212,6 +225,27 @@ ShellUIContentsDelegate* UIContentsDelegate() {
 }  // namespace
 
 // One web page: a tab of the host browser, the view showing it, and what it tells the UI.
+// Chrome tells a page's status bubble the link under the pointer (BrowserWebContentsDelegate::UpdateTargetURL). The
+// shell draws its own pill (macOS ContentContainerView's), so this one only passes the address on and never shows.
+class HoverBubble : public StatusBubbleViews {
+ public:
+  HoverBubble(views::View* page_view, base::RepeatingCallback<void(const GURL&)> on_url)
+      : StatusBubbleViews(page_view), on_url_(std::move(on_url)) {}
+  void SetStatus(const std::u16string&) override {}
+  void SetURL(const GURL& url) override {
+    if (url != url_) {
+      url_ = url;
+      on_url_.Run(url);
+    }
+  }
+  void Hide() override { SetURL(GURL()); }
+  void MouseMoved(bool) override {}
+
+ private:
+  base::RepeatingCallback<void(const GURL&)> on_url_;
+  GURL url_;
+};
+
 class Page : public content::WebContentsObserver {
  public:
   Page(ShellView* shell,
@@ -223,11 +257,19 @@ class Page : public content::WebContentsObserver {
         id_(std::move(id)),
         view_(view) {
     view_->SetWebContents(contents);
+    hover_ = std::make_unique<HoverBubble>(
+        view, base::BindRepeating(
+                  [](ShellView* shell, std::string id, const GURL& url) {
+                    shell->SendEvent(EventOf("page.state").Set("page", id).Set(
+                        "hoverURL", url.is_valid() ? url.spec() : std::string()));
+                  },
+                  shell, id_));
   }
 
   ~Page() override { view_->SetWebContents(nullptr); }
 
   views::WebView* view() { return view_; }
+  StatusBubble* hover() { return hover_.get(); }
   content::WebContents* contents() { return web_contents(); }
 
   void SendStateNow() { SendState(); }
@@ -241,14 +283,45 @@ class Page : public content::WebContentsObserver {
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle*) override { SendState(); }
   void DidStartLoading() override { SendState(); }
-  void DidStopLoading() override { SendState(); }
+  void DidStopLoading() override {
+    progress_ = 1;
+    SendState();
+  }
+  // The address's loading fill: steps of 5% or more, then the end.
+  void LoadProgressChanged(double progress) override {
+    if (progress < 1 && progress - progress_ < 0.05 && progress >= progress_) {
+      return;
+    }
+    progress_ = progress;
+    shell_->SendEvent(EventOf("page.state").Set("page", id_).Set("progress", progress));
+  }
   void TitleWasSet(content::NavigationEntry*) override { SendState(); }
   void OnAudioStateChanged(bool) override { SendState(); }
   // Shift or Alt on a link looks at it in Little Melon instead of following it. The page cannot see this (it runs in
   // an isolated world); the link is left on the document for the shell to collect.
   void DidFinishLoad(content::RenderFrameHost* host, const GURL&) override {
-    if (host != contents()->GetPrimaryMainFrame() ||
-        contents()->GetLastCommittedURL().SchemeIs("melon")) {
+    if (host != contents()->GetPrimaryMainFrame()) {
+      return;
+    }
+    if (contents()->GetLastCommittedURL().SchemeIs("melon")) {
+      // A tool's right-click that the tool leaves alone gets a tailored native menu, not Chrome's page menu
+      // (E/melon_engine.mm:1572-1606). Its own menus (nativeMenu.ts) cancel the event first and are left be.
+      host->ExecuteJavaScriptForTests(
+          uR"((function () {
+  if (window.__melonContextMenu) return; window.__melonContextMenu = true;
+  window.addEventListener('contextmenu', function (e) {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    var t = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
+    var field = t && t.closest && t.closest('input, textarea, [contenteditable=""], [contenteditable="true"]');
+    var editable = !!field && !(field.tagName === 'INPUT' && /^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(field.type));
+    var selection = String(window.getSelection ? window.getSelection() : '').length > 0;
+    var terminal = location.host === 'terminal' && !!window.__melonTerm;
+    if (!terminal && !editable && !selection) return;
+    console.log('__MELON_TOOL_CONTEXT__' + JSON.stringify({ x: Math.round(e.clientX), y: Math.round(e.clientY), editable: editable, selection: selection, terminal: terminal }));
+  });
+})();)",
+          base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
       return;
     }
     host->ExecuteJavaScriptInIsolatedWorld(
@@ -261,6 +334,27 @@ class Page : public content::WebContentsObserver {
 }, true);)",
         base::NullCallback(), content::ISOLATED_WORLD_ID_CONTENT_END + 1);
   }
+  // A Melon tool asks for a native menu by a console line, as on macOS (E/melon_engine.mm:4654): only melon:// pages,
+  // so a web page can't drive native UI.
+  void OnDidAddMessageToConsole(content::RenderFrameHost* frame,
+                                blink::mojom::ConsoleMessageLevel,
+                                const std::u16string& message,
+                                int32_t,
+                                const std::u16string&,
+                                const std::optional<std::u16string>&) override {
+    static constexpr std::u16string_view kMenu = u"__MELON_NATIVE_MENU__";
+    static constexpr std::u16string_view kContext = u"__MELON_TOOL_CONTEXT__";
+    if (!frame || frame != contents()->GetPrimaryMainFrame() ||
+        !frame->GetLastCommittedURL().SchemeIs("melon")) {
+      return;
+    }
+    if (message.starts_with(kMenu)) {
+      shell_->ShowToolMenu(contents(), base::UTF16ToUTF8(message.substr(kMenu.size())));
+    } else if (message.starts_with(kContext)) {
+      shell_->ShowToolContextMenu(contents(), base::UTF16ToUTF8(message.substr(kContext.size())));
+    }
+  }
+
   // Asks the page whether a link was chosen for Little Melon since last asked.
   void CollectPeek() {
     contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
@@ -354,6 +448,8 @@ class Page : public content::WebContentsObserver {
   raw_ptr<ShellView> shell_;
   const std::string id_;
   raw_ptr<views::WebView> view_;
+  std::unique_ptr<HoverBubble> hover_;
+  double progress_ = 1;
   base::WeakPtrFactory<Page> weak_factory_{this};
 };
 
@@ -382,6 +478,19 @@ void ShellView::Populate() {
 
   RegisterShellUI(this);
   SetPermissionObserver(this);
+  // The Core's events the shell shows (connections, sign-in prompts, approvals, pairing, the account, updates), pushed
+  // as they happen rather than polled.
+  ListenToCore(base::BindRepeating(
+      [](base::WeakPtr<ShellView> self, const std::string& event, base::Value payload) {
+        static constexpr std::string_view kShown[] = {"remote.", "space.", "ssh.", "pairing.", "cloud.",
+                                                      "agentMcp.", "appupdate.", "privacy.", "notify",
+                                                      "agent.updated", "agent.sessionsChanged", "activity."};
+        if (!self || !std::ranges::any_of(kShown, [&](std::string_view p) { return event.starts_with(p); })) {
+          return;
+        }
+        self->SendEvent(EventOf("core.event").Set("event", event).Set("payload", std::move(payload)));
+      },
+      weak_factory_.GetWeakPtr()));
   // Chrome's password manager decides when to offer saving; its bubble needs a toolbar, so the shell asks instead.
   password_timer_.Start(FROM_HERE, base::Milliseconds(400), this,
                         &ShellView::CheckPasswordPrompts);
@@ -468,64 +577,277 @@ void ShellView::OnPermissionRequest(const std::string& id,
 
 namespace {
 
-// Hands the chosen item (or nothing, when the menu is dismissed) back to the shell UI.
+// Hands the chosen item (or nothing, when the menu is dismissed) back, and says which rows show a check mark.
 class MenuDelegate : public ui::SimpleMenuModel::Delegate {
  public:
-  explicit MenuDelegate(base::RepeatingCallback<void(int)> picked)
-      : picked_(std::move(picked)) {}
+  MenuDelegate(base::RepeatingCallback<void(int)> picked, const std::set<int>* checked)
+      : picked_(std::move(picked)), checked_(checked) {}
   void ExecuteCommand(int command_id, int event_flags) override {
     picked_.Run(command_id);
+  }
+  bool IsCommandIdChecked(int command_id) const override {
+    return checked_->contains(command_id);
   }
 
  private:
   base::RepeatingCallback<void(int)> picked_;
+  raw_ptr<const std::set<int>> checked_;
 };
 
-}  // namespace
-
-// The UI asks for a context menu at a point; Windows draws it, so it looks and behaves like every other menu.
-void ShellView::ShowMenu(const base::DictValue& command) {
-  const base::ListValue* items = command.FindList("items");
-  if (!items || !GetWidget()) {
-    return;
+// A row's icon: a PNG data: URL drawn at twice the size it shows.
+std::optional<ui::ImageModel> IconFrom(const std::string& url) {
+  constexpr std::string_view kPrefix = "data:image/png;base64,";
+  if (!url.starts_with(kPrefix)) {
+    return std::nullopt;
   }
-  const std::string token = String(command, "token");
-  menu_runner_.reset();
-  menu_delegate_ = std::make_unique<MenuDelegate>(base::BindRepeating(
-      [](base::WeakPtr<ShellView> self, std::string token, int index) {
-        if (self) {
-          self->SendEvent(
-              EventOf("menu.picked").Set("token", token).Set("index", index));
-        }
-      },
-      weak_factory_.GetWeakPtr(), token));
-  menu_model_ = std::make_unique<ui::SimpleMenuModel>(menu_delegate_.get());
-  int index = 0;
-  for (const base::Value& value : *items) {
+  std::optional<std::vector<uint8_t>> bytes = base::Base64Decode(url.substr(kPrefix.size()));
+  if (!bytes) {
+    return std::nullopt;
+  }
+  SkBitmap bitmap = gfx::PNGCodec::Decode(*bytes);
+  if (bitmap.isNull()) {
+    return std::nullopt;
+  }
+  const float scale = bitmap.width() > 20 ? 2.0f : 1.0f;
+  return ui::ImageModel::FromImageSkia(gfx::ImageSkia::CreateFromBitmap(bitmap, scale));
+}
+
+// Adds the bridge's rows to `model`, numbering every row depth first (separators and submenu rows count), as the UI
+// does.
+void AddRows(ui::SimpleMenuModel* model,
+             const base::ListValue& items,
+             int* index,
+             ui::SimpleMenuModel::Delegate* delegate,
+             std::vector<std::unique_ptr<ui::SimpleMenuModel>>* submodels,
+             std::set<int>* checked) {
+  for (const base::Value& value : items) {
+    const int id = (*index)++;
     const base::DictValue* item = value.GetIfDict();
     if (!item) {
-      index++;
       continue;
     }
     if (item->FindBool("separator").value_or(false)) {
-      menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+      model->AddSeparator(ui::NORMAL_SEPARATOR);
+      continue;
+    }
+    std::u16string label = base::UTF8ToUTF16(String(*item, "label"));
+    // A "&" is a mnemonic marker in a Views menu.
+    base::ReplaceSubstringsAfterOffset(&label, 0, u"&", u"&&");
+    if (const base::ListValue* sub = item->FindList("submenu")) {
+      auto submodel = std::make_unique<ui::SimpleMenuModel>(delegate);
+      AddRows(submodel.get(), *sub, index, delegate, submodels, checked);
+      model->AddSubMenu(id, label, submodel.get());
+      submodels->push_back(std::move(submodel));
+    } else if (std::optional<bool> on = item->FindBool("checked")) {
+      model->AddCheckItem(id, label);
+      if (*on) {
+        checked->insert(id);
+      }
     } else {
-      menu_model_->AddItem(index, base::UTF8ToUTF16(String(*item, "label")));
-      if (item->FindBool("disabled").value_or(false)) {
-        menu_model_->SetEnabledAt(menu_model_->GetItemCount() - 1, false);
+      model->AddItem(id, label);
+    }
+    const size_t at = model->GetItemCount() - 1;
+    if (item->FindBool("disabled").value_or(false)) {
+      model->SetEnabledAt(at, false);
+    }
+    if (const std::string* keys = item->FindString("accelerator")) {
+      model->SetMinorText(at, base::UTF8ToUTF16(*keys));
+    }
+    if (const std::string* icon = item->FindString("icon")) {
+      if (std::optional<ui::ImageModel> image = IconFrom(*icon)) {
+        model->SetIcon(at, *image);
       }
     }
-    index++;
   }
+}
+
+}  // namespace
+
+void ShellView::RunMenu(const base::ListValue& items,
+                        const gfx::Point& at,
+                        base::RepeatingCallback<void(int)> picked,
+                        base::RepeatingClosure closed) {
+  if (!GetWidget()) {
+    return;
+  }
+  menu_runner_.reset();
+  menu_model_.reset();
+  menu_submodels_.clear();
+  menu_checked_.clear();
+  menu_delegate_ = std::make_unique<MenuDelegate>(std::move(picked), &menu_checked_);
+  menu_model_ = std::make_unique<ui::SimpleMenuModel>(menu_delegate_.get());
+  int index = 0;
+  AddRows(menu_model_.get(), items, &index, menu_delegate_.get(), &menu_submodels_, &menu_checked_);
   menu_runner_ = std::make_unique<views::MenuRunner>(
-      menu_model_.get(), views::MenuRunner::CONTEXT_MENU);
-  const gfx::Point at =
-      ui_->GetBoundsInScreen().origin() +
-      gfx::Vector2d(command.FindInt("x").value_or(0),
-                    command.FindInt("y").value_or(0));
+      menu_model_.get(), views::MenuRunner::CONTEXT_MENU, std::move(closed));
   menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(at, gfx::Size()),
                           views::MenuAnchorPosition::kTopLeft,
                           ui::mojom::MenuSourceType::kMouse);
+}
+
+// The UI asks for a menu at a point; Windows draws it, so it looks and behaves like every other menu.
+void ShellView::ShowMenu(const base::DictValue& command) {
+  const base::ListValue* items = command.FindList("items");
+  if (!items) {
+    return;
+  }
+  const gfx::Point at = ui_->GetBoundsInScreen().origin() +
+                        gfx::Vector2d(command.FindInt("x").value_or(0),
+                                      command.FindInt("y").value_or(0));
+  RunMenu(*items, at,
+          base::BindRepeating(
+              [](base::WeakPtr<ShellView> self, std::string token, int index) {
+                if (self) {
+                  self->SendEvent(EventOf("menu.picked").Set("token", token).Set("index", index));
+                }
+              },
+              weak_factory_.GetWeakPtr(), String(command, "token")));
+}
+
+namespace {
+
+// Gives a tool page the row it picked in its own menu (or "" when dismissed), as macOS's MelonShowNativeToolMenu.
+void AnswerToolMenu(base::WeakPtr<content::WebContents> contents, int request, const std::string& action) {
+  if (!contents) {
+    return;
+  }
+  std::optional<std::string> quoted = base::WriteJson(base::Value(action));
+  contents->GetPrimaryMainFrame()->ExecuteJavaScriptWithUserGestureForTests(
+      u"window.__melonMenu&&window.__melonMenu.pick(" + base::NumberToString16(request) + u"," +
+          base::UTF8ToUTF16(quoted.value_or("\"\"")) + u");",
+      base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+}
+
+}  // namespace
+
+void ShellView::ShowToolMenu(content::WebContents* contents, const std::string& json) {
+  std::optional<base::DictValue> spec = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  auto page = std::find_if(pages_.begin(), pages_.end(),
+                           [&](const auto& p) { return p.second->contents() == contents; });
+  if (!spec || page == pages_.end()) {
+    return;
+  }
+  const int request = spec->FindInt("id").value_or(0);
+  const base::ListValue* rows = spec->FindList("items");
+  if (!rows) {
+    AnswerToolMenu(contents->GetWeakPtr(), request, std::string());
+    return;
+  }
+  // The tool's rows ({id, label, enabled} | {type: "separator"}) as the bridge's, with the action ids kept by position.
+  base::ListValue items;
+  std::vector<std::string> actions;
+  for (const base::Value& value : *rows) {
+    const base::DictValue* row = value.GetIfDict();
+    if (!row) {
+      continue;
+    }
+    if (String(*row, "type") == "separator") {
+      items.Append(base::DictValue().Set("separator", true));
+    } else {
+      base::DictValue item;
+      item.Set("label", String(*row, "label"));
+      if (!row->FindBool("enabled").value_or(true)) {
+        item.Set("disabled", true);
+      }
+      items.Append(std::move(item));
+    }
+    actions.push_back(String(*row, "id"));
+  }
+  const gfx::Point at = page->second->view()->GetBoundsInScreen().origin() +
+                        gfx::Vector2d(spec->FindInt("x").value_or(0), spec->FindInt("y").value_or(0));
+  base::WeakPtr<content::WebContents> weak = contents->GetWeakPtr();
+  // Dismissed or not, the page's promise is answered: a pick runs before the menu closes, and the "" sent on close is
+  // then ignored by the resolved promise.
+  RunMenu(items, at,
+          base::BindRepeating(
+              [](base::WeakPtr<content::WebContents> contents, int request, std::vector<std::string> actions,
+                 int index) {
+                if (index >= 0 && static_cast<size_t>(index) < actions.size()) {
+                  AnswerToolMenu(contents, request, actions[index]);
+                }
+              },
+              weak, request, actions),
+          base::BindRepeating(&AnswerToolMenu, weak, request, std::string()));
+}
+
+void ShellView::ShowToolContextMenu(content::WebContents* contents, const std::string& json) {
+  std::optional<base::DictValue> spec = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  auto page = std::find_if(pages_.begin(), pages_.end(),
+                           [&](const auto& p) { return p.second->contents() == contents; });
+  if (!spec || page == pages_.end()) {
+    return;
+  }
+  const bool terminal = spec->FindBool("terminal").value_or(false);
+  const bool editable = spec->FindBool("editable").value_or(false);
+  const bool selection = spec->FindBool("selection").value_or(false);
+  // E/melon_engine.mm:1584-1601: the terminal's own rows, a field's edit rows, a selection's, else nothing.
+  struct Row {
+    const char* label;
+    const char* action;
+    bool enabled;
+    const char* keys;
+  };
+  std::vector<Row> rows;
+  if (terminal) {
+    rows = {{"Copy", "term:copy", true, nullptr},
+            {"Paste", "term:paste", true, nullptr},
+            {"Select All", "term:selectAll", true, nullptr},
+            {nullptr, nullptr, false, nullptr},
+            {"Clear", "term:clear", true, nullptr}};
+  } else if (editable) {
+    rows = {{"Cut", "cut", selection, "Ctrl+X"},
+            {"Copy", "copy", selection, "Ctrl+C"},
+            {"Paste", "paste", true, "Ctrl+V"},
+            {nullptr, nullptr, false, nullptr},
+            {"Select All", "selectAll", true, "Ctrl+A"}};
+  } else if (selection) {
+    rows = {{"Copy", "copy", true, "Ctrl+C"}, {"Select All", "selectAll", true, "Ctrl+A"}};
+  } else {
+    return;
+  }
+  base::ListValue items;
+  std::vector<std::string> actions;
+  for (const Row& row : rows) {
+    if (!row.label) {
+      items.Append(base::DictValue().Set("separator", true));
+    } else {
+      base::DictValue item;
+      item.Set("label", row.label);
+      if (!row.enabled) {
+        item.Set("disabled", true);
+      }
+      if (row.keys) {
+        item.Set("accelerator", row.keys);
+      }
+      items.Append(std::move(item));
+    }
+    actions.push_back(row.action ? row.action : "");
+  }
+  const gfx::Point at = page->second->view()->GetBoundsInScreen().origin() +
+                        gfx::Vector2d(spec->FindInt("x").value_or(0), spec->FindInt("y").value_or(0));
+  RunMenu(items, at,
+          base::BindRepeating(
+              [](base::WeakPtr<content::WebContents> contents, std::vector<std::string> actions, int index) {
+                if (!contents || index < 0 || static_cast<size_t>(index) >= actions.size()) {
+                  return;
+                }
+                const std::string& action = actions[index];
+                if (action.starts_with("term:")) {
+                  // xterm's selection is on a canvas: its own hook copies and pastes (window.__melonTerm).
+                  contents->GetPrimaryMainFrame()->ExecuteJavaScriptWithUserGestureForTests(
+                      u"window.__melonTerm&&window.__melonTerm." + base::UTF8ToUTF16(action.substr(5)) + u"();",
+                      base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+                } else if (action == "cut") {
+                  contents->Cut();
+                } else if (action == "copy") {
+                  contents->Copy();
+                } else if (action == "paste") {
+                  contents->Paste();
+                } else if (action == "selectAll") {
+                  contents->SelectAll();
+                }
+              },
+              contents->GetWeakPtr(), actions));
 }
 
 void ShellView::PeekAt(const std::string& page, const GURL& url) {
@@ -629,6 +951,9 @@ void ShellView::RemovePage(const std::string& id) {
   if (it == pages_.end()) {
     return;
   }
+  if (id == fullscreen_page_) {
+    OnPageFullscreen(nullptr, false);
+  }
   CloseDevTools(id);
   frames_.erase(id);
   views::WebView* view = it->second->view();
@@ -668,102 +993,183 @@ void ShellView::OnTabRemoved(content::WebContents* contents) {
   SendEvent(EventOf("page.closed").Set("page", id));
 }
 
+// Whether a key is the table's entry: the same key and exactly its modifiers. AltGr (Ctrl+Alt on Windows) types
+// characters, so it is never a shortcut.
+const ShellView::KeyBinding* ShellView::MatchKey(content::WebContents* contents,
+                                                 const input::NativeWebKeyboardEvent& event) const {
+  const int modifiers = event.GetModifiers();
+  if (modifiers & blink::WebInputEvent::kAltGrKey) {
+    return nullptr;
+  }
+  const bool ctrl = modifiers & blink::WebInputEvent::kControlKey;
+  const bool shift = modifiers & blink::WebInputEvent::kShiftKey;
+  const bool alt = modifiers & blink::WebInputEvent::kAltKey;
+  const GURL& url = contents ? contents->GetLastCommittedURL() : GURL::EmptyGURL();
+  const bool terminal = url.SchemeIs("melon") && url.host() == "terminal";
+  for (const KeyBinding& k : keys_) {
+    if (k.key == event.windows_key_code && k.ctrl == ctrl && k.shift == shift && k.alt == alt &&
+        !(terminal && k.not_in_terminal)) {
+      return &k;
+    }
+  }
+  return nullptr;
+}
+
+void ShellView::SendShortcut(const std::string& name, bool repeat) {
+  base::DictValue event = EventOf("shortcut").Set("name", name);
+  if (repeat) {
+    event.Set("repeat", true);
+  }
+  SendEvent(std::move(event));
+}
+
+// Keys while a page has the keyboard: the shortcut table the UI sent (keys.set), with Arc's rule for keys a page also
+// wants (macOS MainWindowController.handleShortcut): Melon's keys never reach the page, the page has Prefer Websites
+// keys first (OnUnhandledPageKey runs them if it lets them go), and Use Both keys need a second press.
 content::KeyboardEventProcessingResult ShellView::OnPageKey(
     content::WebContents* contents,
     const input::NativeWebKeyboardEvent& event) {
   using Result = content::KeyboardEventProcessingResult;
-  // Letting go of Ctrl ends a tab switch.
-  if (event.GetType() == blink::WebInputEvent::Type::kKeyUp &&
-      event.windows_key_code == ui::VKEY_CONTROL) {
-    SendEvent(EventOf("shortcut").Set("name", "ctrlUp"));
+  const int key = event.windows_key_code;
+  if (event.GetType() == blink::WebInputEvent::Type::kKeyUp) {
+    // Letting go of Ctrl ends a tab switch; letting go of a modifier ends a hold (Quit with the warning on).
+    if (key == ui::VKEY_CONTROL) {
+      SendEvent(EventOf("shortcut").Set("name", "ctrlUp"));
+    }
+    if (key == ui::VKEY_CONTROL || key == ui::VKEY_SHIFT || key == ui::VKEY_MENU) {
+      SendEvent(EventOf("shortcut").Set("name", "keyUp").Set("key", key));
+    }
     return Result::NOT_HANDLED;
   }
   if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
     return Result::NOT_HANDLED;
   }
   const int modifiers = event.GetModifiers();
-  const bool ctrl = modifiers & blink::WebInputEvent::kControlKey;
-  const bool shift = modifiers & blink::WebInputEvent::kShiftKey;
-  const bool alt = modifiers & blink::WebInputEvent::kAltKey;
-  const int key = event.windows_key_code;
-  const bool is_tool = contents && contents->GetLastCommittedURL().SchemeIs("melon");
-  const bool terminal =
-      is_tool && contents->GetLastCommittedURL().host() == "terminal";
-
-  // Developer tools.
-  if (contents && !is_tool &&
-      (key == ui::VKEY_F12 || (ctrl && shift && key == ui::VKEY_I))) {
-    ToggleDevTools(IdOf(contents));
+  const bool repeat = modifiers & blink::WebInputEvent::kIsAutoRepeat;
+  // Esc takes a page out of full screen (Chrome's BrowserView does this; there is none here).
+  if (key == ui::VKEY_ESCAPE && !fullscreen_page_.empty() && contents) {
+    contents->ExitFullscreen(/*will_cause_resize=*/true);
     return Result::HANDLED;
   }
-  if (shift && !ctrl && key == ui::VKEY_ESCAPE && !hosts_.empty() && hosts_.begin()->second->browser()) {
-    chrome::OpenTaskManager(hosts_.begin()->second->browser());
+  // Ctrl+Tab and Ctrl+Shift+Tab step the switcher through recently used tabs; they are not in the table.
+  if (key == ui::VKEY_TAB && (modifiers & blink::WebInputEvent::kControlKey) &&
+      !(modifiers & blink::WebInputEvent::kAltKey)) {
+    SendShortcut(modifiers & blink::WebInputEvent::kShiftKey ? "switcherPrevious" : "switcherNext", repeat);
     return Result::HANDLED;
   }
-  if (!ctrl || alt) {
+  const KeyBinding* binding = MatchKey(contents, event);
+  if (!binding) {
     return Result::NOT_HANDLED;
   }
-  // A terminal's Ctrl keys are its own (Ctrl+W, Ctrl+R, Ctrl+L...), except the ones that open and switch tabs.
-  if (terminal && key != ui::VKEY_T && key != ui::VKEY_TAB) {
+  if (binding->priority == 1) {
     return Result::NOT_HANDLED;
   }
-  // Zoom: Chrome does it from its toolbar's accelerators, which this window doesn't have.
-  if (contents && !is_tool && !shift) {
-    if (key == ui::VKEY_OEM_PLUS || key == ui::VKEY_ADD) {
-      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_IN);
-      return Result::HANDLED;
-    }
-    if (key == ui::VKEY_OEM_MINUS || key == ui::VKEY_SUBTRACT) {
-      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_OUT);
-      return Result::HANDLED;
-    }
-    if (key == ui::VKEY_0 || key == ui::VKEY_NUMPAD0) {
-      zoom::PageZoom::Zoom(contents, content::PAGE_ZOOM_RESET);
-      return Result::HANDLED;
-    }
-  }
-  std::string name;
-  switch (key) {
-    case ui::VKEY_T:
-      name = shift ? "reopenTab" : "newTab";
-      break;
-    case ui::VKEY_K:
-      name = "newTab";
-      break;
-    case ui::VKEY_L:
-      name = "location";
-      break;
-    case ui::VKEY_W:
-      name = "closeTab";
-      break;
-    case ui::VKEY_R:
-      name = "reload";
-      break;
-    case ui::VKEY_F:
-      name = "find";
-      break;
-    case ui::VKEY_TAB:
-      name = shift ? "prevTab" : "nextTab";
-      break;
-    case ui::VKEY_OEM_COMMA:
-      name = "settings";
-      break;
-    default:
-      if (key >= ui::VKEY_1 && key <= ui::VKEY_9) {
-        name = "tab" + base::NumberToString(key - ui::VKEY_0);
-        break;
-      }
+  if (binding->priority == 2) {
+    const std::string combo = binding->id + "|" + base::NumberToString(key) + "|" + base::NumberToString(modifiers);
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (combo != last_both_ || now - last_both_at_ >= base::Milliseconds(450)) {
+      last_both_ = combo;
+      last_both_at_ = now;
       return Result::NOT_HANDLED;
+    }
+    last_both_.clear();  // a third press starts over
   }
-  SendEvent(EventOf("shortcut").Set("name", name));
+  SendShortcut(binding->id, repeat);
   return Result::HANDLED;
+}
+
+bool ShellView::OnUnhandledPageKey(content::WebContents* contents,
+                                   const input::NativeWebKeyboardEvent& event) {
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
+    return false;
+  }
+  const KeyBinding* binding = MatchKey(contents, event);
+  if (!binding || binding->priority == 0) {
+    return false;
+  }
+  last_both_.clear();
+  SendShortcut(binding->id, event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat);
+  return true;
 }
 
 void ShellView::HandleCommand(const base::DictValue& command) {
   ui_ready_ = true;
+  // The command line, once, for the --melon-* launch hooks (the UI opens the surface they name).
+  if (!launch_sent_) {
+    launch_sent_ = true;
+    base::ListValue args;
+    const base::CommandLine::StringVector& argv = base::CommandLine::ForCurrentProcess()->argv();
+    for (size_t i = 1; i < argv.size(); i++) {
+#if BUILDFLAG(IS_WIN)
+      args.Append(base::WideToUTF8(argv[i]));
+#else
+      args.Append(argv[i]);
+#endif
+    }
+    SendEvent(EventOf("launch").Set("args", std::move(args)));
+  }
   const std::string type = String(command, "type");
   views::Widget* widget = GetWidget();
-  if (type == "page.create") {
+  if (type == "keys.set") {
+    keys_.clear();
+    if (const base::ListValue* list = command.FindList("keys")) {
+      for (const base::Value& value : *list) {
+        const base::DictValue* d = value.GetIfDict();
+        if (!d) {
+          continue;
+        }
+        const std::string priority = String(*d, "priority");
+        keys_.push_back({String(*d, "id"), d->FindInt("key").value_or(0), d->FindBool("ctrl").value_or(false),
+                         d->FindBool("shift").value_or(false), d->FindBool("alt").value_or(false),
+                         priority == "website" ? 1 : priority == "both" ? 2 : 0,
+                         d->FindBool("notInTerminal").value_or(false)});
+      }
+    }
+  } else if (type == "history.recent" || type == "history.clear") {
+    HostBrowser* host = HostFor(String(command, "profile"));
+    Profile* profile = host && host->browser() ? host->browser()->GetProfile() : nullptr;
+    history::HistoryService* history =
+        profile ? HistoryServiceFactory::GetForProfile(profile, ServiceAccessType::EXPLICIT_ACCESS) : nullptr;
+    if (!history) {
+      return;
+    }
+    if (type == "history.clear") {
+      history->ExpireHistoryBetween(std::set<GURL>(), std::nullopt, base::Time(), base::Time::Max(),
+                                    /*user_initiated=*/true, base::DoNothing(), &history_tracker_);
+      return;
+    }
+    history::QueryOptions options;
+    options.max_count = std::clamp(command.FindInt("max").value_or(15), 1, 50);
+    options.duplicate_policy = history::QueryOptions::REMOVE_ALL_DUPLICATES;
+    history->QueryHistory(
+        std::u16string(), options,
+        base::BindOnce(
+            [](base::WeakPtr<ShellView> self, std::string profile, history::QueryResults results) {
+              if (!self) {
+                return;
+              }
+              base::ListValue items;
+              for (const history::URLResult& result : results) {
+                items.Append(base::DictValue()
+                                 .Set("url", result.url().spec())
+                                 .Set("title", base::UTF16ToUTF8(result.title())));
+              }
+              self->SendEvent(
+                  EventOf("history.recent").Set("profile", profile).Set("items", std::move(items)));
+            },
+            weak_factory_.GetWeakPtr(), String(command, "profile")),
+        &history_tracker_);
+  } else if (type == "app.revealLogs") {
+    // Explorer with the log selected (macOS Diagnostics.revealLogs).
+    const base::FilePath log = CoreLogFile();
+    if (base::PathExists(log)) {
+      platform_util::ShowItemInFolder(profile_, log);
+    } else {
+      platform_util::OpenItem(profile_, log.DirName(), platform_util::OPEN_FOLDER, base::DoNothing());
+    }
+  } else if (type == "window.fullscreen") {
+    widget->SetFullscreen(!widget->IsFullscreen());
+  } else if (type == "page.create") {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
@@ -993,12 +1399,76 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         page->Load(url);
         page->contents()->Focus();
       }
+    } else if (type == "page.history.list") {
+      // The Back and Forward buttons' menus: the entries on either side, nearest first.
+      base::ListValue back;
+      base::ListValue forward;
+      const int at = history.GetCurrentEntryIndex();
+      for (int i = 0; i < history.GetEntryCount(); i++) {
+        content::NavigationEntry* entry = history.GetEntryAtIndex(i);
+        if (i == at || !entry) {
+          continue;
+        }
+        base::DictValue row;
+        row.Set("offset", i - at);
+        row.Set("url", entry->GetVirtualURL().spec());
+        row.Set("title", base::Value(entry->GetTitleForDisplay()));
+        (i < at ? back : forward).Append(std::move(row));
+      }
+      std::reverse(back.begin(), back.end());
+      SendEvent(EventOf("page.history")
+                    .Set("page", String(command, "page"))
+                    .Set("back", std::move(back))
+                    .Set("forward", std::move(forward)));
+    } else if (type == "page.history") {
+      const int offset = command.FindInt("offset").value_or(0);
+      if (offset && history.CanGoToOffset(offset)) {
+        history.GoToOffset(offset);
+      }
     } else if (type == "page.back" && history.CanGoBack()) {
       history.GoBack();
     } else if (type == "page.forward" && history.CanGoForward()) {
       history.GoForward();
     } else if (type == "page.reload") {
-      history.Reload(content::ReloadType::NORMAL, true);
+      history.Reload(command.FindBool("bypassCache").value_or(false) ? content::ReloadType::BYPASSING_CACHE
+                                                                     : content::ReloadType::NORMAL,
+                     true);
+    } else if (type == "page.edit") {
+      // The Edit menu's rows, on whatever has the keyboard in the page.
+      const std::string action = String(command, "action");
+      content::WebContents* contents = page->contents();
+      if (action == "undo") {
+        contents->Undo();
+      } else if (action == "redo") {
+        contents->Redo();
+      } else if (action == "cut") {
+        contents->Cut();
+      } else if (action == "copy") {
+        contents->Copy();
+      } else if (action == "paste") {
+        contents->Paste();
+      } else if (action == "pasteAndMatchStyle") {
+        contents->PasteAndMatchStyle();
+      } else if (action == "selectAll") {
+        contents->SelectAll();
+      } else if (action == "find" && contents->GetLastCommittedURL().SchemeIs("melon")) {
+        // The terminal's own find bar over its scrollback.
+        contents->GetPrimaryMainFrame()->ExecuteJavaScriptWithUserGestureForTests(
+            u"window.__melonTerm&&window.__melonTerm.find&&window.__melonTerm.find();", base::NullCallback(),
+            content::ISOLATED_WORLD_ID_GLOBAL);
+      }
+      contents->Focus();
+    } else if (type == "extension.manage") {
+      Profile* profile = Profile::FromBrowserContext(page->contents()->GetBrowserContext());
+      const std::string id = String(command, "id");
+      if (String(command, "action") == "remove") {
+        RemoveExtension(profile, id);
+      } else if (GURL options = ExtensionOptionsPage(profile, id); options.is_valid()) {
+        SendEvent(EventOf("page.open")
+                      .Set("opener", String(command, "page"))
+                      .Set("url", options.spec())
+                      .Set("background", false));
+      }
     } else if (type == "page.stop") {
       page->contents()->Stop();
     } else if (type == "find.start") {
@@ -1030,7 +1500,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);
@@ -1134,6 +1604,13 @@ void ShellView::PlaceFrame(const std::string& id) {
   if (page == pages_.end() || frame == frames_.end()) {
     return;
   }
+  if (id == fullscreen_page_) {
+    page->second->view()->SetBoundsRect(GetLocalBounds());
+    page->second->view()->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF());
+    page->second->view()->SetVisible(true);
+    ReorderChildView(page->second->view(), children().size());
+    return;
+  }
   gfx::Rect rect = frame->second;
   auto docked = devtools_.find(id);
   if (docked != devtools_.end()) {
@@ -1202,8 +1679,10 @@ void ShellView::SetFrames(const base::DictValue& command) {
     shown.insert(String(*frame, "page"));
     frames_[String(*frame, "page")] = RectFrom(*frame);
     PlaceFrame(String(*frame, "page"));
-    page->view()->holder()->SetNativeViewCornerRadii(
-        gfx::RoundedCornersF(frame->FindInt("radius").value_or(0)));
+    if (String(*frame, "page") != fullscreen_page_) {
+      page->view()->holder()->SetNativeViewCornerRadii(
+          gfx::RoundedCornersF(frame->FindInt("radius").value_or(0)));
+    }
     page->view()->SetVisible(true);
   }
   for (auto& [id, page] : pages_) {
@@ -1234,18 +1713,26 @@ void ShellView::SetFrames(const base::DictValue& command) {
 void ShellView::SetOverlay(const base::DictValue& command) {
   const base::DictValue* rect = command.FindDict("rect");
   if (rect) {
+    // `blur: false` lifts the UI without the frosted glass under it (the hover-revealed sidebar has its own surface);
+    // `focus: false` leaves the keyboard with the page.
+    const bool blur = command.FindBool("blur").value_or(true);
     glass_->SetBoundsRect(RectFrom(*rect));
     glass_->layer()->SetRoundedCornerRadius(
         gfx::RoundedCornersF(rect->FindInt("radius").value_or(0)));
+    glass_->layer()->SetBackgroundBlur(blur ? 30 : 0);
     glass_->SetVisible(true);
+    overlay_ = true;
     ReorderChildView(glass_, children().size());
     ReorderChildView(ui_, children().size());
-    ui_contents_->Focus();
+    if (command.FindBool("focus").value_or(true)) {
+      ui_contents_->Focus();
+    }
     return;
   }
-  if (!glass_->GetVisible()) {
+  if (!overlay_) {
     return;
   }
+  overlay_ = false;
   glass_->SetVisible(false);
   ReorderChildView(ui_, 0);
   auto it = pages_.find(focused_page_);
@@ -1263,6 +1750,42 @@ void ShellView::Layout(PassKey) {
   gfx::Rect bounds = GetLocalBounds();
   bounds.Inset(kResizeBorder);
   ui_->SetBoundsRect(bounds);
+  if (!fullscreen_page_.empty()) {
+    PlaceFrame(fullscreen_page_);
+  }
+}
+
+// A page in full screen fills the window, which goes full screen too (macOS TabHostView's fullscreen page).
+void ShellView::OnPageFullscreen(content::WebContents* contents, bool on) {
+  views::Widget* widget = GetWidget();
+  const std::string id = on ? IdOf(contents) : fullscreen_page_;
+  if (!widget || id.empty() || on == !fullscreen_page_.empty()) {
+    return;
+  }
+  if (on) {
+    fullscreen_page_ = id;
+    window_was_fullscreen_ = widget->IsFullscreen();
+    if (!window_was_fullscreen_) {
+      widget->SetFullscreen(true);
+    }
+  } else {
+    fullscreen_page_.clear();
+    if (!window_was_fullscreen_ && widget->IsFullscreen()) {
+      widget->SetFullscreen(false);
+    }
+    // Its frame and corners come back with the UI's next layout; place it now meanwhile.
+    PlaceFrame(id);
+  }
+  InvalidateLayout();
+  SendEvent(EventOf("page.state").Set("page", id).Set("fullscreen", on));
+}
+
+std::vector<StatusBubble*> ShellView::PageStatusBubbles() {
+  std::vector<StatusBubble*> bubbles;
+  for (auto& [id, page] : pages_) {
+    bubbles.push_back(page->hover());
+  }
+  return bubbles;
 }
 
 void ShellView::SendWindowState() {
@@ -1274,6 +1797,7 @@ void ShellView::SendWindowState() {
                 .Set("width", width())
                 .Set("height", height())
                 .Set("maximized", widget->IsMaximized())
+                .Set("fullscreen", widget->IsFullscreen())
                 .Set("active", widget->IsActive()));
 }
 
@@ -1424,6 +1948,8 @@ namespace {
 class ShellFrameView : public views::FrameView {
  public:
   gfx::Rect GetBoundsForClientView() const override { return bounds(); }
+  // macOS MainWindowController: 740×500 at least (the guide's card is larger).
+  gfx::Size GetMinimumSize() const override { return gfx::Size(740, 500); }
   gfx::Rect GetWindowBoundsForClientBounds(
       const gfx::Rect& client_bounds) const override {
     return client_bounds;

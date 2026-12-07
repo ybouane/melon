@@ -102,6 +102,7 @@ source_set("melon_desktop") {
     "//chrome/browser",
     "//chrome/browser:browser_process",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/views:status_bubble",
     "//chrome/common",
     "//chrome/common:buildflags",
     "//chrome/renderer",

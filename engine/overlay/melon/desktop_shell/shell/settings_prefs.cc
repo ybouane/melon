@@ -1,8 +1,11 @@
 #include "melon/desktop_shell/shell/settings_prefs.h"
 
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 
+#include "base/no_destructor.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -17,10 +20,23 @@ namespace {
 using performance_manager::user_tuning::prefs::kMemorySaverModeState;
 using performance_manager::user_tuning::prefs::MemorySaverModeState;
 
-// What the shell UI last chose for search suggestions (unset until it says), for profiles loaded later.
-std::optional<bool>& SuggestChoice() {
-  static std::optional<bool> choice;
-  return choice;
+// The per-profile switches Chrome already has, by the shell's names (Settings ▸ General, Privacy). The shell keeps every
+// Space's profile the same, so the first loaded profile's value stands for all of them.
+struct ProfilePref {
+  const char* name;
+  const char* path;
+};
+constexpr ProfilePref kProfilePrefs[] = {
+    {"searchSuggestions", prefs::kSearchSuggestEnabled},
+    {"safeBrowsing", "safebrowsing.enabled"},
+    {"translate", "translate.enabled"},
+    {"cast", prefs::kEnableMediaRouter},
+};
+
+// What the shell UI last chose (unset until it says), for profiles loaded later.
+std::map<std::string, bool>& Choices() {
+  static base::NoDestructor<std::map<std::string, bool>> choices;
+  return *choices;
 }
 
 bool MemorySaverEnabled() {
@@ -38,24 +54,24 @@ void SetMemorySaverEnabled(bool enabled) {
   }
 }
 
-// The first loaded profile's value stands for all of them (the shell keeps them in step).
-bool SearchSuggestionsEnabled() {
-  if (SuggestChoice().has_value()) {
-    return *SuggestChoice();
+std::optional<bool> ProfileValue(const ProfilePref& pref) {
+  if (auto it = Choices().find(pref.name); it != Choices().end()) {
+    return it->second;
   }
   ProfileManager* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (manager) {
     for (Profile* profile : manager->GetLoadedProfiles()) {
-      if (profile && profile->GetPrefs()) {
-        return profile->GetPrefs()->GetBoolean(prefs::kSearchSuggestEnabled);
+      PrefService* service = profile ? profile->GetPrefs() : nullptr;
+      if (service && service->FindPreference(pref.path)) {
+        return service->GetBoolean(pref.path);
       }
     }
   }
-  return true;
+  return std::nullopt;
 }
 
-void SetSearchSuggestionsEnabled(bool enabled) {
-  SuggestChoice() = enabled;
+void SetProfileValue(const ProfilePref& pref, bool value) {
+  Choices()[pref.name] = value;
   ProfileManager* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager) {
     return;
@@ -69,7 +85,14 @@ base::DictValue State() {
   base::DictValue event;
   event.Set("type", "prefs.state");
   event.Set("memorySaver", MemorySaverEnabled());
-  event.Set("searchSuggestions", SearchSuggestionsEnabled());
+  for (const ProfilePref& pref : kProfilePrefs) {
+    // A switch this build doesn't have is left out, so the UI can hide it.
+    if (std::optional<bool> value = ProfileValue(pref)) {
+      event.Set(pref.name, *value);
+    } else if (std::string_view(pref.name) == "searchSuggestions") {
+      event.Set(pref.name, true);
+    }
+  }
   return event;
 }
 
@@ -84,8 +107,11 @@ void HandleSettingsPrefs(const base::DictValue& command,
     if (name && value) {
       if (*name == "memorySaver") {
         SetMemorySaverEnabled(*value);
-      } else if (*name == "searchSuggestions") {
-        SetSearchSuggestionsEnabled(*value);
+      }
+      for (const ProfilePref& pref : kProfilePrefs) {
+        if (*name == pref.name) {
+          SetProfileValue(pref, *value);
+        }
       }
     }
   }
@@ -94,11 +120,15 @@ void HandleSettingsPrefs(const base::DictValue& command,
 
 void ApplySettingsPrefs(Profile* profile) {
   PrefService* service = profile ? profile->GetPrefs() : nullptr;
-  if (!service || !SuggestChoice().has_value()) {
+  if (!service) {
     return;
   }
-  if (service->GetBoolean(prefs::kSearchSuggestEnabled) != *SuggestChoice()) {
-    service->SetBoolean(prefs::kSearchSuggestEnabled, *SuggestChoice());
+  for (const ProfilePref& pref : kProfilePrefs) {
+    auto choice = Choices().find(pref.name);
+    if (choice != Choices().end() && service->FindPreference(pref.path) &&
+        service->GetBoolean(pref.path) != choice->second) {
+      service->SetBoolean(pref.path, choice->second);
+    }
   }
 }
 

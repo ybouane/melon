@@ -6,8 +6,12 @@
 #include "melon/desktop_shell/shell/devtools_dock.h"
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "base/task/cancelable_task_tracker.h"
+#include "base/time/time.h"
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -78,6 +82,15 @@ class ShellView : public views::View,
   content::KeyboardEventProcessingResult OnPageKey(
       content::WebContents* contents,
       const input::NativeWebKeyboardEvent& event) override;
+  bool OnUnhandledPageKey(content::WebContents* contents,
+                          const input::NativeWebKeyboardEvent& event) override;
+  void OnPageFullscreen(content::WebContents* contents, bool on) override;
+  std::vector<StatusBubble*> PageStatusBubbles() override;
+
+  // A Melon tool page asked for a native menu (its console bridge, as on macOS): `json` is {id, x, y, items}.
+  void ShowToolMenu(content::WebContents* contents, const std::string& json);
+  // A right-click on a tool page that the tool left alone: a tailored menu (Copy, Paste…), not Chrome's page menu.
+  void ShowToolContextMenu(content::WebContents* contents, const std::string& json);
 
   // find_in_page::FindResultObserver:
   void OnFindResultAvailable(content::WebContents* contents) override;
@@ -109,6 +122,26 @@ class ShellView : public views::View,
   void Activate(content::WebContents* contents);
   void CreatePage(const base::DictValue& command);
   void ShowMenu(const base::DictValue& command);
+  // Shows a native menu built from `items` (the bridge's MenuItem rows) at `at` (screen); `picked` gets the chosen
+  // row's depth-first position.
+  void RunMenu(const base::ListValue& items,
+               const gfx::Point& at,
+               base::RepeatingCallback<void(int)> picked,
+               base::RepeatingClosure closed = base::RepeatingClosure());
+  // The shortcut table's entry for a key, if any.
+  struct KeyBinding {
+    std::string id;
+    int key = 0;
+    bool ctrl = false;
+    bool shift = false;
+    bool alt = false;
+    // 0: Melon first, 1: the page first, 2: both (a second press).
+    int priority = 0;
+    bool not_in_terminal = false;
+  };
+  const KeyBinding* MatchKey(content::WebContents* contents,
+                             const input::NativeWebKeyboardEvent& event) const;
+  void SendShortcut(const std::string& name, bool repeat);
   void CheckPasswordPrompts();
 
  public:
@@ -157,7 +190,20 @@ class ShellView : public views::View,
   // Pages that have been asked about saving a password, with what they were asked.
   std::map<std::string, std::string> password_asked_;
   base::RepeatingTimer password_timer_;
-  // The native context menu being shown, if any.
+  // The keys the UI takes (keys.set), and the last Use Both press.
+  std::vector<KeyBinding> keys_;
+  std::string last_both_;
+  base::TimeTicks last_both_at_;
+  base::CancelableTaskTracker history_tracker_;
+  bool launch_sent_ = false;
+  // The page shown edge to edge (a video in full screen), and whether the window was full screen before it.
+  std::string fullscreen_page_;
+  // The UI is lifted over the pages (overlay.set).
+  bool overlay_ = false;
+  bool window_was_fullscreen_ = false;
+  // The native context menu being shown, if any, with its submenus and the rows shown checked.
+  std::vector<std::unique_ptr<ui::SimpleMenuModel>> menu_submodels_;
+  std::set<int> menu_checked_;
   std::unique_ptr<ui::SimpleMenuModel> menu_model_;
   std::unique_ptr<ui::SimpleMenuModel::Delegate> menu_delegate_;
   std::unique_ptr<views::MenuRunner> menu_runner_;

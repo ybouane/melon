@@ -18,9 +18,11 @@ namespace views {
 class Widget;
 }
 
+#include "url/gurl.h"
+
 namespace melon {
 
-// [{id, name, icon (data: URL)}]
+// [{id, name, icon (data: URL), hasOptions}]
 base::ListValue ListExtensionActions(Profile* profile);
 
 // Clicks an extension's action for the tab `active`. `anchor` is in screen coordinates.
@@ -29,6 +31,12 @@ void RunExtensionAction(Profile* profile,
                         const std::string& id,
                         views::Widget* parent,
                         const gfx::Rect& anchor);
+
+// An extension's options page, or an empty URL when it has none.
+GURL ExtensionOptionsPage(Profile* profile, const std::string& id);
+
+// Uninstalls an extension the person added (Remove in its menu).
+void RemoveExtension(Profile* profile, const std::string& id);
 
 }  // namespace melon
 

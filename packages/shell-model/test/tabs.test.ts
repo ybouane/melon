@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leaves } from "../src/panes.js";
-import { emptyTabs, onScreen, reduce, type TabsAction } from "../src/tabs.js";
+import { emptyTabs, onScreen, reduce, sidebarOrder, splitLabel, type TabsAction } from "../src/tabs.js";
 
 const run = (...actions: TabsAction[]) => actions.reduce(reduce, emptyTabs("s"));
 const open = (id: string, extra: object = {}): TabsAction => ({ type: "open", id, url: "u", ...extra });
@@ -129,4 +129,23 @@ test("a split from another device joins tabs this device has", () => {
   // A split naming a tab this device doesn't have is not taken.
   s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: [], goneFolders: [], splits: [{ axis: "vertical", children: [{ tab: "t1" }, { tab: "zz" }], fractions: [0.5, 0.5] }] });
   assert.equal(s.splits.length, 1);
+});
+
+test("the Pinned section lists folders (nested, with their tabs) before loose pinned tabs, as macOS", () => {
+  const state = run(
+    open("a"), open("b"), open("c"), open("d"),
+    { type: "pin", id: "a", pinned: true },
+    { type: "folder.new", id: "f", name: "F", tab: "b" },
+    { type: "folder.new", id: "g", name: "G", tab: "c", parent: "f" },
+  );
+  assert.deepEqual(sidebarOrder(state).map((t) => t.id), ["c", "b", "a", "d"]);
+});
+
+test("a split keeps the name and icon it is given until they are cleared", () => {
+  let state = run(open("a"), open("b"), { type: "split", id: "b", target: "a", edge: "right" }, { type: "split.label", id: "a", name: " Docs " });
+  assert.deepEqual(splitLabel(state, "b"), { name: "Docs", icon: undefined });
+  state = reduce(state, { type: "split.label", id: "b", icon: "📚" });
+  assert.deepEqual(splitLabel(state, "a"), { name: "Docs", icon: "📚" });
+  state = reduce(reduce(state, { type: "split.label", id: "a", name: "" }), { type: "split.label", id: "a", icon: "" });
+  assert.equal(splitLabel(state, "a"), undefined);
 });

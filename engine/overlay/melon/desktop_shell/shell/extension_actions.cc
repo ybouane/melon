@@ -22,6 +22,9 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/icons/extension_icon_set.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
+#include "extensions/common/manifest_handlers/options_page_info.h"
+#include "extensions/browser/extension_registrar.h"
+#include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/mojom/view_type.mojom.h"
 #include "base/memory/raw_ptr.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -132,6 +135,7 @@ base::ListValue ListExtensionActions(Profile* profile) {
     item.Set("id", ext->id());
     item.Set("name", ext->name());
     item.Set("icon", IconOf(*ext));
+    item.Set("hasOptions", extensions::OptionsPageInfo::HasOptionsPage(ext.get()));
     out.Append(std::move(item));
   }
   return out;
@@ -179,6 +183,19 @@ void RunExtensionAction(Profile* profile,
   views::BubbleDialogDelegate::CreateBubbleDeprecated(
       std::move(bubble), views::Widget::InitParams::NATIVE_WIDGET_OWNS_WIDGET)
       ->Show();
+}
+
+GURL ExtensionOptionsPage(Profile* profile, const std::string& id) {
+  const extensions::Extension* ext = Find(profile, id);
+  return ext && extensions::OptionsPageInfo::HasOptionsPage(ext) ? extensions::OptionsPageInfo::GetOptionsPage(ext)
+                                                                 : GURL();
+}
+
+void RemoveExtension(Profile* profile, const std::string& id) {
+  if (auto* registrar = extensions::ExtensionRegistrar::Get(profile)) {
+    std::u16string error;
+    registrar->UninstallExtension(id, extensions::UNINSTALL_REASON_USER_INITIATED, &error);
+  }
 }
 
 }  // namespace melon

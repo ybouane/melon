@@ -32,10 +32,22 @@ export type Command =
   /** `context` is for a tool page (melon://<tool>/): its Space and theme, which the page can't change. */
   | { type: "page.create"; page: PageId; profile: string; url: string; context?: PageContext }
   /**
-   * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position in
-   * `items` (separators count), or does not come if the menu is dismissed.
+   * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position,
+   * counted depth first through the submenus (separators and submenu rows count), or does not come if the menu is
+   * dismissed.
    */
   | { type: "menu.show"; token: string; x: number; y: number; items: readonly MenuItem[] }
+  /**
+   * The keys Melon takes, in the shortcut table's order (Settings ▸ Shortcuts): each sends `shortcut` with its id while
+   * a page has the keyboard. "melon" keys never reach the page; "website" ones go to the page first and come back
+   * only if it doesn't use them; "both" need a second press within 0.45 s when the page uses them.
+   */
+  | { type: "keys.set"; keys: readonly KeyBinding[] }
+  /** The last pages visited in a Space's profile (answered by `history.recent`), newest first. */
+  | { type: "history.recent"; profile: string; max: number }
+  /** Clears the browsing history of a Space's profile. */
+  | { type: "history.clear"; profile: string }
+  | { type: "window.fullscreen" }
   /** Asks for the extensions with a toolbar action in the profile of a page; they come back as `extensions.list`. */
   | { type: "extensions.query"; page: PageId }
   /** Clicks an extension's action for a page. The rectangle is its button, which a popup opens beside. */
@@ -63,10 +75,24 @@ export type Command =
   | { type: "find.start"; page: PageId; text: string; forward: boolean }
   | { type: "find.stop"; page: PageId }
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus"; page: PageId }
+  /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
+  | { type: "app.revealLogs" }
+  /** Asks for the Back and Forward lists (answered by a `page.history` event). */
+  | { type: "page.history.list"; page: PageId }
+  /** Goes to an entry of those lists: `offset` as the list gave it (-1 is one back, 2 two forward). */
+  | { type: "page.history"; page: PageId; offset: number }
+  /** Reload without the cache (Force Reload). */
+  | { type: "page.reload"; page: PageId; bypassCache: true }
+  /** Edit commands on whatever has the keyboard in the page. */
+  | { type: "page.edit"; page: PageId; action: EditAction }
+  /** An extension of a page's profile: open its options page in a tab (`page.open`), or remove it. */
+  | { type: "extension.manage"; page: PageId; id: string; action: "options" | "remove" }
   /** The pages on screen, all of them: a page not listed is hidden. */
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
   /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
-  | { type: "overlay.set"; rect: (Rect & { radius: number }) | null }
+  /** Lifts the UI over the pages; `rect` gets the frosted glass unless `blur` is false; the UI takes the keyboard unless
+   * `focus` is false (a hover-revealed sidebar). null puts the pages back on top. */
+  | { type: "overlay.set"; rect: (Rect & { radius: number }) | null; blur?: boolean; focus?: boolean }
   /** Where the UI has buttons in the title strip; the rest of the strip drags the window. */
   | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
@@ -83,7 +109,7 @@ export type Command =
   | { type: "browser.default" | "browser.makeDefault" }
   /** Chromium's own preferences behind Settings ▸ General (answered by "prefs.state"). */
   | { type: "prefs.get" }
-  | { type: "prefs.set"; name: ChromePref; value: boolean }
+  | { type: "prefs.set"; name: ChromePref | ChromePrivacyPref; value: boolean }
   | { type: "window.material"; material: Material };
 
 export interface PageState {
@@ -95,6 +121,8 @@ export interface PageState {
   /** Playing sound now, and whether the person has muted the tab. */
   audible?: boolean;
   muted?: boolean;
+  /** The page is using the camera, the microphone or capturing the screen now (macOS's TabInfo.isCapturing). */
+  capturing?: { camera?: boolean; microphone?: boolean; screen?: boolean };
   /** The page is served over https. */
   secure?: boolean;
   /** Zoom in percent. */
@@ -103,6 +131,19 @@ export interface PageState {
   permissions?: Record<string, "ask" | "allow" | "block">;
   /** A data: URL, fetched by the native side so the shell UI never loads anything from the web itself. */
   favicon?: string;
+  /** Loading progress, 0…1 (1 when done). */
+  progress?: number;
+  /** The link under the pointer ("" when none), for the bottom-left link pill. */
+  hoverURL?: string;
+  /** The page is in full screen (a video, requestFullscreen): it fills the window and the shell hides its chrome. */
+  fullscreen?: boolean;
+}
+
+/** A row of a page's Back or Forward list. */
+export interface HistoryEntry {
+  offset: number;
+  url: string;
+  title: string;
 }
 
 export interface DownloadState {
@@ -130,7 +171,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
-  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string }[] }
+  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; hasOptions?: boolean }[] }
   | { type: "menu.picked"; token: string; index: number }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
   | { type: "password.save"; page: PageId; site: string; username: string; update: boolean }
@@ -143,15 +184,24 @@ export type Event =
   | { type: "import.done"; ok: boolean }
   | { type: "browser.default"; isDefault: boolean }
   /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
-  | ({ type: "prefs.state" } & Record<ChromePref, boolean>)
+  | ({ type: "prefs.state" } & Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>)
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */
   | { type: "permission.canceled"; id: string }
   /** `reply` is absent when the Core could not be reached. */
   | { type: "core.result"; id: string; reply?: CoreReply }
-  | { type: "shortcut"; name: string }
-  | { type: "window.state"; width: number; height: number; maximized: boolean; active: boolean };
+  /** A key of the table (`keys.set`) or a fixed one ("switcherNext", "switcherPrevious", "ctrlUp"). `repeat` is a held key's
+   * auto-repeat. "keyUp" says Ctrl, Shift or Alt was let go (`key` is its Windows key code). */
+  | { type: "shortcut"; name: string; repeat?: boolean; key?: number }
+  | { type: "history.recent"; profile: string; items: readonly { url: string; title: string }[] }
+  /** An event of the Core's bus (remote status, askpass, approvals, pairing, cloud…), pushed as it happens. */
+  | { type: "core.event"; event: string; payload?: unknown }
+  /** The command line Melon started with (after the program), for the `--melon-*` launch hooks. */
+  | { type: "launch"; args: readonly string[] }
+  | { type: "window.state"; width: number; height: number; maximized: boolean; active: boolean; fullscreen?: boolean }
+  /** A page's Back and Forward lists, nearest first. */
+  | { type: "page.history"; page: PageId; back: HistoryEntry[]; forward: HistoryEntry[] };
 
 export interface Host {
   send(command: Command): void;
@@ -161,9 +211,40 @@ export interface Host {
 
 /** The Chromium preferences Settings shows: Memory Saver unloads tabs left alone; search suggestions as you type. */
 export type ChromePref = "memorySaver" | "searchSuggestions";
+/** Chrome's Privacy switches (Safe Browsing, Translate, Cast); left out of prefs.state when this build lacks them. */
+export type ChromePrivacyPref = "safeBrowsing" | "translate" | "cast";
 
-/** One row of a native context menu. */
-export type MenuItem = { label: string; disabled?: boolean } | { separator: true };
+/**
+ * One row of a native menu: a command, a check item (`checked` set), a submenu (`submenu`), or a separator.
+ * `accelerator` is the key shown at the row's end ("Ctrl+T"); `icon` a PNG data: URL; `destructive` a row that removes
+ * something (macOS draws it red).
+ */
+export type MenuItem =
+  | {
+      label: string;
+      disabled?: boolean;
+      checked?: boolean;
+      accelerator?: string;
+      icon?: string;
+      destructive?: boolean;
+      submenu?: readonly MenuItem[];
+    }
+  | { separator: true };
+
+/** The Edit menu's rows; "find" opens a terminal's own find bar. */
+export type EditAction = "undo" | "redo" | "cut" | "copy" | "paste" | "pasteAndMatchStyle" | "selectAll" | "find";
+
+/** A key Melon takes: a Windows virtual-key code with its modifiers, and who has it first. */
+export interface KeyBinding {
+  id: string;
+  key: number;
+  ctrl?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+  priority: "melon" | "website" | "both";
+  /** Not while a terminal has the keyboard (its Ctrl keys are the shell's). */
+  notInTerminal?: boolean;
+}
 
 export type ImportItem = "favorites" | "history" | "passwords" | "search" | "autofill";
 

@@ -26,6 +26,9 @@
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "url/gurl.h"
 
@@ -126,7 +129,7 @@ void Launch(const std::string& pipe) {
   if (line.HasSwitch("melon-home")) {
     set("MELON_HOME", line.GetSwitchValuePath("melon-home").value());
   }
-  const base::FilePath log = KeyFile().DirName().AppendASCII("core.log");
+  const base::FilePath log = CoreLogFile();
 #if BUILDFLAG(IS_WIN)
   SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
   base::win::ScopedHandle out(::CreateFileW(
@@ -221,6 +224,93 @@ void CallCore(const std::string& method,
           },
           std::move(loader), std::move(factory), std::move(done)),
       kReplyCap);
+}
+
+namespace {
+
+// One long-lived downlink of newline-delimited frames; only bus events ({"t":"evt"}) are handed on, stream data (a
+// terminal's output, an agent's tokens) is dropped unparsed.
+class CoreEvents : public network::SimpleURLLoaderStreamConsumer {
+ public:
+  explicit CoreEvents(CoreEventCallback on_event) : on_event_(std::move(on_event)) {}
+
+  void Open() {
+    auto request = std::make_unique<network::ResourceRequest>();
+    request->url = GURL("melon://app/__melon/events");
+    request->method = "GET";
+    const net::NetworkTrafficAnnotationTag annotation =
+        net::DefineNetworkTrafficAnnotation("melon_shell_core_events", R"cfg(
+          semantics {
+            sender: "Melon shell"
+            description: "The shell listens to the local Melon Core's events (connections, prompts, approvals)."
+            trigger: "The window opens."
+            data: "Event names and their details."
+            destination: LOCAL
+          }
+          policy {
+            cookies_allowed: NO
+            setting: "Internal to Melon; cannot be disabled."
+            policy_exception_justification: "Never leaves the machine."
+          })cfg");
+    buffer_.clear();
+    factory_ = std::make_unique<mojo::Remote<network::mojom::URLLoaderFactory>>(
+        MelonURLLoaderFactory::Create(/*page_key=*/0));
+    loader_ = network::SimpleURLLoader::Create(std::move(request), annotation);
+    loader_->DownloadAsStream(factory_->get(), this);
+  }
+
+  // network::SimpleURLLoaderStreamConsumer:
+  void OnDataReceived(std::string_view data, base::OnceClosure resume) override {
+    buffer_.append(data);
+    size_t start = 0;
+    for (size_t end; (end = buffer_.find('\n', start)) != std::string::npos; start = end + 1) {
+      std::string_view line(buffer_.data() + start, end - start);
+      // Cheap test first: most frames are stream data.
+      if (line.size() < 12 || line.find("\"t\":\"evt\"") == std::string_view::npos) {
+        continue;
+      }
+      std::optional<base::DictValue> frame = base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
+      const std::string* event = frame ? frame->FindString("event") : nullptr;
+      if (event) {
+        base::Value* payload = frame->Find("payload");
+        on_event_.Run(*event, payload ? std::move(*payload) : base::Value());
+      }
+    }
+    buffer_.erase(0, start);
+    // A runaway line (no newline) is not an event worth keeping.
+    if (buffer_.size() > kReplyCap) {
+      buffer_.clear();
+    }
+    std::move(resume).Run();
+  }
+  void OnComplete(bool) override {
+    // The Core is not up yet, or went away: try again shortly.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&CoreEvents::Open, base::Unretained(this)), base::Seconds(2));
+  }
+  void OnRetry(base::OnceClosure start_retry) override { std::move(start_retry).Run(); }
+
+ private:
+  CoreEventCallback on_event_;
+  std::string buffer_;
+  std::unique_ptr<mojo::Remote<network::mojom::URLLoaderFactory>> factory_;
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+};
+
+}  // namespace
+
+void ListenToCore(CoreEventCallback on_event) {
+  // Lives for the process, as the Core does.
+  static base::NoDestructor<std::unique_ptr<CoreEvents>> events;
+  if (*events) {
+    return;
+  }
+  *events = std::make_unique<CoreEvents>(std::move(on_event));
+  (*events)->Open();
+}
+
+base::FilePath CoreLogFile() {
+  return KeyFile().DirName().AppendASCII("core.log");
 }
 
 }  // namespace melon

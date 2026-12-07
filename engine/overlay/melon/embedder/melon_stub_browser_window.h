@@ -77,6 +77,15 @@ class MelonStubBrowserWindow : public BrowserWindow {
   using KeyHook = base::RepeatingCallback<content::KeyboardEventProcessingResult(
       const input::NativeWebKeyboardEvent&)>;
   void SetKeyHook(KeyHook hook) { key_hook_ = std::move(hook); }
+  // A key the page let through (no preventDefault): the shell's shortcuts that let pages have their keys first.
+  using UnhandledKeyHook = base::RepeatingCallback<bool(const input::NativeWebKeyboardEvent&)>;
+  void SetUnhandledKeyHook(UnhandledKeyHook hook) { unhandled_key_hook_ = std::move(hook); }
+  // A page went into or out of full screen (a video, requestFullscreen): the host shows it edge to edge.
+  using FullscreenHook = base::RepeatingCallback<void(content::WebContents*, bool)>;
+  void SetFullscreenHook(FullscreenHook hook) { fullscreen_hook_ = std::move(hook); }
+  // Where Chrome reports the link under the pointer (Browser::UpdateTargetURL asks the window for its status bubbles).
+  using StatusBubblesHook = base::RepeatingCallback<std::vector<StatusBubble*>()>;
+  void SetStatusBubblesHook(StatusBubblesHook hook) { status_bubbles_hook_ = std::move(hook); }
   // The window the host draws in, for what Chrome parents to the browser's window (dialogs, the task manager).
   void SetNativeWindow(gfx::NativeWindow window) { native_window_ = window; }
 
@@ -227,6 +236,9 @@ class MelonStubBrowserWindow : public BrowserWindow {
 
  private:
   KeyHook key_hook_;
+  UnhandledKeyHook unhandled_key_hook_;
+  FullscreenHook fullscreen_hook_;
+  StatusBubblesHook status_bubbles_hook_;
 
 #if !BUILDFLAG(IS_MAC)
   // Browser reports mouse input over a page to this and dereferences it without asking, so there has to be one.
@@ -249,6 +261,8 @@ class MelonStubBrowserWindow : public BrowserWindow {
     bool CanUserExitFullscreen() const override;
 
    private:
+    void NotifyStateChanged();
+
     raw_ptr<MelonStubBrowserWindow> window_;
     bool fullscreen_ = false;
   };

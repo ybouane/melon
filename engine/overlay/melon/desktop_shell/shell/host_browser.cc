@@ -43,6 +43,27 @@ HostBrowser::HostBrowser(Profile* profile, Delegate* delegate)
                    : content::KeyboardEventProcessingResult::NOT_HANDLED;
       },
       weak_factory_.GetWeakPtr()));
+  window->SetUnhandledKeyHook(base::BindRepeating(
+      [](base::WeakPtr<HostBrowser> self,
+         const input::NativeWebKeyboardEvent& event) {
+        return self && self->browser_ &&
+               self->delegate_->OnUnhandledPageKey(
+                   self->browser_->tab_strip_model()->GetActiveWebContents(),
+                   event);
+      },
+      weak_factory_.GetWeakPtr()));
+  window->SetFullscreenHook(base::BindRepeating(
+      [](base::WeakPtr<HostBrowser> self, content::WebContents* contents, bool on) {
+        if (self) {
+          self->delegate_->OnPageFullscreen(contents, on);
+        }
+      },
+      weak_factory_.GetWeakPtr()));
+  window->SetStatusBubblesHook(base::BindRepeating(
+      [](base::WeakPtr<HostBrowser> self) {
+        return self ? self->delegate_->PageStatusBubbles() : std::vector<StatusBubble*>();
+      },
+      weak_factory_.GetWeakPtr()));
   browser_->tab_strip_model()->AddObserver(this);
 }
 

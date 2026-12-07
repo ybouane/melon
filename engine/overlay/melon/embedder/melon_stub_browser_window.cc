@@ -11,6 +11,10 @@
 #include <utility>
 
 #include "build/build_config.h"
+#include "base/functional/bind.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/find_bar/find_bar.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/bubble_anchor_util_views.h"
@@ -203,7 +207,7 @@ void MelonStubBrowserWindow::SetTopControlsGestureScrollInProgress(
     bool in_progress) {}
 
 std::vector<StatusBubble*> MelonStubBrowserWindow::GetStatusBubbles() {
-  return {};
+  return status_bubbles_hook_ ? status_bubbles_hook_.Run() : std::vector<StatusBubble*>();
 }
 
 
@@ -288,7 +292,7 @@ MelonStubBrowserWindow::PreHandleKeyboardEvent(
 
 bool MelonStubBrowserWindow::HandleKeyboardEvent(
     const input::NativeWebKeyboardEvent& event) {
-  return false;
+  return unhandled_key_hook_ && unhandled_key_hook_.Run(event);
 }
 
 
@@ -446,10 +450,36 @@ void MelonStubBrowserWindow::StubExclusiveAccessContext::EnterFullscreen(const u
                                                                          ExclusiveAccessBubbleType,
                                                                          FullscreenTabParams) {
   fullscreen_ = true;
+  if (window_->fullscreen_hook_) {
+    window_->fullscreen_hook_.Run(GetWebContentsForExclusiveAccess(), true);
+  }
+  NotifyStateChanged();
+}
+
+// What BrowserView::FullscreenStateChanged does once the window has changed: the controller then tells the page it
+// entered or left full screen. Later, as Chrome expects (not from inside the controller's own call).
+void MelonStubBrowserWindow::StubExclusiveAccessContext::NotifyStateChanged() {
+  if (!window_->browser_) {
+    return;
+  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> browser) {
+                       if (browser) {
+                         ExclusiveAccessManager::From(browser.get())
+                             ->fullscreen_controller()
+                             ->WindowFullscreenStateChanged();
+                       }
+                     },
+                     window_->browser_->GetWeakPtr()));
 }
 
 void MelonStubBrowserWindow::StubExclusiveAccessContext::ExitFullscreen() {
   fullscreen_ = false;
+  if (window_->fullscreen_hook_) {
+    window_->fullscreen_hook_.Run(GetWebContentsForExclusiveAccess(), false);
+  }
+  NotifyStateChanged();
 }
 
 bool MelonStubBrowserWindow::StubExclusiveAccessContext::IsExclusiveAccessBubbleDisplayed() const {
