@@ -6,11 +6,11 @@ import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 
 /** Chrome's own pages, which Melon reuses. */
 const PAGES: { url: string; title: string; icon: IconName }[] = [
-  { url: "chrome://history", title: "History", icon: "clock" },
+  { url: "chrome://history", title: "History", icon: "clock.arrow.circlepath" },
   { url: "chrome://bookmarks", title: "Bookmarks", icon: "bookmark" },
-  { url: "chrome://downloads", title: "Downloads", icon: "arrow.down" },
-  { url: "chrome://extensions", title: "Extensions", icon: "puzzle" },
-  { url: "chrome://settings", title: "Settings", icon: "gear" },
+  { url: "chrome://downloads", title: "Downloads", icon: "arrow.down.circle" },
+  { url: "chrome://extensions", title: "Extensions", icon: "puzzlepiece.extension" },
+  { url: "chrome://settings", title: "Settings", icon: "gearshape" },
 ];
 
 type Row = {
@@ -27,12 +27,12 @@ type Row = {
 const COMMANDS: { kind: ToolKind; title: string; icon: IconName }[] = [
   { kind: "terminal", title: "New Terminal", icon: "terminal" },
   { kind: "agents", title: "New Agent", icon: "sparkles" },
-  { kind: "git", title: "Source Control (Git)", icon: "branch" },
-  { kind: "files", title: "File Explorer", icon: "folder" },
-  { kind: "notes", title: "Notes", icon: "note" },
+  { kind: "git", title: "Source Control (Git)", icon: "arrow.triangle.branch" },
+  { kind: "files", title: "File Explorer", icon: "folder.fill" },
+  { kind: "notes", title: "Notes", icon: "note.text" },
   { kind: "tasks", title: "Tasks", icon: "checklist" },
-  { kind: "search", title: "Find File…", icon: "magnifyingglass" },
-  { kind: "editor", title: "Editor", icon: "chevron.code" },
+  { kind: "search", title: "Find File…", icon: "folder" },
+  { kind: "editor", title: "Editor", icon: "doc.text" },
 ];
 
 interface Props {
@@ -160,7 +160,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
       }}
     >
       <div className="bar-input">
-        <Icon name="magnifyingglass" size={18} />
+        <Icon name="magnifyingglass" size={18} weight="medium" />
         <input
           autoFocus
           value={text}

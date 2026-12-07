@@ -87,7 +87,7 @@ function FileTile({ name, state }: { name: string; state: DownloadState["state"]
       {state === "active" && <i className="badge spin" />}
       {state === "paused" && (
         <i className="badge paused">
-          <Icon name="pause" size={8} />
+          <Icon name="pause.fill" size={8} />
         </i>
       )}
       {state === "failed" && <i className="badge failed">!</i>}
@@ -122,7 +122,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
           Clear
         </button>
         <button className="round" aria-label="Show Downloads folder" title="Show Downloads folder" onClick={() => act("", "folder")}>
-          <Icon name="folder" size={15} />
+          <Icon name="folder" size={15} weight="medium" />
         </button>
       </header>
       {shown.length === 0 && <p className="empty">No downloads</p>}
@@ -168,26 +168,26 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                     aria-label={d.state === "paused" ? "Resume" : "Pause"}
                     onClick={() => act(d.id, d.state === "paused" ? "resume" : "pause")}
                   >
-                    <Icon name={d.state === "paused" ? "play" : "pause"} size={12} />
+                    <Icon name={d.state === "paused" ? "play.fill" : "pause.fill"} size={12} />
                   </button>
                   <button className="round" aria-label="Cancel" onClick={() => act(d.id, "cancel")}>
-                    <Icon name="xmark" size={11} />
+                    <Icon name="xmark" size={11} weight="bold" />
                   </button>
                 </>
               )}
               {d.state === "failed" && (
                 <>
                   <button className="round" aria-label="Retry" onClick={() => act(d.id, "resume")}>
-                    <Icon name="arrow.clockwise" size={12} />
+                    <Icon name="arrow.clockwise" size={12} weight="bold" />
                   </button>
                   <button className="round" aria-label="Remove" onClick={() => act(d.id, "remove")}>
-                    <Icon name="xmark" size={11} />
+                    <Icon name="xmark" size={11} weight="bold" />
                   </button>
                 </>
               )}
               {d.state === "done" && (
                 <button className="round reveal" aria-label="Show in folder" title="Show in folder" onClick={() => act(d.id, "show")}>
-                  <Icon name="magnifyingglass" size={12} />
+                  <Icon name="magnifyingglass" size={12} weight="bold" />
                 </button>
               )}
             </li>

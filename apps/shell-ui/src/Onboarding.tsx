@@ -1,5 +1,6 @@
 import type { Command, Event, ImportItem, ImportSource } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Icon, type IconName } from "./icons.js";
 
 /**
  * The first-run guide, as on macOS (Onboarding.swift): a 920×640 light glass card in melon.surf's look — Instrument
@@ -19,44 +20,11 @@ const RIND = "#5F6863";
 const RIND_LIGHT = "#3F4744";
 const CREAM = "#A8743F";
 
-// Filled glyphs standing in for the SF Symbols the macOS guide uses, on a 16-unit grid.
-const GLYPHS = {
-  stack: "M8 1.5 15 5 8 8.5 1 5Z M2.6 7.3 8 10l5.4-2.7L15 8 8 11.5 1 8Z M2.6 10.3 8 13l5.4-2.7L15 11 8 14.5 1 11Z",
-  terminal:
-    "M3 2.5h10A1.5 1.5 0 0 1 14.5 4v8a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12V4A1.5 1.5 0 0 1 3 2.5Zm1.2 3.2-.7.7L5.6 8.5 3.5 10.6l.7.7L7 8.5Zm3.3 4.8v1h4v-1Z",
-  sparkles:
-    "M7 1.5 8.4 5.6 12.5 7 8.4 8.4 7 12.5 5.6 8.4 1.5 7 5.6 5.6Z M12.5 10.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6Z",
-  split: "M2.5 2.5h4.8v11H2.5A1 1 0 0 1 1.5 12.5V3.5a1 1 0 0 1 1-1Zm6.2 0h4.8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H8.7Z",
-  drive:
-    "M3.6 3.5h8.8l2.1 5v3a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 11.5v-3Zm-.1 6.3v1.4h1.2V9.8Zm2 0v1.4h1.2V9.8Zm2 0v1.4h1.2V9.8Zm2 0v1.4h1.2V9.8Z",
-  sync: "M8 2.5a5.5 5.5 0 0 1 5 3.2V3.5h1.2v4.4H9.8V6.7h2.2A4.3 4.3 0 0 0 3.7 7.4l-1.2-.2A5.5 5.5 0 0 1 8 2.5Zm-6.2 5.6h4.4v1.2H4a4.3 4.3 0 0 0 8.3-.7l1.2.2A5.5 5.5 0 0 1 3 10.3v2.2H1.8Z",
-  hand: "M5.2 3a.9.9 0 0 1 1.8 0v4h.5V2a.9.9 0 0 1 1.8 0v5h.5V3a.9.9 0 0 1 1.8 0v4.6h.4V5.2a.9.9 0 0 1 1.8 0V10a5 5 0 0 1-5 5h-.4a4.6 4.6 0 0 1-3.8-2L2.3 9.6a.95.95 0 0 1 1.5-1.2L5.2 10Z",
-  check: "M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm3.1 4.4L7 9.5 4.9 7.4l-.9.9 3 3 5-5Z",
-  bookmark: "M4 1.5h8a1 1 0 0 1 1 1v12L8 11.3 3 14.5v-12a1 1 0 0 1 1-1Z",
-  clock: "M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm-.6 3v4.6l3.4 2 .6-1-2.8-1.7V4Z",
-  key: "M10.5 1.5a4 4 0 1 1-1.6 7.7L7.6 10.5H6v1.6H4.4v1.6l-.8.8H1.5v-2.1l5.3-5.3a4 4 0 0 1 3.7-5.6Zm1 2a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z",
-  search: "M7 1.5a5.5 5.5 0 0 1 4.4 8.8l3.4 3.4-1 1-3.4-3.4A5.5 5.5 0 1 1 7 1.5Zm0 1.6a3.9 3.9 0 1 0 0 7.8 3.9 3.9 0 0 0 0-7.8Z",
-  form: "M3 2h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Zm1.5 3v1.3h7V5Zm0 3v1.3h7V8Zm0 3v1.3h4V11Z",
-  globe:
-    "M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm-1.1 1.3A5.8 5.8 0 0 0 2.3 7.3h2.4c.1-1.9.8-3.7 2.2-5Zm2.2 0c1.4 1.3 2.1 3.1 2.2 5h2.4a5.8 5.8 0 0 0-4.6-5ZM8 2.6C6.8 3.8 6 5.4 5.9 7.3h4.2C10 5.4 9.2 3.8 8 2.6ZM2.3 8.7a5.8 5.8 0 0 0 4.6 5c-1.4-1.3-2.1-3.1-2.2-5Zm3.6 0c.1 1.9.9 3.5 2.1 4.7 1.2-1.2 2-2.8 2.1-4.7Zm5.4 0c-.1 1.9-.8 3.7-2.2 5a5.8 5.8 0 0 0 4.6-5Z",
-  link: "M6.6 9.4 9.4 6.6M7.2 4.4l1-1a2.8 2.8 0 0 1 4 4l-1 1M8.8 11.6l-1 1a2.8 2.8 0 0 1-4-4l1-1",
-} as const;
-type GlyphName = keyof typeof GLYPHS;
+// The guide's glyphs are the shell's SF-Symbol-named ones (icons.tsx), as Onboarding.swift draws them.
+type GlyphName = IconName;
 
 function Glyph({ name, size = 16, color }: { name: GlyphName; size?: number; color?: string }) {
-  const stroke = name === "link";
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" style={{ color, flex: "none" }}>
-      <path
-        d={GLYPHS[name]}
-        fill={stroke ? "none" : "currentColor"}
-        fillRule="evenodd"
-        stroke={stroke ? "currentColor" : "none"}
-        strokeWidth={1.6}
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+  return <Icon name={name} size={size} weight="medium" style={{ color, flex: "none" }} />;
 }
 
 const Arrow = ({ dir = "right" }: { dir?: "right" | "left" | "up-right" }) => (
@@ -180,10 +148,10 @@ function Welcome() {
       <div className="ob-chips rise" style={{ animationDelay: "350ms" }}>
         {(
           [
-            ["stack", "Spaces"],
-            ["terminal", "Tools"],
+            ["square.stack.3d.up.fill", "Spaces"],
+            ["terminal.fill", "Tools"],
             ["sparkles", "Agents"],
-            ["split", "Split view"],
+            ["rectangle.split.2x1.fill", "Split view"],
           ] as const
         ).map(([icon, title]) => (
           <span key={title} className="ob-chip">
@@ -209,10 +177,10 @@ function Tile({ icon, tint, size }: { icon: GlyphName; tint: string; size: numbe
 }
 
 const FEATURES: [GlyphName, string, string, string][] = [
-  ["stack", FLESH, "Spaces", "Every project gets its own Space: tabs, color, background and profile, a swipe apart."],
-  ["terminal", RIND, "Tools beside your tabs", "Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH."],
+  ["square.stack.3d.up.fill", FLESH, "Spaces", "Every project gets its own Space: tabs, color, background and profile, a swipe apart."],
+  ["terminal.fill", RIND, "Tools beside your tabs", "Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH."],
   ["sparkles", CREAM, "Agents that know your project", "Claude and Codex work in the Space's folder, with every change shown as it happens."],
-  ["split", RIND_LIGHT, "Split view, your way", "Put pages and tools side by side in any grid. Melon remembers each layout."],
+  ["rectangle.split.2x1.fill", RIND_LIGHT, "Split view, your way", "Put pages and tools side by side in any grid. Melon remembers each layout."],
 ];
 
 function Tour() {
@@ -250,9 +218,9 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
     <div className="ob-step">
       <Title title="Before we begin" subtitle="Melon is free and open source. A few things to know about your data." />
       <div className="ob-card ob-points rise" style={{ animationDelay: "120ms" }}>
-        {point("drive", "Your browsing stays here", "History, tabs, passwords and cookies are kept on this device, encrypted for your Windows account.")}
-        {point("sync", "Sync only if you sign in", "Signing in keeps Spaces and tabs in sync across your devices. You can use Melon without an account.")}
-        {point("hand", "You choose what's shared", "Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on.")}
+        {point("internaldrive.fill", "Your browsing stays here", "History, tabs, passwords and cookies are kept on this device, encrypted for your Windows account.")}
+        {point("arrow.triangle.2.circlepath", "Sync only if you sign in", "Signing in keeps Spaces and tabs in sync across your devices. You can use Melon without an account.")}
+        {point("hand.raised.fill", "You choose what's shared", "Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on.")}
       </div>
       <div className="ob-agree rise" style={{ animationDelay: "200ms" }}>
         <label>
@@ -273,11 +241,11 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
 }
 
 const ITEMS: Record<ImportItem, { icon: GlyphName; title: string; text: string }> = {
-  favorites: { icon: "bookmark", title: "Bookmarks", text: "Into your bookmarks, with all of their folders." },
-  history: { icon: "clock", title: "History", text: "So the address bar suggests the sites you visit." },
-  passwords: { icon: "key", title: "Passwords", text: "Saved sign-ins, kept encrypted on this device." },
-  search: { icon: "search", title: "Search engines", text: "The search engines you added to it." },
-  autofill: { icon: "form", title: "Autofill", text: "Addresses and the entries you typed into forms." },
+  favorites: { icon: "bookmark.fill", title: "Bookmarks", text: "Into your bookmarks, with all of their folders." },
+  history: { icon: "clock.fill", title: "History", text: "So the address bar suggests the sites you visit." },
+  passwords: { icon: "key.fill", title: "Passwords", text: "Saved sign-ins, kept encrypted on this device." },
+  search: { icon: "magnifyingglass", title: "Search engines", text: "The search engines you added to it." },
+  autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", text: "Addresses and the entries you typed into forms." },
 };
 
 export type ImportState = {
@@ -306,7 +274,7 @@ function Importing({ state, pick, toggle }: { state: ImportState; pick(i: number
               <button key={s.index} className={s.index === state.source ? "ob-browser chosen" : "ob-browser"} onClick={() => pick(s.index)}>
                 {s.index === state.source && (
                   <span className="ob-badge">
-                    <Glyph name="check" size={18} />
+                    <Glyph name="checkmark.circle.fill" size={18} />
                   </span>
                 )}
                 <span className={`ob-app ${s.kind}`}>
@@ -329,7 +297,7 @@ function Importing({ state, pick, toggle }: { state: ImportState; pick(i: number
                     <small>{ITEMS[item].text}</small>
                   </span>
                   <span className={state.items.has(item) ? "ob-tick on" : "ob-tick"}>
-                    <Glyph name="check" size={22} />
+                    <Glyph name="checkmark.circle.fill" size={22} />
                   </span>
                 </button>
               ))}
@@ -369,7 +337,7 @@ function Ready({ isDefault, makeDefault, imported }: { isDefault: boolean; makeD
       <div className="rise" style={{ animationDelay: "250ms" }}>
         {isDefault ? (
           <span className="ob-card ob-pill">
-            <Glyph name="check" size={15} color={RIND_LIGHT} />
+            <Glyph name="checkmark.circle.fill" size={15} color={RIND_LIGHT} />
             Melon is your default browser
           </span>
         ) : (

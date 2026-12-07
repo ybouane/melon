@@ -105,7 +105,7 @@ export function Account({ host }: { host: Host }) {
   if (!status.configured)
     return (
       <Card>
-        <Row icon="sync" title="Melon Cloud isn't part of this build" detail="Sync and accounts come with the official Melon from melon.surf." />
+        <Row icon="icloud.slash" title="Melon Cloud isn't part of this build" detail="Sync and accounts come with the official Melon from melon.surf." />
       </Card>
     );
 
@@ -116,7 +116,7 @@ export function Account({ host }: { host: Host }) {
     (label[sync?.state ?? "off"] ?? sync?.state ?? "") + (sync?.message ? ` · ${sync.message}` : "") + (waiting > 0 ? ` · ${waiting} waiting` : "");
   const errorLine = error && (
     <p className="sd-error">
-      <Line name="warning" size={12} /> {error}
+      <Line name="exclamationmark.triangle.fill" size={12} /> {error}
     </p>
   );
 
@@ -127,7 +127,7 @@ export function Account({ host }: { host: Host }) {
           <div className="sd-card sd-pad">
             <div className="sd-hero">
               <span className="sd-hero-icon">
-                <Line name="sync" size={22} />
+                <Line name="arrow.triangle.2.circlepath" size={22} />
               </span>
               <div>
                 <strong>Your Spaces on every device</strong>
@@ -157,7 +157,7 @@ export function Account({ host }: { host: Host }) {
                     void run("cloud.signIn.verify", { code }, () => setCode(""));
                   }}
                 >
-                  <Field value={code} set={setCode} placeholder="123456" icon="key" mono width={170} autoFocus />
+                  <Field value={code} set={setCode} placeholder="123456" icon="number" mono width={170} autoFocus />
                   <SoftButton type="submit" prominent disabled={busy || code.trim().length < 4}>
                     Sign In
                   </SoftButton>
@@ -174,7 +174,7 @@ export function Account({ host }: { host: Host }) {
       </div>
     );
 
-  const deviceIcon = (platform?: string): LineName => (/ios|iphone|android|phone/i.test(platform ?? "") ? "phone" : "laptop");
+  const deviceIcon = (platform?: string): LineName => (/ios|iphone|android|phone/i.test(platform ?? "") ? "iphone" : "laptopcomputer");
   return (
     <div className="sd-stack">
       {errorLine}
@@ -190,7 +190,7 @@ export function Account({ host }: { host: Host }) {
               Sync Now
             </SoftButton>
           </div>
-          <Row icon="sync" title="Sync Spaces, tabs, history, extensions and passwords">
+          <Row icon="arrow.triangle.2.circlepath" title="Sync Spaces, tabs, history, extensions and passwords">
             <Toggle on={!paused} label="Sync" disabled={busy} set={(on) => void run("cloud.sync.pause", { paused: !on })} />
           </Row>
           {vault?.phase === "setup" &&
@@ -201,14 +201,14 @@ export function Account({ host }: { host: Host }) {
                 </SoftButton>
               </Row>
             ) : (
-              <Row icon="key" title="Set up encryption" detail="Your data is encrypted with a key only your devices hold. Create it, and keep the recovery words somewhere safe.">
+              <Row icon="lock.open" title="Set up encryption" detail="Your data is encrypted with a key only your devices hold. Create it, and keep the recovery words somewhere safe.">
                 <SoftButton prominent disabled={busy} onClick={() => void run<{ words: unknown }>("cloud.vault.setup.prepare", {}, (r) => setWords(spaced(r.words)))}>
                   Create the Key
                 </SoftButton>
               </Row>
             ))}
           {vault?.phase === "waiting" && (
-            <Row icon="key" title="Approve this computer on one of your devices" detail={<>They should show these words: <span className="sd-words">{spaced(vault.myWords)}</span></>}>
+            <Row icon="lock.shield" title="Approve this computer on one of your devices" detail={<>They should show these words: <span className="sd-words">{spaced(vault.myWords)}</span></>}>
               <SoftButton disabled={busy} onClick={() => void run("cloud.vault.askAgain")}>
                 Ask Again
               </SoftButton>
@@ -228,8 +228,8 @@ export function Account({ host }: { host: Host }) {
               </SoftButton>
             </form>
           )}
-          {vault?.phase === "ready" && <Row icon="lockshield" title="End-to-end encrypted" detail={`This device has the key.${vault.notice ? ` ${vault.notice}` : ""}`} />}
-          {vault?.failure && <Row icon="warning" iconColor="#FFB86B" title="Encryption" detail={vault.failure} />}
+          {vault?.phase === "ready" && <Row icon="lock.fill" title="End-to-end encrypted" detail={`This device has the key.${vault.notice ? ` ${vault.notice}` : ""}`} />}
+          {vault?.failure && <Row icon="exclamationmark.triangle.fill" iconColor="#FFB86B" title="Encryption" detail={vault.failure} />}
           {vault?.requests?.map((r) => (
             <Row key={r.deviceId} icon="key" title={`${r.name} wants the key`} detail={`Only approve it if it shows these words: ${spaced(r.words)}`}>
               <span className="sd-buttons">

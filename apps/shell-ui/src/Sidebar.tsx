@@ -204,7 +204,7 @@ export function Sidebar(props: Props) {
         className="sound"
         onClick={() => props.mute(id, !state.muted)}
       >
-        <Icon name={state.muted ? "speaker.slash" : "speaker.wave"} size={12} />
+        <Icon name={state.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={12} />
       </button>
     );
   };
@@ -299,10 +299,10 @@ export function Sidebar(props: Props) {
       {target && createPortal(<>
       <div className="controls">
         <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
-          <Icon name="chevron.left" />
+          <Icon name="chevron.backward" />
         </button>
         <button aria-label="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
-          <Icon name="chevron.right" />
+          <Icon name="chevron.forward" />
         </button>
         <button
           aria-label={page?.loading ? "Stop" : "Reload"}
@@ -336,16 +336,16 @@ export function Sidebar(props: Props) {
         <div className="extensions">
           {props.extensions.map((x) => (
             <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
-              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={16} />}
+              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={16} />}
             </button>
           ))}
           <button title="Manage extensions" aria-label="Manage extensions" onClick={props.openExtensions}>
-            <Icon name="puzzle" size={15} />
+            <Icon name="puzzlepiece.extension" size={15} />
           </button>
         </div>
       )}
       <button aria-label="Page controls" title="Page controls" onClick={props.showControls}>
-        <Icon name="sliders" size={17} />
+        <Icon name="slider.horizontal.3" size={17} />
       </button>
       </>, target)}
       {(pinned.length > 0 || folders.length > 0 || dragging) && (
@@ -375,7 +375,7 @@ export function Sidebar(props: Props) {
                 }}
               >
                 <button className="title" onClick={() => dispatch({ type: "folder.toggle", id: f.id })} onDoubleClick={() => setRenaming(f.id)}>
-                  <Icon name="folder" size={16} />
+                  <Icon name="folder.fill" size={16} />
                   {renaming === f.id ? (
                     <input
                       autoFocus
@@ -479,7 +479,7 @@ export function Sidebar(props: Props) {
           title="Archive the tabs above"
           onClick={() => rows.flat().forEach((t) => !isToolURL(t.url) && dispatch({ type: "archive", id: t.id, at: Date.now() }))}
         >
-          <Icon name="archivebox" size={12} /> Clear
+          <Icon name="arrow.down" size={12} /> Clear
         </button>
       )}
       {mediaTab && (
@@ -489,19 +489,19 @@ export function Sidebar(props: Props) {
             <span>{label(mediaTab)}</span>
           </button>
           <button aria-label="Previous" onClick={() => props.media(mediaTab.id, "previous")}>
-            <Icon name="backward.end" size={13} />
+            <Icon name="backward.end.fill" size={13} />
           </button>
           <button
             aria-label={mediaState?.audible ? "Pause" : "Play"}
             onClick={() => props.media(mediaTab.id, mediaState?.audible ? "pause" : "play")}
           >
-            <Icon name={mediaState?.audible ? "pause" : "play"} size={14} />
+            <Icon name={mediaState?.audible ? "pause.fill" : "play.fill"} size={14} />
           </button>
           <button aria-label="Next" onClick={() => props.media(mediaTab.id, "next")}>
-            <Icon name="forward.end" size={13} />
+            <Icon name="forward.end.fill" size={13} />
           </button>
           <button aria-label={mediaState?.muted ? "Unmute tab" : "Mute tab"} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
-            <Icon name={mediaState?.muted ? "speaker.slash" : "speaker.wave"} size={13} />
+            <Icon name={mediaState?.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={13} />
           </button>
           <button aria-label="Close player" onClick={() => setDismissed(true)}>
             <Icon name="xmark" size={11} />

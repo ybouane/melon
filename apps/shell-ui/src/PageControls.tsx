@@ -4,11 +4,11 @@ import { Icon, type IconName } from "./icons.js";
 
 type Choice = "ask" | "allow" | "block";
 const PERMISSIONS: { kind: string; name: string; icon: IconName }[] = [
-  { kind: "camera", name: "Camera", icon: "camera" },
+  { kind: "camera", name: "Camera", icon: "video" },
   { kind: "microphone", name: "Microphone", icon: "mic" },
   { kind: "location", name: "Location", icon: "location" },
   { kind: "notifications", name: "Notifications", icon: "bell" },
-  { kind: "clipboard", name: "Clipboard", icon: "clipboard" },
+  { kind: "clipboard", name: "Clipboard", icon: "doc.on.clipboard" },
 ];
 
 interface Props {
@@ -41,7 +41,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
     <div ref={ref} className="controls-pop" role="dialog" aria-label="Page controls">
       <div className="quick">
         <button aria-label="Share" title="Copy link" disabled={!web} onClick={props.share}>
-          <Icon name="share" size={18} />
+          <Icon name="square.and.arrow.up" size={18} />
         </button>
         <button aria-label="Screenshot" title="Screenshot" disabled={!hasPage} onClick={props.screenshot}>
           <Icon name="camera" size={18} />
@@ -50,45 +50,45 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
           <Icon name="record.circle" size={18} />
         </button>
         <button aria-label="Developer Tools" title="Developer Tools (F12)" disabled={!hasPage} onClick={props.devtools}>
-          <Icon name="chevron.code" size={18} />
+          <Icon name="chevron.left.forwardslash.chevron.right" size={18} />
         </button>
       </div>
       <h6>Extensions</h6>
       <div className="exts">
         {props.extensions.length === 0 ? (
           <span className="none">
-            <Icon name="puzzle" size={14} /> No extensions
+            <Icon name="puzzlepiece.extension" size={14} /> No extensions
           </span>
         ) : (
           props.extensions.map((x) => (
             <button key={x.id} className="tile" title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
-              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzle" size={18} />}
+              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={18} />}
             </button>
           ))
         )}
         <button className="add" aria-label="Add extensions" title="Extensions" onClick={props.openExtensions}>
-          <Icon name="plus" size={14} />
+          <Icon name="plus" size={14} weight="medium" />
         </button>
       </div>
       <hr />
       <h6>Page</h6>
       <div className="row">
-        <Icon name="textformat" size={15} />
+        <Icon name="textformat.size" size={15} />
         <span className="label">Zoom</span>
         <span className="zoom">
           <button aria-label="Zoom out" onClick={() => props.zoom("out")}>
-            <Icon name="minus" size={12} />
+            <Icon name="minus" size={12} weight="medium" />
           </button>
           <button className="pct" aria-label="Reset zoom" onClick={() => props.zoom("reset")}>
             {page.zoom ?? 100}%
           </button>
           <button aria-label="Zoom in" onClick={() => props.zoom("in")}>
-            <Icon name="plus" size={12} />
+            <Icon name="plus" size={12} weight="medium" />
           </button>
         </span>
       </div>
       <button className="row tap" disabled={!web} onClick={props.viewSource}>
-        <Icon name="chevron.code" size={15} />
+        <Icon name="chevron.left.slash.chevron.right" size={15} />
         <span className="label">View Source</span>
       </button>
       <button className="row tap" disabled={!hasPage} onClick={props.print}>
@@ -103,7 +103,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
             <span className="label">Site permissions</span>
             {!showAll && decided.length === 0 && <span className="faint">Default</span>}
             <span className={showAll ? "chev open" : "chev"}>
-              <Icon name="chevron.right" size={10} />
+              <Icon name="chevron.right" size={10} weight="semibold" />
             </span>
           </button>
           {shown.map((p) => {
@@ -130,7 +130,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
       <hr />
       <div className="foot">
         <span className={page.secure ? "sec ok" : local ? "sec" : hasPage ? "sec warn" : "sec"}>
-          <Icon name={page.secure ? "lock" : local ? "globe" : "warning"} size={12} />
+          <Icon name={page.secure ? "lock.fill" : local ? "house" : "exclamationmark.triangle.fill"} size={12} />
           {page.secure ? "Secure" : local ? "Local page" : hasPage ? "Not Secure" : "—"}
           {hasPage && (
             <span className="faint">

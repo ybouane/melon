@@ -5,11 +5,11 @@
 export const TOOLS = [
   { kind: "terminal", name: "Terminal", icon: "terminal" },
   { kind: "agents", name: "Agent", icon: "sparkles" },
-  { kind: "editor", name: "Editor", icon: "chevron.code" },
+  { kind: "editor", name: "Editor", icon: "doc.text" },
   { kind: "files", name: "Files", icon: "folder" },
-  { kind: "git", name: "Git", icon: "branch" },
+  { kind: "git", name: "Git", icon: "arrow.triangle.branch" },
   { kind: "search", name: "Search", icon: "magnifyingglass" },
-  { kind: "notes", name: "Notes", icon: "note" },
+  { kind: "notes", name: "Notes", icon: "note.text" },
   { kind: "tasks", name: "Tasks", icon: "checklist" },
 ] as const;
 

@@ -117,7 +117,7 @@ export function AgentsPane({ host }: { host: Host }) {
   };
 
   const external = clients.filter((c) => c.kind === "external" && !c.revokedAt);
-  const command = (title: string, key: string, icon: "terminal" | "code", text: string | null | undefined) => (
+  const command = (title: string, key: string, icon: "terminal" | "chevron.left.forwardslash.chevron.right", text: string | null | undefined) => (
     <Row icon={icon} title={title} detail={text ? <span className="sd-command">{text}</span> : "Melon couldn't find its MCP bridge in this build."}>
       {text && <SoftButton onClick={() => copy(text, key)}>{copied === key ? "Copied" : "Copy"}</SoftButton>}
     </Row>
@@ -134,7 +134,7 @@ export function AgentsPane({ host }: { host: Host }) {
       >
         <Card>
           {command("Claude Code", "claude", "terminal", info?.claudeCode)}
-          {command("Codex", "codex", "code", info?.codexToml)}
+          {command("Codex", "codex", "chevron.left.forwardslash.chevron.right", info?.codexToml)}
         </Card>
       </Section>
       <Section
@@ -162,9 +162,9 @@ export function AgentsPane({ host }: { host: Host }) {
               </Row>
             );
           })}
-          {external.length === 0 && pairings.length === 0 && <Row icon="personkey" title="No clients yet" detail="Clients you allow or add appear here." />}
+          {external.length === 0 && pairings.length === 0 && <Row icon="person.badge.key" title="No clients yet" detail="Clients you allow or add appear here." />}
           {external.map((c) => (
-            <Row key={c.clientId} icon="personkey" title={c.label} detail={`${accessTitle(c.access)} · ${c.lastUsedAt ? `last used ${ago(c.lastUsedAt)}` : "not used yet"}`}>
+            <Row key={c.clientId} icon="person.badge.key" title={c.label} detail={`${accessTitle(c.access)} · ${c.lastUsedAt ? `last used ${ago(c.lastUsedAt)}` : "not used yet"}`}>
               <SoftButton destructive onClick={() => void call("agentMcp.revoke", { clientId: c.clientId })}>
                 Remove
               </SoftButton>
@@ -194,7 +194,7 @@ export function AgentsPane({ host }: { host: Host }) {
         )}
         {error && (
           <p className="sd-error">
-            <Line name="warning" size={12} /> {error}
+            <Line name="exclamationmark.triangle.fill" size={12} /> {error}
           </p>
         )}
       </Section>

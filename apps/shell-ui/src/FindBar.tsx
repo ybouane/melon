@@ -15,7 +15,7 @@ export const FindBar = forwardRef<HTMLDivElement, Props>(function FindBar({ matc
   const [text, setText] = useState("");
   return (
     <div ref={ref} className="findbar" role="search" style={at}>
-      <Icon name="magnifyingglass" size={13} />
+      <Icon name="magnifyingglass" size={13} weight="medium" />
       <input
         autoFocus
         value={text}
@@ -40,10 +40,10 @@ export const FindBar = forwardRef<HTMLDivElement, Props>(function FindBar({ matc
         {text && matches === 0 ? "No matches" : ""}
       </span>
       <button aria-label="Previous match" onClick={() => search(text, false)}>
-        <Icon name="chevron.up" size={12} />
+        <Icon name="chevron.up" size={12} weight="semibold" />
       </button>
       <button aria-label="Next match" onClick={() => search(text, true)}>
-        <Icon name="chevron.down" size={12} />
+        <Icon name="chevron.down" size={12} weight="semibold" />
       </button>
       <button aria-label="Close find bar" onClick={close}>
         <Icon name="xmark" size={12} />
