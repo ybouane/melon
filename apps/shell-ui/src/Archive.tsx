@@ -1,45 +1,83 @@
 import type { Archived } from "@melon/shell-model";
 import { forwardRef, useState } from "react";
-import { Favicon, Icon } from "./icons.js";
+import { Icon } from "./icons.js";
 
 interface Props {
+  /** Beside the Space tile, growing up (App's archiveAt). */
+  at?: { left: number; bottom: number };
+  /** The Space's archived tabs, newest first. */
   items: readonly Archived[];
   open(id: string): void;
+  remove(id: string): void;
   clear(): void;
 }
 
-const host = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/.*$/, "");
-const when = (at: number) => {
-  const hours = Math.round((Date.now() - at) / 3600_000);
-  return hours < 1 ? "Just now" : hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname || url;
+  } catch {
+    return url;
+  }
 };
 
-/** Tabs put away, newest first; choosing one opens it again. */
-export const Archive = forwardRef<HTMLDivElement, Props>(function Archive({ items, open, clear }, ref) {
+/** "1 hour ago", "2 days ago", as RelativeDateTimeFormatter writes it. */
+const ago = (at: number) => {
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
+  const s = Math.round((at - Date.now()) / 1000);
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  for (const [unit, size] of units) if (Math.abs(s) >= size) return rtf.format(Math.round(s / size), unit);
+  return rtf.format(s, "second");
+};
+
+/** The Archive panel, as macOS's ArchivePopover: "Archive" and Clear, a search field, then the Space's archived tabs
+ *  (globe, title, "host · when", ✕); choosing one opens it again. */
+export const Archive = forwardRef<HTMLDivElement, Props>(function Archive({ at, items, open, remove, clear }, ref) {
   const [query, setQuery] = useState("");
-  const shown = items.filter((a) => `${a.title} ${a.url}`.toLowerCase().includes(query.toLowerCase())).slice(0, 40);
+  const q = query.trim().toLowerCase();
+  const shown = q ? items.filter((a) => a.title.toLowerCase().includes(q) || a.url.toLowerCase().includes(q)) : items;
   return (
-    <div ref={ref} className="downloads archive" role="dialog" aria-label="Archived tabs">
-      <h3>Archived tabs</h3>
-      <input autoFocus placeholder="Search archived tabs" value={query} onChange={(e) => setQuery(e.target.value)} />
-      {shown.length === 0 && <p className="empty">{items.length ? "No matches" : "Nothing archived yet"}</p>}
-      <ul>
-        {shown.map((a) => (
-          <li key={a.id}>
-            <Favicon src={a.icon} size={18} />
-            <button className="what" onClick={() => open(a.id)}>
-              <strong>{a.title || host(a.url)}</strong>
-              <small>
-                {host(a.url)} · {when(a.at)}
-              </small>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {items.length > 0 && (
-        <button className="wide" onClick={clear}>
-          <Icon name="xmark" size={11} /> Clear archive
-        </button>
+    <div ref={ref} className="downloads archive" role="dialog" aria-label="Archive" style={at}>
+      <header>
+        <h3>Archive</h3>
+        {shown.length > 0 && (
+          <button className="clear" onClick={clear}>
+            Clear
+          </button>
+        )}
+      </header>
+      <input autoFocus placeholder="Search archived tabs" aria-label="Search archived tabs" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <hr />
+      {shown.length === 0 ? (
+        <p className="empty">
+          {query ? (
+            "No matches"
+          ) : (
+            <>
+              Nothing archived yet.
+              <br />
+              Tabs you leave alone are archived automatically.
+            </>
+          )}
+        </p>
+      ) : (
+        <ul>
+          {shown.map((a) => (
+            <li key={a.id}>
+              <button className="what" aria-label={`Reopen ${a.title || a.url}`} onClick={() => open(a.id)}>
+                <Icon name="globe" size={13} />
+                <span>
+                  <strong>{a.title || a.url}</strong>
+                  <small>
+                    {host(a.url)} · {ago(a.at)}
+                  </small>
+                </span>
+              </button>
+              <button className="x" title="Remove from archive" aria-label="Remove from archive" onClick={() => remove(a.id)}>
+                <Icon name="xmark" size={9} weight="semibold" />
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

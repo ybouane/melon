@@ -34,7 +34,7 @@ interface Props {
 
 /** Back / Forward's history list (HistoryMenu): on right-click, or on a long press like Chrome; the press then
  *  doesn't also navigate. */
-function useHistoryMenu(open: ((dir: "back" | "forward", at: { clientX: number; clientY: number }) => void) | undefined) {
+export function useHistoryMenu(open: ((dir: "back" | "forward", at: { clientX: number; clientY: number }) => void) | undefined) {
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const held = useRef(false);
   return (dir: "back" | "forward") => ({

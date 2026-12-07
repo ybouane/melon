@@ -1,6 +1,7 @@
 import type { DownloadState } from "@melon/bridge";
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
+import type { MenuEntry } from "./menu.js";
 
 type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder";
 
@@ -9,6 +10,35 @@ interface Props {
   /** Where it opens: under the downloads button (App's anchorFor). */
   at?: { left: number; top: number };
   act(id: string, action: Action): void;
+  /** A native menu at the pointer (a row's right-click). */
+  menu?(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
+}
+
+/** The row's right-click menu (DownloadsPopover.menu): what applies to the download in its current state. Open With…,
+ *  Share, Copy (the file), Open Source Page and Move to Recycle Bin wait for the engine (no download.act for them yet). */
+export function downloadMenu(d: DownloadState, act: (id: string, action: Action) => void): MenuEntry[] {
+  const file = d.state === "done" && !!d.path;
+  const going = d.state === "active" || d.state === "paused";
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
+  const out: MenuEntry[] = [];
+  if (file) {
+    out.push({ label: "Open", icon: "arrow.up.right", run: () => act(d.id, "open") });
+    out.push({ label: "Show in folder", icon: "folder", run: () => act(d.id, "show") });
+    out.push(null);
+  } else if (going) {
+    out.push(
+      d.state === "paused"
+        ? { label: "Resume", icon: "play.fill", run: () => act(d.id, "resume") }
+        : { label: "Pause", icon: "pause.fill", run: () => act(d.id, "pause") },
+    );
+    out.push({ label: "Cancel", icon: "xmark", run: () => act(d.id, "cancel") }, null);
+  } else if (d.state === "failed") {
+    out.push({ label: "Retry", icon: "arrow.clockwise", run: () => act(d.id, "resume") }, null);
+  }
+  out.push({ label: "Copy Download Link", icon: "link", disabled: !d.url, run: () => copy(d.url) });
+  if (file) out.push({ label: "Copy Path", icon: "text.cursor", run: () => copy(d.path) });
+  if (!going) out.push(null, { label: "Remove from List", icon: "minus", keys: "Delete", run: () => act(d.id, "remove") });
+  return out;
 }
 
 /** Sizes as macOS writes them (ByteCountFormatter, file style): "1 byte", "12 KB", "201.3 MB", "1.07 GB". */
@@ -102,8 +132,11 @@ export function FileTile({ name, state, progress }: { name: string; state: Downl
 }
 
 /** The downloads popover, as macOS's: a summary, Clear and the folder, then each download with what can be done. */
-export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act, at }, ref) {
+export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ items, act, at, menu }, ref) {
   const [selected, setSelected] = useState<string>();
+  // The keys work at once (↑ ↓, Return, Delete): the list takes the keyboard when it opens.
+  const root = useRef<HTMLDivElement | null>(null);
+  useEffect(() => root.current?.focus({ preventScroll: true }), []);
   // Clear fades the finished rows out over 0.18 s before they leave the list, as macOS's Clear does.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const speedOf = useSpeeds(items);
@@ -118,7 +151,11 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
         : "";
   return (
     <div
-      ref={ref}
+      ref={(el) => {
+        root.current = el;
+        if (typeof ref === "function") ref(el);
+        else if (ref) ref.current = el;
+      }}
       className="dl-pop panel-glass"
       role="dialog"
       aria-label="Downloads"
@@ -199,6 +236,19 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                 // A click opens a finished file, as on macOS; anything else is just chosen.
                 setSelected(d.id);
                 if (d.state === "done") act(d.id, "open");
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setSelected(d.id);
+                menu?.(e, downloadMenu(d, act));
+              }}
+              // A finished file drags out as the file (Explorer, a mail, a chat), as the Mac's row does.
+              draggable={d.state === "done" && !!d.path}
+              onDragStart={(e) => {
+                const url = `file:///${d.path.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+                e.dataTransfer.setData("DownloadURL", `application/octet-stream:${d.name}:${url}`);
+                e.dataTransfer.setData("text/uri-list", url);
+                e.dataTransfer.effectAllowed = "copy";
               }}
             >
               <FileTile name={d.name} state={d.state} progress={d.total > 0 ? d.received / d.total : 0} />

@@ -1185,7 +1185,7 @@
   text-decoration: underline;
 }
 
-/* ── Archive (ArchivePopover: an InWindowPanel, 320 wide, on the same frosted glass as the other panels) ───────── */
+/* ── Archive (ArchivePopover: an InWindowPanel filled with the sidebar's top colour, so opaque; measured 28,28,32) ── */
 
 .downloads.archive {
   position: fixed;
@@ -1195,8 +1195,7 @@
   padding: 12px 10px 6px;
   border-radius: var(--m-radius-popover);
   color: var(--m-color-text);
-  background: color-mix(in srgb, var(--frost-panel) calc(var(--frost-panel-alpha) * 100%), transparent);
-  backdrop-filter: var(--glass-filter);
+  background: var(--m-color-sidebar-top);
   box-shadow:
     var(--m-shadow-popover),
     var(--glass-rim);
@@ -1206,59 +1205,32 @@
     animation: panel-in var(--m-motion-panel-in-duration) var(--m-motion-panel-in-easing);
   }
 }
+.downloads.archive header {
+  display: flex;
+  align-items: center;
+  padding: 0 2px 8px;
+}
 .downloads.archive h3 {
-  margin: 0 2px 8px;
+  flex: 1;
+  margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
-.downloads.archive .empty {
-  margin: 20px 4px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--m-color-text-muted);
-}
-.downloads.archive ul {
-  margin: 0;
+.downloads.archive header .clear {
   padding: 0;
-  list-style: none;
-  max-height: 340px;
-  overflow-y: auto;
-}
-.downloads.archive li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-}
-.downloads.archive .what {
-  flex: 1;
-  min-width: 0;
-}
-.downloads.archive strong,
-.downloads.archive small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.downloads.archive strong {
-  font-size: 12.5px;
-  font-weight: 500;
-}
-.downloads.archive small {
   font-size: 11px;
   color: var(--m-color-text-muted);
+  background: none;
 }
-.downloads.archive li:hover {
-  border-radius: 8px;
-  background: var(--m-color-elevated-hover);
+.downloads.archive header .clear:hover {
+  color: var(--m-color-text);
 }
-
 .downloads.archive input {
   width: 100%;
   box-sizing: border-box;
   margin: 0 0 8px;
-  padding: 5px 8px;
+  height: 22px;
+  padding: 0 7px;
   border-radius: 6px;
   font: inherit;
   font-size: 12px;
@@ -1267,22 +1239,85 @@
   border: 0;
   box-shadow: inset 0 0 0 0.5px var(--m-color-raised-border);
 }
-.downloads.archive li button.what {
-  background: none;
-  text-align: left;
-  padding: 0;
+.downloads.archive hr {
+  margin: 0 -10px;
+  border: 0;
+  border-top: 1px solid var(--m-color-separator);
 }
-.downloads.archive .wide {
-  width: 100%;
-  margin-top: 6px;
-  padding: 6px;
-  font-size: 11px;
+.downloads.archive .empty {
+  margin: 0;
+  padding: 26px 12px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.35;
   color: var(--m-color-text-muted);
+}
+.downloads.archive ul {
+  margin: 0 -4px;
+  padding: 6px 0 0;
+  list-style: none;
+  max-height: 340px;
+  overflow-y: auto;
+}
+/* A row: globe, title (12) and "host · when" (10, faint), ✕ (9) — padding 8 × 6, 2 apart. */
+.downloads.archive li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 2px;
+  border-radius: 8px;
+}
+.downloads.archive li:hover {
+  background: var(--m-color-elevated-hover);
+}
+.downloads.archive .what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  text-align: left;
+  color: var(--m-color-text);
   background: none;
 }
-.downloads.archive .wide:not(:disabled):hover {
+.downloads.archive .what > svg {
+  flex: none;
+  width: 18px;
+  color: var(--m-color-text-muted);
+}
+.downloads.archive .what > span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.downloads.archive strong,
+.downloads.archive small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.downloads.archive strong {
+  font-size: 12px;
+  font-weight: 400;
+}
+.downloads.archive small {
+  font-size: 10px;
+  color: var(--m-color-text-faint);
+}
+.downloads.archive .x {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--m-color-text-faint);
+  background: none;
+}
+.downloads.archive .x:hover {
   color: var(--m-color-text);
-  background: var(--m-color-elevated-hover);
 }
 
 /* ── Find bar (FindBarView: a 360 × 40 capsule, veil 0.84, radius 12) ─────────────────────────────────────────── */
@@ -1751,6 +1786,18 @@
   box-shadow:
     0 0 0 2px rgb(255 255 255 / 55%),
     0 1px 3px rgb(0 0 0 / 25%);
+}
+/* A start tab's card: its start page at the content area's size, scaled down from the top left, on the Space's surface. */
+.switcher .thumb {
+  position: relative;
+}
+.switcher .thumb .start-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  background: var(--surface);
 }
 .switcher .thumb img {
   width: 100%;

@@ -12,6 +12,7 @@ import { EditPinned } from "./menus/EditPinned.js";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
+import { locationForEdit } from "./spaceLocation.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
@@ -32,7 +33,7 @@ import { Downloads } from "./Downloads.js";
 import { DownloadFly, DownloadToast, FLY_MS } from "./DownloadArrival.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { FindBar } from "./FindBar.js";
-import { ToolbarContext } from "./Toolbar.js";
+import { ToolbarContext, useHistoryMenu } from "./Toolbar.js";
 import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
 import { runOf, useAgentFeed } from "./agentBadges.js";
 import { FilePicker } from "./FilePicker.js";
@@ -62,6 +63,14 @@ const holeOf = (panes: readonly { x: number; y: number; width: number; height: n
 };
 /** Where a panel opens from its button, as InWindowPanel: right-aligned under it 10 below, or beside a button too far
  * left for that (the sidebar's). */
+/** The Archive's place, as InWindowPanel puts it from the Space tile at the sidebar's foot: beside the tile (it is too
+ *  near the left edge to sit under it), growing up from the tile's bottom edge. */
+const archiveAt = () => {
+  const tile = [...document.querySelectorAll<HTMLElement>(".sw-tile.on, .sw-tile")].find((e) => e.getBoundingClientRect().width > 0);
+  if (!tile) return undefined;
+  const a = tile.getBoundingClientRect();
+  return { left: a.right + 8, bottom: window.innerHeight - a.bottom };
+};
 const anchorFor = (selector: string, width: number) => {
   const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0);
   if (!el) return undefined;
@@ -81,9 +90,8 @@ const BAR_RADIUS = 12;
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
 
-/** The hovered-link pill needs the UI over the page without taking its mouse; the engine's overlay.set has no
- *  pass-through yet, and a raised UI would end the very hover that shows it. On once the engine has `passthrough`. */
-const HOVER_PILL = false;
+/** The hovered-link pill: the UI raised over the page with `passthrough`, so it takes neither the mouse nor the keys. */
+const HOVER_PILL = true;
 
 export function App({ host }: { host: Host }) {
   const { spaces: coreSpaces, create, update, remove, reload } = useSpaces(host);
@@ -161,6 +169,8 @@ export function App({ host }: { host: Host }) {
     reducedTransparency,
   );
   const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
+  // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
+  useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
   // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
   const material: Material = background.style === "glass" ? settings.material : "none";
   useEffect(() => host.send({ type: "window.material", material }), [host, material]);
@@ -565,6 +575,8 @@ export function App({ host }: { host: Host }) {
     const menu = value("--melon-show-menu");
     if (menu === "main") setTimeout(() => void menus.openMainMenu({ clientX: 172, clientY: 44 }), 600);
   });
+  // Back / Forward's history list on the pane headers' buttons too (right-click or a long press).
+  const paneHistory = useHistoryMenu(menus.ctx.backForwardMenu);
 
   useEffect(() => setQuitHud(menus.holding), [menus.holding]);
   // A private window opens on the command bar; so does New Blank Window, with the sidebar hidden (macOS).
@@ -780,10 +792,10 @@ export function App({ host }: { host: Host }) {
             >
               {current && (
                 <>
-                  <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })}>
+                  <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })} {...paneHistory("back")}>
                     <Icon name="chevron.backward" size={13} weight="medium" />
                   </button>
-                  <button aria-label="Forward" title="Forward" disabled={!pages[p.tab]?.canGoForward} onClick={() => command({ type: "page.forward", page: p.tab })}>
+                  <button aria-label="Forward" title="Forward" disabled={!pages[p.tab]?.canGoForward} onClick={() => command({ type: "page.forward", page: p.tab })} {...paneHistory("forward")}>
                     <Icon name="chevron.forward" size={13} weight="medium" />
                   </button>
                   <button
@@ -903,6 +915,7 @@ export function App({ host }: { host: Host }) {
               setShowSettings(false);
               openTab(url, "tab");
             }}
+            reportProblem={() => setFeedback({ kind: "bug", picture: activeId ? thumbs[activeId] : undefined })}
           />
         </>
       )}
@@ -938,6 +951,7 @@ export function App({ host }: { host: Host }) {
             at={anchor}
             items={downloads}
             act={(id, action) => host.send({ type: "download.act", id, action })}
+            menu={(at, entries) => showMenu(command, at, entries)}
           />
         </>
       )}
@@ -1032,12 +1046,14 @@ export function App({ host }: { host: Host }) {
           <div className="scrim" onPointerDown={() => setShowArchive(false)} />
           <Archive
             ref={card}
-            items={tabs.archive}
+            at={archiveAt()}
+            items={tabs.archive.filter((a) => a.space === tabs.space)}
             open={(id) => {
               dispatch({ type: "unarchive", id, tab: crypto.randomUUID() });
               setShowArchive(false);
             }}
-            clear={() => dispatch({ type: "archive.clear" })}
+            remove={(id) => dispatch({ type: "archive.remove", id })}
+            clear={() => dispatch({ type: "archive.clear", space: tabs.space })}
           />
         </>
       )}
@@ -1122,7 +1138,21 @@ export function App({ host }: { host: Host }) {
             return t ? (
               <div key={id} className={i === switcher.at ? "chosen" : undefined} role="option" aria-selected={i === switcher.at}>
                 <span className="thumb">
-                  {thumbs[id] ? <img src={thumbs[id]} alt="" /> : tool ? <Icon name={tool.icon} size={28} /> : <Favicon src={t.icon} size={28} />}
+                  {thumbs[id] ? (
+                    <img src={thumbs[id]} alt="" />
+                  ) : isStartURL(t.url) && area.width ? (
+                    // A start tab has no page to capture: its start page, drawn small (the Mac's snapshot of it).
+                    <span
+                      className="start-thumb"
+                      style={{ width: area.width, height: area.height, transform: `scale(${Math.max(168 / area.width, 104 / area.height)})` }}
+                    >
+                      <StartPage search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={() => {}} />
+                    </span>
+                  ) : tool ? (
+                    <Icon name={tool.icon} size={28} />
+                  ) : (
+                    <Favicon src={t.icon} size={28} />
+                  )}
                 </span>
                 <span className="name">
                   {tool ? <Icon name={tool.icon} size={14} /> : <Favicon src={t.icon} size={14} />}
@@ -1199,8 +1229,14 @@ export function App({ host }: { host: Host }) {
                 setBar(null);
               }}
               save={(input) => {
+                const editing = spaces.find((x) => x.id === bar.id);
                 const done = bar.id
-                  ? update(bar.id, patchOf(input))
+                  ? (async () => {
+                      const patch = patchOf(input);
+                      // A location chosen here is the newest for every device of the account (spaceLocation.ts).
+                      const location = patch.folder !== undefined ? await locationForEdit(host, editing, bar.id!, patch.folder) : undefined;
+                      return update(bar.id!, location ? { ...patch, location } : patch);
+                    })()
                   : create(input).then((made) => dispatch({ type: "space", space: made.id }));
                 done.catch((error) => console.error(error));
                 setPreview(undefined);
@@ -1244,7 +1280,7 @@ export function App({ host }: { host: Host }) {
               }}
               // Find File… is Melon's file picker, as on macOS.
               openTool={(kind, how) => (kind === "search" && space?.folder ? setPicker(true) : openTab(toolURL(kind), how))}
-              peek={(url) => activeId && command({ type: "page.peek", page: activeId, url })}
+              peek={(url, ask) => activeId && command({ type: "page.peek", page: activeId, url, ...(ask ? { ask } : {}) })}
               ask={settings.askProvider}
             />
           )}

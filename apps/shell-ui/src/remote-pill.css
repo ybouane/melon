@@ -1,0 +1,193 @@
+/* The connection card under the sidebar's connection pill (SidebarView.swift ConnectionTipCard in HoverTip.swift's
+   HoverTipCard: 14×12 padding, 200…300 wide, radius 12, popover glass under 25% window colour, a 0.5 hairline). */
+.conn-tip {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: var(--m-metric-hover-tip-min-width);
+  max-width: var(--m-metric-hover-tip-max-width);
+  padding: var(--m-metric-hover-tip-padding-y) var(--m-metric-hover-tip-padding-x);
+  border-radius: var(--m-radius-hover-tip);
+  background: rgb(58 58 60 / 88%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 0.5px var(--m-color-hover-tip-stroke),
+    0 8px 24px rgb(0 0 0 / 30%);
+  color: rgb(255 255 255 / 92%);
+  font-family: var(--m-font-system);
+  line-height: 1.2;
+  pointer-events: none;
+  animation: ct-in 0.16s ease-out;
+}
+@keyframes ct-in {
+  from {
+    opacity: 0;
+  }
+}
+/* Out in 0.12 s (HoverTip.hide). */
+.conn-tip.leaving {
+  opacity: 0;
+  transition: opacity 0.12s ease-in;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conn-tip {
+    animation: none;
+  }
+}
+.ct-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ct-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.ct-titles {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ct-titles strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-titles > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+}
+.ct-titles i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.ct-titles b {
+  font-weight: 500;
+}
+.ct-titles em {
+  font-style: normal;
+  color: rgb(255 255 255 / 55%);
+}
+.ct-detail {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 85%);
+}
+.ct-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgb(255 255 255 / 55%);
+}
+.ct-route-glyph {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+  color: rgb(255 255 255 / 55%);
+}
+.ct-route-glyph.faint {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 25%);
+}
+.ct-route {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 5%);
+}
+.ct-route-main,
+.ct-route-addr {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ct-route-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ct-route-text strong {
+  font-size: 12px;
+  font-weight: 500;
+}
+.ct-route-text small {
+  font-size: 10.5px;
+  color: rgb(255 255 255 / 55%);
+}
+.ct-route-addr code {
+  font: 10.5px ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: rgb(255 255 255 / 55%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ct-latency {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.conn-tip hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 6%);
+}
+.ct-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: rgb(255 255 255 / 30%);
+}
+.ct-grow {
+  flex: 1;
+  min-width: 8px;
+}
+
+/* A remote Space's tile while its connection is down or coming back (SpaceTile: a 1.5 ring 2.5 outside its dot, the
+   network badge in the agents' place). */
+.sw-conn-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  translate: -50% -50%;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.sw-tile.on .sw-conn-ring {
+  width: 14px;
+  height: 14px;
+}
+.conn-badge {
+  display: grid;
+  place-items: center;
+}

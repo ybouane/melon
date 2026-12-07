@@ -84,7 +84,10 @@ export type TabsAction =
   | { type: "archive"; id: string; at: number }
   /** Opens an archived tab again, as the tab `tab`, and takes it off the list. */
   | { type: "unarchive"; id: string; tab: string }
-  | { type: "archive.clear" }
+  /** Empties the archive, or only a Space's part of it (the Archive panel's Clear). */
+  | { type: "archive.clear"; space?: string }
+  /** Takes one entry off the archive (the panel row's ✕). */
+  | { type: "archive.remove"; id: string }
   /** Archives the tabs left alone for longer than `after` ms. */
   | { type: "sweep"; now: number; after: number }
   /** Changes made on another device: tabs and folders to add or replace (by id), and ones deleted there. */
@@ -326,7 +329,9 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder) ? { ...t, folder: undefined } : t)) };
     }
     case "archive.clear":
-      return { ...state, archive: [] };
+      return { ...state, archive: action.space ? state.archive.filter((a) => a.space !== action.space) : [] };
+    case "archive.remove":
+      return { ...state, archive: state.archive.filter((a) => a.id !== action.id) };
     case "sweep": {
       const shown = new Set(Object.values(state.active));
       const stale = state.tabs.filter(

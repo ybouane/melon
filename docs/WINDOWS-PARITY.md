@@ -68,7 +68,7 @@ App.tsx line numbers refer to the current working copy.
 | W-19 | Favorites grid | Up to 4 per row (3 for 5, 6 or 9 items); tiles 46 high, 8 apart, radius 12; frosted white fill brighter on hover/active; 22pt icon; height capped at half the sidebar then scrolls; small bar when away from its pinned page | SidebarView.swift:290-380,3061-3137 | Done | Mac column rule, 46 tiles, 22 icon, away bar (compare/sidebar2/01-rest.png) |
 | W-20 | Favorites drop target when empty | Thin strip growing to 44 with "Drop to add to Favorites"; accent outline while dragging over | SidebarView.swift:340-373 | Partial | Thin strip "Drop to add to Favorites" (Sidebar.tsx .fav-strip); not yet compared |
 | W-21 | Space name header | Icon 16pt + name 13pt semibold, muted; double-click to rename; remote status pill on the right; right-click gives the sidebar menu | SidebarView.swift:415-450 | Done | 16/13 semibold muted header, double-click inline rename (compare/sidebar-*.png) |
-| W-22 | Remote status pill | Coloured dot (green/amber/red) that expands to the host name on hover; spinner while connecting; "Offline · retry in Ns"; click opens Reconnect/Disconnect menu; hover card shows latency | SidebarView.swift:3890-4165 | Partial | Dot (green/amber/red), spinner while connecting, label grows on hover (spring), click → Reconnect/Disconnect menu; no host name / retry countdown / hover card (connection state lacks them) |
+| W-22 | Remote status pill | Coloured dot (green/amber/red) that expands to the host name on hover; spinner while connecting; "Offline · retry in Ns"; click opens Reconnect/Disconnect menu; hover card shows latency | SidebarView.swift:3890-4165 | Done | Coloured dot + spinner; connected shows the host name, offline "Offline · retry in Ns" countdown / "Couldn't connect"; click/right-click Reconnect Now/Retry Now/Try Again + Disconnect/Stop Connecting + detail; hover card after 450 ms (RemotePill.tsx, remoteStatus.ts) |
 | W-23 | Pinned section | Folders nest (14pt indent per level); pinned splits show as one pill | SidebarView.swift:760-790 | Partial | One folder level (Sidebar.tsx:351-404, styles.css:1863); no pinned split pills |
 | W-24 | Pinned/Today divider | Thin line always shown; on hover "↓ Clear" archives Today's web tabs; dropping on it pins at the end | SidebarView.swift:676-711 | Done | Line always, Clear on hover, drop pins at the end (compare/sidebar2/03-divider-hover.png) |
 | W-25 | New Tab row | Plus icon in the icon column, muted text, hover plate; dropping a tab here puts it at the top of Today | SidebarView.swift:1339-1368 | Done | Drop → top of Today |
@@ -115,7 +115,7 @@ App.tsx line numbers refer to the current working copy.
 | W-56 | Address icon | Search icon when empty, lock for https, amber warning "Not secure", eyeglasses in private | ContentTopBar.swift:126-140 | Partial | search when empty + amber "Not secure" (Toolbar.tsx); no private-window eyeglasses |
 | W-57 | Copy Link on hover | Button in the address with "Copied" feedback | CopyLinkButton.swift | Done | Toolbar.tsx Copy Link + 1.5 s "Copied" |
 | W-58 | Loading progress in the address | Fill sweeps across the address | ContentTopBar.swift:584-605 | Partial | fill UI ready (Toolbar.tsx `.load`, uses `page.progress`); engine must report progress, else a guess sweep |
-| W-59 | Back/forward history menu | Right-click lists history; middle/⌘-click opens in a new tab | ContentTopBar.swift:100-122 | Partial | Toolbar Back/Forward: right-click or a long press lists the history (useMenus backForwardMenu over page.history.list); middle/Ctrl-click to a new tab and the pane-header buttons still missing |
+| W-59 | Back/forward history menu | Right-click lists history; middle/⌘-click opens in a new tab | ContentTopBar.swift:100-122 | Partial | Toolbar and pane-header Back/Forward: right-click or a long press lists the history (useMenus backForwardMenu over page.history.list); middle/Ctrl-click to a new tab needs the engine (menu.picked has no event flags) |
 | W-60 | Downloads button | Circle-arrow icon (filled while running), shown once there are downloads | ContentTopBar.swift:249-266 | Done | arrow.down.circle(.fill), pop + ring on arrival (chrome.css) |
 | W-61 | Split control | Alone: menu of split directions. In a split: per-pane menu with directions, Separate Tab, Close Pane | ContentTopBar.swift:290-345 | Done | Split View direction menu; pane menu with directions, Separate Tab, Close Pane (App.tsx) |
 | W-62 | Extensions in the toolbar | Only pinned extensions; the rest in the controls popover | ContentTopBar.swift:66 | Partial | Every extension shown + puzzle button (Sidebar.tsx:335-346) |
@@ -149,7 +149,7 @@ App.tsx line numbers refer to the current working copy.
 | W-80 | Floating cards (command bar, popovers) | Dark #232327 / light #FBFAF8, faint border, large soft shadow; glass on macOS 26 | Theme.swift:16-20,178-200 | Done | glass fills from tokens (chrome.css `.glass/.panel-glass/.card-glass`) |
 | W-81 | Font | SF Pro | system | N/A | Segoe UI 13px (styles.css:21-27); SF Pro is licensed for Apple platforms only |
 | W-82 | Icons | SF Symbols | — | Done | Own drawings under the same names (icons.tsx) |
-| W-83 | Tooltips | System tooltips; glass hover card for the connection status | HoverTip.swift:1-190 | Partial | System tooltips only |
+| W-83 | Tooltips | System tooltips; glass hover card for the connection status | HoverTip.swift:1-190 | Done | Native title tooltips as macOS .help; the connection pill has the glass card (A-46, D-70) |
 | W-84 | Default Space colour | Neutral slate #6B7280 when a Space has no colour | Theme.swift:131-136 | Done | #6B7280 (spaces.ts) |
 
 ## 2. Main menu bar → Windows burger menu
@@ -453,7 +453,7 @@ Right-click Back/Forward in the pane header (M/UI/ContentTopBar.swift:99-121) an
 
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| C-12.1 | Back history menu | — | HistoryMenu.swift:10-31; ContentTopBar.swift:108 | Partial | toolbar Back: right-click / long press (Toolbar.tsx useHistoryMenu), screen-verified (compare/backforward-menu-*.png); not on pane headers; no middle-click |
+| C-12.1 | Back history menu | — | HistoryMenu.swift:10-31; ContentTopBar.swift:108 | Partial | toolbar and pane-header Back: right-click / long press (Toolbar.tsx useHistoryMenu), screen-verified (compare/backforward-menu-*.png); middle/Ctrl-click to a new tab needs the engine's menu.picked to carry the click's flags |
 | C-12.2 | Forward history menu | — | same | Partial | same as C-12.1 |
 
 ### C-13 Pane header "Split options" menu (web M/UI/ContentTopBar.swift:293-311; tool :408-421; directions :336-344; Windows W/App.tsx:465-474)
@@ -531,21 +531,21 @@ macOS builds a tailored menu at E/melon_engine.mm:1572-1606; web-driven native t
 ### C-18 Download row (M/UI/DownloadsPopover.swift:159-201; Open With :233-260; Share :204-222; Windows W/Downloads.tsx has no `onContextMenu`)
 | # | Item (verbatim) | Condition | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| C-18.1 | Open | file exists | :175 | Missing | |
-| C-18.2 | Open With ▸ <default app> (default), sep, other apps (≤30), sep, Other… | file exists | :176,:233-260 | Missing | Windows "Open with" |
-| C-18.3 | Show in Finder → "Show in folder" | file exists | :177 | Missing | |
+| C-18.1 | Open | file exists | :175 | Done | Downloads.tsx downloadMenu |
+| C-18.2 | Open With ▸ <default app> (default), sep, other apps (≤30), sep, Other… | file exists | :176,:233-260 | Missing | engine: no "Open with" action (SHOpenWithDialog) |
+| C-18.3 | Show in Finder → "Show in folder" | file exists | :177 | Done | "Show in folder" |
 | C-18.4 | Quick Look (Space) | file exists | :178 | N/A | no Quick Look; consider a preview |
-| C-18.5 | sep, Share ▸ services, sep, More… | file exists | :179-181,:204-222 | Missing | Windows share sheet |
-| C-18.6 | sep, Copy ⌘C (the file) | file exists | :182 | Missing | |
-| C-18.7 | Resume / Pause | in progress | :184-185 | Missing | |
-| C-18.8 | Cancel, sep | in progress | :186-187 | Missing | |
-| C-18.9 | Retry, sep | failed | :189-190 | Missing | |
-| C-18.10 | Show Folder in Finder, sep | done, file moved | :192-194 | Missing | |
-| C-18.11 | Copy Download Link | has URL | :196 | Missing | |
-| C-18.12 | Copy Path | file exists | :197 | Missing | |
-| C-18.13 | Open Source Page | http(s) source | :198-201 | Missing | |
-| C-18.14 | sep, Move to Trash ⌘⌫ → Recycle Bin | file exists | :202-203 | Missing | |
-| C-18.15 | Remove from List ⌫ | not in progress | :204 | Missing | |
+| C-18.5 | sep, Share ▸ services, sep, More… | file exists | :179-181,:204-222 | Missing | engine: no download share |
+| C-18.6 | sep, Copy ⌘C (the file) | file exists | :182 | Missing | engine: copying the file needs CF_HDROP on the clipboard |
+| C-18.7 | Resume / Pause | in progress | :184-185 | Done |  |
+| C-18.8 | Cancel, sep | in progress | :186-187 | Done |  |
+| C-18.9 | Retry, sep | failed | :189-190 | Done | Retry resumes |
+| C-18.10 | Show Folder in Finder, sep | done, file moved | :192-194 | Missing | the engine reports no "file gone" state |
+| C-18.11 | Copy Download Link | has URL | :196 | Done | clipboard |
+| C-18.12 | Copy Path | file exists | :197 | Done | clipboard |
+| C-18.13 | Open Source Page | http(s) source | :198-201 | Missing | the engine reports no source page (DownloadItem::GetTabUrl) |
+| C-18.14 | sep, Move to Trash ⌘⌫ → Recycle Bin | file exists | :202-203 | Missing | engine: no move to Recycle Bin |
+| C-18.15 | Remove from List ⌫ | not in progress | :204 | Done |  |
 
 ### C-19 Extension tile (page-controls grid; M/UI/BrowserControls.swift:486-491)
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
@@ -674,7 +674,7 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-41 | Recording HUD | Pulsing red dot, timer, "Stop" | While recording | start a recording | UI/RecordingHUD.swift:10,47,62 | Done | shell/capture_hud.cc: always-on-top pill at the top centre of the screen (black 85 %, pulsing red dot, m:ss, Stop), left out of recordings (WDA_EXCLUDEFROMCAPTURE); Mac truncates its "Stop" label to "…", Windows shows it; compare/capture/sbs-hud.png |
 | D-42 | Recording error alert | "Screen Recording" + message, OK | Failure / no permission | deny permission | UI/RecordingController.swift:184-190 | Done | Native warning box "Screen Recording" + message + OK (Capture::ShowError); test with MELON_TEST_RECORD_FAIL=<why>; compare/capture/win-e1-error.png |
 | D-43 | Hold-⌘Q-to-quit HUD | "Hold ⌘Q to Quit" | ⌘Q tap (Warn on) | `--melon-test-quithud` | UI/QuitConfirm.swift:7,42,95 | Missing | Windows needs Ctrl+Shift+Q hold |
-| D-44 | Onboarding guide | 7 steps: welcome (Get Started) → tour (Continue) → terms ("Agree and Continue", checkbox) → privacy (statistics + crash reports) → importing (Import / Skip / Importing… / Continue) → account ("Continue without syncing") → ready (Start Browsing). Step dots, dithered backdrop | First run | `--melon-onboarding`, `--melon-onboarding-step <welcome\|tour\|terms\|privacy\|importing\|account\|ready>`, `--melon-test-onboarding-import`; `MELON_SKIP_ONBOARDING=1` skips | UI/Onboarding.swift:9,133-160,275-330,415-743 | Partial | Onboarding.tsx: welcome, tour, terms, importing (shared ImportPanel), account (when cloud is configured), ready. Privacy step absent as macOS omits it without telemetry/crash reports; no launch flag |
+| D-44 | Onboarding guide | 7 steps: welcome (Get Started) → tour (Continue) → terms ("Agree and Continue", checkbox) → privacy (statistics + crash reports) → importing (Import / Skip / Importing… / Continue) → account ("Continue without syncing") → ready (Start Browsing). Step dots, dithered backdrop | First run | `--melon-onboarding`, `--melon-onboarding-step <welcome\|tour\|terms\|privacy\|importing\|account\|ready>`, `--melon-test-onboarding-import`; `MELON_SKIP_ONBOARDING=1` skips | UI/Onboarding.swift:9,133-160,275-330,415-743 | Done | Onboarding.tsx: all 7 steps; the privacy step ("Help make Melon better": statistics + crash reports switches) and the account step when the build has Melon Cloud, as macOS; `--melon-onboarding-step <step>` read from the launch flags (window.melonLaunch / melon:launch) |
 | D-45 | Day-one check-in | "A day with Melon" rating, "WHAT WOULD MAKE MELON BETTER?", "Email (optional, so we can write back)", send → "Thank you" / "Done" | A day after first launch | `--melon-test-checkin` | UI/DayOneCheckIn.swift:8,58,169-265 | Partial | CheckInDialog (Diagnostics.tsx), compared (compare/agents/05-checkin.png); sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration. (There is no rating on the Mac.) |
 | D-46 | Import sheet | Browser tiles (Arc, Chrome, Safari…), "All N Profiles", step rows, Full Disk Access buttons, Done / Cancel, Arc Spaces | File ▸ Import / Settings / onboarding | `--melon-test-import <source>` [`-profile`, `-kinds`, `-legacy`] (+`MELON_IMPORT_HOME`) | UI/ImportSheet.swift:10,770-937,1031-1055 | Partial | Settings ▸ Import + onboarding (import_browsers.cc, Chrome importer); `import.ps1`. Missing Arc Spaces/pinned, Mac sheet layout |
 | D-47 | Settings dialog (container) | Nav tiles: General, Appearance, Spaces, Shortcuts, Account & Sync, Privacy, Import, Connections, Remote Access, Agents, About Melon, Advanced | ⌘, / menu / sidebar | `--melon-open-settings [--melon-settings-pane <pane>]`; `--melon-test-settings-spaces` | UI/SettingsDialog.swift:9,74,92 | Done | App:521 / SettingsPanel.tsx:30-42; no launch flag (`settings.ps1`) |
@@ -684,12 +684,12 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-51 | Delete Space dialog | "Delete “‹name›”?": notes deleted, tabs that close, what stays; Delete / Cancel (Esc) | Space menu / Settings | `--melon-test-delete-space` | UI/SpaceDeleteDialog.swift:8,28-45 | Partial | Inline confirm in Settings ▸ Spaces (SettingsPanel.tsx:528); the editor's "Delete Space" deletes without confirming |
 | D-52 | Local folder dialog | FolderBrowser: clickable path bar, places, "Go Home", "Choose in Finder…" | Editor ▸ Location ▸ Folder on This Mac… | `--melon-edit-space` → Location | UI/SpaceLocationDialogs.swift:129,295,406,425 | Partial | `LocalFolderDialog` in the WIP editor (SpaceEditor.tsx:904, "Project Folder"); verify against Mac |
 | D-53 | Remote server dialog | Host list popover (search focused), "Edit SSH Config…", folder on the server | Editor ▸ Location ▸ Remote Server (SSH)… | `--melon-edit-space` → Location | UI/SpaceLocationDialogs.swift:448,466; UI/SpaceEditor.swift:865-869 | Partial | `RemoteServerDialog` in the WIP editor (SpaceEditor.tsx:957); no SSH host discovery |
-| D-54 | Remote host setup flow | Check → trust host key ("Trust and Connect"), password sign-in ("Forget Password"), "Try Again", "Check Again", "Edit SSH Config…" | Adding an SSH server | fake-ssh recipe (remote-ssh-spaces memory) | UI/RemoteHostSetup.swift:15,143-416 | Partial | Connections.tsx:149-157 ("Add over SSH"), :129 ("Trust the new key"); no staged UI |
-| D-55 | SSH password prompt | Secure field + attempt/reason; Sign In / Cancel; remember | Core asks for a password | fake-ssh recipe | UI/SshPasswordPrompt.swift:8,16-32 | Missing | no askpass bridge to the UI |
+| D-54 | Remote host setup flow | Check → trust host key ("Trust and Connect"), password sign-in ("Forget Password"), "Try Again", "Check Again", "Edit SSH Config…" | Adding an SSH server | fake-ssh recipe (remote-ssh-spaces memory) | UI/RemoteHostSetup.swift:15,143-416 | Done | Space editor ▸ Remote Server (SSH)… (RemoteHostSetup.tsx): check → host key fingerprints "Trust and Connect" / changed-key warning, password "Sign In"/"Add Key" (+ "Also add this PC's key"), key-only "Copy This PC's Public Key", "Check Again" / "Forget Password" / "Try Again", "Edit SSH Config…" (notepad). No "Remember in Keychain" (needs a Credential Manager store); `remote.ps1` |
+| D-55 | SSH password prompt | Secure field + attempt/reason; Sign In / Cancel; remember | Core asks for a password | fake-ssh recipe | UI/SshPasswordPrompt.swift:8,16-32 | Partial | NSAlert-style prompt from `ssh.passwordRequest` (RemoteApprovals.tsx SshPasswordDialog): "Sign in to X" / "That password wasn't accepted" + reason, secure field, Cancel / Sign In; Windows askpass (.cmd → node) in sshAuth.ts. No "remember" (no Credential Manager store yet) |
 | D-56 | Connections window | Servers, "Connect over SSH", "Pair", identity, tunnel state; "Pair a device…" invite ("Copy link", "Done"); devices; service Install/Restart/Uninstall; Revoke confirm | Settings ▸ Connections ▸ Open… | `--melon-test-connections` | UI/ConnectionsSettings.swift:9,21-359 | Partial | inline in Settings (Connections.tsx:110-216); see S-82…S-96; `connections.ps1` |
-| D-57 | Pairing approval panel | Floating card with matching words, "Approve only if the new device shows these same words." Decline / Approve | Device asks to pair | pair from a second Melon | UI/RemoteApprovals.swift:12,168-211; UI/ConnectionsSettings.swift:339-359 | Partial | inline "Approve" in Settings (Connections.tsx:209), no words |
-| D-58 | Space grant approval | Approve/revoke a phone's Space grant | Mobile requests a Space | Melon Mobile recipe | UI/RemoteApprovals.swift:246-255; Cloud/CloudSync.swift:1716 | Missing | |
-| D-59 | Agent approval panels | Floating approval for agent actions | Agent needs approval, tab hidden | agent in "Ask first" | UI/AgentsSettings.swift:220 | Missing | |
+| D-57 | Pairing approval panel | Floating card with matching words, "Approve only if the new device shows these same words." Decline / Approve | Device asks to pair | pair from a second Melon | UI/RemoteApprovals.swift:12,168-211; UI/ConnectionsSettings.swift:339-359 | Done | In-window floating card top-right (ApprovalStack): "X wants to use this PC", words box, Terminal / Agents scopes, "Limited to N Spaces", Decline / Approve, Decide later, expiry |
+| D-58 | Space grant approval | Approve/revoke a phone's Space grant | Mobile requests a Space | Melon Mobile recipe | UI/RemoteApprovals.swift:246-255; Cloud/CloudSync.swift:1716 | Missing | the Core has no `/v1/grants` (CLOUD-CORE.md "Not covered"): nothing to approve yet |
+| D-59 | Agent approval panels | Floating approval for agent actions | Agent needs approval, tab hidden | agent in "Ask first" | UI/AgentsSettings.swift:220 | Done | MCP client pairing card (agentMcp.pairing): "X wants to manage Melon's agents", access picker, Decline / Allow (ApprovalStack McpCard) |
 | D-60 | Remote access prep card | macOS privacy prep before serving | Enabling Remote Access | Settings ▸ Remote Access | UI/MacPrivacy.swift:554-651 | N/A | macOS TCC |
 | D-61 | Recovery key dialog | 24 words (copy hidden from clipboard history; save as text); Remind Me Later / Later / Cancel | Key setup / reminder / New Recovery Key… | Settings ▸ Account (local melon-cloud) | UI/VaultViews.swift:10,30,50-107,362 | Partial | words inline (Account.tsx:198); no dialog/save/reminder |
 | D-62 | Recovery entry | Words field; "Lost your key too?", Cancel, Continue | New device joins vault | Settings ▸ Account | UI/VaultViews.swift:187-223 | Partial | inline "Or type your recovery words" (Account.tsx:225) |
@@ -699,8 +699,8 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-66 | Crash notice row | "Melon quit unexpectedly", "Send Report"/"Sending…", ✕ "Don't send" | Launch after a crash | pending crash in isolated MELON_HOME | UI/SidebarView.swift:1411-1436 | Partial | CrashNoticeRow built (compare/agents/w-shot-02-notices.png); needs the native `app.crashed` event |
 | D-67 | Task Manager | Tabs/processes with memory/CPU; "Show Tab", "End Process" | Window ▸ Task Manager | `--melon-test-task-manager` | UI/TaskManagerWindow.swift:9,99-149,183 | Partial | Chrome's on Shift+Esc (shell_view.cc:836); no Show Tab |
 | D-68 | Chrome WebUI window | Standalone window for chrome:// pages that can't be tabs | some chrome:// pages | open chrome://… | Browser/ChromeWebUIWindow.swift:8 | N/A | chrome:// pages are real tabs on Windows (`chromepages.ps1`) |
-| D-69 | Hover tips (glass cards) | Beside sidebar rows/buttons (title + URL, tool names, shortcuts) | Hover | hover during a shot run | UI/HoverTip.swift:19,131,166 | Partial | native `title` tooltips (Sidebar:65) |
-| D-70 | Connection hover card | LAN/tunnel/offline, latency, route | Hover remote pill | `--melon-test-conn-tip lan\|tunnel\|offline` | MainWindowController.swift:1513 | Missing | `title` text only |
+| D-69 | Hover tips (glass cards) | Beside sidebar rows/buttons (title + URL, tool names, shortcuts) | Hover | hover during a shot run | UI/HoverTip.swift:19,131,166 | Done | macOS uses system tooltips (.help) everywhere but the connection pill; Windows uses the native title tooltips the same way |
+| D-70 | Connection hover card | LAN/tunnel/offline, latency, route | Hover remote pill | `--melon-test-conn-tip lan\|tunnel\|offline` | MainWindowController.swift:1513 | Done | RemotePill ConnectionTip: server, state, route/latency, retry, "Click for options"; glass card under the pill |
 | D-71 | Remote status pill + menu | States ("Checking…", "Offline · retry in 5s"…); menu (C-10) | Remote Space | `--melon-test-sidebar-render <png>` | UI/SidebarView.swift:3888-3924 | Partial | Sidebar:273 toggle; no menu, no countdown |
 | D-72 | Core status banner | "Starting Core…" when slow; failure row with restart | Core slow/crashed | kill the Core | UI/SidebarView.swift:3807-3818 | Partial | CoreStatusBanner built (compare/agents/w-shot-02/03-notices.png); needs the native `core.status` event + `core.retry` |
 | D-73 | Update-ready sidebar row | "New Melon Version Available", help "Restart Melon to install the update" | Update staged | `--melon-test-update-quit`; Settings ▸ About | UI/SidebarView.swift:1385-1405; UI/UpdateSettings.swift:57 | Done | "New Melon Version Available" row with the Mac's help text (Sidebar.tsx update-ready) |
@@ -915,23 +915,23 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 ### 5.6 Privacy
 | # | Row / control | Default / key | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| S-60 | Help improve Melon ▸ "Share anonymous usage statistics" | opt-in | M/UI/SettingsDialog.swift:488-495 | Missing | no telemetry |
-| S-61 | "Send crash and error reports automatically" | `Diagnostics.autoSend` | :497-499 | Missing | |
-| S-62 | "Report a problem" + "Report…" | — | :500-502 | Missing | |
+| S-60 | Help improve Melon ▸ "Share anonymous usage statistics" | opt-in | M/UI/SettingsDialog.swift:488-495 | Done | W/SettingsPanel.tsx PrivacyPane, when the build has Melon Cloud; Core `cloud.telemetry.*` (cloud/telemetry.ts) sends `POST /v1/telemetry` as Telemetry.swift (opt-in, random id renewed on re-enable, queue 200 / batch 25 / 30 s) |
+| S-61 | "Send crash and error reports automatically" | `Diagnostics.autoSend` | :497-499 | Done | same section; Core keeps `autoSend`; on `app.crashed` the shell sends `cloud.feedback` source "auto" instead of showing the crash row |
+| S-62 | "Report a problem" + "Report…" | — | :500-502 | Done | "Report…" opens the Report a Problem card over Settings |
 | S-63 | Ads and trackers ▸ "Block ads and trackers" | on; `blockAds` | :507-512 | Missing | W/SettingsPanel.tsx:708 disabled |
 | S-64 | Safe Browsing ▸ "Block dangerous sites with Melon's list" | on; `localSafeBrowsing` | :514-521 | Missing | :718 disabled |
-| S-65 | "Also check sites with Google Safe Browsing" (build key only) | off; `googleSafeBrowsing` | :522-527 | Missing | |
-| S-66 | Google services ▸ "Translate pages with Google Translate" | off; `googleTranslate` | :532-535 | Missing | :728 disabled |
+| S-65 | "Also check sites with Google Safe Browsing" (build key only) | off; `googleSafeBrowsing` | :522-527 | Done | shown only when the engine reports `safeBrowsing` in prefs.state (absent in the ungoogled build, as macOS hides it without a key); the footer follows |
+| S-66 | Google services ▸ "Translate pages with Google Translate" | off; `googleTranslate` | :532-535 | Done | Chrome's translate.enabled ("Use Google Translate") via prefs.set `translate`; default off |
 | S-67 | "Offer to translate pages in other languages" | on; `offerTranslation` | :536-539 | Missing | :731 |
 | S-68 | "Site icons from Google" | off; `googleFavicons` | :540-544 | Missing | :734-741 |
 | S-69 | "Extension updates from the Chrome Web Store" | on; `extensionUpdates` | :545-549 | Missing | :742-749 |
-| S-70 | "Cast to TVs and speakers" (+ " Changes when Melon restarts.") | on; `castEnabled` | :550-554 | Missing | :750 |
+| S-70 | "Cast to TVs and speakers" (+ " Changes when Melon restarts.") | on; `castEnabled` | :550-554 | Done | Chrome's media-router pref via prefs.set `cast`; the restart note appears when it differs from launch |
 | S-71 | "Play protected video (Widevine)" (+ restart note) | on; `widevine` | :555-559 | Missing | :753 |
 | S-72 | Browsing data ▸ "Clear browsing data" | → chrome://settings/clearBrowserData | :564 | Done | :760 |
 | S-73 | "Passwords" | → chrome://password-manager | :565 | Done | :761 |
 | S-74 | "Site settings and permissions" | → chrome://settings/content | :566 | Done | :762 (+ Windows-only "Cookies and site data", "Security") |
 | S-75 | Legal ▸ Privacy Policy, Terms of Service | — | :569-573 | Done | :767-772 |
-| S-76 | Logs ▸ "Melon's logs" "Kept on this device." + "Show in Finder" (→ "Show in Explorer") | — | :575-580 | Missing | :775 disabled |
+| S-76 | Logs ▸ "Melon's logs" "Kept on this device." + "Show in Finder" (→ "Show in Explorer") | — | :575-580 | Done | "Show in Explorer" (app.revealLogs) |
 
 ### 5.7 Import
 | # | Row / control | Mac ref | Win status | Win ref / what's missing |
@@ -1022,7 +1022,7 @@ macOS screenshots and verified on the VM. Prefixes as in §5.
 | E-18 | Section headers uppercase 10.5 bold, tracking 0.7; double-click resets | — | :671-677 | Partial | WIP `Section` with `reset` (:597); check type metrics |
 | E-19 | LOCATION card: symbol tile (square.dashed / laptop / desktop / server), title ("No project folder", "This Mac — X", "<Device> — X", "Remote server — host"), detail, "Choose…"/"Change…" menu | — | :383,845-935 | Partial | WIP Section "Location" (:430-451) with Choose…/Change… menu |
 | E-20 | "Folder on This Mac…" → LocalFolderDialog 600×470 (places, recents, breadcrumb, "Go to folder", "Go Home", "Choose in Finder…", "Use “X”") | — | :937-945; SpaceLocationDialogs.swift:119-445 | Partial | WIP `LocalFolderDialog` "Project Folder" (:904) — "this PC"; "Choose in Explorer…" |
-| E-21 | "Remote Server (SSH)…" → RemoteServerDialog 600×600 (host discovery, check, trust, key setup, password, path, "Edit SSH Config…", "Use This Server") | — | :947-952; SpaceLocationDialogs.swift:448-477; RemoteHostSetup.swift | Partial | WIP `RemoteServerDialog` (:957); no SSH host setup/discovery |
+| E-21 | "Remote Server (SSH)…" → RemoteServerDialog 600×600 (host discovery, check, trust, key setup, password, path, "Edit SSH Config…", "Use This Server") | — | :947-952; SpaceLocationDialogs.swift:448-477; RemoteHostSetup.swift | Done | RemoteServerDialog 600 tall: host popover (~/.ssh/config + Connected Before + typed user@host:port), staged check/trust/key/password card, folder browser over `ssh.listDir`, "Edit SSH Config…", "Use This Server" |
 | E-22 | "Remove Location" | — | :868-870 | Partial | WIP menu item (:447) |
 | E-23 | Location on another of the account's devices (online/offline dot, "runs on <device>") | — | :851-858,885-900 | Missing | |
 | E-24 | PROFILE menu: Default ✓, named profiles, divider, "Own profile (isolated)", "New Profile…" (existing Spaces too) | `profileId` | :384,478-503 | Partial | WIP menu (:456-470) lacks "New Profile…" |
@@ -1090,7 +1090,7 @@ Paths as in §1. On macOS every animation is switched off under Reduce Motion (A
 | A-43 | ⌃Tab switcher appears | No animation | TabSwitcher.swift | Done | no animation |
 | A-44 | Little Melon opens / closes | Dim 0.18s; fade in 0.18s growing from 96.5% over 0.22s; close 0.12s | LittleArc.swift:120-131,254-256,474-485 | Missing | Little Melon is an engine window (page.peek); its motion needs C++ |
 | A-45 | Quick Ask panel | Fade 0.16s, rise 8pt over 0.2s; close 0.12s | QuickAsk.swift:94-100,232-237,436-443 | Missing | Quick Ask opens in the same engine window as Little Melon; needs C++ |
-| A-46 | Hover card | In 0.16s, out 0.12s | HoverTip.swift:44-68 | Missing | Windows still uses the native title tooltips; no HoverTip yet |
+| A-46 | Hover card | In 0.16s, out 0.12s | HoverTip.swift:44-68 | Done | Connection card (RemotePill ConnectionTip): in 0.16 s after 0.45 s, out 0.12 s (.conn-tip.leaving); moving between tips is immediate |
 | A-47 | Dialogs appear | 0.18s fade | DialogStyle.swift:300-306 | Partial | prompt cards + Settings fade 0.18 s; other dialogs not mine |
 | A-48 | Settings pane switch | Fade + 8pt rise, 0.2s | SettingsDialog.swift:84-121 | Done | settings.css:175-187 |
 | A-49 | Segmented control | spring(.3, .85) | DialogStyle.swift:227 | Done | settings.css:378 |
@@ -1218,7 +1218,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | K-76 | Little Melon: Esc closes unless the page used it, it's a repeat, or full screen | Esc | Esc | | LittleArc.swift:293-320,404-407 | Missing | |
 | K-77 | Little Melon: ⌘S saves a dirty peeked editor | ⌘S | Ctrl+S | | LittleArc.swift:175-178 | Missing | |
 | K-78 | Find bar: Return next, Esc closes | | | | UI/FindController.swift:89-103 | Done | FindBar.tsx:27-35 |
-| K-79 | Downloads: ↑/↓ select, Space Quick Look, Return opens (reveals if missing) | | | | UI/DownloadsPopover.swift:122-140 | Missing | |
+| K-79 | Downloads: ↑/↓ select, Space Quick Look, Return opens (reveals if missing) | | | | UI/DownloadsPopover.swift:122-140 | Done | ↑/↓ choose a row, Return opens it (shows it in its folder when not finished), Delete removes it; the list takes the keyboard when it opens. Space (Quick Look) N/A on Windows |
 | K-80 | Esc closes panels, chooser, capture chooser, studio, extension popup, Quick Ask; password banner Esc = "Not now" | Esc | Esc | | InWindowPanel.swift:93; ChooserPanel.swift:67-69; CaptureChooserUI.swift:181,221; ScreenshotStudio.swift:101-103; ExtensionPopupWindow.swift:156; QuickAsk.swift:85; PasswordSaveBanner.swift:19 | Partial | "dismiss" closes bar, switcher, downloads, archive, settings — UI focus only; not page controls, permission or password cards |
 | K-81 | Rename fields (Space, tab, folder): Return commits, Esc cancels | | | | SidebarView.swift:424,2530,2796 | Partial | folder only (Sidebar.tsx:389-391) |
 | K-82 | Dialogs: Return = default, Esc = Cancel | | | | FeedbackWindow.swift:251-256; SpaceEditor.swift:420,645; ImportSheet.swift:1053-1058; ConnectionsSettings.swift:361,741-768; Onboarding.swift:320; RemoteApprovals.swift:131; SettingsDialog.swift:109; DayOneCheckIn.swift:243-266; SpaceLocationDialogs.swift:429,471 | Partial | Space editor only |
@@ -1229,7 +1229,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | K-87 | Task Manager: Delete ends the process | Delete | Delete | | UI/TaskManagerWindow.swift:151 | N/A | Chrome's Task Manager used |
 | K-88 | macOS AutoFill overlay keys | | | | Browser/AutoFillOverlay.swift:162-163; WebAutoFill.swift:546 | N/A | macOS AutoFill only |
 | K-89 | Esc leaves page (HTML) full screen | Esc | Esc | | MainWindowController.swift:2176-2183,2201-2202 | Done | unverified (no shell full-screen handling) |
-| K-90 | Remote host picker: ↑/↓ through hosts | | | | UI/RemoteHostSetup.swift:509-510 | Missing | no host discovery list |
+| K-90 | Remote host picker: ↑/↓ through hosts | | | | UI/RemoteHostSetup.swift:509-510 | Done | ↑/↓/Enter/Esc in the host popover (RemoteHostSetup.tsx) |
 
 ### 8.1 Tabs & Spaces model
 
@@ -1305,7 +1305,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-53 | Drag a multi-selection | | Browser/TabHostView.swift:159 | Done | A multi-selection drags as one |
 | F-54 | External links/files/images/text onto the sidebar (spring-open rows) or New Tab | | UI/SidebarView.swift:2141-2144 | Missing | only `text/melon-tab` accepted |
 | F-55 | Files/links dropped onto a page | Chromium | engine | Partial | unverified |
-| F-56 | Download row dragged out as the file | | UI/DownloadsPopover.swift:621-690 | Missing | |
+| F-56 | Download row dragged out as the file | | UI/DownloadsPopover.swift:621-690 | Partial | finished rows are draggable with DownloadURL + text/uri-list (Downloads.tsx); not verified, synthetic drags on the VM don't start an OLE drag |
 | F-57 | Tab dragged between windows | | UI/SidebarView.swift:7-43 | Missing | single window |
 
 ### 8.5 Sync & account
@@ -1319,7 +1319,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-62 | Sync of tool tabs and splits | | Cloud/CloudSync.swift:501 | Done | Sync.ts:30-46 |
 | F-63 | Sync now / pause / status | | Cloud/CloudSync.swift:159-165 | Done | Account.tsx:189-194 |
 | F-64 | Sync of history, extensions, passwords, prefs | | Cloud/SyncExtras.swift:19-207 | Missing | |
-| F-65 | Space location across devices / sharing | | Cloud/SpaceLocation.swift:11-171; UI/SpaceLocationDialogs.swift | Missing | |
+| F-65 | Space location across devices / sharing | | Cloud/SpaceLocation.swift:11-171; UI/SpaceLocationDialogs.swift | Partial | Core carries `location` + legacy fields through this host's snapshots (cloud/sync.ts); an incoming newer location rebinds the Space here (spaceLocation.ts); an editor location change publishes a new one (v+1, setBy this device). Missing: "a folder on another device" choice (device directory) + move-off-host warning |
 | F-66 | Cloud messages and notices | | UI/CloudNoticeCard.swift:5; Browser/StartPage.swift:157 | Partial | Sidebar card built; start-page and dialog placements not; Core `cloud.messages` done; needs the cloud configuration on Windows |
 
 ### 8.6 Remote servers / connections / SSH
@@ -1327,12 +1327,12 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | # | Feature | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | F-67 | Servers: connect/disconnect, update, remove, accept changed key | | UI/ConnectionsSettings.swift:21; UI/ConnectionsModel.swift | Done | Connections.tsx:115-141 |
-| F-68 | Add SSH host with `~/.ssh/config` discovery + runtime install | | UI/RemoteHostSetup.swift:15; UI/SidebarView.swift:3849 | Partial | free-text host (Connections.tsx:153) |
-| F-69 | SSH password (askpass) prompt | | UI/SshPasswordPrompt.swift:16-57 | Missing | no Core→UI push channel |
+| F-68 | Add SSH host with `~/.ssh/config` discovery + runtime install | | UI/RemoteHostSetup.swift:15; UI/SidebarView.swift:3849 | Done | ~/.ssh/config discovery + staged setup (see D-54/E-21); Windows host detection (`cmd /c echo %OS%`), key setup without ssh-copy-id |
+| F-69 | SSH password (askpass) prompt | | UI/SshPasswordPrompt.swift:16-57 | Done | `ssh.passwordRequest` over core.event → prompt (see D-55); pending ones fetched at launch |
 | F-70 | Pair by link / QR invite | | UI/ConnectionsModel.swift:351,498 | Done | Connections.tsx:165-195 |
-| F-71 | Pairing approval pop-up with words | | UI/RemoteApprovals.swift:87,168-175 | Partial | Settings only (Connections.tsx:209) |
+| F-71 | Pairing approval pop-up with words | | UI/RemoteApprovals.swift:87,168-175 | Done | pop-up card with words (see D-57); in-window, not a screen-level panel |
 | F-72 | Tunnel/direct toggles, routes, latency | | UI/ConnectionsSettings.swift | Done | Connections.tsx:115,176-180 |
-| F-73 | Sidebar connection status: pill, hover card, latency chip, ring on Space icon | | UI/SidebarView.swift:436,1919-1941,3890,4011-4153 | Partial | text button (Sidebar.tsx:273-277) |
+| F-73 | Sidebar connection status: pill, hover card, latency chip, ring on Space icon | | UI/SidebarView.swift:436,1919-1941,3890,4011-4153 | Done | pill with host name/countdown, hover card (route, latency chip, address, retry), amber/red ring + network badge on the Space tile (SpaceSwitcher) |
 | F-74 | Core status banner | | UI/SidebarView.swift:3807 | Partial | Banner built; needs native `core.status` |
 | F-75 | Remote Access (macOS privacy grants) | | UI/RemoteAccessPane.swift:7 | N/A | no TCC |
 | F-76 | Server self-update offer | | UI/ConnectionsSettings.swift | Done | Connections.tsx:134 |
@@ -1367,8 +1367,8 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-90 | Silent save; panel with progress, speed, pause/resume/cancel/retry/open/show/clear | | Browser/DownloadsManager.swift:44-174; UI/DownloadsPopover.swift:24 | Done | downloads.cc; Downloads.tsx |
 | F-91 | Row context menu | | UI/DownloadsPopover.swift:159-274 | Missing | see C-18 |
 | F-92 | Arrival animation / toast | | UI/DownloadArrival.swift:11-187 | Missing | |
-| F-93 | File thumbnails | | UI/DownloadsPopover.swift:554 | Missing | generic tile |
-| F-94 | Keyboard navigation | | UI/DownloadsPopover.swift:122 | Missing | |
+| F-93 | File thumbnails | | UI/DownloadsPopover.swift:554 | Missing | generic tile with the kind drawn on it; real thumbnails need the engine (e.g. a download.thumbnail event from the shell icon/thumbnail cache) |
+| F-94 | Keyboard navigation | | UI/DownloadsPopover.swift:122 | Done | same as K-79 |
 
 ### 8.10 Find
 
@@ -1455,16 +1455,16 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 |---|---|---|---|---|---|
 | F-144 | Web notifications | | engine | Done | Chrome message center (not re-verified) |
 | F-145 | Import from other browsers (Chrome, Arc, Dia, Brave, Edge, Vivaldi, Opera, Chromium, Firefox, Safari; tabs, Spaces, bookmarks, history, passwords, sign-ins, extensions) | | Browser/ProfileImport.swift:17-125; UI/ImportSheet.swift:10-113 | Partial | import_browsers.cc: Chrome importer (Edge/Firefox/IE/file), bookmarks/history/passwords/search/autofill only |
-| F-146 | Onboarding: welcome, tour, terms, privacy, importing, account, ready | | UI/Onboarding.swift:134 | Partial | account step added; privacy step absent (no telemetry/crash reports on Windows) |
+| F-146 | Onboarding: welcome, tour, terms, privacy, importing, account, ready | | UI/Onboarding.swift:134 | Done | all 7 steps; privacy and account steps when the build has Melon Cloud |
 | F-147 | Day-one check-in | | UI/DayOneCheckIn.swift:8-132 | Partial | See D-45 |
 | F-148 | Check / make default browser | | UI/DayOneCheckIn.swift:105 | Done | SettingsPanel.tsx:230; shell_view.cc:820 |
 | F-149 | Open links from other apps / second launch | | AppDelegate.swift:20-39 | Done | melon_desktop_delegate.cc:133 sets kNoStartupWindow; URL args not routed to a shell tab — breaks default-browser use |
 | F-150 | Updates: check, download, Restart to Update | | Update/Updater.swift:77-229 | Partial | Updates.tsx; official feed not wired |
-| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Partial | Row built; needs native crash capture (`app.crashed`)  (Core `cloud.feedback` done) |
+| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Done | engine emits `app.crashed`; row shown, or sent automatically when Settings ▸ Privacy says so |
 | F-152 | Hang watchdog | | Diagnostics/HangWatchdog.swift:13-134 | Missing | |
 | F-153 | Report a Problem / Request a Feature | | Diagnostics/FeedbackWindow.swift:7-96; AppDelegate.swift:148-149 | Partial | See D-65 |
 | F-154 | Show logs | | AppDelegate.swift:150 | Missing | |
-| F-155 | Opt-in telemetry | | Cloud/Telemetry.swift:20-97 | Missing | |
+| F-155 | Opt-in telemetry | | Cloud/Telemetry.swift:20-97 | Partial | Core cloud/telemetry.ts + shell telemetry.ts: app_open, settings_open, setting_change, onboarding_step, onboarding_import_skipped (other macOS events: space_create, split_view_toggle, quick_ask, import_*, checkin_*, page_translate, external_link_open, default_browser_set not yet counted) |
 | F-156 | Start page: date, greeting, search, recent sites, cloud messages | | Browser/StartPage.swift:7-261 | Partial | recents from tabs/archive, not history; no messages |
 | F-157 | melon://history and bookmarks (Melon's own HTML) | | Browser/MelonScheme.swift:25-138 | Partial | mapped to chrome:// pages (tools.ts:27-32) |
 | F-158 | melon://settings opens Settings | | Browser/MelonScheme.swift | Done | App.tsx:739 |
