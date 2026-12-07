@@ -97,6 +97,8 @@ final class AppModel {
     @ObservationIgnored private var privateStore = WKWebsiteDataStore.nonPersistent()
 
     @ObservationIgnored private var pages: [TabRef: WebPage] = [:]
+    /// The page a tab was opened from (target=_blank), while that tab hasn't shown a page of its own.
+    @ObservationIgnored private var openers: [TabRef: TabRef] = [:]
     @ObservationIgnored private var lru: [TabRef] = []
     @ObservationIgnored private var backgroundedAt: Date?
     /// Agent sessions across the Spaces with a computer: the switcher's badges and the start page's agents.
@@ -405,6 +407,7 @@ final class AppModel {
         case .synced(let id): directory.closeTab(id: id)
         }
         pages.removeValue(forKey: ref)
+        openers.removeValue(forKey: ref)
         lru.removeAll { $0 == ref }
         if currentRef == ref {
             // Arc Search: closing a tab shows its neighbour, or the fresh search when it was the last.
@@ -678,10 +681,17 @@ extension AppModel: WebPageHost {
 
     func page(_ page: WebPage, openInNewTab url: URL) {
         newTab(url: url, in: spaceId(of: page.ref))
+        if let opened = currentRef, opened != page.ref { openers[opened] = page.ref }
     }
 
     func page(_ page: WebPage, didStart download: WKDownload) {
         downloads.track(download)
+        // A link opened in a new tab that turns out to be a file leaves no empty tab behind: back to the page it came from.
+        let ref = page.ref
+        guard page.webView.backForwardList.currentItem == nil, let opener = openers.removeValue(forKey: ref) else { return }
+        let wasShown = currentRef == ref
+        close(ref)
+        if wasShown, tabOrder(spaceId: spaceId(of: opener)).contains(opener) { open(opener, touch: false) }
     }
 }
 
