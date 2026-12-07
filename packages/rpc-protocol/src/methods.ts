@@ -437,6 +437,9 @@ export interface RpcMethods {
   };
   "notes.remove": { params: { id: string }; result: Record<string, never> };
   "notes.removeSpace": { params: { spaceId: string }; result: { removed: number } };
+  /** `notes.tree` / `notes.removeSpace` for the shell's Delete Space dialog. */
+  "spaces.noteTree": { params: { spaceId: SpaceId }; result: { nodes: NoteNode[] } };
+  "spaces.removeNotes": { params: { spaceId: string }; result: { removed: number } };
   "notes.open": { params: { id: string; clientId: string }; result: { state: string; seed?: string } };
   "notes.push": { params: { id: string; update: string; markdown?: string; clientId: string }; result: Record<string, never> };
   "notes.close": { params: { id: string; clientId: string }; result: Record<string, never> };

@@ -262,26 +262,30 @@
   color: var(--fr-insecure);
 }
 /* A split's mini map in the sidebar's field (SplitFocusGlyph: 14×11, 1-point gaps, the focused pane in full ink). */
+.address .slot:has(.split-glyph) {
+  color: inherit;
+}
 .split-glyph {
   display: flex;
   width: 14px;
   height: 11px;
 }
-.split-glyph .row,
-.split-glyph .col {
+.split-glyph .sg-row,
+.split-glyph .sg-col {
   flex: 1;
   display: flex;
   gap: 1px;
   min-width: 0;
   min-height: 0;
 }
-.split-glyph .col {
+.split-glyph .sg-col {
   flex-direction: column;
 }
 .split-glyph i {
   flex: 1;
   border-radius: 1px;
-  background: var(--fr-text);
+  /* The field's own ink, in the sidebar or over the page. */
+  background: currentColor;
   opacity: 0.28;
 }
 .split-glyph i.on {

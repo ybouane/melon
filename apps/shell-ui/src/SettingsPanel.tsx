@@ -554,21 +554,7 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
                     </span>
                     <span className="sd-detail">{detail(s)}</span>
                   </span>
-                  {deleting === s.id ? (
-                    <span className="sd-confirm" onClick={(e) => e.stopPropagation()}>
-                      {n === 0 ? "Delete this Space?" : n === 1 ? "Delete it and its tab?" : `Delete it and its ${n} tabs?`}
-                      <SoftButton onClick={() => setDeleting(null)}>Cancel</SoftButton>
-                      <SoftButton
-                        destructive
-                        onClick={() => {
-                          setDeleting(null);
-                          deleteSpace?.(s.id).catch((e: Error) => setError(e.message));
-                        }}
-                      >
-                        Delete
-                      </SoftButton>
-                    </span>
-                  ) : (
+                  {(
                     <span className="sd-rowtools" onClick={(e) => e.stopPropagation()}>
                       <button title="Move up" aria-label="Move up" disabled={index === 0} onClick={() => move(s.id, -1)}>
                         <Line name="chevron.up" size={14} />
@@ -589,7 +575,8 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
                         title="Delete this Space"
                         aria-label="Delete this Space"
                         disabled={list.length <= 1 || !deleteSpace}
-                        onClick={() => setDeleting(s.id)}
+                        // Asks first, as on macOS (SpaceDeleteDialog): what goes with it, its notes listed.
+                        onClick={() => void deleteSpace?.(s.id).catch((e: Error) => setError(e.message))}
                       >
                         <Line name="trash" size={14} />
                       </button>

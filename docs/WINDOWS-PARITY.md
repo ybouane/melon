@@ -874,7 +874,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | S-28 | Move up / Move down | disabled at ends | :102-103 | Done | :543-548 |
 | S-29 | "Switch to this Space" | not current | :104 | Done | :549-552 |
 | S-30 | "Edit name, icon, colours and location" (pencil; row click) → editor over Settings | — | :105,167-170 | Done | :553-556 |
-| S-31 | "Delete this Space" (disabled when one) → SpaceDeleteDialog | — | :106,172-175 | Partial | :557-566,522-535 inline confirm |
+| S-31 | "Delete this Space" (disabled when one) → SpaceDeleteDialog | — | :106,172-175 | Done | SpaceDeleteDialog.tsx: tabs that close, every note listed with its folder path (Core `spaces.noteTree`/`spaces.removeNotes`), "Files in X stay on this PC", synced-devices line, Cancel / "Delete Space (and Notes)", Esc cancels, Enter doesn't delete |
 | S-32 | "New Space…" | — | :37-42 | Done | :580-584 |
 | S-33 | Empty "No Spaces yet." | — | :24 | Done | :474 |
 

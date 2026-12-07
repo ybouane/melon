@@ -282,7 +282,7 @@ function SplitFocusGlyph({ node, focused }: { node: PaneNode; focused?: string }
     "tab" in n ? (
       <i key={key} className={n.tab === focused ? "on" : undefined} />
     ) : (
-      <span key={key} className={n.axis === "horizontal" ? "row" : "col"}>
+      <span key={key} className={n.axis === "horizontal" ? "sg-row" : "sg-col"}>
         {n.children.map(cell)}
       </span>
     );

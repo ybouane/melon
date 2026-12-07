@@ -272,3 +272,78 @@
   background: #0a84ff;
   color: #fff;
 }
+
+/* Delete Space (SpaceDeleteDialog.swift): the alert, with what goes with the Space and its notes listed. */
+.ssh-alert.sdd {
+  width: 340px;
+}
+.sdd-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sdd-fact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgb(255 255 255 / 60%);
+}
+.sdd-fact svg {
+  flex: none;
+  width: 16px;
+}
+.sdd-fact.strong {
+  font-weight: 600;
+  color: rgb(255 255 255 / 95%);
+}
+.sdd-fact.strong svg {
+  color: var(--m-color-system-red);
+}
+.sdd-notes {
+  max-height: 176px;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 4%);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 8%);
+}
+.sdd-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+}
+.sdd-note + .sdd-note {
+  border-top: 0.5px solid rgb(255 255 255 / 8%);
+}
+.sdd-note-icon {
+  flex: none;
+  width: 18px;
+  display: flex;
+  justify-content: center;
+  font-size: 13px;
+  color: rgb(255 255 255 / 55%);
+}
+.sdd-note-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+.sdd-note-text span,
+.sdd-note-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sdd-note-text small {
+  font-size: 10.5px;
+  color: rgb(255 255 255 / 55%);
+}
+.ssh-alert-buttons button.destructive {
+  color: var(--m-color-system-red);
+}
+.ssh-alert-buttons button:disabled {
+  opacity: 0.5;
+}

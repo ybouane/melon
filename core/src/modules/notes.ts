@@ -127,6 +127,9 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // The Space itself is being deleted (the shell asks first and lists what goes): its whole tree, synced as tombstones.
       "notes.removeSpace": ({ spaceId }) => ({ removed: v2().removeSpace(spaceId) }),
+      // The same two for the shell's Delete Space dialog (its calls are limited to spaces.*).
+      "spaces.noteTree": ({ spaceId }) => ({ nodes: v2().tree(spaceId) }),
+      "spaces.removeNotes": ({ spaceId }) => ({ removed: v2().removeSpace(spaceId) }),
       "notes.open": ({ id, clientId }) => v2().open(id, clientId),
       "notes.push": (p) => {
         v2().push(p);

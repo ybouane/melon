@@ -105,6 +105,20 @@ export function App({ host }: { host: Host }) {
   // Edit Pinned Page ▸ Edit… (the pinned tab being edited).
   const [editPinned, setEditPinned] = useState<string | null>(null);
   const [clearAsk, setClearAsk] = useState(false);
+  // Install Page as App's question (macOS WebApps.swift's PromptCard), and its failure.
+  const [appAsk, setAppAsk] = useState<{ id?: string; name: string; url: string; icon?: string; error?: string } | null>(null);
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type === "webapp.prompt") setAppAsk({ id: e.id, name: e.name, url: e.url, icon: e.icon });
+        else if (e.type === "webapp.installed" && e.error) setAppAsk({ name: "", url: "", error: e.error });
+      }),
+    [host],
+  );
+  const decideApp = (accept: boolean) => {
+    if (appAsk?.id) host.send({ type: "webapp.decide", id: appAsk.id, accept });
+    setAppAsk(null);
+  };
   // What the window wears while the Space editor is open: the edited look, before it is saved.
   const [preview, setPreview] = useState<SpaceLook>();
   const [showSettings, setShowSettings] = useState(false);
@@ -421,7 +435,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, hoverURL, overlayTick, askDelete]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, hoverURL, overlayTick, askDelete]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -1316,6 +1330,39 @@ export function App({ host }: { host: Host }) {
           <button className="dismiss" aria-label="Dismiss" title="Dismiss" onClick={() => passwordAct(save.page, "dismiss")}>
             <Icon name="xmark" size={11} weight="semibold" />
           </button>
+        </div>
+      )}
+      {appAsk && !save && !bar && !panel && !showSettings && (
+        <div
+          ref={card}
+          className="prompt-card card-glass"
+          role="dialog"
+          aria-label={appAsk.error ? "Couldn't install app" : `Install ${appAsk.name}?`}
+          tabIndex={-1}
+          onKeyDown={(e) => e.key === "Escape" && decideApp(false)}
+          style={(() => {
+            const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
+            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+          })()}
+        >
+          <div className="head">
+            {appAsk.icon ? <img src={appAsk.icon} width={18} height={18} alt="" /> : <Icon name="square.and.arrow.down.fill" size={15} weight="semibold" />}
+            {appAsk.error ? "Couldn't install app" : `Install ${appAsk.name}?`}
+          </div>
+          {appAsk.error ? (
+            <p className="sub">{appAsk.error}</p>
+          ) : (
+            <>
+              <p className="sub">{(() => { try { return new URL(appAsk.url).host; } catch { return appAsk.url; } })()}</p>
+              <p className="sub">It will be added to Web Apps in this Space and open in its own tab.</p>
+            </>
+          )}
+          <div className="buttons">
+            <button className="primary" autoFocus onClick={() => decideApp(!appAsk.error)}>
+              {appAsk.error ? "OK" : "Install"}
+            </button>
+            {!appAsk.error && <button onClick={() => decideApp(false)}>Cancel</button>}
+          </div>
         </div>
       )}
       {bar && (
