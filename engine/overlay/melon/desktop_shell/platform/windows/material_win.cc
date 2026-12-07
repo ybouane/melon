@@ -3,8 +3,21 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 
+#include <optional>
+#include <vector>
+
+#include "base/base64.h"
 #include "base/base_paths.h"
+#include "base/environment.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/win/registry.h"
+#include "skia/ext/image_operations.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/codec/jpeg_codec.h"
+#include "ui/gfx/codec/png_codec.h"
 #include "base/path_service.h"
 #include "base/win/windows_version.h"
 #include "melon/desktop_shell/platform/material.h"
@@ -43,7 +56,89 @@ LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
   return result;
 }
 
+// Windows 11 outlines a window whose frame is extended over the client area in a one-pixel border; the Space's own edge is the
+// window's edge.
+void RemoveBorder(HWND hwnd) {
+  constexpr DWORD kBorderColor = 34;  // DWMWA_BORDER_COLOR
+  const COLORREF none = 0xFFFFFFFE;   // DWMWA_COLOR_NONE
+  ::DwmSetWindowAttribute(hwnd, kBorderColor, &none, sizeof(none));
+}
+
 }  // namespace
+
+bool SystemBlurWorks() {
+  static const bool works = [] {
+    if (std::optional<std::string> forced = base::Environment::Create()->GetVar("MELON_BACKDROP")) {
+      return *forced != "wallpaper";
+    }
+    DWORD transparency = 1;
+    base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", KEY_READ);
+    if (key.Valid() && key.ReadValueDW(L"EnableTransparency", &transparency) == ERROR_SUCCESS && !transparency) {
+      return false;
+    }
+    // A virtual or basic display adapter has no GPU for DWM to blur with.
+    DISPLAY_DEVICEW device = {sizeof(device)};
+    for (DWORD i = 0; ::EnumDisplayDevicesW(nullptr, i, &device, 0); ++i) {
+      if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) {
+        continue;
+      }
+      const std::wstring name = base::ToLowerASCII(std::wstring(device.DeviceString));
+      for (const wchar_t* virtual_gpu : {L"virtio", L"qemu", L"basic", L"vmware", L"virtualbox", L"hyper-v", L"parallels", L"remote"}) {
+        if (name.find(virtual_gpu) != std::wstring::npos) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }();
+  return works;
+}
+
+std::string WallpaperDataUrl(int monitor_width, int monitor_height) {
+  if (monitor_width <= 0 || monitor_height <= 0) {
+    return std::string();
+  }
+  base::FilePath file;
+  if (!base::PathService::Get(base::DIR_ROAMING_APP_DATA, &file)) {
+    return std::string();
+  }
+  // Windows keeps the wallpaper it is showing here, whatever its source (a picture, a slideshow, Spotlight).
+  file = file.Append(L"Microsoft").Append(L"Windows").Append(L"Themes").Append(L"TranscodedWallpaper");
+  std::string bytes;
+  if (!base::ReadFileToString(file, &bytes) || bytes.empty()) {
+    return std::string();
+  }
+  base::span<const uint8_t> data(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  SkBitmap image = gfx::JPEGCodec::Decode(data);
+  if (image.drawsNothing()) {
+    image = gfx::PNGCodec::Decode(data);
+  }
+  if (image.drawsNothing()) {
+    return std::string();
+  }
+  // Fill: the picture covers the monitor, the overflow cropped evenly from both sides.
+  const double aspect = static_cast<double>(monitor_width) / monitor_height;
+  int crop_w = image.width();
+  int crop_h = image.height();
+  if (static_cast<double>(image.width()) / image.height() > aspect) {
+    crop_w = static_cast<int>(image.height() * aspect);
+  } else {
+    crop_h = static_cast<int>(image.width() / aspect);
+  }
+  SkBitmap cropped;
+  if (!image.extractSubset(&cropped, SkIRect::MakeXYWH((image.width() - crop_w) / 2, (image.height() - crop_h) / 2, crop_w, crop_h))) {
+    return std::string();
+  }
+  // It is shown blurred: detail is wasted bytes.
+  const int out_w = std::min(monitor_width, 960);
+  const int out_h = std::max(1, static_cast<int>(out_w / aspect));
+  SkBitmap shrunk = skia::ImageOperations::Resize(cropped, skia::ImageOperations::RESIZE_GOOD, out_w, out_h);
+  std::optional<std::vector<uint8_t>> jpeg = gfx::JPEGCodec::Encode(shrunk, 70);
+  if (!jpeg) {
+    return std::string();
+  }
+  return "data:image/jpeg;base64," + base::Base64Encode(*jpeg);
+}
 
 void ApplyWindowIcon(views::Widget* widget) {
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
@@ -70,6 +165,7 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     return false;
   }
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
+  RemoveBorder(hwnd);
   if (material == Material::kNone) {
     const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none,

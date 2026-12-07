@@ -7,6 +7,14 @@ bool ApplyWindowMaterial(views::Widget*, Material) {
   return false;
 }
 
+bool SystemBlurWorks() {
+  return false;
+}
+
+std::string WallpaperDataUrl(int, int) {
+  return std::string();
+}
+
 void ApplyWindowIcon(views::Widget*) {}
 
 }  // namespace melon

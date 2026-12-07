@@ -214,6 +214,8 @@ class ShellView : public views::View,
   void CloseDevTools(const std::string& id);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
+  // Where the window sits on its monitor, and the wallpaper there, for the UI to blur itself where the system can't.
+  void SendBackdrop(const gfx::Size& monitor_pixels);
   // The first-run guide is a window of its own, as on macOS: a fixed card, the browser's bounds kept for after.
   void SetGuideMode(bool guide);
 
@@ -278,6 +280,7 @@ class ShellView : public views::View,
   std::unique_ptr<views::MenuRunner> menu_runner_;
   // Screenshots and screen recordings (capture.* commands).
   std::unique_ptr<Capture> capture_;
+  std::string wallpaper_for_;  // "<width>x<height>" of the monitor the wallpaper was read for
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };
 

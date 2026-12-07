@@ -287,7 +287,25 @@ export type Event =
   | { type: "app.crashed"; id: string; process: string; message: string }
   /** The command line Melon started with (after the program), for the `--melon-*` launch hooks. */
   | { type: "launch"; args: readonly string[] }
-  | { type: "window.state"; width: number; height: number; maximized: boolean; active: boolean; fullscreen?: boolean }
+  | {
+      type: "window.state";
+      width: number;
+      height: number;
+      maximized: boolean;
+      active: boolean;
+      fullscreen?: boolean;
+      /** The window's top-left and its monitor's bounds, in screen DIPs. */
+      x?: number;
+      y?: number;
+      monitorX?: number;
+      monitorY?: number;
+      monitorWidth?: number;
+      monitorHeight?: number;
+      /** Who blurs the desktop behind a Glass window: the system, or the shell UI itself with the wallpaper (a virtual GPU can't). */
+      backdrop?: "system" | "wallpaper";
+    }
+  /** The wallpaper on the window's monitor, shrunk and cropped to its aspect, as a data: URL (when `backdrop` is "wallpaper"). */
+  | { type: "window.backdrop"; image: string }
   /** A page's Back and Forward lists, nearest first. */
   | { type: "page.history"; page: PageId; back: HistoryEntry[]; forward: HistoryEntry[] }
   /** A page's whole Back/Forward list (at most 50 entries) and where it is in it, kept with its tab. */
