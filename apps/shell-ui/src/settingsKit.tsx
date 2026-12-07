@@ -173,7 +173,7 @@ export function Popup<T extends string | number>({
   const current = options.find((o) => o.id === value) ?? options[0];
   return (
     <span className={disabled ? "sd-popup disabled" : "sd-popup"}>
-      <Line name="chevron.up.chevron.down" size={11} weight="semibold" />
+      <Line name="chevron.up.chevron.down" size={13} weight="medium" />
       <span>{current?.title}</span>
       <select
         aria-label={label}

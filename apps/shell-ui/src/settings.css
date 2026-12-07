@@ -5,15 +5,16 @@
  * dialog stays dark in light Spaces as it does on macOS.
  */
 .sd {
-  --sd-bg: #262627;
-  --sd-card: #202024;
-  --sd-card-hi: #2a2a2f;
-  --sd-field: #18181b;
-  --sd-stroke: rgb(255 255 255 / 7%);
-  --sd-label: rgb(255 255 255 / 45%);
-  --sd-text: rgb(255 255 255 / 92%);
-  --sd-secondary: rgb(255 255 255 / 60%);
-  --sd-accent: #6fd3a8;
+  /* DialogTheme (DialogStyle.swift), from the shared tokens. */
+  --sd-bg: var(--m-color-dialog-bg);
+  --sd-card: var(--m-color-dialog-card);
+  --sd-card-hi: var(--m-color-dialog-card-hi);
+  --sd-field: rgb(0 0 0 / 25%);
+  --sd-stroke: var(--m-color-dialog-stroke);
+  --sd-label: var(--m-color-dialog-label);
+  --sd-text: var(--m-color-dialog-text);
+  --sd-secondary: var(--m-color-dialog-secondary);
+  --sd-accent: var(--m-color-dialog-accent);
   --sd-blue: #1674d9;
   position: fixed;
   z-index: 20;
@@ -24,13 +25,19 @@
   height: min(600px, calc(100vh - 48px));
   display: flex;
   overflow: hidden;
-  border-radius: 16px;
-  background: var(--sd-bg);
+  border-radius: var(--m-radius-dialog);
+  /* dialogSurface(): Liquid Glass tinted black 25% under the dialog's colour at 80%, so the window behind shows through
+     faintly. The pages behind are blurred by the native glass layer (overlay.set); the shell's own UI by the filter. */
+  background:
+    linear-gradient(color-mix(in srgb, var(--m-color-dialog-bg) calc(var(--m-metric-dialog-veil) * 100%), transparent) 0 0),
+    var(--m-color-dialog-glass-tint);
+  backdrop-filter: blur(30px) saturate(1.4);
   color: var(--sd-text);
   color-scheme: dark;
-  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--m-font-system);
   font-size: 13px;
-  line-height: normal;
+  /* SF's line height (about 1.2 of the size); Segoe UI's own is taller and would make every row grow. */
+  line-height: 1.2;
   box-shadow:
     0 24px 60px rgb(0 0 0 / 45%),
     0 2px 10px rgb(0 0 0 / 30%);
@@ -239,14 +246,18 @@
   gap: 14px;
   padding: 14px;
 }
-/* Hairlines between rows, inset 14 from the leading edge. */
+/* Hairlines between rows, inset 14 from the leading edge. Each takes 1 of height, as the Mac's divider view does. */
 .sd .sd-card > * + * {
   position: relative;
+  margin-top: 1px;
+}
+.sd .sd-pad > * + * {
+  margin-top: 0;
 }
 .sd .sd-card > * + *::before {
   content: "";
   position: absolute;
-  top: 0;
+  top: -1px;
   left: 14px;
   right: 0;
   height: 1px;
@@ -380,7 +391,9 @@
 .sd .sd-seg button {
   position: relative;
   min-width: 0;
-  padding: 4px 10px 5px;
+  /* SF 12's line (15) plus the Mac's 5 above and below: a 29-tall control. */
+  padding: 5px 10px;
+  line-height: 15px;
   text-align: center;
   font-size: 12px;
   white-space: nowrap;
@@ -448,7 +461,7 @@
   background: rgb(255 255 255 / 6%);
 }
 .sd .sd-popup svg {
-  color: var(--sd-secondary);
+  color: var(--sd-text);
 }
 .sd .sd-popup select {
   position: absolute;
@@ -477,7 +490,8 @@
 .sd .sd-track {
   position: relative;
   flex: 1;
-  height: 22px;
+  /* The AppKit ticked slider's height: its row is 46 tall, as on the Mac. */
+  height: 26px;
   display: flex;
   align-items: center;
 }
@@ -489,7 +503,7 @@
 .sd .sd-ticks i {
   --t: 0;
   position: absolute;
-  top: 6px;
+  top: 8px;
   width: 1px;
   height: 10px;
   /* Where the knob's centre is for this value: Chromium moves the 8-wide knob over the track minus its width. */
@@ -500,7 +514,7 @@
   --fill: 0%;
   position: relative;
   width: 100%;
-  height: 22px;
+  height: 26px;
   margin: 0;
   background: none;
   appearance: none;
@@ -717,7 +731,8 @@
 .sd .sd-keys {
   flex: none;
   min-width: 96px;
-  padding: 4px 8px 5px;
+  padding: 5px 8px;
+  line-height: 15px;
   border-radius: 7px;
   text-align: center;
   font-family: inherit;
@@ -1011,15 +1026,16 @@
   color: var(--sd-label);
   cursor: grab;
 }
-.sd .sd-spacerow.dragging {
+/* The lifted row follows the pointer above the others (SpacesSettings.swift reorderGesture). */
+.sd .sd-spacerow.dragging,
+.sd .sd-spacerow.dragging:hover {
+  position: relative;
+  z-index: 1;
   background: var(--sd-card-hi);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
 }
-.sd .sd-spacerow.drop-before {
-  box-shadow: inset 0 2px 0 var(--sd-accent);
-}
-.sd .sd-spacerow.drop-after {
-  box-shadow: inset 0 -2px 0 var(--sd-accent);
+.sd .sd-spacerow.dragging .sd-rowtools {
+  opacity: 1;
 }
 .sd .sd-rowtools button.danger {
   color: #ff8a80;
@@ -1070,9 +1086,9 @@
 }
 
 /* Settings ▸ Agents: the command to copy, and the token shown once. */
+/* The commands read in the system font, as macOS's DialogRow detail draws them. */
 .sd .sd-command {
-  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
-  font-size: 11px;
+  font-size: 11.5px;
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
@@ -1109,4 +1125,46 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Settings ▸ Import: the intro, the panel and the button, 16 apart (SettingsDialog.swift ImportPane). */
+.sd .sd-import {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Settings ▸ Shortcuts: the recorder (accent while it listens), the conflict mark, the search's clear button. */
+.sd button.sd-keys {
+  cursor: default;
+  text-align: center;
+}
+.sd button.sd-keys:not(:disabled):hover {
+  background: #323238;
+}
+.sd .sd-keys.none {
+  color: var(--sd-label);
+}
+.sd .sd-keys.recording,
+.sd .sd-keys.recording:not(:disabled):hover {
+  background: var(--sd-accent);
+  color: rgb(0 0 0 / 85%);
+}
+.sd .sd-conflict {
+  flex: none;
+  display: grid;
+  padding: 0;
+  color: #ff6b6b;
+}
+.sd .sd-clear {
+  flex: none;
+  display: grid;
+  padding: 0;
+  color: var(--sd-label);
+}
+.sd .sd-priority {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  width: 150px;
 }

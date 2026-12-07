@@ -1,0 +1,432 @@
+/*
+ * Settings ▸ Account & Sync and the vault dialogs (Account.tsx), after AccountSettings.swift and VaultViews.swift. The
+ * sign-in form also shows in the first-run guide, in its light look (`.acct-form.acct-light`, DialogPalette.brandLight).
+ */
+.acct-form {
+  --a-text: var(--m-color-dialog-text);
+  --a-secondary: var(--m-color-dialog-secondary);
+  --a-label: var(--m-color-dialog-label);
+  --a-stroke: var(--m-color-dialog-stroke);
+  --a-field: rgb(255 255 255 / 6%);
+  --a-accent: var(--m-color-dialog-accent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  color: var(--a-text);
+  text-align: left;
+}
+.acct-form.acct-light {
+  --a-text: #1a1b1d;
+  --a-secondary: rgb(26 27 29 / 66%);
+  --a-label: rgb(26 27 29 / 50%);
+  --a-stroke: rgb(26 27 29 / 16%);
+  --a-field: rgb(255 255 255 / 50%);
+  --a-accent: var(--m-color-dialog-accent-brand-light);
+  margin-top: 0;
+}
+.acct-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.acct-line.end {
+  justify-content: flex-end;
+}
+.acct-grow {
+  flex: 1;
+  min-width: 0;
+}
+.acct-codestep {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.acct-secondary {
+  font-size: 12px;
+  color: var(--a-secondary);
+}
+/* The steps swap with a spring (0.35, 0.85): the email slides in from the leading edge, the code from the trailing. */
+.acct-form .from-leading {
+  animation: acct-lead 0.35s cubic-bezier(0.25, 1.1, 0.4, 1);
+}
+.acct-form .from-trailing {
+  animation: acct-trail 0.35s cubic-bezier(0.25, 1.1, 0.4, 1);
+}
+@keyframes acct-lead {
+  from {
+    opacity: 0;
+    translate: -24px 0;
+  }
+}
+@keyframes acct-trail {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+.acct-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--a-field, rgb(255 255 255 / 6%));
+  box-shadow: inset 0 0 0 1px var(--a-stroke, var(--m-color-dialog-stroke));
+  color: var(--a-label, var(--m-color-dialog-label));
+}
+.acct-field:focus-within {
+  box-shadow: inset 0 0 0 1px rgb(10 132 255 / 70%);
+}
+.acct-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--a-text, var(--m-color-dialog-text));
+}
+.acct-field input::placeholder {
+  color: var(--a-label, var(--m-color-dialog-label));
+}
+.acct-field.mono input {
+  font: 500 15px "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+.acct-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px 9px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--m-color-dialog-card-hi);
+  color: var(--m-color-dialog-text);
+}
+.acct-button.prominent {
+  background: rgb(255 255 255 / 92%);
+  color: rgb(0 0 0 / 85%);
+}
+.acct-form.acct-light .acct-button.prominent {
+  background: #1a1b1d;
+  color: #fff;
+}
+.acct-button.accent {
+  background: var(--m-color-dialog-accent);
+  color: rgb(0 0 0 / 85%);
+}
+.acct-button.danger {
+  background: #ff8a80;
+  color: rgb(0 0 0 / 85%);
+}
+.acct-button:disabled {
+  opacity: 0.4;
+}
+.acct-button:not(:disabled):active {
+  scale: 0.98;
+}
+.acct-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: #4ea1ff;
+}
+.acct-form.acct-light .acct-link {
+  color: #0a6ad8;
+}
+.acct-link:hover {
+  text-decoration: underline;
+}
+.acct-error {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: #ffb86b;
+}
+.acct-form.acct-light .acct-error {
+  color: #b25a00;
+}
+.acct-red {
+  margin: 0;
+  font-size: 11px;
+  color: #ff8a80;
+}
+.acct-spinner {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgb(127 127 127 / 30%);
+  border-top-color: currentColor;
+  animation: acct-spin 0.8s linear infinite;
+}
+@keyframes acct-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* MARK: Vault rows */
+.acct-pad {
+  padding: 0 14px 14px;
+}
+.acct-wordsbox {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px;
+  border-radius: 11px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+}
+.acct-wordsbox b {
+  font: 600 17px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  user-select: text;
+}
+.acct-wordsbox span {
+  font-size: 11px;
+  color: var(--m-color-dialog-label);
+}
+.acct-vaultbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+/* MARK: Floating dialogs (520 wide, over Settings) */
+.acct-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 30%);
+  animation: acct-fade 0.15s ease-out;
+}
+.acct-dialog {
+  width: 520px;
+  max-width: calc(100% - 40px);
+  max-height: calc(100% - 24px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px;
+  border-radius: var(--m-radius-dialog);
+  background:
+    linear-gradient(color-mix(in srgb, var(--m-color-dialog-bg) calc(var(--m-metric-dialog-veil) * 100%), transparent) 0 0),
+    var(--m-color-dialog-glass-tint);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow:
+    inset 0 0 0 1px var(--m-color-dialog-stroke),
+    0 24px 60px rgb(0 0 0 / 50%);
+  color: var(--m-color-dialog-text);
+  animation: acct-in 0.2s ease-out;
+}
+.acct-dialog.nudge {
+  animation: acct-nudge 0.4s ease-in-out;
+}
+.acct-dhead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.acct-dhead b,
+.acct-dtitle {
+  font-size: 16px;
+  font-weight: 600;
+}
+.acct-dhead p,
+.acct-dsub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--m-color-dialog-secondary);
+}
+.acct-dsub {
+  margin: -6px 0 0;
+}
+.acct-dicon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--m-color-dialog-accent);
+}
+.acct-wordgrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.acct-wordgrid span {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  font: 500 13px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  user-select: text;
+}
+.acct-wordgrid i {
+  width: 18px;
+  flex: none;
+  text-align: right;
+  font: 500 10.5px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color: var(--m-color-dialog-label);
+}
+.acct-fine {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--m-color-dialog-label);
+}
+.acct-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.acct-check input {
+  position: absolute;
+  opacity: 0;
+}
+.acct-checkbox {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 3.5px;
+  background: rgb(255 255 255 / 14%);
+  color: #fff;
+}
+.acct-check input:checked + .acct-checkbox {
+  background: #0a84ff;
+}
+.acct-check input:focus-visible + .acct-checkbox {
+  outline: 2px solid rgb(10 132 255 / 60%);
+}
+.acct-words {
+  height: 150px;
+  padding: 8px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 6%);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  font: 13.5px "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color: var(--m-color-dialog-text);
+}
+.acct-words.bad {
+  box-shadow: inset 0 0 0 1px rgb(255 138 128 / 60%);
+}
+.acct-alert {
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 16px 16px;
+  border-radius: 14px;
+  background: rgb(44 44 46 / 92%);
+  backdrop-filter: blur(30px) saturate(1.6);
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 14%),
+    0 20px 50px rgb(0 0 0 / 55%);
+  text-align: center;
+  color: var(--m-color-dialog-text);
+  animation: acct-alert 0.2s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.acct-alert b {
+  font-size: 13px;
+  font-weight: 700;
+}
+.acct-alert p {
+  margin: 0 0 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.acct-alertbtn {
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 16%);
+  font: inherit;
+  font-size: 13px;
+  text-align: center !important;
+  color: inherit;
+}
+.acct-alertbtn.danger {
+  color: #ff6961;
+}
+@keyframes acct-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes acct-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@keyframes acct-alert {
+  from {
+    opacity: 0;
+    scale: 1.08;
+  }
+}
+@keyframes acct-nudge {
+  20%,
+  60% {
+    translate: -6px 0;
+  }
+  40%,
+  80% {
+    translate: 6px 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .acct-form .from-leading,
+  .acct-form .from-trailing,
+  .acct-scrim,
+  .acct-dialog,
+  .acct-alert {
+    animation: none;
+  }
+}
+
+/* Settings ▸ Account & Sync ▸ Spaces: the Space's icon in its color, its name, and the sync switch (8 above and below). */
+.sd .acct-spacerow {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+.sd .acct-spaceicon {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 600;
+}

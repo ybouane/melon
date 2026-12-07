@@ -287,6 +287,43 @@ test("offline edits survive a restart and are pushed when the network is back", 
   d.svc.dispose();
 });
 
+test("a Space switched off for sync: never pushed, leaves without a tombstone, and its copy elsewhere stays", { timeout: 60_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const email3 = `exclude-${Date.now()}@example.com`;
+  const d = boot();
+  await d.svc.account.start(email3);
+  await d.svc.account.verify(cloud!.codeFor(email3));
+  await d.svc.sync.syncNow();
+  await d.svc.vault.createVault(true);
+  const pulled = async () =>
+    (await d.svc.client.json<{ records: { collection: string; id: string; data: unknown }[] }>("GET", "/v1/sync/pull?cursor=0&limit=100", { auth: true })).records;
+  try {
+    d.shell.model.spaces.k1 = { name: "Kept", order: 1 };
+    d.shell.model.spaces.x1 = { name: "Home only", order: 2 };
+    d.shell.model.tabs.xt = { spaceId: "x1", url: "https://private.example/", title: "Private", pinned: false, order: 1 };
+    // Off from the start: nothing of it is ever sent.
+    d.shell.push({ excludedSpaces: ["x1"] });
+    await d.svc.sync.syncNow();
+    let ids = (await pulled()).map((r) => r.id);
+    assert.ok(ids.includes("k1"));
+    assert.ok(!ids.includes("x1") && !ids.includes("xt"), "an excluded Space and its tabs are never pushed");
+
+    // Switched off after it synced: its records leave quietly (no tombstone deletes the other devices' copies).
+    d.shell.push();
+    await d.svc.sync.syncNow();
+    assert.ok((await pulled()).some((r) => r.id === "x1" && r.data));
+    d.shell.push({ excludedSpaces: ["x1"] });
+    await d.svc.sync.syncNow();
+    const after = await pulled();
+    assert.ok(after.some((r) => r.id === "x1" && r.data), "the copy on the service is kept");
+    assert.equal(d.svc.sync.getStatus().outbox, 0);
+    const base = d.svc.store.readJson<{ base: Record<string, unknown> }>("state.json")?.base ?? {};
+    assert.ok(!base["spaces/x1"] && !base["tabs/xt"], "this device forgets it in sync");
+  } finally {
+    d.svc.dispose();
+  }
+});
+
 test("removing a device rotates the key; the removed device can't read new records; recovery words open the vault", { timeout: 120_000 }, async (t) => {
   if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
   const email3 = `rotate-${Date.now()}@example.com`;

@@ -130,7 +130,7 @@ export function AgentsPane({ host }: { host: Host }) {
       </p>
       <Section
         title="Connect Claude Code or Codex"
-        footer="The first time it runs, Melon asks you which access to give it (here, under MCP clients). Codex: add the block to ~/.codex/config.toml."
+        footer="The first time it runs, Melon asks you which access to give it. Codex: add the block to ~/.codex/config.toml."
       >
         <Card>
           {command("Claude Code", "claude", "terminal", info?.claudeCode)}

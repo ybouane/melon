@@ -27,6 +27,9 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
   const spaceOfTab = new Map(tabs.tabs.map((t) => [t.id, t.space]));
   return {
     ready: spaces.length > 0,
+    // Spaces switched off for sync (their `sync.enabled` false, as the Mac stores it): the Core never pushes or takes in
+    // their records, and their copies elsewhere are kept.
+    excludedSpaces: spaces.filter((s) => s.sync?.enabled === false).map((s) => s.id),
     tooltabs: rec(tabs.tabs.filter(isTool), (t) => t.id, (t, order) => {
       const url = new URL(t.url.replace("melon://", "http://"));
       return {
@@ -36,6 +39,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
         order,
         folderId: t.folder,
         listPinned: !!t.pinned,
+        customTitle: t.name || undefined,
         splitId: splitOf.get(t.id),
         sid: url.searchParams.get("sid") ?? undefined,
       };
@@ -45,7 +49,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
       return { spaceId: spaceOfTab.get(leaves(sp)[0]!) ?? "", tree: saved, axisVertical: !!saved.vertical, fractions: saved.fractions };
     }),
     spaces: rec(spaces, (s) => s.id, (s, order) => ({ name: s.name, icon: s.icon, accent: s.accent, accent2: s.accent2 ?? undefined, order })),
-    folders: rec(tabs.folders, (f) => f.id, (f, order) => ({ spaceId: f.space, name: f.name, order, collapsed: !!f.collapsed })),
+    folders: rec(tabs.folders, (f) => f.id, (f, order) => ({ spaceId: f.space, name: f.name, order, collapsed: !!f.collapsed, parentId: f.parent })),
     tabs: rec(tabs.tabs.filter(syncable), (t) => t.id, (t, order) => ({
       spaceId: t.space,
       url: t.home ?? t.url,
@@ -54,6 +58,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
       listPinned: !!t.pinned && !t.favorite,
       folderId: t.folder,
       pinnedURL: t.home,
+      customTitle: t.name || undefined,
       splitId: splitOf.get(t.id),
       order,
     })),
@@ -106,7 +111,7 @@ export function useCloudSync(
         for (const id of gone("spaces")) if (known.has(id as never)) await callCore(host, "spaces.delete", { id }, 8000).catch(() => undefined);
         if (changes.some((c) => c.collection === "spaces")) await reloadSpaces();
 
-        const folders: Folder[] = up("folders").map((c) => ({ id: c.id, space: str(c.data!.spaceId) ?? "", name: str(c.data!.name) ?? "Folder", collapsed: c.data!.collapsed ? true : undefined }));
+        const folders: Folder[] = up("folders").map((c) => ({ id: c.id, space: str(c.data!.spaceId) ?? "", name: str(c.data!.name) ?? "Folder", collapsed: c.data!.collapsed ? true : undefined, parent: str(c.data!.parentId) }));
         const remoteTabs: Tab[] = up("tabs").map((c) => {
           const d = c.data!;
           const folder = str(d.folderId);
@@ -120,6 +125,7 @@ export function useCloudSync(
             pinned: pinned && !d.pinned ? true : undefined,
             home: pinned ? (str(d.pinnedURL) ?? str(d.url)) : undefined,
             folder,
+            name: str(d.customTitle) || undefined,
             asleep: pinned ? true : undefined,
           };
         });
@@ -132,7 +138,7 @@ export function useCloudSync(
           const url = sid && kind === "terminal" ? `melon://terminal/?sid=${sid}` : toolURL(kind);
           const folder = str(d.folderId);
           const pinned = !!d.listPinned || !!folder;
-          return [{ id: c.id, space, url, title: str(d.title) ?? "", pinned: pinned || undefined, home: pinned ? url : undefined, folder, asleep: pinned ? true : undefined }];
+          return [{ id: c.id, space, url, title: str(d.title) ?? "", name: str(d.customTitle) || undefined, pinned: pinned || undefined, home: pinned ? url : undefined, folder, asleep: pinned ? true : undefined }];
         });
         const nodes: PaneNode[] = up("splits").flatMap((c) => {
           const live = new Set([...latest.current.tabs.tabs.map((t) => t.id), ...remoteTabs.map((t) => t.id), ...toolTabs.map((t) => t.id)]);

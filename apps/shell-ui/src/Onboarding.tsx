@@ -1,6 +1,8 @@
-import type { Command, Event, ImportItem, ImportSource } from "@melon/bridge";
+import type { Command, Event, Host } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AccountSignInForm, useCloudStatus, type CloudStatus } from "./Account.js";
 import { Icon, type IconName } from "./icons.js";
+import { ImportPanel, useImport, type ImportModel } from "./ImportPanel.js";
 
 /**
  * The first-run guide, as on macOS (Onboarding.swift): a 920×640 light glass card in melon.surf's look — Instrument
@@ -12,8 +14,10 @@ const KEY = "melon.onboarded";
 
 export const needsOnboarding = () => localStorage.getItem(KEY) === null || location.hash === "#onboarding";
 
-type Step = "welcome" | "tour" | "terms" | "importing" | "ready";
-const STEPS: Step[] = ["welcome", "tour", "terms", "importing", "ready"];
+type Step = "welcome" | "tour" | "terms" | "importing" | "account" | "ready";
+const ALL_STEPS: Step[] = ["welcome", "tour", "terms", "importing", "account", "ready"];
+/** How long a step takes to slide out (the spring(0.5, 0.86) settles in about 0.7 s). */
+const SLIDE_MS = 701;
 
 const FLESH = "#C9583F";
 const RIND = "#5F6863";
@@ -240,76 +244,75 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
   );
 }
 
-const ITEMS: Record<ImportItem, { icon: GlyphName; title: string; text: string }> = {
-  favorites: { icon: "bookmark.fill", title: "Bookmarks", text: "Into your bookmarks, with all of their folders." },
-  history: { icon: "clock.fill", title: "History", text: "So the address bar suggests the sites you visit." },
-  passwords: { icon: "key.fill", title: "Passwords", text: "Saved sign-ins, kept encrypted on this device." },
-  search: { icon: "magnifyingglass", title: "Search engines", text: "The search engines you added to it." },
-  autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", text: "Addresses and the entries you typed into forms." },
-};
-
-export type ImportState = {
-  sources: ImportSource[] | null;
-  phase: "idle" | "running" | "done";
-  source: number;
-  items: Set<ImportItem>;
-};
-
-function Importing({ state, pick, toggle }: { state: ImportState; pick(i: number): void; toggle(item: ImportItem): void }) {
-  const done = state.phase === "done";
-  const sources = state.sources;
-  const chosen = sources?.find((s) => s.index === state.source);
-  const subtitle = done
-    ? "Your bookmarks, history and the rest are in Melon now."
-    : sources && sources.length === 0
-      ? "Melon didn't find another browser on this computer. You can import later from Settings."
-      : "Melon found these browsers. Choose one and what to bring; it all stays on this device.";
+function Importing({ model }: { model: ImportModel }) {
+  const done = model.phase === "done";
+  const none = model.phase === "choosing" && model.browsers.length === 0;
   return (
     <div className="ob-step">
-      <Title title={done ? "Welcome home" : "Bring your things over"} subtitle={subtitle} />
-      {sources && sources.length > 0 && (
-        <div className="ob-card ob-import rise" style={{ animationDelay: "120ms" }}>
-          <div className="ob-browsers">
-            {sources.map((s) => (
-              <button key={s.index} className={s.index === state.source ? "ob-browser chosen" : "ob-browser"} onClick={() => pick(s.index)}>
-                {s.index === state.source && (
-                  <span className="ob-badge">
-                    <Glyph name="checkmark.circle.fill" size={18} />
-                  </span>
-                )}
-                <span className={`ob-app ${s.kind}`}>
-                  <Glyph name="globe" size={30} />
-                </span>
-                <b>{s.name}</b>
-                <small>{s.profile || `${s.items.length} ${s.items.length === 1 ? "kind" : "kinds"} of data`}</small>
-              </button>
-            ))}
-          </div>
-          {chosen && (
-            <div className="ob-items">
-              {chosen.items.map((item) => (
-                <button key={item} className="ob-item" onClick={() => toggle(item)} disabled={state.phase !== "idle"}>
-                  <span className="ob-itemicon">
-                    <Glyph name={ITEMS[item].icon} size={15} />
-                  </span>
-                  <span>
-                    <b>{ITEMS[item].title}</b>
-                    <small>{ITEMS[item].text}</small>
-                  </span>
-                  <span className={state.items.has(item) ? "ob-tick on" : "ob-tick"}>
-                    <Glyph name="checkmark.circle.fill" size={22} />
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+      <Title
+        title={done ? "Welcome home" : "Bring your things over"}
+        subtitle={
+          done
+            ? "Your tabs, history and the rest are in Melon now."
+            : none
+              ? "Melon didn't find another browser on this computer. You can import later from Settings."
+              : "Melon found these browsers. Choose one and what to bring; it all stays on this device."
+        }
+      />
+      <div className="ob-importscroll rise" style={{ animationDelay: "120ms" }}>
+        <div className="ob-card ob-importcard">
+          <ImportPanel model={model} look="light" onGlass />
         </div>
-      )}
+      </div>
     </div>
   );
 }
 
-function Ready({ isDefault, makeDefault, imported }: { isDefault: boolean; makeDefault(): void; imported: string | null }) {
+const DEVICES: IconName[] = ["laptopcomputer", "desktopcomputer", "macbook"];
+
+/** Signing in to sync (AccountStep): three devices around the sync arrows, which turn once signed in. */
+function Account({ host, status, refresh }: { host: Host; status: CloudStatus | null; refresh(): Promise<void> }) {
+  const signedIn = !!status?.signedIn;
+  return (
+    <div className="ob-step ob-account">
+      <div className="ob-devices" aria-hidden="true">
+        {DEVICES.map((d, i) => (
+          <span key={d} className="ob-device" style={{ ["--x" as string]: `${(i - 1) * 64}px`, ["--y" as string]: `${i === 1 ? -8 : 6}px`, animationDelay: `${i * 80}ms` }}>
+            <Icon name={d} size={36} weight="light" />
+          </span>
+        ))}
+        <span className={signedIn ? "ob-syncarrows turned" : "ob-syncarrows"}>
+          <Icon name="arrow.triangle.2.circlepath" size={17} weight="bold" />
+        </span>
+      </div>
+      <Title
+        title={signedIn ? "You're signed in" : "Your Spaces, everywhere"}
+        subtitle={
+          signedIn
+            ? "Spaces and tabs now sync with your other devices."
+            : "Sign in to keep Spaces, folders, pinned and open tabs in sync across your devices. No password: we email you a code."
+        }
+      />
+      <div className="rise" style={{ animationDelay: "150ms" }}>
+        {signedIn ? (
+          <div key="in" className="ob-card ob-signedin">
+            <Glyph name="checkmark.circle.fill" size={22} color={RIND} />
+            <b>{status?.email}</b>
+          </div>
+        ) : (
+          status && (
+            <div key="out" className="ob-card ob-signin">
+              <AccountSignInForm host={host} status={status} refresh={refresh} light />
+            </div>
+          )
+        )}
+      </div>
+      <div className="ob-spacer" />
+    </div>
+  );
+}
+
+function Ready({ isDefault, makeDefault, imported, synced }: { isDefault: boolean; makeDefault(): void; imported: string | null; synced: boolean }) {
   return (
     <div className="ob-step ob-ready">
       <div className="ob-spacer" />
@@ -330,7 +333,7 @@ function Ready({ isDefault, makeDefault, imported }: { isDefault: boolean; makeD
       </div>
       <Title
         title="You're all set"
-        subtitle={[imported && `Your things from ${imported} are here.`, "Right-click a Space in the sidebar to give it a name, color and folder."]
+        subtitle={[imported && `Your things from ${imported} are here.`, synced && "Sync is on.", "Right-click a Space in the sidebar to give it a name, color and folder."]
           .filter(Boolean)
           .join(" ")}
       />
@@ -364,35 +367,31 @@ interface Props {
 }
 
 export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(props, ref) {
-  const initial = Math.max(0, STEPS.indexOf((new URLSearchParams(location.search).get("onboarding-step") ?? "") as Step));
-  const [index, setIndex] = useState(initial);
+  const { send, listen } = props;
+  const host = useMemo(() => ({ send, listen }) as unknown as Host, [send, listen]);
+  const { status, refresh } = useCloudStatus(host);
+  // The account step only when this build has Melon Cloud (CloudAccount.available).
+  const steps = useMemo(() => ALL_STEPS.filter((s) => s !== "account" || status?.configured), [status?.configured]);
+  const asked = (new URLSearchParams(location.search).get("onboarding-step") ?? "") as Step;
+  const [step, setStep] = useState<Step>(ALL_STEPS.includes(asked) ? asked : "welcome");
   const [forward, setForward] = useState(true);
+  /** The step sliding out while the next slides in (the asymmetric transition: both move at once). */
+  const [leaving, setLeaving] = useState<{ step: Step; forward: boolean; n: number } | null>(null);
+  const [closing, setClosing] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [isDefault, setIsDefault] = useState(false);
-  const [imp, setImp] = useState<ImportState>({ sources: null, phase: "idle", source: -1, items: new Set() });
-  const step = STEPS[index]!;
-  const { send, listen } = props;
-  const sources = useRef<ImportSource[]>([]);
+  const importer = useImport(host, props.profile);
+  const index = Math.max(0, steps.indexOf(step));
+  const leaveTimer = useRef<number>();
 
   useEffect(
     () =>
       listen((event) => {
-        if (event.type === "import.sources") {
-          sources.current = event.sources;
-          const first = event.sources[0];
-          setImp((s) => ({ ...s, sources: event.sources, source: first?.index ?? -1, items: new Set(first?.items ?? []) }));
-        } else if (event.type === "import.progress") {
-          setImp((s) => ({ ...s, phase: "running" }));
-        } else if (event.type === "import.done") {
-          setImp((s) => ({ ...s, phase: event.ok ? "done" : "idle" }));
-        } else if (event.type === "browser.default") {
-          setIsDefault(event.isDefault);
-        }
+        if (event.type === "browser.default") setIsDefault(event.isDefault);
       }),
     [listen],
   );
   useEffect(() => {
-    send({ type: "import.list" });
     send({ type: "browser.default" });
     // Back from Windows' default-apps settings: look again.
     const again = () => send({ type: "browser.default" });
@@ -401,21 +400,35 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
   }, [send]);
 
   const go = (to: number) => {
-    setForward(to > index);
-    setIndex(to);
+    const next = steps[to];
+    if (!next || next === step) return;
+    const fwd = to > index;
+    setForward(fwd);
+    setLeaving({ step, forward: fwd, n: Date.now() });
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => setLeaving(null), SLIDE_MS);
+    setStep(next);
   };
   const finish = () => {
+    if (closing) return;
     localStorage.setItem(KEY, "1");
-    props.finish();
+    // The guide's window fades out (0.35 s) before the browser window comes back.
+    setClosing(true);
+    window.setTimeout(props.finish, 350);
   };
-  const next = () => (index + 1 < STEPS.length ? go(index + 1) : finish());
-  const imported = imp.phase === "done" ? (imp.sources?.find((s) => s.index === imp.source)?.name ?? null) : null;
+  const next = () => (index + 1 < steps.length ? go(index + 1) : finish());
+  const imported = importer.phase === "done" ? (importer.browser?.name ?? null) : null;
 
   let actions: ReactNode;
   const primary = (title: string, run: () => void, arrow = false, disabled = false) => (
-    <button className="ob-solid" onClick={run} disabled={disabled} autoFocus>
+    <button key={title} className="ob-solid" onClick={run} disabled={disabled} autoFocus>
       {title}
       {arrow && <Arrow />}
+    </button>
+  );
+  const secondary = (title: string, run: () => void) => (
+    <button key={title} className="ob-ghost" onClick={run}>
+      {title}
     </button>
   );
   switch (step) {
@@ -430,35 +443,27 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
       break;
     case "importing":
       actions =
-        imp.phase === "done" ? (
+        importer.phase === "done" ? (
           primary("Continue", next)
-        ) : imp.phase === "running" ? (
+        ) : importer.phase === "running" ? (
           primary("Importing…", () => {}, false, true)
         ) : (
           <>
-            <button className="ob-ghost" onClick={next}>
-              Skip
-            </button>
-            {imp.sources && imp.sources.length > 0 &&
-              primary(
-                "Import",
-                () => {
-                  setImp((s) => ({ ...s, phase: "running" }));
-                  send({ type: "import.run", index: imp.source, items: [...imp.items], profile: props.profile });
-                },
-                false,
-                imp.items.size === 0,
-              )}
+            {secondary("Skip", next)}
+            {importer.browsers.length > 0 && primary("Import", importer.run, false, !importer.canImport)}
           </>
         );
+      break;
+    case "account":
+      actions = status?.signedIn ? primary("Continue", next) : secondary("Continue without syncing", next);
       break;
     case "ready":
       actions = primary("Start Browsing", finish, true);
       break;
   }
 
-  const view = useMemo(() => {
-    switch (step) {
+  const render = (s: Step) => {
+    switch (s) {
       case "welcome":
         return <Welcome />;
       case "tour":
@@ -466,30 +471,18 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
       case "terms":
         return <Terms agreed={agreed} setAgreed={setAgreed} open={props.open} />;
       case "importing":
-        return (
-          <Importing
-            state={imp}
-            pick={(i) => {
-              const s = sources.current.find((x) => x.index === i);
-              setImp((old) => ({ ...old, source: i, items: new Set(s?.items ?? []) }));
-            }}
-            toggle={(item) =>
-              setImp((old) => {
-                const items = new Set(old.items);
-                if (items.has(item)) items.delete(item);
-                else items.add(item);
-                return { ...old, items };
-              })
-            }
-          />
-        );
+        return <Importing model={importer} />;
+      case "account":
+        return <Account host={host} status={status} refresh={refresh} />;
       case "ready":
-        return <Ready isDefault={isDefault} makeDefault={() => send({ type: "browser.makeDefault" })} imported={imported} />;
+        return <Ready isDefault={isDefault} makeDefault={() => send({ type: "browser.makeDefault" })} imported={imported} synced={!!status?.signedIn} />;
     }
-  }, [step, agreed, imp, isDefault, imported, props.open, send]);
+  };
+  // The step that left keeps what it showed while it slides out.
+  const outgoing = useMemo(() => (leaving ? render(leaving.step) : null), [leaving?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div className="ob-scrim">
+    <div className={closing ? "ob-scrim closing" : "ob-scrim"}>
       <div ref={ref} className="ob-window" role="dialog" aria-label="Welcome to Melon">
         <Backdrop step={index} />
         <header className="ob-header">
@@ -497,23 +490,28 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
             <img src="appicon.png" alt="" />
             Melon
           </span>
-          <span className="ob-dots" aria-label={`Step ${index + 1} of ${STEPS.length}`}>
-            {STEPS.map((_, i) => (
+          <span className="ob-dots" aria-label={`Step ${index + 1} of ${steps.length}`}>
+            {steps.map((_, i) => (
               <span key={i} className={i === index ? "on" : i < index ? "past" : undefined} />
             ))}
           </span>
           <span className="ob-count">
-            {index + 1} / {STEPS.length}
+            {index + 1} / {steps.length}
           </span>
         </header>
         <div className="ob-body">
+          {leaving && (
+            <div key={`out-${leaving.n}`} className={leaving.forward ? "ob-slide out forward" : "ob-slide out back"} aria-hidden="true">
+              {outgoing}
+            </div>
+          )}
           <div key={step} className={forward ? "ob-slide forward" : "ob-slide back"}>
-            {view}
+            {render(step)}
           </div>
         </div>
         <footer className="ob-footer">
           {index > 0 && step !== "ready" && (
-            <button className="ob-back" onClick={() => go(index - 1)} disabled={imp.phase === "running"}>
+            <button className="ob-back" onClick={() => go(index - 1)} disabled={importer.phase === "running"}>
               <Arrow dir="left" />
               Back
             </button>

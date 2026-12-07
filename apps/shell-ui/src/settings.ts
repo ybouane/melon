@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Host, Material } from "@melon/bridge";
 import { accentOf, isLight, type Space } from "./spaces.js";
 
+/** Settings ▸ General ▸ Search engine, in the macOS order with its default first (SettingsDialog.swift GeneralPane). */
 export const ENGINES = [
-  { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=%s" },
   { name: "Google", url: "https://www.google.com/search?q=%s" },
   { name: "Bing", url: "https://www.bing.com/search?q=%s" },
+  { name: "DuckDuckGo", url: "https://duckduckgo.com/?q=%s" },
   { name: "Brave", url: "https://search.brave.com/search?q=%s" },
-  { name: "Ecosia", url: "https://www.ecosia.org/search?q=%s" },
 ] as const;
 
 export interface Settings {

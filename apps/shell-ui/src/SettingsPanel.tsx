@@ -1,13 +1,18 @@
-import type { ChromePref, Host, ImportItem, ImportSource, Material } from "@melon/bridge";
+import type { ChromePref, Host, Material } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Account } from "./Account.js";
 import { AgentsPane } from "./AgentsSettings.js";
-import { Connections } from "./Connections.js";
+import { ConnectionsWindow } from "./ConnectionsWindow.js";
+import { ImportPanel, useImport } from "./ImportPanel.js";
+import { showMenu } from "./menu.js";
+import { isCustomized, onShortcutsChange, resetAllShortcuts, resetShortcut, setCustomKeys, setCustomPriority } from "./shortcutPrefs.js";
+import { effectiveKeys, effectivePriority, keyLabel, SHORTCUTS as SHORTCUT_TABLE, type Combo, type Priority, type Shortcut } from "./shortcuts.js";
 import { callCore } from "./core.js";
 import type { Update } from "./Updates.js";
 import { APPEARANCE_KEYS, ASK_PROVIDERS, DEFAULTS, ENGINES, type AskProvider, type Settings } from "./settings.js";
 import { accentOf, type Space } from "./spaces.js";
 import { SplitStylePicker } from "./SplitGroup.js";
+import { DEFAULT_BACKGROUND, parseBackground } from "./spaceBackground.js";
 import {
   Card,
   Field,
@@ -68,9 +73,23 @@ interface Props {
 
 /** Melon's own settings, laid out as the macOS dialog: the panes in a sidebar, each a column of sections. */
 export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function SettingsPanel(props, ref) {
-  const [pane, setPane] = useState<SettingsPane>(props.initialPane ?? "general");
+  const [pane, setPaneState] = useState<SettingsPane>(props.initialPane ?? "general");
+  const scroller = useRef<HTMLDivElement>(null);
+  // Each pane opens at its top, as macOS swaps the scroll view's content.
+  const setPane = (next: SettingsPane) => {
+    setPaneState(next);
+    if (scroller.current) scroller.current.scrollTop = 0;
+  };
   const current = PANES.find((p) => p.id === pane)!;
   const version = props.update.status?.current;
+  // Connections ▸ Open…: macOS opens the Connections window; here it takes the dialog's place until closed.
+  const [connections, setConnections] = useState(false);
+  if (connections)
+    return (
+      <div ref={ref} className="sd cw" role="dialog" aria-label="Connections">
+        <ConnectionsWindow host={props.host} close={() => setConnections(false)} openSpace={props.switchSpace} />
+      </div>
+    );
   return (
     <div ref={ref} className="sd" role="dialog" aria-label="Settings">
       <nav className="sd-nav">
@@ -99,16 +118,16 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
             <Line name="xmark" size={12} weight="bold" />
           </button>
         </header>
-        <div className="sd-scroll">
+        <div className="sd-scroll" ref={scroller}>
           <div className="sd-pane" key={pane}>
             {pane === "general" && <GeneralPane {...props} />}
             {pane === "appearance" && <AppearancePane {...props} />}
             {pane === "spaces" && <SpacesPane {...props} />}
-            {pane === "shortcuts" && <ShortcutsPane />}
-            {pane === "account" && <Account host={props.host} />}
+            {pane === "shortcuts" && <ShortcutsPane host={props.host} />}
+            {pane === "account" && <Account host={props.host} spaces={props.spaces} reloadSpaces={props.reloadSpaces} />}
             {pane === "privacy" && <PrivacyPane {...props} />}
             {pane === "importing" && <ImportPane host={props.host} profile={props.profile} />}
-            {pane === "connections" && <ConnectionsPane host={props.host} go={setPane} />}
+            {pane === "connections" && <ConnectionsPane go={setPane} open={() => setConnections(true)} />}
             {pane === "remoteAccess" && <RemoteAccessPane />}
             {pane === "agents" && <AgentsPane host={props.host} />}
             {pane === "about" && <AboutPane {...props} />}
@@ -197,7 +216,7 @@ function GeneralPane({ settings, change, host }: Props) {
       </Section>
       <Section
         title="Tabs"
-        footer="Pinned tabs, Favorites and tabs in folders are never archived. Find archived tabs with the archive button at the bottom of the sidebar, or by right-clicking the sidebar. Memory Saver unloads a tab you haven't looked at for a few hours (it stays in the sidebar and reloads when you open it); tabs playing sound or sharing your camera, microphone or screen are kept."
+        footer="Pinned tabs and tabs in folders are never archived. Find archived tabs with the archive button at the bottom of the sidebar, or by right-clicking the sidebar. Memory Saver unloads a tab you haven't looked at for a few hours (it stays in the sidebar and reloads when you open it); tabs playing sound or sharing your camera, microphone or screen are kept."
       >
         <Card>
           <Row icon="archivebox" title="Archive tabs after" reset={() => change({ archiveHours: DEFAULTS.archiveHours })}>
@@ -281,6 +300,7 @@ function DefaultBrowser({ host }: { host: Host }) {
 
 // MARK: - Appearance
 
+/** The window's glass on Windows (the one Appearance row macOS doesn't have: there it is always the system's material). */
 const MATERIALS: { id: Material; title: string }[] = [
   { id: "acrylic", title: "Acrylic" },
   { id: "mica", title: "Mica" },
@@ -288,10 +308,10 @@ const MATERIALS: { id: Material; title: string }[] = [
   { id: "none", title: "Clear" },
 ];
 const MATERIAL_NOTE: Partial<Record<Material, string>> = {
-  acrylic: "Frosted glass that blurs the desktop.",
-  mica: "Soft, tinted by your wallpaper.",
-  "mica-alt": "A deeper Mica.",
-  none: "See-through without blur, for PCs that can't blur.",
+  acrylic: "How Glass Spaces show the desktop: frosted, blurred.",
+  mica: "How Glass Spaces show the desktop: soft, tinted by your wallpaper.",
+  "mica-alt": "How Glass Spaces show the desktop: a deeper Mica.",
+  none: "How Glass Spaces show the desktop: see-through, without blur.",
 };
 
 function AppearancePane({ settings, change }: Props) {
@@ -300,7 +320,7 @@ function AppearancePane({ settings, change }: Props) {
     <>
       <Section
         title="Layout"
-        footer="Each Space has its own color: right-click it in the sidebar to edit it. Double-click a setting to put it back to its default."
+        footer="Each Space has its own color and background: right-click it in the sidebar and choose Edit Space. Double-click a setting to put it back to its default."
       >
         <Card>
           <Row icon="rectangle.topthird.inset.filled" title="Address bar" reset={reset("addressBar")}>
@@ -315,7 +335,11 @@ function AppearancePane({ settings, change }: Props) {
             />
           </Row>
           {settings.addressBar === "sidebar" && (
-            <Row icon="sidebar.left" title="In the sidebar" detail="The address, back, forward and reload sit at the top of the sidebar, for the tab in front." />
+            <Row
+              icon="sidebar.left"
+              title="In the sidebar"
+              detail="The field follows the focused pane. In a split, each pane keeps a small label, and a mini map in the field shows which pane it means."
+            />
           )}
           <Row icon="capsule" title="Active tab" reset={reset("tabPill")}>
             <Segmented
@@ -357,17 +381,18 @@ function AppearancePane({ settings, change }: Props) {
           <Row icon="app" title="Page corners" reset={reset("pageCorners")}>
             <PointsSlider label="Page corners" min={0} max={22} value={settings.pageCorners} set={(pageCorners) => change({ pageCorners })} />
           </Row>
+          {/* Windows only: which of the system's materials Glass Spaces use. */}
+          <Row icon="macwindow" title="Glass material" detail={MATERIAL_NOTE[settings.material]} reset={reset("material")}>
+            <Segmented label="Glass material" options={MATERIALS} value={settings.material} set={(material) => change({ material })} />
+          </Row>
         </Card>
       </Section>
       <Section title="Split tabs">
         <Card>
-          <SplitStylePicker label="In the sidebar" value={settings.splitTabs} set={(splitTabs) => change({ splitTabs })} />
-          <Row icon="menubar.rectangle" title="Show a header above each pane" detail="The tab's name, with buttons to take it out of the split or close it." reset={reset("paneHeaders")}>
-            <Toggle label="Show a header above each pane" on={settings.paneHeaders} set={(paneHeaders) => change({ paneHeaders })} />
-          </Row>
+          <SplitStylePicker label="Split tabs" value={settings.splitTabs} set={(splitTabs) => change({ splitTabs })} background={parseBackground(settings.look) ?? DEFAULT_BACKGROUND} />
         </Card>
       </Section>
-      <Section title="Mini apps" footer="Match follows the Space's background. Tools you open from now on use it.">
+      <Section title="Mini apps">
         <Card>
           <Row icon="terminal" title="Theme" reset={reset("toolTheme")}>
             <Segmented
@@ -380,13 +405,6 @@ function AppearancePane({ settings, change }: Props) {
               value={settings.toolTheme}
               set={(toolTheme) => change({ toolTheme })}
             />
-          </Row>
-        </Card>
-      </Section>
-      <Section title="Glass" footer="How Spaces with a Glass background show the desktop. Each Space sets its own color and see-through in Edit Space.">
-        <Card>
-          <Row icon="macwindow" title="Material" detail={MATERIAL_NOTE[settings.material]} reset={reset("material")}>
-            <Segmented label="Material" options={MATERIALS} value={settings.material} set={(material) => change({ material })} />
           </Row>
         </Card>
       </Section>
@@ -405,8 +423,9 @@ function AppearancePane({ settings, change }: Props) {
 function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSpace, newSpace, reloadSpaces, deleteSpace }: Props) {
   // The order while a move is on its way to the Core (and until the Spaces are read again).
   const [order, setOrder] = useState<string[] | null>(null);
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [target, setTarget] = useState<{ id: string; after: boolean } | null>(null);
+  // The row being dragged, its slot when the drag began, and how far it sits from its current slot (the live offset).
+  const [drag, setDrag] = useState<{ id: string; start: number; offset: number } | null>(null);
+
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const list = useMemo(() => {
@@ -435,13 +454,28 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
     [ids[i], ids[j]] = [ids[j]!, ids[i]!];
     reorder(ids);
   };
-  const dropOn = (id: string, after: boolean) => {
-    if (!dragging || dragging === id) return;
-    const ids = list.map((s) => s.id).filter((x) => x !== dragging);
-    const at = ids.indexOf(id) + (after ? 1 : 0);
-    ids.splice(at, 0, dragging);
-    reorder(ids);
+  /** A row's height plus the card's hairline between rows: one step of a drag (SpacesSettings.swift). */
+  const STEP = 53;
+  /** Drag a row up or down: the list reorders live as it passes other rows, and the order is saved on release. */
+  const dragTo = (id: string, dy: number) => {
+    const ids = list.map((s) => s.id);
+    const current = ids.indexOf(id);
+    if (current < 0) return;
+    const start = drag?.id === id ? drag.start : current;
+    const target = Math.min(Math.max(start + Math.round(dy / STEP), 0), ids.length - 1);
+    if (target !== current) {
+      ids.splice(current, 1);
+      ids.splice(target, 0, id);
+      setOrder(ids);
+    }
+    setDrag({ id, start, offset: dy - (target - start) * STEP });
   };
+  const endDrag = () => {
+    if (drag && list.findIndex((s) => s.id === drag.id) !== drag.start) reorder(list.map((s) => s.id));
+    setDrag(null);
+  };
+  const live = useRef({ dragTo, endDrag, edit: editSpace });
+  live.current = { dragTo, endDrag, edit: (id: string) => deleting !== id && editSpace(id) };
 
   const detail = (s: Space) => {
     const where = s.folder?.ssh
@@ -469,41 +503,33 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
             {list.map((s, index) => {
               const active = s.id === currentSpace;
               const n = tabCounts[s.id] ?? 0;
-              const cls = [
-                "sd-spacerow",
-                dragging === s.id ? "dragging" : "",
-                target?.id === s.id && dragging !== s.id ? (target.after ? "drop-after" : "drop-before") : "",
-              ]
-                .filter(Boolean)
-                .join(" ");
+              const lifted = drag?.id === s.id;
               return (
                 <div
                   key={s.id}
-                  className={cls}
-                  style={{ "--c": accentOf(s) } as React.CSSProperties}
-                  draggable={deleting !== s.id}
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = "move";
-                    e.dataTransfer.setData("text/melon-space", s.id);
-                    setDragging(s.id);
+                  className={lifted ? "sd-spacerow dragging" : drag ? "sd-spacerow moving" : "sd-spacerow"}
+                  style={{ "--c": accentOf(s), translate: lifted ? `0 ${drag.offset}px` : undefined } as React.CSSProperties}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || deleting === s.id || (e.target as HTMLElement).closest("button, .sd-confirm")) return;
+                    // Followed on the window: the row moves in the list while it is dragged.
+                    const y = e.clientY;
+                    let moved = false;
+                    const move = (m: PointerEvent) => {
+                      if (!moved && Math.abs(m.clientY - y) < 4) return;
+                      moved = true;
+                      live.current.dragTo(s.id, m.clientY - y);
+                    };
+                    const up = () => {
+                      window.removeEventListener("pointermove", move);
+                      window.removeEventListener("pointerup", up);
+                      window.removeEventListener("pointercancel", up);
+                      if (moved) live.current.endDrag();
+                      else live.current.edit(s.id);
+                    };
+                    window.addEventListener("pointermove", move);
+                    window.addEventListener("pointerup", up);
+                    window.addEventListener("pointercancel", up);
                   }}
-                  onDragOver={(e) => {
-                    if (!dragging) return;
-                    e.preventDefault();
-                    const r = e.currentTarget.getBoundingClientRect();
-                    setTarget({ id: s.id, after: e.clientY > r.top + r.height / 2 });
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (target) dropOn(target.id, target.after);
-                    setTarget(null);
-                    setDragging(null);
-                  }}
-                  onDragEnd={() => {
-                    setTarget(null);
-                    setDragging(null);
-                  }}
-                  onClick={() => deleting !== s.id && editSpace(s.id)}
                 >
                   <span className="sd-grip" title="Drag up or down to reorder">
                     <Line name="line.3.horizontal" size={13} weight="semibold" />
@@ -579,104 +605,147 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
 
 // MARK: - Shortcuts
 
-/** Melon's keys on Windows, grouped as on macOS. */
-const SHORTCUTS: { group: string; items: [string, string][] }[] = [
-  {
-    group: "Tabs",
-    items: [
-      ["New Tab", "Ctrl+T"],
-      ["Command Bar", "Ctrl+K"],
-      ["Open Location", "Ctrl+L"],
-      ["Close Tab", "Ctrl+W"],
-      ["Reopen Closed Tab", "Ctrl+Shift+T"],
-      ["Switch to a Recent Tab", "Ctrl+Tab"],
-      ["Switch Back", "Ctrl+Shift+Tab"],
-      ["Go to Tab 1–8", "Ctrl+1…8"],
-      ["Go to Last Tab", "Ctrl+9"],
-      ["Open in a Split (command bar)", "Alt+Enter"],
-      ["Open in the Background (command bar)", "Ctrl+Enter"],
-    ],
-  },
-  {
-    group: "Page",
-    items: [
-      ["Reload Page", "Ctrl+R"],
-      ["Find…", "Ctrl+F"],
-      ["Zoom In", "Ctrl++"],
-      ["Zoom Out", "Ctrl+−"],
-      ["Actual Size", "Ctrl+0"],
-      ["Look at a Link in Little Melon", "Shift+Click"],
-    ],
-  },
-  {
-    group: "Melon",
-    items: [
-      ["Settings…", "Ctrl+,"],
-      ["Task Manager", "Shift+Esc"],
-    ],
-  },
-  {
-    group: "Developer",
-    items: [
-      ["Toggle Developer Tools", "F12"],
-      ["Toggle Developer Tools (Alternate)", "Ctrl+Shift+I"],
-    ],
-  },
+/** Who wins when a page uses the same keys (WebPriority), with the help each choice shows on macOS. */
+const PRIORITY: { id: Priority; title: string; detail: string }[] = [
+  { id: "melon", title: "Prefer Melon", detail: "Melon always handles this shortcut." },
+  { id: "website", title: "Prefer Websites", detail: "The page gets the key first; Melon handles it only if the page doesn't." },
+  { id: "both", title: "Use Both", detail: "Press once for the page, twice quickly for Melon." },
 ];
+const PRIORITY_NOTE =
+  "When a page uses the same keys: Prefer Melon always runs Melon's shortcut, Prefer Websites lets the page have the keys (Melon's runs only if the page ignores them), and Use Both gives the page one press and Melon a quick second press. Copy, paste, undo and select all always go to what you're typing in.";
+/** The menu-only keys macOS doesn't list in Settings (Help ▸ Keyboard Shortcuts, the main menu). */
+const UNLISTED = new Set(["help", "mainMenu"]);
 
-const PRIORITY = [{ id: "melon", title: "Prefer Melon" }] as const;
+/** "ctrl shift t", "Ctrl+Shift+T" and "shift+control+t" all become the same set of keys. */
+const keySet = (s: string) => {
+  const out = new Set<string>();
+  for (const part of s.toLowerCase().replace(/control/g, "ctrl").replace(/option/g, "alt").split(/[\s+]+/)) if (part) out.add(part);
+  return out;
+};
+const sameKeys = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((k) => b.has(k));
+const MODIFIER_KEYS = new Set([16, 17, 18, 91, 92]);
 
-const keysOf = (s: string) =>
-  new Set(
-    s
-      .toLowerCase()
-      .replace(/control/g, "ctrl")
-      .split(/[\s+]+/)
-      .filter(Boolean),
-  );
-
-function ShortcutsPane() {
+/**
+ * Settings ▸ Shortcuts, after macOS's ShortcutsPane (Arc's): search by name or keys, click a shortcut to record new
+ * keys (Esc cancels, Delete or Backspace removes it), right-click to reset or remove, and pick per shortcut who wins
+ * when a page uses the same keys. Customized shortcuts come first; a red mark flags two commands on the same keys.
+ */
+function ShortcutsPane({ host }: { host: Host }) {
   const [query, setQuery] = useState("");
-  const sections = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const matches = (title: string, keys: string, group: string) => {
-      if (!q) return true;
-      if (title.toLowerCase().includes(q) || group.toLowerCase().includes(q)) return true;
-      const want = keysOf(q);
-      const have = keysOf(keys);
-      return [...want].every((k) => have.has(k));
+  const [recording, setRecording] = useState<string | null>(null);
+  const [, bump] = useState(0);
+  useEffect(() => onShortcutsChange(() => bump((n) => n + 1)), []);
+
+  // While recording, the next key press (with a modifier, or a function key) becomes the shortcut; nothing else sees it.
+  useEffect(() => {
+    if (!recording) return;
+    const down = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (MODIFIER_KEYS.has(e.keyCode)) return;
+      if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.shiftKey) return setRecording(null);
+      if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey) {
+        setCustomKeys(recording, []);
+        return setRecording(null);
+      }
+      const fn = e.keyCode >= 112 && e.keyCode <= 135;
+      if (!e.ctrlKey && !e.altKey && !fn) return;
+      const combo: Combo = { key: e.keyCode, ...(e.ctrlKey ? { ctrl: true } : {}), ...(e.shiftKey ? { shift: true } : {}), ...(e.altKey ? { alt: true } : {}) };
+      const def = SHORTCUT_TABLE.find((x) => x.id === recording);
+      const isDefault = def && def.keys.length === 1 && keyLabel(def.keys[0]!) === keyLabel(combo);
+      setCustomKeys(recording, isDefault ? undefined : [combo]);
+      setRecording(null);
     };
-    return SHORTCUTS.map((s) => ({ ...s, items: s.items.filter(([t, k]) => matches(t, k, s.group)) })).filter((s) => s.items.length);
-  }, [query]);
+    window.addEventListener("keydown", down, true);
+    return () => window.removeEventListener("keydown", down, true);
+  }, [recording]);
+
+  const listed = SHORTCUT_TABLE.filter((c) => !UNLISTED.has(c.id));
+  const first = (c: Shortcut) => effectiveKeys(c)[0];
+  const conflicts = (c: Shortcut) => {
+    const k = first(c);
+    if (!k) return [];
+    const label = keyLabel(k);
+    return listed.filter((o) => o !== c && effectiveKeys(o).some((x) => keyLabel(x) === label));
+  };
+  const q = query.trim().toLowerCase();
+  const matches = (c: Shortcut) => {
+    if (!q) return true;
+    if (c.title.toLowerCase().includes(q) || c.group.toLowerCase().includes(q)) return true;
+    const k = first(c);
+    return !!k && sameKeys(keySet(q), keySet(keyLabel(k)));
+  };
+  const matching = listed.filter(matches);
+  const sections: { title: string; items: Shortcut[] }[] = [];
+  const custom = matching.filter((c) => isCustomized(c.id));
+  if (custom.length) sections.push({ title: "Customized", items: custom });
+  const groups = new Map<string, Shortcut[]>();
+  for (const c of matching) if (!isCustomized(c.id)) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
+  for (const [title, items] of groups) sections.push({ title, items });
+
+  const row = (c: Shortcut) => {
+    const k = first(c);
+    const others = conflicts(c);
+    const rec = recording === c.id;
+    return (
+      <div
+        key={c.id}
+        className="sd-row sd-shortcut"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void showMenu(host.send, e, [
+            { label: "Reset Shortcut to Default", disabled: !isCustomized(c.id), run: () => resetShortcut(c.id) },
+            { label: "Remove Shortcut", disabled: !k, run: () => setCustomKeys(c.id, []) },
+            ...(others.length ? [{ label: "Remove Conflicting Shortcut", run: () => others.forEach((o) => setCustomKeys(o.id, [])) }] : []),
+          ]);
+        }}
+      >
+        <span className="sd-title">{c.title}</span>
+        {others[0] && (
+          <button
+            type="button"
+            className="sd-conflict"
+            title={`Also used by “${others[0].title}”. Click to see both.`}
+            aria-label={`Conflicts with ${others[0].title}`}
+            onClick={() => k && setQuery(keyLabel(k))}
+          >
+            <Line name="exclamationmark.circle.fill" size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          className={rec ? "sd-keys recording" : k ? "sd-keys" : "sd-keys none"}
+          title={rec ? "Press the new keys. Esc cancels, Delete removes the shortcut." : "Click to record a new shortcut"}
+          onClick={() => setRecording(rec ? null : c.id)}
+        >
+          {rec ? "Type shortcut…" : k ? keyLabel(k) : "– – –"}
+        </button>
+        <span className="sd-priority" style={k ? undefined : { opacity: 0.4 }}>
+          <Popup label="When a website uses these keys" disabled={!k} options={PRIORITY} value={effectivePriority(c)} set={(p) => setCustomPriority(c.id, p === c.priority ? undefined : p)} />
+        </span>
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="sd-shortcutbar">
         <div className="sd-search">
-          <Field value={query} set={setQuery} placeholder="Search by name or keys (Ctrl+T, ctrl shift t)" icon="magnifyingglass" />
+          <label className="sd-field">
+            <Line name="magnifyingglass" size={11.5} />
+            <input value={query} placeholder="Search by name or keys (Ctrl+N, ctrl shift t)" spellCheck={false} onChange={(e) => setQuery(e.target.value)} />
+            {query && (
+              <button type="button" className="sd-clear" aria-label="Clear search" onClick={() => setQuery("")}>
+                <Line name="xmark.circle.fill" size={13} />
+              </button>
+            )}
+          </label>
         </div>
-        <SoftButton disabled>Reset All</SoftButton>
+        <SoftButton onClick={resetAllShortcuts}>Reset All</SoftButton>
       </div>
       {sections.map((s, i) => (
-        <Section
-          key={s.group}
-          title={s.group}
-          footer={
-            i === sections.length - 1
-              ? "On macOS you can record new keys for each command and choose who wins when a page uses the same keys; on Windows the keys are fixed for now and Melon's shortcuts win. Copy, paste, undo and select all always go to what you're typing in."
-              : undefined
-          }
-        >
-          <Card>
-            {s.items.map(([title, keys]) => (
-              <div key={title} className="sd-row sd-shortcut">
-                <span className="sd-title">{title}</span>
-                <kbd className="sd-keys" title="Changing shortcuts isn't available on Windows yet.">
-                  {keys}
-                </kbd>
-                <Popup label="When a website uses these keys" disabled options={PRIORITY} value="melon" set={() => {}} />
-              </div>
-            ))}
-          </Card>
+        <Section key={s.title} title={s.title} footer={i === sections.length - 1 ? PRIORITY_NOTE : undefined}>
+          <Card>{s.items.map(row)}</Card>
         </Section>
       ))}
       {sections.length === 0 && <p className="sd-lead">No shortcut matches “{query}”.</p>}
@@ -714,7 +783,7 @@ function PrivacyPane({ open }: Props) {
       </Section>
       <Section
         title="Google services"
-        footer="Each of these sends something to Google or runs Google's code. Melon works without them."
+        footer="Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, stay with Melon Cloud as anonymous daily counts."
       >
         <Card>
           <Row icon="character.bubble" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
@@ -750,10 +819,8 @@ function PrivacyPane({ open }: Props) {
       <Section title="Browsing data">
         <Card>
           <PageRow icon="trash" title="Clear browsing data" open={() => open("chrome://settings/clearBrowserData")} />
-          <PageRow icon="key" title="Passwords" detail="Saved on this computer, encrypted." open={() => open("chrome://password-manager/passwords")} />
+          <PageRow icon="key" title="Passwords" open={() => open("chrome://password-manager")} />
           <PageRow icon="lock.shield" title="Site settings and permissions" open={() => open("chrome://settings/content")} />
-          <PageRow icon="cookie" title="Cookies and site data" open={() => open("chrome://settings/cookies")} />
-          <PageRow icon="checkmark.shield" title="Security" open={() => open("chrome://settings/security")} />
         </Card>
       </Section>
       <Section title="Legal">
@@ -775,125 +842,39 @@ function PrivacyPane({ open }: Props) {
 
 // MARK: - Import
 
-const ITEMS: Record<ImportItem, { icon: LineName; title: string }> = {
-  favorites: { icon: "bookmark.fill", title: "Bookmarks" },
-  history: { icon: "clock.fill", title: "History" },
-  passwords: { icon: "key.fill", title: "Passwords" },
-  search: { icon: "magnifyingglass", title: "Search engines" },
-  autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill" },
-};
-
+/** Bring things over from another browser (SettingsDialog.swift ImportPane): the intro, the panel, and Import under it. */
 function ImportPane({ host, profile }: { host: Host; profile: string }) {
-  const [sources, setSources] = useState<ImportSource[] | null>(null);
-  const [source, setSource] = useState(-1);
-  const [items, setItems] = useState<Set<ImportItem>>(new Set());
-  const [phase, setPhase] = useState<"choosing" | "running" | "done" | "failed">("choosing");
-  useEffect(() => {
-    const stop = host.listen((e) => {
-      if (e.type === "import.sources") {
-        setSources(e.sources);
-        const first = e.sources[0];
-        setSource(first?.index ?? -1);
-        setItems(new Set(first?.items ?? []));
-      } else if (e.type === "import.progress") setPhase("running");
-      else if (e.type === "import.done") setPhase(e.ok ? "done" : "failed");
-    });
-    host.send({ type: "import.list" });
-    return stop;
-  }, [host]);
-  const chosen = sources?.find((s) => s.index === source);
-  const pick = (s: ImportSource) => {
-    setSource(s.index);
-    setItems(new Set(s.items));
-    setPhase("choosing");
-  };
+  const model = useImport(host, profile);
   return (
-    <>
-      <p className="sd-lead">Bring your bookmarks, history, passwords, search engines and autofill entries from another browser into Melon. They land in the current Space's profile.</p>
-      {sources === null && <p className="sd-lead">Looking for other browsers…</p>}
-      {sources?.length === 0 && (
-        <Card>
-          <Row icon="info.circle" title="No other browser found" detail="Melon didn't find another browser on this computer." />
-        </Card>
+    <div className="sd-import">
+      <p className="sd-lead">Bring your bookmarks, history, passwords, search engines and autofill entries into Melon. Importing again only adds what's new.</p>
+      <ImportPanel model={model} />
+      {model.phase === "choosing" && model.browsers.length > 0 && (
+        <div className="sd-actions">
+          <span className="sd-grow" />
+          <SoftButton prominent disabled={!model.canImport} onClick={model.run}>
+            <span style={{ minWidth: 48 }}>Import</span>
+          </SoftButton>
+        </div>
       )}
-      {sources && sources.length > 0 && (
-        <>
-          <Section title="From">
-            <Card>
-              {sources.map((s) => (
-                <Row key={s.index} icon="globe" title={s.name} detail={s.profile || `${s.items.length} kinds of data`} onClick={() => phase !== "running" && pick(s)}>
-                  {s.index === source && (
-                    <span className="sd-ok">
-                      <Line name="checkmark.circle.fill" size={14} />
-                    </span>
-                  )}
-                </Row>
-              ))}
-            </Card>
-          </Section>
-          {chosen && (
-            <Section title="What to bring">
-              <Card>
-                {chosen.items.map((item) => (
-                  <Row key={item} icon={ITEMS[item].icon} title={ITEMS[item].title}>
-                    <Toggle
-                      label={ITEMS[item].title}
-                      disabled={phase === "running"}
-                      on={items.has(item)}
-                      set={(on) =>
-                        setItems((now) => {
-                          const next = new Set(now);
-                          if (on) next.add(item);
-                          else next.delete(item);
-                          return next;
-                        })
-                      }
-                    />
-                  </Row>
-                ))}
-              </Card>
-            </Section>
-          )}
-          <div className="sd-actions">
-            <span className="sd-lead">
-              {phase === "running" ? "Importing…" : phase === "done" ? "Imported. Your things are in Melon now." : phase === "failed" ? "The import didn't finish." : ""}
-            </span>
-            <span className="sd-grow" />
-            <SoftButton
-              prominent
-              disabled={!chosen || items.size === 0 || phase === "running"}
-              onClick={() => {
-                setPhase("running");
-                host.send({ type: "import.run", index: source, items: [...items], profile });
-              }}
-            >
-              Import
-            </SoftButton>
-          </div>
-        </>
-      )}
-    </>
+    </div>
   );
 }
 
 // MARK: - Connections
 
-function ConnectionsPane({ host, go }: { host: Host; go(pane: SettingsPane): void }) {
+function ConnectionsPane({ go, open }: { go(pane: SettingsPane): void; open(): void }) {
   return (
-    <>
-      <Section title="Remote work" footer="Run Spaces on your servers over SSH, pair devices with this computer and approve who can use it.">
-        <Card>
-          <Row icon="lock.shield" title="Prepare this computer for remote access" detail="What your other devices can open here while you're away.">
-            <SoftButton onClick={() => go("remoteAccess")}>Review…</SoftButton>
-          </Row>
-        </Card>
-      </Section>
-      <Section title="Remote servers & authorized devices">
-        <div className="sd-legacy">
-          <Connections host={host} />
-        </div>
-      </Section>
-    </>
+    <Section title="Remote work" footer="Run Spaces on your servers over SSH, pair devices with this computer and approve who can use it.">
+      <Card>
+        <Row icon="server.rack" title="Remote servers & authorized devices">
+          <SoftButton onClick={open}>Open…</SoftButton>
+        </Row>
+        <Row icon="lock.shield" title="Prepare this computer for remote access" detail="What your other devices can open here while you're away.">
+          <SoftButton onClick={() => go("remoteAccess")}>Review…</SoftButton>
+        </Row>
+      </Card>
+    </Section>
   );
 }
 
@@ -974,9 +955,15 @@ function RemoteAccessPane() {
 
 // MARK: - About
 
+/** "Melon 0.9.48 · Chromium 158.0.8127.36" from the build's "158.0.8127.36-0.9.48" (CloudConfig.versionLine). */
+export function versionLine(current?: string): string {
+  if (!current) return "Melon";
+  const m = /^(\d+\.\d+\.\d+\.\d+)-(.+)$/.exec(current);
+  return m ? `Melon ${m[2]} · Chromium ${m[1]}` : `Melon ${current}`;
+}
+
 function AboutPane({ update, quit, open }: Props) {
   const status = update.status;
-  const chromium = /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1];
   return (
     <>
       <div className="sd-about">
@@ -984,13 +971,12 @@ function AboutPane({ update, quit, open }: Props) {
         <span>
           <strong>Melon</strong>
           <span className="sd-detail">
-            {status?.current ? `Version ${status.current}` : "Melon"}
+            {versionLine(status?.current)}
             {status?.channel === "dev" ? " · dev channel" : ""}
-            {chromium ? ` · Chromium ${chromium}` : ""}
           </span>
         </span>
       </div>
-      {status && (
+      {status && status.phase !== "unavailable" && (
         <Section title="Updates">
           <UpdatesCard update={update} quit={quit} />
         </Section>
@@ -1002,8 +988,6 @@ function AboutPane({ update, quit, open }: Props) {
           <PageRow icon="at" title="@ybouane on X" open={() => open("https://x.com/ybouane")} />
           <PageRow icon="doc.text" title="Privacy Policy" open={() => open("https://melon.surf/privacy")} />
           <PageRow icon="doc.plaintext" title="Terms of Service" open={() => open("https://melon.surf/terms")} />
-          <PageRow icon="info.circle" title="Version details" open={() => open("chrome://version")} />
-          <PageRow icon="doc.text" title="Open source licenses" open={() => open("chrome://credits")} />
         </Card>
       </Section>
     </>
@@ -1084,14 +1068,11 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
 
 function AdvancedPane({ open }: Props) {
   return (
-    <Section title="Chromium" footer="These open Chromium's own settings pages in a new tab.">
+    <Section title="Chromium" footer="These open the full Chromium settings.">
       <Card>
         <PageRow icon="gearshape.2" title="Advanced settings" open={() => open("chrome://settings")} />
         <PageRow icon="puzzlepiece.extension" title="Extensions" open={() => open("chrome://extensions")} />
         <PageRow icon="flag" title="Experimental features" open={() => open("chrome://flags")} />
-        <PageRow icon="folder" title="Downloads location" open={() => open("chrome://settings/downloads")} />
-        <PageRow icon="character.bubble" title="Languages and spelling" open={() => open("chrome://settings/languages")} />
-        <PageRow icon="clock.arrow.circlepath" title="History" open={() => open("chrome://history")} />
       </Card>
     </Section>
   );
