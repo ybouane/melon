@@ -186,8 +186,8 @@ bool IsToolURL(const GURL& url) {
 }
 
 gfx::Rect RectFrom(const base::DictValue& d) {
-  return gfx::Rect(d.FindInt("x").value_or(0) + kResizeBorder,
-                   d.FindInt("y").value_or(0) + kResizeBorder,
+  return gfx::Rect(d.FindInt("x").value_or(0),
+                   d.FindInt("y").value_or(0),
                    std::max(0, d.FindInt("width").value_or(0)),
                    std::max(0, d.FindInt("height").value_or(0)));
 }
@@ -1601,6 +1601,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       args.Append(arg);
     }
     SendEvent(EventOf("launch").Set("args", std::move(args)));
+    // What was sent before the UI could hear is gone: where the window is, and the wallpaper behind it.
+    wallpaper_for_.clear();
+    SendWindowState();
     base::DictValue core_status = EventOf("core.status");
     core_status.Merge(CoreStatus());
     SendEvent(std::move(core_status));
@@ -2551,7 +2554,7 @@ void ShellView::Layout(PassKey) {
     return;
   }
   gfx::Rect bounds = GetLocalBounds();
-  bounds.Inset(kResizeBorder);
+  // The UI fills the whole window; the sizing edge is a hit-test strip over its outer pixels, so the Space reaches the edge.
   ui_->SetBoundsRect(bounds);
   if (!fullscreen_page_.empty()) {
     PlaceFrame(fullscreen_page_);
@@ -2596,12 +2599,44 @@ void ShellView::SendWindowState() {
   if (!widget) {
     return;
   }
+  const gfx::Rect bounds = widget->GetWindowBoundsInScreen();
+  const display::Display screen =
+      display::Screen::Get()->GetDisplayNearestWindow(widget->GetNativeWindow());
+  const bool wallpaper = !SystemBlurWorks();
   SendEvent(EventOf("window.state")
                 .Set("width", width())
                 .Set("height", height())
                 .Set("maximized", widget->IsMaximized())
                 .Set("fullscreen", widget->IsFullscreen())
-                .Set("active", widget->IsActive()));
+                .Set("active", widget->IsActive())
+                .Set("x", bounds.x())
+                .Set("y", bounds.y())
+                .Set("monitorX", screen.bounds().x())
+                .Set("monitorY", screen.bounds().y())
+                .Set("monitorWidth", screen.bounds().width())
+                .Set("monitorHeight", screen.bounds().height())
+                .Set("backdrop", wallpaper ? "wallpaper" : "system"));
+  if (wallpaper) {
+    SendBackdrop(screen.GetSizeInPixel());
+  }
+}
+
+void ShellView::SendBackdrop(const gfx::Size& monitor_pixels) {
+  const std::string key = base::StringPrintf("%dx%d", monitor_pixels.width(), monitor_pixels.height());
+  if (key == wallpaper_for_) {
+    return;
+  }
+  wallpaper_for_ = key;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&WallpaperDataUrl, monitor_pixels.width(), monitor_pixels.height()),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> view, std::string image) {
+            if (view && !image.empty()) {
+              view->SendEvent(EventOf("window.backdrop").Set("image", image));
+            }
+          },
+          GetWeakPtr()));
 }
 
 namespace {
@@ -2875,12 +2910,11 @@ class ShellFrameView : public views::FrameView {
       }
     }
     if (view && !view->no_drag().empty()) {
-      const gfx::Point ui(p.x() - kResizeBorder, p.y() - kResizeBorder);
+      const gfx::Point ui = p;
       return ui.y() < kTitleBar && !InNoDrag(view->no_drag(), ui) ? HTCAPTION : HTCLIENT;
     }
-    return p.y() < kResizeBorder + kTitleBar &&
-                   p.x() >= kResizeBorder + kLeadingButtons &&
-                   p.x() < width() - kResizeBorder - kWindowButtons
+    return p.y() < kTitleBar && p.x() >= kLeadingButtons &&
+                   p.x() < width() - kWindowButtons
                ? HTCAPTION
                : HTCLIENT;
   }
