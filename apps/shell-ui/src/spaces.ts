@@ -33,8 +33,8 @@ export const folderOf = (input: Pick<SpaceInput, "folder" | "server">) =>
     ? { path: input.folder || "~", ...(input.server ? { environmentId: input.server.environmentId, ...(input.server.ssh ? { ssh: input.server.ssh } : {}) } : {}) }
     : undefined;
 
-/** A Space without a colour: the neutral grey of the macOS chrome over a plain desktop. */
-const COLOR = "#b4b4b2";
+/** A Space without a colour: macOS's neutral slate (Theme.swift:131-136). */
+const COLOR = "#6b7280"; // tokens: --m-color-accent-default
 
 export interface SpaceInput {
   name: string;

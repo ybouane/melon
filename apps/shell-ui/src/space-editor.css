@@ -25,7 +25,11 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: 16px;
-  background: var(--se-bg);
+  /* dialogSurface(), as Settings: Liquid Glass tinted black 25% under the dialog colour at 80%. */
+  background:
+    linear-gradient(color-mix(in srgb, var(--m-color-dialog-bg) calc(var(--m-metric-dialog-veil) * 100%), transparent) 0 0),
+    var(--m-color-dialog-glass-tint);
+  backdrop-filter: blur(30px) saturate(1.4);
   color: var(--se-text);
   color-scheme: dark;
   font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
@@ -939,7 +943,10 @@
   display: flex;
   flex-direction: column;
   border-radius: 16px;
-  background: var(--se-bg);
+  background:
+    linear-gradient(color-mix(in srgb, var(--m-color-dialog-bg) calc(var(--m-metric-dialog-veil) * 100%), transparent) 0 0),
+    var(--m-color-dialog-glass-tint);
+  backdrop-filter: blur(30px) saturate(1.4);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 8%),
     0 18px 50px rgb(0 0 0 / 50%);

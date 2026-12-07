@@ -242,30 +242,6 @@
 
 /* MARK: Space switcher ▸ Orbs */
 
-/* The current Space is the orb itself, with no plate under it. */
-.sidebar > footer .space.orb.selected,
-.sidebar > footer .space.orb.selected:hover {
-  background: none;
-}
-.sidebar > footer .space.orb:not(.selected):hover {
-  transform: scale(1.06);
-}
-.sidebar > footer .space.orb {
-  display: grid;
-  place-items: center;
-}
-/* A Space without an icon: a quiet dot. */
-.space-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--text);
-  opacity: 0.42;
-  transition: opacity 0.14s;
-}
-.space.orb:hover .space-dot {
-  opacity: 0.7;
-}
 /* The current Space: its colours as a small lit sphere (the Mac's mesh: the accent lit from the top left, the second
  * colour pooling at the bottom right, over a deep version of the accent), ringed in the text colour. */
 .space-orb {
@@ -331,20 +307,35 @@
   transition: box-shadow 0.12s;
 }
 .sd .sg-pick.on .sg-pick-frame {
-  box-shadow: inset 0 0 0 2px var(--sd-accent);
+  box-shadow: inset 0 0 0 2px var(--sd-blue);
 }
-/* The default background (Flat, dark, the Mac's preview teal #3E9B8F) with the sidebar drawn on it. */
+/* The default background (the Mac's preview teal #3E9B8F in it) with the sidebar drawn on it. */
 .sd .sg-pick-preview {
   position: relative;
   display: block;
   height: 112px;
   overflow: hidden;
   border-radius: 10px;
-  background: linear-gradient(170deg, #275a53, #1c423d);
+  container-type: size;
+}
+/* Glass shows the desktop; the wallpaper can't be read here, so the soft fallback macOS uses. */
+.sd .sg-pick-preview.glass {
+  background: linear-gradient(135deg, #5b7db8, #b07bac, #e8a87c);
+}
+.sd .sg-pick-fill {
+  position: absolute;
+  inset: 0;
+}
+.sd .sg-pick-preview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
   transition: box-shadow 0.12s;
+  pointer-events: none;
 }
-.sd .sg-pick:not(.on):hover .sg-pick-preview {
+.sd .sg-pick:not(.on):hover .sg-pick-preview::after {
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%);
 }
 .sd .sg-pick-title {
@@ -383,6 +374,20 @@
 .sk i {
   display: block;
   flex: none;
+}
+/* Dark ink on a light background, by the same rule the window uses for its text. */
+.sk.dark .sk-bar {
+  background: #000;
+}
+.sk.dark .sk-group,
+.sk.dark .sk-chip {
+  background: rgb(0 0 0 / 6%);
+}
+.sk.dark .sk-chip.on {
+  background: rgb(0 0 0 / 13%);
+}
+.sk.dark .sk-rows {
+  color: #000;
 }
 .sk .sk-bar {
   min-width: 0;

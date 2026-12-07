@@ -1,0 +1,1271 @@
+/*
+ * The sidebar, as macOS draws it (macos/Sources/Melon/UI/SidebarView.swift, ChromeLook.swift, Theme.swift): the frame's
+ * three text strengths and pills (Theme.frameText…, framePill), 40-point rows one point apart with the icon 17 points
+ * from the edge, the active pill sliding between rows, the ✕ and the title fade only under the pointer, the Pinned/Today
+ * line with Clear on hover, a thin scroller while scrolling, and the Space switcher at the foot. Values are the Mac's
+ * points as DIPs; colours and motion come from tokens.css.
+ */
+
+@property --sb-clear {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --sb-ramp {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+.sidebar {
+  --text: var(--m-color-frame-text-on-dark);
+  --soft: var(--m-color-frame-text-muted-on-dark);
+  --faint: var(--m-color-frame-text-faint-on-dark);
+  --hover: var(--m-color-frame-pill-hover-on-dark);
+  --chosen: var(--m-color-frame-pill-active-on-dark);
+  --ink: #fff;
+  --row-h: var(--m-metric-tab-row-height);
+  --row-gap: var(--m-metric-tab-row-gap);
+  --icon: var(--m-metric-tab-icon);
+  --title: var(--m-font-tab-title-size);
+  position: relative;
+  /* The top strip (toggle, on the traffic lights' line) ends 39 points down; the Favorites start right under it. */
+  padding: 39px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  color: var(--text);
+}
+.shell.light .sidebar {
+  --text: var(--m-color-frame-text-on-light);
+  --soft: var(--m-color-frame-text-muted-on-light);
+  --faint: var(--m-color-frame-text-faint-on-light);
+  --hover: var(--m-color-frame-pill-hover-on-light);
+  --chosen: var(--m-color-frame-pill-active-on-light);
+  --ink: #000;
+}
+.shell.rows-compact .sidebar {
+  --row-h: var(--m-metric-tab-row-height-compact);
+  --icon: var(--m-metric-tab-icon-compact);
+  --title: var(--m-font-tab-title-compact-size);
+}
+.shell.rows-comfortable .sidebar {
+  --row-h: var(--m-metric-tab-row-height-comfortable);
+  --row-gap: var(--m-metric-tab-row-gap-comfortable);
+}
+/* With the address in the sidebar, back/forward/reload share the top strip with the toggle. */
+.sidebar:has(> .side-toolbar) {
+  padding-top: 6px;
+}
+.sidebar > .side-toolbar {
+  padding: 0 8px;
+}
+
+/* MARK: Space contents (slides on a Space switch) */
+
+.sb-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sb-space {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sb-space-ghost {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+/* MARK: Favorites (Arc's grid: ≤4 a row, tiles 46 high, 8 apart, r12, a frosted card) */
+
+.sidebar .favorites {
+  flex: none;
+  display: grid;
+  gap: 0;
+  margin: 1px 0 0;
+  padding: 0 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  position: relative;
+}
+.sidebar .favorites::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 80%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s var(--m-motion-hover-easing);
+}
+.sidebar .favorites.over::before {
+  opacity: 1;
+}
+.fav-cell {
+  position: relative;
+  padding: 4px;
+}
+/* A Favorite dragged over another: a short bar on the side it will go. */
+.fav-cell.over-before::after,
+.fav-cell.over-after::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 90%, transparent);
+  box-shadow: 0 0 4px rgb(0 0 0 / 25%);
+}
+.fav-cell.over-before::after {
+  left: -1.5px;
+}
+.fav-cell.over-after::after {
+  right: -1.5px;
+}
+.sidebar .tile {
+  position: relative;
+  width: 100%;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 7%);
+  transition: background 0.12s var(--m-motion-hover-easing);
+}
+.sidebar .tile:not(:disabled):hover {
+  background: rgb(255 255 255 / 12%);
+}
+.sidebar .tile.selected,
+.sidebar .tile.selected:hover {
+  background: rgb(255 255 255 / 20%);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 28%);
+}
+/* The rim: lit at the top, fading down. */
+.sidebar .tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 0.75px;
+  background: linear-gradient(rgb(255 255 255 / 14%), rgb(255 255 255 / 3%));
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+.sidebar .tile.selected::after {
+  background: linear-gradient(rgb(255 255 255 / 32%), rgb(255 255 255 / 10%));
+}
+.shell.light .sidebar .tile,
+.shell.tabs-solid .sidebar .tile.selected {
+  background: rgb(255 255 255 / 50%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 4%);
+}
+.shell.light .sidebar .tile:not(:disabled):hover {
+  background: rgb(255 255 255 / 72%);
+}
+.shell.light .sidebar .tile.selected,
+.shell.tabs-solid .sidebar .tile.selected {
+  background: rgb(255 255 255 / 96%);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 10%);
+}
+.shell.light .sidebar .tile::after {
+  background: linear-gradient(rgb(255 255 255 / 70%), rgb(0 0 0 / 4%));
+}
+.shell.light .sidebar .tile.selected::after {
+  background: linear-gradient(#fff, rgb(0 0 0 / 7%));
+}
+.sidebar .tile img,
+.sidebar .tile svg {
+  border-radius: 5px;
+}
+/* Away from its pinned page: a short bar under the icon. */
+.sidebar .tile .away-bar {
+  position: absolute;
+  bottom: 5px;
+  left: calc(50% - 5px);
+  width: 10px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 55%);
+}
+.shell.light .sidebar .tile .away-bar,
+.shell.tabs-solid .sidebar .tile.selected .away-bar {
+  background: rgb(0 0 0 / 32%);
+}
+/* No Favorites yet: a thin strip that opens into a target while a tab is over it. */
+.fav-strip {
+  flex: none;
+  height: 12px;
+  margin-top: 1px;
+  display: grid;
+  place-items: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--soft);
+}
+.fav-strip.over {
+  height: 44px;
+  margin: 1px 4px 0;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 80%, transparent);
+}
+
+/* MARK: Space name */
+
+.sidebar .sb-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--m-metric-tab-icon-gap);
+  min-height: 16px;
+  margin: 0;
+  /* In line with the tab icons: the list's 8-point margin plus a row's inset; 12 below so the first tab sits apart. */
+  padding: 12px 16px 12px 17px;
+  border: 0;
+  font-size: var(--m-font-space-name-size);
+  font-weight: var(--m-font-space-name-weight);
+  color: var(--soft);
+  white-space: nowrap;
+}
+.sb-head-icon {
+  flex: none;
+  width: var(--icon);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  line-height: 1;
+}
+.sb-head-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sb-head .sb-rename {
+  font-weight: 600;
+  font-size: 13px;
+}
+.sb-head .remote {
+  --spring: var(--m-motion-spring-duration) var(--m-motion-spring-easing);
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--soft);
+  background: color-mix(in srgb, var(--faint) 12%, transparent);
+  transition: background-color var(--spring), padding var(--spring);
+}
+.sb-head .remote-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.sb-head .remote.connected .remote-dot {
+  background: rgb(77 204 115);
+  box-shadow: 0 0 3px rgb(77 204 115 / 60%);
+}
+.sb-head .remote.connecting .remote-dot,
+.sb-head .remote.reconnecting .remote-dot {
+  background: rgb(245 179 64);
+}
+.sb-head .remote.offline .remote-dot {
+  background: rgb(242 97 89);
+}
+.sb-head .remote .spinner {
+  width: 8px;
+  height: 8px;
+  border-width: 1.2px;
+}
+/* The label grows out of the dot (0fr → 1fr) and fades in from the leading edge. */
+.sb-head .remote-label {
+  display: grid;
+  grid-template-columns: 1fr;
+  max-width: 130px;
+  transition: grid-template-columns var(--spring), opacity var(--spring), margin var(--spring);
+  margin-left: 5px;
+}
+.sb-head .remote-label > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-head .remote.quiet:not(:hover) {
+  background: transparent;
+}
+.sb-head .remote.quiet:not(:hover) .remote-label {
+  grid-template-columns: 0fr;
+  opacity: 0;
+  margin-left: 0;
+}
+
+/* MARK: The tab list */
+
+.sb-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.sidebar .sb-list {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--row-gap);
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Arc draws a thin scroller only while scrolling (below), never the system's. */
+  scrollbar-width: none;
+}
+.sidebar .sb-list::-webkit-scrollbar {
+  display: none;
+}
+.sb-list > li {
+  flex: none;
+}
+.sb-ghosts {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* A row: icon column 17 from the sidebar's edge (8 + 9), 8 to the title, nested 14 per folder level. */
+.sidebar .row {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: var(--row-h);
+  display: flex;
+  align-items: center;
+  gap: var(--m-metric-tab-icon-gap);
+  padding: 0 8px 0 calc(var(--m-metric-tab-row-inset) + var(--depth, 0) * 14px);
+  border-radius: var(--m-radius-tab-pill);
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+  color: var(--soft);
+  font-size: var(--title);
+  font-weight: var(--m-font-tab-title-weight);
+  white-space: nowrap;
+  text-align: left;
+}
+.sidebar .row:not(:disabled):hover {
+  background: none;
+}
+/* The hover plate (white/black 6%), behind the content and indented with it. */
+.sidebar .row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 calc(var(--depth, 0) * 14px);
+  z-index: -1;
+  border-radius: var(--m-radius-tab-pill);
+  background: var(--hover);
+  opacity: 0;
+  transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.sidebar .row:hover::before,
+.sidebar .row.editing::before {
+  opacity: 1;
+}
+.sidebar .row.active::before {
+  opacity: 0;
+}
+.sidebar .row.active {
+  color: var(--text);
+}
+/* The active pill (soft: frame pill + a faint rim + a small shadow; solid: near-white), sliding between rows. */
+.sb-pill {
+  position: absolute;
+  top: 0;
+  left: calc(var(--depth, 0) * 14px);
+  right: 0;
+  height: 100%;
+  z-index: -1;
+  border-radius: var(--m-radius-tab-pill);
+  background: var(--chosen);
+  box-shadow:
+    inset 0 0 0 0.5px var(--m-color-pill-soft-stroke-on-dark),
+    var(--m-shadow-tab-pill-soft);
+  pointer-events: none;
+}
+.shell.light .sb-pill {
+  box-shadow:
+    inset 0 0 0 0.5px var(--m-color-pill-soft-stroke-on-light),
+    var(--m-shadow-tab-pill-soft);
+}
+.shell.tabs-solid .sb-pill {
+  background: var(--m-color-pill-solid-on-dark);
+  box-shadow: var(--m-shadow-tab-pill-solid);
+}
+.shell.tabs-solid.light .sb-pill {
+  background: var(--m-color-pill-solid-on-light);
+}
+.shell.tabs-solid .sidebar .row.active {
+  --text: rgb(0 0 0 / 88%);
+  --soft: rgb(0 0 0 / 55%);
+  --faint: rgb(0 0 0 / 40%);
+  --hover: rgb(0 0 0 / 6%);
+  --ink: #000;
+  color: rgb(0 0 0 / 88%);
+}
+/* Rows picked with Ctrl/Shift: a fill between hover and the pill, and a ring (the active one too). */
+.sidebar .row.picked:not(.active)::before {
+  opacity: 1;
+  background: rgb(255 255 255 / 7%);
+}
+.sidebar .row.picked:not(.active):hover::before {
+  background: rgb(255 255 255 / 10%);
+}
+.shell.light .sidebar .row.picked:not(.active)::before {
+  background: rgb(0 0 0 / 5%);
+}
+.shell.light .sidebar .row.picked:not(.active):hover::before {
+  background: rgb(0 0 0 / 8%);
+}
+.sidebar .row.picked::after,
+.sidebar .split-group.picked::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 calc(var(--depth, 0) * 14px);
+  border-radius: var(--m-radius-tab-pill);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 38%, transparent);
+  pointer-events: none;
+}
+.sidebar .split-group.picked::after {
+  inset: 0;
+  border-radius: 11px;
+}
+.sidebar .split-group.picked:not(.on) {
+  background: var(--chosen);
+}
+@media (prefers-contrast: more) {
+  .sidebar .row.picked::after,
+  .sidebar .split-group.picked::after {
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 70%, transparent);
+  }
+}
+
+.sb-icon {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+.sb-icon > img,
+.sb-icon > svg,
+.sb-icon .fav > img,
+.sb-icon .fav > svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+.sb-icon img {
+  border-radius: 4px;
+}
+/* macOS draws folder.fill at a 14pt font (iconSize − 4), which comes out 15.5pt wide; this glyph fills 0.85 of its
+   box, so the box is the icon column's full 18. */
+.sidebar .row.folder .sb-icon > svg {
+  width: var(--icon);
+  height: var(--icon);
+}
+.sidebar .row.new .sb-icon > svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Titles use the whole row; under the pointer their end fades out under the ✕ instead of re-truncating. */
+.sb-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  mask-image: linear-gradient(to left, transparent var(--sb-clear), #000 calc(var(--sb-clear) + var(--sb-ramp)));
+  transition:
+    --sb-clear var(--m-motion-hover-duration) var(--m-motion-hover-easing),
+    --sb-ramp var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.sidebar .row.tab:hover:not(.editing) {
+  --sb-clear: 20px;
+  --sb-ramp: 18px;
+}
+.sb-rename {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: 0;
+}
+.sb-rename:focus-visible {
+  outline: 0;
+}
+
+/* Sound and loading at the row's end; both give way to the ✕ under the pointer. */
+.sb-trail {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.sb-trail:empty {
+  display: none;
+}
+.sidebar .row:hover .sb-trail {
+  display: none;
+}
+.sidebar .sound {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--soft);
+}
+.sidebar .sound svg {
+  width: 9px;
+  height: 9px;
+}
+.sb-trail .spinner {
+  width: 11px;
+  height: 11px;
+  margin: 0 4px;
+  border-width: 1.5px;
+  border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  border-top-color: var(--soft);
+}
+
+/* The close (or unload) button: only under the pointer, never just because the row is selected; not while renaming. */
+.sidebar .row .x {
+  position: absolute;
+  right: 6px;
+  top: calc(50% - 10px);
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  visibility: visible;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--soft);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.sidebar .row:hover .x {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sidebar .row .x:not(:disabled):hover {
+  background: var(--chosen) !important;
+}
+.sidebar .row .x svg {
+  width: 9px;
+  height: 9px;
+}
+
+/* A pinned tab that browsed away: "icon / page"; on the icon, ↩ goes back and the row opens to "Separate From Pinned Tab". */
+.sb-icon.away-icon {
+  position: relative;
+}
+.sb-icon.away-icon .fav,
+.sb-icon.away-icon .back {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  transition: opacity 0.15s var(--m-motion-hover-easing);
+}
+.sb-icon.away-icon .back {
+  width: calc(var(--icon) + 4px);
+  height: calc(var(--icon) + 4px);
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--text);
+  opacity: 0;
+}
+.sidebar .row.away[data-open] .away-icon .back {
+  opacity: 1;
+}
+.sidebar .row.away[data-open] .away-icon .fav {
+  opacity: 0;
+}
+.sb-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sb-title .slash {
+  margin-right: 8px;
+  font-size: calc(var(--title) + 1px);
+  font-weight: 200;
+  color: var(--faint);
+}
+.sb-titles .separate {
+  display: none;
+  padding: 0;
+  font-size: calc(var(--title) - 1.5px);
+  color: var(--faint);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 0;
+}
+.sb-titles .separate:not(:disabled):hover {
+  background: none;
+  color: var(--soft);
+}
+.sidebar .row.away[data-open] .sb-titles {
+  padding: 4px 0;
+}
+.sidebar .row.away[data-open] .slash {
+  display: none;
+}
+.sidebar .row.away[data-open] .separate {
+  display: block;
+}
+
+/* A folder row: shaped like a tab row; a drop onto it fills it like the active pill. */
+.sidebar .row.folder.into::before {
+  opacity: 1;
+  background: var(--chosen);
+}
+
+/* The New Tab row: its hover plate sits 2 in (ChromeHover). */
+.sidebar .row.new::before {
+  inset: 2px;
+}
+.sidebar .row.new:active::before {
+  background: var(--chosen);
+}
+
+/* MARK: Pinned / Today line, "Clear" on hover */
+
+.sb-divider {
+  position: relative;
+  height: 14px;
+  margin: 2px 0;
+  padding: 0 var(--m-metric-tab-row-inset);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sb-divider .line {
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.sb-divider .clear {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--soft);
+  background: none;
+}
+.sb-divider .clear.shown {
+  display: flex;
+  animation: sb-fade var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.sb-divider .clear:not(:disabled):hover {
+  background: none;
+  color: var(--text);
+}
+.sb-newtab {
+  position: relative;
+}
+
+/* The space under the list: a drop there goes to the end of Today. */
+.sb-end {
+  position: relative;
+  flex: 1 0 40px !important;
+}
+
+/* MARK: Drop feedback */
+
+/* The insertion bar: a white dot and capsule, indented to where the item lands. */
+.sb-dropbar {
+  position: absolute;
+  left: calc(6px + var(--depth, 0) * 14px);
+  right: 6px;
+  height: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 25%));
+  z-index: 2;
+  animation: sb-fade 0.1s var(--m-motion-hover-easing);
+}
+.sb-dropbar.top {
+  top: -2px;
+}
+.sb-dropbar.bottom {
+  bottom: -2px;
+}
+.sb-dropbar::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 85%);
+}
+.sb-dropbar::after {
+  content: "";
+  flex: 1;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 85%);
+}
+.sb-dropbar.end::before {
+  display: none;
+}
+.sb-newtab .sb-dropbar.bottom {
+  bottom: -4px;
+}
+/* A tab over a row's middle splits with it: the row outlined, the half it will take filled. */
+.sb-splithint {
+  position: absolute;
+  inset: 0 0 0 calc(var(--depth, 0) * 14px);
+  border-radius: 8px;
+  box-shadow:
+    inset 0 0 0 1.5px rgb(255 255 255 / 55%),
+    0 0 4px rgb(0 0 0 / 20%);
+  pointer-events: none;
+  animation: sb-fade 0.1s var(--m-motion-hover-easing);
+}
+.sb-splithint::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 50%;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 22%);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / 90%);
+  transition: left var(--m-motion-spring-drop-indicator-duration) var(--m-motion-spring-drop-indicator-easing);
+}
+.sb-splithint.leading::after {
+  left: 0;
+}
+.sidebar li.split-group {
+  position: relative;
+}
+.sidebar li.split-group[data-over] {
+  box-shadow: none;
+}
+
+/* MARK: Thin scroller; the arrow back to the current tab */
+
+.sb-scroller {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-motion-progress-duration) var(--m-motion-progress-easing);
+}
+.sb-scroller.shown {
+  opacity: 1;
+}
+/* A glass disc (macOS 26's glass button): translucent with the frame blurred through it. */
+.sidebar .sb-totab {
+  position: absolute;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: rgb(255 255 255 / 92%);
+  background: rgb(60 60 66 / 52%);
+  backdrop-filter: blur(16px) saturate(1.8);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 18%),
+    var(--m-shadow-glass-circle);
+  animation: sb-pop 0.18s var(--m-motion-standard-easing);
+}
+.sidebar .sb-totab:not(:disabled):hover {
+  background: rgb(72 72 78 / 60%);
+}
+.shell.light .sidebar .sb-totab {
+  color: rgb(0 0 0 / 78%);
+  background: rgb(255 255 255 / 62%);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 70%),
+    0 2px 12px rgb(0 0 0 / 14%);
+}
+.sb-totab.up {
+  top: 8px;
+}
+.sb-totab.down {
+  bottom: 8px;
+}
+
+/* MARK: The foot: update row, Space switcher */
+
+.sb-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 0 8px;
+}
+.sidebar .sb-bar .update-ready {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 30px;
+  margin: 6px 0 0;
+  padding: 0;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--m-color-sidebar-card-fill);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+}
+
+.space-switcher {
+  position: relative;
+  height: 40px;
+  margin: 9px 0;
+  display: flex;
+  align-items: center;
+}
+.sw-clip,
+.sw-scroll {
+  flex: none;
+  height: 52px;
+  margin: -6px 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  transition: width 0.18s var(--m-motion-standard-easing);
+}
+.sw-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sw-scroll::-webkit-scrollbar {
+  display: none;
+}
+.sw-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.sw-tile {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r);
+  outline: 0;
+  transition: transform var(--m-motion-hover-tile-duration) var(--m-motion-hover-tile-easing);
+}
+.sw-tile:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.sw-tile > * {
+  grid-area: 1 / 1;
+}
+.sw-plate {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--hover);
+  opacity: 0;
+  transition: opacity var(--m-motion-hover-tile-duration) var(--m-motion-hover-tile-easing);
+}
+.sw-tile:not(.on):hover {
+  transform: scale(1.06);
+}
+.sw-tile:not(.on):hover .sw-plate {
+  opacity: 1;
+}
+/* The current Space's raised plate. */
+.sw-tile.on .sw-plate {
+  opacity: 1;
+  background: var(--chosen);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 10%),
+    0 1px 6px rgb(0 0 0 / 22%);
+  transition: opacity var(--m-motion-spring-tile-duration) var(--m-motion-spring-tile-easing);
+}
+.shell.light .sw-tile.on .sw-plate {
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 40%),
+    0 1px 6px rgb(0 0 0 / 8%);
+}
+.sw-tile.on.orbs .sw-plate {
+  opacity: 0;
+}
+.sw-icon {
+  position: relative;
+  line-height: 1;
+  opacity: 0.62;
+  filter: saturate(0.85);
+  transition: opacity var(--m-motion-hover-tile-duration) var(--m-motion-hover-tile-easing);
+}
+.sw-tile:hover .sw-icon {
+  opacity: 0.9;
+}
+.sw-tile.on .sw-icon {
+  opacity: 1;
+  filter: none;
+}
+/* No icon: a quiet dot, filled in for the current Space. */
+.sw-dot {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.42;
+  transition:
+    opacity var(--m-motion-hover-tile-duration) var(--m-motion-hover-tile-easing),
+    width var(--m-motion-spring-tile-duration) var(--m-motion-spring-tile-easing),
+    height var(--m-motion-spring-tile-duration) var(--m-motion-spring-tile-easing);
+}
+.sw-tile:hover .sw-dot {
+  opacity: 0.7;
+}
+.sw-tile.on .sw-dot {
+  width: 9px;
+  height: 9px;
+  opacity: 0.95;
+}
+.sw-initial {
+  position: relative;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+}
+.sw-tile .space-orb {
+  position: relative;
+}
+/* New Space: slides in at the right while the pointer is over the row. */
+.sidebar .sw-new {
+  position: absolute;
+  right: 0;
+  top: 1px;
+  width: 26px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+  background: none;
+  opacity: 0;
+  transform: translateX(8px);
+  pointer-events: none;
+  transition:
+    opacity 0.18s var(--m-motion-standard-easing),
+    transform 0.18s var(--m-motion-standard-easing);
+}
+.sidebar .sw-new:not(:disabled):hover {
+  background: none;
+}
+.sw-new::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 9px;
+  background: var(--hover);
+  opacity: 0;
+  transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.sw-new:hover::before {
+  opacity: 1;
+}
+.sw-new svg {
+  position: relative;
+  width: 12px;
+  height: 12px;
+}
+.space-switcher.hovered .sw-new {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+/* Arc's Space name bubble: dark glass right above the tile. */
+.sw-bubble {
+  position: absolute;
+  z-index: 5;
+  height: 24px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  transform: translate(-50%, -50%);
+  transform-origin: 50% 100%;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fff;
+  background: rgb(18 18 20 / 72%);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 10%),
+    0 2px 12px rgb(0 0 0 / 25%);
+  pointer-events: none;
+}
+.sw-bubble.in {
+  animation: sw-bubble-in var(--m-motion-spring-tip-duration) var(--m-motion-spring-tip-easing);
+}
+@keyframes sw-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.92);
+  }
+}
+
+/* MARK: Sidebar width */
+
+.sb-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 5px;
+  z-index: 4;
+  cursor: col-resize;
+}
+
+/* MARK: Space switch background cross-fade layer */
+
+.bg-fade {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  clip-path: var(--hole, none);
+}
+
+@keyframes sb-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sb-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar *,
+  .sidebar *::before,
+  .sidebar *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* MARK: The hidden sidebar's edge and its floating reveal (MainWindowController.swift:2312-2398) */
+
+/* 6pt at the window's left edge, the full height. */
+.sb-edge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 30;
+}
+/* With the sidebar hidden the page keeps its margin on the left too, so the edge is the window's, not the page's. */
+.shell.collapsed main {
+  margin-left: var(--page-margin, 8px);
+}
+.sidebar.floating {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 248px;
+  z-index: 40;
+  /* The Space's own surface, as behind the docked sidebar; only the right corners round. */
+  background: var(--surface);
+  border-radius: 0 12px 12px 0;
+  box-shadow:
+    inset -0.5px 0 0 rgb(255 255 255 / 12%),
+    6px 0 18px rgb(0 0 0 / 45%);
+}
+.shell.light .sidebar.floating {
+  box-shadow:
+    inset -0.5px 0 0 rgb(0 0 0 / 8%),
+    6px 0 18px rgb(0 0 0 / 18%);
+}
+.shell.collapsed.peek .toggle.menu-button {
+  left: calc(248px - 68px);
+  z-index: 41;
+}
+.shell.collapsed.peek .toggle:not(.menu-button) {
+  left: calc(248px - 36px);
+  z-index: 41;
+}
+
+/* Camera / microphone / screen in use (SidebarView.swift:2525-2531): 9pt red in a 16pt box, also under the pointer. */
+.sidebar .sb-capture {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: #ff3b30;
+}
+.sidebar .row:hover .sb-capture {
+  margin-right: 24px;
+}
+
+/* A named split's header (SidebarView.swift:937-947): 16pt icon column, 12pt medium name, muted, 20 high. */
+.sidebar .split-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 20px;
+  margin-bottom: 2px;
+  padding-left: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--soft);
+  min-width: 0;
+}
+.sidebar .split-head-icon {
+  flex: none;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+}
+.sidebar .split-head-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sidebar .split-head .sb-rename {
+  height: 20px;
+  font-size: 12px;
+}
+.sidebar .split-head .sb-rename:first-child {
+  width: 40px;
+  flex: none;
+  text-align: center;
+}
+
+/* MARK: Sidebar hide / show (MainWindowController.swift:2317,2340, an animated NSSplitView collapse): the column closes
+   while the sidebar, keeping its width, slides out under it; the toggles move with it. */
+.shell {
+  transition: grid-template-columns 250ms ease-in-out;
+}
+.sidebar {
+  width: var(--sidebar-w, 240px);
+  transition:
+    transform 250ms ease-in-out,
+    visibility 0s;
+}
+.sidebar.hidden {
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-100%);
+  transition:
+    transform 250ms ease-in-out,
+    visibility 0s 250ms;
+}
+/* The sidebar's toggles are chrome buttons (ChromeLook.swift:297-326): a hover plate fading in over 0.12s, a press
+   that shrinks over 0.1s. */
+/* They jump to their place (macOS adds its Show Sidebar button by the traffic lights at once); only the press animates. */
+.toggle {
+  transition: scale var(--m-motion-press-duration) var(--m-motion-press-easing);
+}
+.shell .toggle:hover {
+  background: none;
+}
+.toggle::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--m-radius-chrome-button);
+  background: var(--fr-pill-hover);
+  opacity: 0;
+  transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.toggle:hover::before {
+  opacity: 1;
+}
+.toggle:active::before {
+  opacity: 1;
+  background: var(--fr-pill-active);
+}
+.toggle:active {
+  scale: var(--m-metric-press-scale);
+}
+.toggle > svg {
+  position: relative;
+}
+.sb-resizing .shell,
+.sb-resizing .sidebar,
+.sb-resizing .toggle {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .sidebar,
+  .sidebar.hidden,
+  .toggle {
+    transition: none;
+  }
+}
+
+/* A row being renamed carries the focused field's ring around it (macOS's focus ring, 2pt outside the row). */
+.sidebar .row.editing::after {
+  content: "";
+  position: absolute;
+  inset: -2px -2px -2px calc(var(--depth, 0) * 14px - 2px);
+  border: 2px solid rgb(64 176 255 / 62%);
+  border-radius: calc(var(--m-radius-tab-pill) + 2px);
+  pointer-events: none;
+}

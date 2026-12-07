@@ -1,14 +1,19 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import { leaves, onScreen, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
-import { useEffect, useState } from "react";
+import { isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
+import { favoriteMenu, folderMenu as folderMenuOf, newSpaceMenu, sidebarMenu, spaceMenu, splitMenu, tabMenu, type MenuContext } from "./menus/contextMenus.js";
 import { useSetting } from "./settings.js";
-import { accent2Of, accentOf, type Space } from "./spaces.js";
+import type { Space } from "./spaces.js";
 import { SplitGroupBody } from "./SplitGroup.js";
+import { SpaceSwitcher } from "./SpaceSwitcher.js";
+import { crossFadeBackground, reduceMotion, slideSpace, useGridMotion, useListMotion, usePillSlide } from "./sidebarMotion.js";
+import { Toolbar } from "./Toolbar.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
 import "./sidebar-looks.css";
+import "./sidebar.css";
 
 interface Props {
   /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
@@ -16,6 +21,9 @@ interface Props {
   addressBar?: "top" | "sidebar";
   /** The sidebar is hidden but still owns the toolbar. */
   hidden?: boolean;
+  /** Hidden, but floating in over the page while the pointer is on it (MainWindowController.swift:2342-2398). */
+  floating?: boolean;
+  unfloat?(): void;
   tabs: TabsState;
   spaces: readonly Space[];
   space?: Space;
@@ -26,6 +34,12 @@ interface Props {
   restartToUpdate(): void;
   newSpace(): void;
   editSpace(id: string): void;
+  /** Renames a Space (double-click its name in the sidebar). */
+  renameSpace?(id: string, name: string): void;
+  /** Saves the order the Space switcher was dragged into. */
+  reorderSpaces?(ids: string[]): void;
+  /** Loads a URL in a tab (a pinned tab back to its pinned page). */
+  goTo?(id: string, url: string): void;
   openSettings(): void;
   hideSidebar(): void;
   page?: Partial<PageState>;
@@ -46,6 +60,8 @@ interface Props {
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   split(): void;
   menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
+  /** What the context menus run (menus/contextMenus.ts); the sidebar adds its own rename and new-folder rows. */
+  menus: MenuContext;
   downloads: readonly DownloadState[];
   showDownloads(): void;
 }
@@ -58,38 +74,100 @@ export function AddressText({ url }: { url: string }) {
   return i < 0 ? <>{rest}</> : <>{rest.slice(0, i)}<span className="path">{rest.slice(i)}</span></>;
 }
 
-/** A tool's address is never shown. */
-const label = (tab: Tab) => tab.title || (isStartURL(tab.url) ? "New Tab" : (toolFor(tab.url)?.name ?? tab.url));
+/** A tool's address is never shown; a tab named in the sidebar shows its name. */
+const label = (tab: Tab) => tab.name || tab.title || (isStartURL(tab.url) ? "New Tab" : (toolFor(tab.url)?.name ?? tab.url));
 
 /** What a tab shows when the pointer rests on it: its name, and where it is. */
 const hover = (tab: Tab) => (isToolURL(tab.url) || isStartURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
 
-function TabIcon({ tab, size, loading }: { tab: Tab; size?: number; loading?: boolean }) {
-  if (loading) return <span className="spinner" style={{ width: size ?? 16, height: size ?? 16 }} />;
+function TabIcon({ tab, size }: { tab: Tab; size?: number }) {
   const tool = toolFor(tab.url);
   return tool ? <Icon name={tool.icon} size={size} /> : <Favicon src={tab.icon} size={size} />;
 }
 
-/** The macOS sidebar's layout: controls, address, Favorites, the Space, New Tab, tabs, Spaces. */
+// What is being dragged: set when a drag starts in the sidebar (a drop can't read the drag's data until it lands).
+type Dragged = { kind: "tab"; id: string } | { kind: "tabs"; ids: string[] } | { kind: "folder"; id: string };
+let dragged: Dragged | null = null;
+const TAB_TYPE = "text/melon-tab";
+const FOLDER_TYPE = "text/melon-folder";
+
+type Zone = "before" | "after" | "middle";
+/** The top and bottom 30% of a row put the drop before or after it; the band between splits or goes into a folder. */
+function zoneAt(e: React.DragEvent, hasMiddle: boolean): Zone {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const y = e.clientY - r.top;
+  if (!hasMiddle) return y < r.height / 2 ? "before" : "after";
+  if (y < r.height * 0.3) return "before";
+  if (y > r.height * 0.7) return "after";
+  return "middle";
+}
+
+/** One line of the Pinned section: a folder, or a tab, at its nesting depth. */
+type Line = { kind: "folder"; folder: Folder; depth: number } | { kind: "tab"; tab: Tab; depth: number };
+
+/** The sidebar width macOS remembers (MainWindowController.swift:1156-1160,1235-1260). */
+const WIDTH_KEY = "melon.sidebarWidth";
+const MIN_W = 210;
+const MAX_W = 320;
+const readWidth = () => {
+  const w = Number(localStorage.getItem(WIDTH_KEY));
+  return w >= MIN_W && w <= MAX_W ? w : 240;
+};
+
+/** The macOS sidebar's layout: controls, address, Favorites, the Space, Pinned, New Tab, Today, Spaces. */
 export function Sidebar(props: Props) {
-  const { tabs, space, page, dispatch } = props;
+  const { tabs, space, dispatch } = props;
   const splitStyle = useSetting("splitTabs");
   const orbs = useSetting("spaceSwitcher") === "orbs";
   const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
-  const active = tabs.tabs.find((t) => t.id === activeId);
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
   const favorites = here.filter((t) => t.favorite);
   const pinned = here.filter((t) => t.pinned && !t.favorite);
 
-  // Drag and drop: a row or tile dropped on another goes before it; the tiles' area makes a Favorite; a Space button
-  // takes the tab there.
-  const [over, setOver] = useState<string | null>(null);
+  // MARK: Width (drag the sidebar's edge, 210…320, remembered)
+  const [width, setWidth] = useState(readWidth);
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-w", `${width}px`);
+  }, [width]);
+  const resize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const start = e.clientX;
+    const from = width;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    // The edge follows the pointer: no hide/show animation on the columns meanwhile.
+    document.documentElement.classList.add("sb-resizing");
+    let now = from;
+    const move = (m: PointerEvent) => {
+      now = Math.round(Math.min(MAX_W, Math.max(MIN_W, from + m.clientX - start)));
+      setWidth(now);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      document.documentElement.classList.remove("sb-resizing");
+      localStorage.setItem(WIDTH_KEY, String(now));
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+
+  // MARK: Drag and drop
+  const [over, setOver] = useState<{ key: string; zone: Zone | "into"; depth: number; leading?: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [favOver, setFavOver] = useState(false);
+  // A Favorite dragged over the grid: the order the grid previews, the dragged tile taking each tile's place it passes
+  // (FavoritesOrder.swift FavoritesReorder / liveMove); null when no reorder is shown.
+  const [favPreview, setFavPreview] = useState<string[] | null>(null);
+  const favGrid = useRef<HTMLDivElement>(null);
   // The row that started a drag may be gone (or moved) when it ends, so the end is watched on the window.
   useEffect(() => {
     const end = () => {
+      dragged = null;
       setDragging(false);
+      setOver(null);
+      setFavOver(false);
       props.dragging(false);
     };
     window.addEventListener("dragend", end);
@@ -99,54 +177,78 @@ export function Sidebar(props: Props) {
       window.removeEventListener("drop", end);
     };
   }, [props.dragging]);
+  const begin = (what: Dragged, e: React.DragEvent, preview?: string) => {
+    dragged = what;
+    if (what.kind === "folder") e.dataTransfer.setData(FOLDER_TYPE, what.id);
+    else e.dataTransfer.setData(TAB_TYPE, what.kind === "tab" ? what.id : what.ids[0]!);
+    if (preview) e.dataTransfer.setData("text/plain", preview);
+    e.dataTransfer.effectAllowed = "move";
+    setDragging(true);
+    // The pages sit above the UI; the UI comes forward so its edges can take the drop.
+    setTimeout(() => props.dragging(true));
+  };
+
+  // MARK: Selection of several tabs (Ctrl-click, Shift-click; Esc ends it)
+  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  useEffect(() => setSelection(new Set()), [tabs.space]);
+  useEffect(() => {
+    if (!selection.size) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setSelection(new Set());
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [selection.size]);
+
   const drag = (id: string) => ({
     draggable: true,
     onDragStart: (e: React.DragEvent) => {
-      e.dataTransfer.setData("text/melon-tab", id);
-      setDragging(true);
-      // The pages sit above the UI; the UI comes forward so its edges can take the drop.
-      setTimeout(() => props.dragging(true));
+      // A selected row drags the whole selection; any other row drags itself (and drops the selection, as Finder).
+      if (selection.has(id) && selection.size > 1) begin({ kind: "tabs", ids: order.filter((t) => selection.has(t)) }, e);
+      else {
+        if (selection.size) setSelection(new Set());
+        begin({ kind: "tab", id }, e);
+      }
     },
     onDragEnd: () => {
+      dragged = null;
+      setFavPreview(null);
       setDragging(false);
       props.dragging(false);
     },
   });
-  const drop = (key: string, favorite: boolean, before?: string, pin = false, folder?: string) => ({
-    onDragOver: (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes("text/melon-tab")) return;
-      e.preventDefault();
-      setOver(key);
-    },
-    onDragLeave: () => setOver((now) => (now === key ? null : now)),
-    onDrop: (e: React.DragEvent) => {
-      const id = e.dataTransfer.getData("text/melon-tab");
-      setOver(null);
-      if (id) {
-        e.preventDefault();
-        e.stopPropagation();
-        dispatch({ type: "reorder", id, before, favorite, pinned: pin });
-        if (pin && before) dispatch({ type: "folder.set", id, folder });
-      }
-    },
-  });
+  const favShown = favPreview
+    ? [...favPreview.flatMap((id) => favorites.filter((t) => t.id === id)), ...favorites.filter((t) => !favPreview.includes(t.id))]
+    : favorites;
+  useGridMotion(favGrid, favShown.map((t) => t.id).join(" "), !favPreview);
+  /** The Favorite being dragged over the grid, when it is one (a reorder previews live). */
+  const draggedFavorite = () => (dragged?.kind === "tab" && favorites.some((t) => t.id === (dragged as { id: string }).id) ? (dragged as { id: string }).id : undefined);
+  /** The tabs a drop moves. */
+  const movingIds = (): string[] => (!dragged ? [] : dragged.kind === "tabs" ? dragged.ids : dragged.kind === "tab" ? [dragged.id] : []);
+  const accepts = (e: React.DragEvent) => !!dragged || e.dataTransfer.types.includes(TAB_TYPE);
 
   const folders = tabs.folders.filter((f) => f.space === tabs.space);
+  const folderIds = new Set(folders.map((f) => f.id));
   const [renaming, setRenaming] = useState<string | null>(null);
-  const newFolder = (tab?: string) => {
+  const newFolder = (tab?: string, parent?: string) => {
     const id = crypto.randomUUID();
-    dispatch({ type: "folder.new", id, name: "New Folder", tab });
+    dispatch({ type: "folder.new", id, name: "New Folder", tab, parent });
     setRenaming(id);
   };
   const folderMenu = (id: string) => (e: React.MouseEvent) => {
     e.preventDefault();
-    props.menu(e, [
-      { label: "Rename Folder", run: () => setRenaming(id) },
-      { label: "New Folder", run: () => newFolder() },
-      null,
-      { label: "Delete Folder", run: () => dispatch({ type: "folder.delete", id }) },
-    ]);
+    e.stopPropagation();
+    props.menu(e, folderMenuOf(menus, id));
   };
+
+  // MARK: Rename a tab (click the active row again, or Rename…)
+  const [renamingTab, setRenamingTab] = useState<string | null>(null);
+  const startRename = (id: string) => setRenamingTab(id);
+  // A split's name or icon being typed in its header (Rename… / Change Icon…, SidebarView.swift:1089-1120).
+  const [splitEdit, setSplitEdit] = useState<{ member: string; what: "name" | "icon" } | null>(null);
+  const activeSince = useRef(0);
+  useEffect(() => {
+    activeSince.current = Date.now();
+  }, [activeId]);
 
   // The tab that last played sound stays in the now-playing card until it is dismissed.
   const [media, setMedia] = useState<string | null>(null);
@@ -164,36 +266,21 @@ export function Sidebar(props: Props) {
 
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
-    const entries: MenuEntry[] = [
-      { label: tab.favorite ? "Remove from Favorites" : "Add to Favorites", run: () => dispatch({ type: "favorite", id: tab.id, favorite: !tab.favorite }) },
-      { label: tab.pinned ? "Unpin Tab" : "Pin Tab", run: () => dispatch({ type: "pin", id: tab.id, pinned: !tab.pinned }) },
-      ...(tab.folder
-        ? [{ label: "Remove from Folder", run: () => dispatch({ type: "folder.set", id: tab.id }) }]
-        : [{ label: "Add to New Folder", run: () => newFolder(tab.id) }]),
-      ...folders.filter((f) => f.id !== tab.folder).map((f) => ({ label: `Move to Folder: ${f.name}`, run: () => dispatch({ type: "folder.set", id: tab.id, folder: f.id }) })),
-    ];
-    if (!toolFor(tab.url)) {
-      entries.push(
-        { label: "Reload", run: () => props.reload(tab.id) },
-        { label: "Duplicate", run: () => dispatch({ type: "open", id: crypto.randomUUID(), url: tab.url }) },
-        { label: "Inspect", run: () => props.devtools(tab.id) },
-        { label: "Copy Link", run: () => void navigator.clipboard?.writeText(tab.url) },
-      );
-    }
-    const elsewhere = props.spaces.filter((s) => s.id !== tab.space);
-    if (elsewhere.length) entries.push(null);
-    for (const s of elsewhere) entries.push({ label: `Move to ${s.name}`, run: () => dispatch({ type: "move", id: tab.id, space: s.id }) });
-    if (!tab.favorite && !isToolURL(tab.url)) entries.push(null, { label: "Archive Tab", run: () => dispatch({ type: "archive", id: tab.id, at: Date.now() }) });
-    entries.push(null, { label: "Close Tab", run: () => dispatch({ type: "close", id: tab.id, force: true }) });
-    if (here.length > 1) {
-      entries.push({
-        label: "Close Other Tabs",
-        run: () => here.filter((t) => t.id !== tab.id && !t.favorite && !t.pinned).forEach((t) => dispatch({ type: "close", id: t.id, force: true })),
-      });
-    }
-    props.menu(e, entries);
+    e.stopPropagation();
+    props.menu(e, splitHolding(tabs, tab.id) ? splitMenu(menus, tab.id) : tab.favorite ? favoriteMenu(menus, tab) : tabMenu(menus, tab));
   };
 
+  // Camera / microphone / screen in use: a small red icon that stays under the pointer (SidebarView.swift:2525-2531).
+  const capture = (id: string) => {
+    const c = props.pages[id]?.capturing;
+    if (!c || !(c.camera || c.microphone || c.screen)) return null;
+    const what = [c.camera && "camera", c.microphone && "microphone", c.screen && "screen"].filter(Boolean).join(", ");
+    return (
+      <span className="sb-capture" title={`${what} in use`} aria-label={`${what} in use`}>
+        <Icon name={c.screen ? "record.circle" : c.camera ? "video.fill" : "mic.fill"} size={9} />
+      </span>
+    );
+  };
 
   const sound = (id: string) => {
     const state = props.pages[id];
@@ -201,37 +288,34 @@ export function Sidebar(props: Props) {
     return (
       <button
         aria-label={state.muted ? "Unmute tab" : "Mute tab"}
+        title={state.muted ? "Unmute" : "Mute"}
         className="sound"
-        onClick={() => props.mute(id, !state.muted)}
+        onClick={(e) => {
+          e.stopPropagation();
+          props.mute(id, !state.muted);
+        }}
       >
-        <Icon name={state.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={12} />
+        <Icon name={state.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={11} />
       </button>
     );
   };
 
-  const pinnedRow = (t: Tab) => (
-    <li
-      key={t.id}
-      {...drag(t.id)}
-      {...drop(`p${t.id}`, false, t.id, true, t.folder)}
-      data-over={over === `p${t.id}` || undefined}
-      className={(t.id === activeId ? "row selected" : "row") + (t.asleep ? " asleep" : "")}
-      onContextMenu={openMenu(t)}
-    >
-      <button className="title" title={hover(t)} onClick={() => dispatch({ type: "select", id: t.id })}>
-        <TabIcon tab={t} loading={props.pages[t.id]?.loading} />
-        <span>{label(t)}</span>
-      </button>
-      {sound(t.id)}
-      {!t.asleep && (
-        <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: t.id })}>
-          <Icon name="xmark" size={11} />
-        </button>
-      )}
-    </li>
-  );
+  // MARK: The lines, as macOS lays them out
 
-  // A split shows as one row, as on macOS.
+  // The Pinned section: each container's folders, then its loose tabs; an open folder's contents right under it, a level in.
+  const containerOf = (t: Tab) => (t.folder && folderIds.has(t.folder) ? t.folder : undefined);
+  const parentOf = (f: Folder) => (f.parent && folderIds.has(f.parent) ? f.parent : undefined);
+  const lines: Line[] = [];
+  const addLines = (parent: string | undefined, depth: number) => {
+    for (const f of folders.filter((f) => parentOf(f) === parent)) {
+      lines.push({ kind: "folder", folder: f, depth });
+      if (!f.collapsed && depth < 24) addLines(f.id, depth + 1);
+    }
+    for (const t of pinned.filter((t) => containerOf(t) === parent)) lines.push({ kind: "tab", tab: t, depth });
+  };
+  addLines(undefined, 0);
+
+  // Today: a split shows as one row, as on macOS.
   const rows: Tab[][] = [];
   const placed = new Set<string>();
   for (const tab of here) {
@@ -241,247 +325,828 @@ export function Sidebar(props: Props) {
     group.forEach((t) => placed.add(t.id));
     rows.push(group);
   }
+  /** Every tab row top to bottom (for Shift-click ranges and dragging a selection in order). */
+  const order = [...lines.flatMap((l) => (l.kind === "tab" ? [l.tab.id] : [])), ...rows.flat().map((t) => t.id)];
 
-  const target = props.addressBar === "sidebar" ? inner : props.slot;
+  /** A Ctrl- or Shift-click changes the selection and returns true (the row isn't opened); a plain click clears it. */
+  const click = (id: string, e: React.MouseEvent): boolean => {
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selection);
+      // The tab in front joins a selection that starts from it.
+      if (!next.size && activeId && activeId !== id && order.includes(activeId)) next.add(activeId);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      setSelection(next);
+      anchor.current = id;
+      return true;
+    }
+    if (e.shiftKey) {
+      const from = anchor.current ?? activeId;
+      const a = from ? order.indexOf(from) : -1;
+      const b = order.indexOf(id);
+      if (a >= 0 && b >= 0) {
+        setSelection(new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1)));
+        return true;
+      }
+    }
+    if (selection.size) setSelection(new Set());
+    anchor.current = id;
+    return false;
+  };
+
+  // MARK: Drops
+  const place = (ids: string[], container: string | undefined, before: string | undefined) => {
+    for (const id of ids) {
+      dispatch({ type: "reorder", id, before, favorite: false, pinned: true });
+      dispatch({ type: "folder.set", id, folder: container });
+    }
+  };
+  /** The pinned tab after `id` in its container (for a drop after it), if any. */
+  const nextInContainer = (id: string, container: string | undefined, skip: string[]) => {
+    const list = pinned.filter((t) => containerOf(t) === container && (t.id === id || !skip.includes(t.id)));
+    const i = list.findIndex((t) => t.id === id);
+    return i >= 0 ? list[i + 1]?.id : undefined;
+  };
+  const firstInContainer = (container: string | undefined, skip: string[]) => pinned.find((t) => containerOf(t) === container && !skip.includes(t.id))?.id;
+  const nextFolder = (f: Folder) => {
+    const sibs = folders.filter((x) => parentOf(x) === parentOf(f));
+    return sibs[sibs.indexOf(f) + 1]?.id;
+  };
+
+  /** What a Pinned-section line does with drops (SidebarView.swift:567-634). */
+  const lineDrop = (line: Line) => {
+    const key = line.kind === "tab" ? `t${line.tab.id}` : `f${line.folder.id}`;
+    const isFolder = line.kind === "folder";
+    const open =
+      line.kind === "folder" && !line.folder.collapsed && (folders.some((f) => parentOf(f) === line.folder.id) || pinned.some((t) => containerOf(t) === line.folder.id));
+    const container = line.kind === "tab" ? containerOf(line.tab) : parentOf(line.folder);
+    const middleFor = (): boolean => {
+      if (line.kind === "folder") return !open;
+      return !dragged || (dragged.kind === "tab" && dragged.id !== line.tab.id);
+    };
+    const allowed = () => {
+      if (!dragged) return true;
+      if (dragged.kind === "folder") {
+        // A folder can't go inside itself or anything in it.
+        for (let p: string | undefined = line.kind === "folder" ? line.folder.id : container; p; p = folders.find((f) => f.id === p)?.parent)
+          if (p === dragged.id) return false;
+        return true;
+      }
+      if (dragged.kind === "tabs") return line.kind === "folder" || !dragged.ids.includes(line.tab.id);
+      return line.kind === "folder" || dragged.id !== line.tab.id;
+    };
+    const zoneOf = (e: React.DragEvent) => zoneAt(e, middleFor());
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!accepts(e) || !allowed()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const zone = zoneOf(e);
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const leading = e.clientX - r.left < r.width / 2;
+        const next = { key, zone: zone === "middle" ? (isFolder ? ("into" as const) : zone) : zone, depth: zone === "after" && open ? line.depth + 1 : line.depth, leading };
+        setOver((now) => (now && now.key === next.key && now.zone === next.zone && now.depth === next.depth && now.leading === next.leading ? now : next));
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+        setOver((now) => (now?.key === key ? null : now));
+      },
+      onDrop: (e: React.DragEvent) => {
+        if (!dragged && !e.dataTransfer.getData(TAB_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const zone = zoneOf(e);
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const leading = e.clientX - r.left < r.width / 2;
+        setOver(null);
+        const d: Dragged = dragged ?? { kind: "tab", id: e.dataTransfer.getData(TAB_TYPE) };
+        dragged = null;
+        if (d.kind === "folder") {
+          if (line.kind === "folder" && zone === "middle") dispatch({ type: "folder.move", id: d.id, parent: line.folder.id });
+          else if (line.kind === "folder" && zone === "after" && open)
+            dispatch({ type: "folder.move", id: d.id, parent: line.folder.id, before: folders.find((f) => parentOf(f) === line.folder.id)?.id });
+          else if (line.kind === "folder") dispatch({ type: "folder.move", id: d.id, parent: container, before: zone === "before" ? line.folder.id : nextFolder(line.folder) });
+          // Over a tab: the folder goes after its container's folders.
+          else dispatch({ type: "folder.move", id: d.id, parent: container });
+          return;
+        }
+        const ids = d.kind === "tabs" ? d.ids : [d.id];
+        if (line.kind === "tab") {
+          if (zone === "middle" && d.kind === "tab") {
+            dispatch({ type: "split", id: d.id, target: line.tab.id, edge: leading ? "left" : "right" });
+            return;
+          }
+          place(ids, container, zone === "before" ? line.tab.id : nextInContainer(line.tab.id, container, ids));
+          return;
+        }
+        if (zone === "middle" || (zone === "after" && open)) place(ids, line.folder.id, firstInContainer(line.folder.id, ids));
+        else place(ids, container, firstInContainer(container, ids));
+      },
+    };
+  };
+
+  /** What a Today row does with drops (SidebarView.swift:637-658). */
+  const todayDrop = (lead: Tab, splits: boolean, next?: string) => {
+    const key = `r${lead.id}`;
+    const middle = () => splits && (!dragged || (dragged.kind === "tab" && dragged.id !== lead.id));
+    return {
+      onDragOver: (e: React.DragEvent) => {
+        if (!accepts(e) || dragged?.kind === "folder" || (dragged?.kind === "tabs" && dragged.ids.includes(lead.id))) return;
+        if (dragged?.kind === "tab" && dragged.id === lead.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const zone = zoneAt(e, middle());
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const n = { key, zone, depth: 0, leading: e.clientX - r.left < r.width / 2 };
+        setOver((now) => (now && now.key === n.key && now.zone === n.zone && now.leading === n.leading ? now : n));
+      },
+      onDragLeave: (e: React.DragEvent) => {
+        if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+        setOver((now) => (now?.key === key ? null : now));
+      },
+      onDrop: (e: React.DragEvent) => {
+        if (!dragged && !e.dataTransfer.getData(TAB_TYPE)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const zone = zoneAt(e, middle());
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const leading = e.clientX - r.left < r.width / 2;
+        setOver(null);
+        const d: Dragged = dragged ?? { kind: "tab", id: e.dataTransfer.getData(TAB_TYPE) };
+        dragged = null;
+        if (d.kind === "folder") return;
+        if (zone === "middle" && d.kind === "tab") {
+          dispatch({ type: "split", id: d.id, target: lead.id, edge: leading ? "left" : "right" });
+          return;
+        }
+        const before = zone === "before" ? lead.id : next;
+        for (const id of d.kind === "tabs" ? d.ids : [d.id]) dispatch({ type: "reorder", id, before, favorite: false, pinned: false });
+      },
+    };
+  };
+
+  /** A plain drop target (the divider, New Tab, the space under the list): `run` with the tabs dropped. */
+  const target = (key: string, run: (ids: string[]) => void) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!accepts(e) || dragged?.kind === "folder") return;
+      e.preventDefault();
+      setOver((now) => (now?.key === key ? now : { key, zone: "before", depth: 0 }));
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+      setOver((now) => (now?.key === key ? null : now));
+    },
+    onDrop: (e: React.DragEvent) => {
+      const ids = dragged ? movingIds() : [e.dataTransfer.getData(TAB_TYPE)].filter(Boolean);
+      setOver(null);
+      if (!ids.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragged = null;
+      run(ids);
+    },
+  });
+  const firstToday = rows[0]?.[0]?.id;
+
+  /** The insertion bar a drop shows: white, with a dot, indented to where the item lands. */
+  const bar = (key: string, where: "top" | "bottom") =>
+    over?.key === key && ((where === "top" && over.zone === "before") || (where === "bottom" && over.zone === "after")) ? (
+      <i className={`sb-dropbar ${where}`} style={{ "--depth": over.depth } as React.CSSProperties} />
+    ) : null;
+
+  // MARK: Rows
+
+  const tabRow = (t: Tab, depth: number, inPinned: boolean, next?: string) => {
+    const isActive = t.id === activeId;
+    const selected = selection.has(t.id);
+    const page = props.pages[t.id];
+    const away = inPinned && isAwayFromHome(t) && !tabs.splits.some((s) => leaves(s).includes(t.id));
+    // ✕ closes a Today tab; on a loaded pinned tab − unloads it; a sleeping one's ✕ takes it off the sidebar.
+    const closeAction = !inPinned ? "close" : t.asleep && !isActive ? "remove" : "unload";
+    const close = () => dispatch({ type: "close", id: t.id, force: closeAction !== "unload" });
+    const key = inPinned ? `t${t.id}` : `r${t.id}`;
+    const editing = renamingTab === t.id;
+    return (
+      <li
+        key={t.id}
+        data-motion={t.id}
+        data-enter={depth > 0 ? "drop" : undefined}
+        {...(editing ? {} : drag(t.id))}
+        {...(inPinned ? lineDrop({ kind: "tab", tab: t, depth }) : todayDrop(t, true, next))}
+        className={`row tab${isActive ? " active" : ""}${selected ? " picked" : ""}${away ? " away" : ""}${editing ? " editing" : ""}`}
+        style={{ "--depth": depth } as React.CSSProperties}
+        // No tooltip on a row, as on macOS (only a split's panes have one).
+        aria-selected={isActive}
+        onContextMenu={openMenu(t)}
+        onAuxClick={(e) => {
+          // Middle-click closes (Chrome); on a pinned tab it only unloads, never removes it.
+          if (e.button === 1 && closeAction !== "remove") close();
+        }}
+        onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+        // A row opened by its away icon stays open while the pointer is on the row.
+        onPointerLeave={(e) => e.currentTarget.removeAttribute("data-open")}
+        onClick={(e) => {
+          if (editing || click(t.id, e)) return;
+          if (isActive) {
+            // A single, deliberate click on the tab already in front renames it (Finder/Arc).
+            if (e.detail === 1 && Date.now() - activeSince.current >= 600) startRename(t.id);
+          } else dispatch({ type: "select", id: t.id });
+        }}
+      >
+        {isActive && <i className="sb-pill" />}
+        {away ? (
+          <button
+            className="sb-icon away-icon"
+            title="Back to Pinned URL"
+            onPointerEnter={(e) => e.currentTarget.closest("li")?.setAttribute("data-open", "")}
+            aria-label="Back to pinned URL"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (t.home) props.goTo?.(t.id, t.home);
+              if (!isActive) dispatch({ type: "select", id: t.id });
+            }}
+          >
+            <span className="fav">
+              <TabIcon tab={t} size={18} />
+            </span>
+            <span className="back">
+              <Icon name="arrow.uturn.backward" size={11} weight="semibold" />
+            </span>
+          </button>
+        ) : (
+          <span className="sb-icon">
+            <TabIcon tab={t} size={18} />
+          </span>
+        )}
+        {editing ? (
+          <RenameField
+            initial={label(t)}
+            commit={(name, changed) => {
+              setRenamingTab(null);
+              if (changed) dispatch({ type: "rename", id: t.id, name });
+            }}
+            cancel={() => setRenamingTab(null)}
+          />
+        ) : away ? (
+          <span className="sb-titles">
+            <span className="sb-title">
+              <span className="slash">/</span>
+              {t.title || label(t)}
+            </span>
+            <button
+              className="separate"
+              title="Move this page into its own tab in Today and put the pinned tab back on its pinned URL"
+              onClick={(e) => {
+                e.stopPropagation();
+                dispatch({ type: "open", id: crypto.randomUUID(), url: t.url, at: Date.now() });
+                if (t.home) props.goTo?.(t.id, t.home);
+              }}
+            >
+              Separate From Pinned Tab
+            </button>
+          </span>
+        ) : (
+          <span className="sb-title">{label(t)}</span>
+        )}
+        {capture(t.id)}
+        <span className="sb-trail">
+          {sound(t.id)}
+          {page?.loading && <span className="spinner" />}
+        </span>
+        {!editing && (
+          <button
+            aria-label={closeAction === "unload" ? "Unload Tab" : closeAction === "remove" ? "Remove from Sidebar" : "Close Tab"}
+            title={closeAction === "unload" ? "Unload Tab (it stays in the sidebar)" : closeAction === "remove" ? "Remove from Sidebar" : "Close Tab"}
+            className="x"
+            onClick={(e) => {
+              e.stopPropagation();
+              close();
+            }}
+          >
+            <Icon name={closeAction === "unload" ? "minus" : "xmark"} size={11} weight="bold" />
+          </button>
+        )}
+        {bar(key, "top")}
+        {bar(key, "bottom")}
+        {over?.key === key && over.zone === "middle" && <i className={`sb-splithint${over.leading ? " leading" : ""}`} />}
+      </li>
+    );
+  };
+
+  const folderRow = (f: Folder, depth: number) => {
+    const key = `f${f.id}`;
+    const editing = renaming === f.id;
+    return (
+      <li
+        key={f.id}
+        data-motion={f.id}
+        data-enter={depth > 0 ? "drop" : undefined}
+        className={`row folder${over?.key === key && over.zone === "into" ? " into" : ""}${editing ? " editing" : ""}`}
+        style={{ "--depth": depth } as React.CSSProperties}
+        title={editing ? undefined : "Double-click to rename"}
+        draggable={!editing}
+        onDragStart={(e) => begin({ kind: "folder", id: f.id }, e, f.name)}
+        onDragEnd={() => {
+          dragged = null;
+          setDragging(false);
+          props.dragging(false);
+        }}
+        {...lineDrop({ kind: "folder", folder: f, depth })}
+        onContextMenu={folderMenu(f.id)}
+        onClick={(e) => {
+          if (editing) return;
+          // One handler, so the first click toggles at once; the second click of a double-click puts it back and renames.
+          dispatch({ type: "folder.toggle", id: f.id });
+          if (e.detail >= 2) setRenaming(f.id);
+        }}
+      >
+        <span className="sb-icon">
+          <Icon name={f.collapsed ? "folder" : "folder.fill"} size={18} />
+        </span>
+        {editing ? (
+          <RenameField
+            initial={f.name}
+            placeholder="Folder name"
+            commit={(name) => {
+              dispatch({ type: "folder.rename", id: f.id, name: name || f.name });
+              setRenaming(null);
+            }}
+            cancel={() => setRenaming(null)}
+          />
+        ) : (
+          <span className="sb-title">{f.name}</span>
+        )}
+        {bar(key, "top")}
+        {bar(key, "bottom")}
+      </li>
+    );
+  };
+
+  // MARK: Motion
+  const list = useRef<HTMLUListElement>(null);
+  useListMotion(list, tabs.space);
+  usePillSlide(list, activeId, tabs.space);
+
+  // A Space switch: the old Space's contents slide out, the new in, in the direction of travel; the background cross-fades.
+  const pane = useRef<HTMLDivElement>(null);
+  // The columns' hide/show animation moves the title strip's buttons: once it ends, the window is told where they are
+  // now (App reports the strip's no-drag rects on resize).
+  useEffect(() => {
+    const ended = (e: TransitionEvent) => {
+      if (e.propertyName === "grid-template-columns" && (e.target as HTMLElement).classList?.contains("shell")) window.dispatchEvent(new Event("resize"));
+    };
+    document.addEventListener("transitionend", ended);
+    return () => document.removeEventListener("transitionend", ended);
+  }, []);
+
+  // The floating sidebar slides in from the window's edge over 0.18s (its last slide out is let go first).
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el || !props.floating) return;
+    for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition)) a.cancel();
+    if (!reduceMotion()) el.animate([{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 180, easing: "ease-in-out" });
+  }, [props.floating]);
+  const shownSpace = useRef(tabs.space);
+  const ghost = useRef<{ node: HTMLElement; forward: boolean; scroll: number } | null>(null);
+  if (shownSpace.current !== tabs.space) {
+    // Copied before React changes it (render runs before the commit).
+    const from = props.spaces.findIndex((s) => s.id === shownSpace.current);
+    const to = props.spaces.findIndex((s) => s.id === tabs.space);
+    if (pane.current && from >= 0 && to >= 0 && !reduceMotion()) {
+      ghost.current = {
+        node: pane.current.cloneNode(true) as HTMLElement,
+        forward: to > from,
+        scroll: pane.current.querySelector(".sb-list")?.scrollTop ?? 0,
+      };
+    }
+    shownSpace.current = tabs.space;
+  }
+  useLayoutEffect(() => {
+    const g = ghost.current;
+    ghost.current = null;
+    if (!g || !pane.current) return;
+    slideSpace(pane.current, g.node, g.forward);
+    const copy = g.node.querySelector<HTMLElement>(".sb-list");
+    if (copy) copy.scrollTop = g.scroll;
+  });
+  const surface = useRef<{ space: string; value: string }>({ space: tabs.space, value: "" });
+  useLayoutEffect(() => {
+    const shell = pane.current?.closest<HTMLElement>(".shell");
+    if (!shell) return;
+    const value = shell.style.getPropertyValue("--surface");
+    const was = surface.current;
+    surface.current = { space: tabs.space, value };
+    // Only when the colour changes (MainWindowController.swift:2698-2700).
+    if (was.space !== tabs.space && was.value && was.value !== value) crossFadeBackground(shell, was.value);
+  });
+
+  // MARK: Keep the current tab in view; Arc's arrow when it's scrolled off; the thin scroller
+
+  const [scroll, setScroll] = useState({ top: 0, height: 0, view: 0 });
+  const [scrolling, setScrolling] = useState(false);
+  const hideScroller = useRef(0);
+  const readScroll = () => {
+    const el = list.current;
+    if (!el) return;
+    setScroll((old) => {
+      const next = { top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight };
+      return old.top === next.top && old.height === next.height && old.view === next.view ? old : next;
+    });
+  };
+  useLayoutEffect(readScroll);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const ro = new ResizeObserver(readScroll);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [edge, setEdge] = useState<"up" | "down" | null>(null);
+  useLayoutEffect(() => {
+    const el = list.current;
+    const row = el?.querySelector<HTMLElement>(".row.active, .split-group.on");
+    if (!el || !row) return setEdge(null);
+    const top = row.offsetTop - el.scrollTop;
+    const next = top + row.offsetHeight < 6 ? "up" : top > el.clientHeight - 6 ? "down" : null;
+    setEdge((old) => (old === next ? old : next));
+  });
+  const scrollToRow = (center: boolean, ms: number) => {
+    const el = list.current;
+    const row = el?.querySelector<HTMLElement>(".row.active, .split-group.on");
+    if (!el || !row) return;
+    const top = row.offsetTop;
+    let to = el.scrollTop;
+    if (center) to = top - (el.clientHeight - row.offsetHeight) / 2;
+    else if (top < el.scrollTop) to = top;
+    else if (top + row.offsetHeight > el.scrollTop + el.clientHeight) to = top + row.offsetHeight - el.clientHeight;
+    to = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, to));
+    if (Math.abs(to - el.scrollTop) < 1) return;
+    if (reduceMotion()) {
+      el.scrollTop = to;
+      return;
+    }
+    const from = el.scrollTop;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / ms);
+      el.scrollTop = from + (to - from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  // A tab coming to the front (Ctrl+Tab, the command bar, another Space) scrolls its row into view, 0.25s ease-in-out.
+  useEffect(() => {
+    const t = setTimeout(() => scrollToRow(false, 250), 50);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  const thumb = scroll.height > scroll.view + 1 && scroll.view > 0 ? Math.max(28, (scroll.view * scroll.view) / scroll.height) : 0;
+  const progress = thumb ? Math.min(1, Math.max(0, scroll.top / (scroll.height - scroll.view))) : 0;
+
+  const [dividerHover, setDividerHover] = useState(false);
+  const clearable = rows.flat().some((t) => /^https?:/.test(t.url));
+  const clearToday = () => rows.flat().forEach((t) => !isToolURL(t.url) && dispatch({ type: "archive", id: t.id, at: Date.now() }));
+
+  // MARK: A named split's header: its icon (or the split glyph) and name above the panes (SidebarView.swift:937-947)
+  const splitHeader = (group: Tab[]) => {
+    const tag = splitLabel(tabs, group[0]!.id);
+    const editing = splitEdit && group.some((t) => t.id === splitEdit.member) ? splitEdit.what : undefined;
+    if (!tag && !editing) return null;
+    const member = group[0]!.id;
+    return (
+      <div className="split-head">
+        {editing === "icon" ? (
+          <RenameField
+            initial={tag?.icon ?? ""}
+            placeholder="🙂"
+            commit={(text) => {
+              // One emoji: the last character typed or picked wins (Win+. opens the picker).
+              const last = [...new Intl.Segmenter().segment(text)].pop()?.segment ?? "";
+              dispatch({ type: "split.label", id: member, icon: last });
+              setSplitEdit(null);
+            }}
+            cancel={() => setSplitEdit(null)}
+          />
+        ) : (
+          <span className="split-head-icon">{tag?.icon ?? <Icon name="rectangle.split.2x1" size={11} />}</span>
+        )}
+        {editing === "name" ? (
+          <RenameField
+            initial={tag?.name ?? ""}
+            placeholder={group.map(label).join(" | ")}
+            commit={(name) => {
+              dispatch({ type: "split.label", id: member, name });
+              setSplitEdit(null);
+            }}
+            cancel={() => setSplitEdit(null)}
+          />
+        ) : (
+          editing !== "icon" && <span className="split-head-name">{tag?.name ?? "Split View"}</span>
+        )}
+      </div>
+    );
+  };
+
+  // MARK: Space name (double-click to rename)
+  const [renamingSpace, setRenamingSpace] = useState(false);
+  const menus: MenuContext = {
+    ...props.menus,
+    renameTab: startRename,
+    renameFolder: setRenaming,
+    renameSpace: () => space && props.renameSpace && setRenamingSpace(true),
+    renameSplit: (member) => setSplitEdit({ member, what: "name" }),
+    splitIcon: (member) => setSplitEdit({ member, what: "icon" }),
+    newFolder: ({ tab, parent } = {}) => newFolder(tab, parent),
+  };
+
+  const targetSlot = props.addressBar === "sidebar" ? inner : props.slot;
+  const favColumns = favorites.length <= 4 ? Math.max(1, favorites.length) : [5, 6, 9].includes(favorites.length) ? 3 : 4;
+  const favRows = Math.ceil(favorites.length / favColumns);
+  const dropTabs = (e: React.DragEvent) => (dragged ? movingIds() : [e.dataTransfer.getData(TAB_TYPE)].filter(Boolean));
   return (
     <nav
-      className={props.hidden ? "sidebar hidden" : "sidebar"}
+      ref={nav}
+      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}`}
+      onPointerLeave={(e) => {
+        if (!props.floating || e.buttons) return;
+        // Out over 0.15s, back to the window's edge.
+        const nav = e.currentTarget;
+        if (reduceMotion()) return props.unfloat?.();
+        nav.animate([{ transform: "none" }, { transform: "translateX(-100%)" }], { duration: 150, easing: "ease-in-out", fill: "forwards" })
+          .finished.then(() => props.unfloat?.(), () => props.unfloat?.());
+      }}
       onContextMenu={(e) => {
-        if (e.defaultPrevented) return;
+        // The toolbar is portaled out of the sidebar, and React still bubbles its events here.
+        if (e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return;
         e.preventDefault();
-        props.menu(e, [
-          { label: "New Tab", run: props.newTab },
-          { label: "New Folder", run: () => newFolder() },
-          { label: "New Split View", run: props.split, disabled: !activeId },
-          null,
-          { label: "New Space…", run: props.newSpace },
-          null,
-          { label: "Archived Tabs…", run: props.showArchive },
-          null,
-          { label: "Hide Sidebar", run: props.hideSidebar },
-          { label: "Settings…", run: props.openSettings },
-        ]);
+        props.menu(e, sidebarMenu(menus, space, props.connection));
       }}
     >
       {props.addressBar === "sidebar" && <div className="side-toolbar" ref={setInner} />}
-      {/* As on macOS, the line under the Space's name is the one above New Tab when pinned tabs come between. */}
-      <h1 className={pinned.length > 0 || folders.length > 0 ? "bare" : undefined}>
-        <span>{space?.icon}</span>
-        {space?.name}
-        {space?.folder?.environmentId && (
-          <button
-            className={`remote ${props.connection?.state ?? "offline"}`}
-            title={props.connection?.detail ?? props.connection?.state ?? "Not connected"}
-            onClick={() => props.setConnected(props.connection?.state === "disconnected" || props.connection?.state === "offline" || !props.connection)}
-          >
-            {props.connection?.state === "connected" ? "Connected" : props.connection?.state === "connecting" || props.connection?.state === "reconnecting" ? "Connecting…" : "Connect"}
-          </button>
-        )}
-      </h1>
-      {(favorites.length > 0 || dragging) && (
-        <div className="favorites" {...drop("favorites", true)}>
-          {favorites.length === 0 && <p className="hint">Drop a tab here to make it a Favorite</p>}
-          {favorites.map((t) => (
-            <button
-              key={t.id}
-              {...drag(t.id)}
-              {...drop(`f${t.id}`, true, t.id)}
-              title={label(t)}
-              className={t.id === activeId ? "tile selected" : "tile"}
-              onClick={() => dispatch({ type: "select", id: t.id })}
-              onContextMenu={openMenu(t)}
-            >
-              <TabIcon tab={t} size={18} loading={props.pages[t.id]?.loading} />
-            </button>
-          ))}
-        </div>
-      )}
-      {target && createPortal(<>
-      <div className="controls">
-        <button aria-label="Back" disabled={!page?.canGoBack} onClick={() => props.navigate("page.back")}>
-          <Icon name="chevron.backward" />
-        </button>
-        <button aria-label="Forward" disabled={!page?.canGoForward} onClick={() => props.navigate("page.forward")}>
-          <Icon name="chevron.forward" />
-        </button>
-        <button
-          aria-label={page?.loading ? "Stop" : "Reload"}
-          disabled={!activeId}
-          onClick={() => props.navigate(page?.loading ? "page.stop" : "page.reload")}
-        >
-          <Icon name={page?.loading ? "xmark" : "arrow.clockwise"} />
-        </button>
-      </div>
-      <button className="address" onClick={props.editAddress}>
-        {(active && !isToolURL(active.url) && !isStartURL(active.url) && <AddressText url={active.url} />) ||
-          (active && toolFor(active.url)?.name) ||
-          <>
-            <Icon name="magnifyingglass" size={14} /> Search or enter address
-          </>}
-      </button>
-      {props.downloads.length > 0 && (
-        <button
-          aria-label="Downloads"
-          title="Downloads"
-          className={props.downloads.some((d) => d.state === "active") ? "downloads-button busy" : "downloads-button"}
-          onClick={props.showDownloads}
-        >
-          <Icon name="arrow.down" size={13} />
-        </button>
-      )}
-      <button aria-label="Split with another tab" disabled={!activeId} onClick={props.split}>
-        <Icon name="rectangle.split.2x1" />
-      </button>
-      {props.extensions.length > 0 && (
-        <div className="extensions">
-          {props.extensions.map((x) => (
-            <button key={x.id} title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
-              {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={16} />}
-            </button>
-          ))}
-          <button title="Manage extensions" aria-label="Manage extensions" onClick={props.openExtensions}>
-            <Icon name="puzzlepiece.extension" size={15} />
-          </button>
-        </div>
-      )}
-      <button aria-label="Page controls" title="Page controls" onClick={props.showControls}>
-        <Icon name="slider.horizontal.3" size={17} />
-      </button>
-      </>, target)}
-      {(pinned.length > 0 || folders.length > 0 || dragging) && (
-        <ul className="pinned" {...drop("pinned", false, undefined, true)}>
-          {pinned.length === 0 && folders.length === 0 && <li className="hint">Drop a tab here to pin it</li>}
-          {pinned.filter((t) => !t.folder || !folders.some((f) => f.id === t.folder)).map((t) => pinnedRow(t))}
-          {folders.map((f) => (
-            <li key={f.id} className="folder-group">
-              <div
-                className="row folder"
-                data-over={over === `d${f.id}` || undefined}
-                onContextMenu={folderMenu(f.id)}
-                onDragOver={(e) => {
-                  if (!e.dataTransfer.types.includes("text/melon-tab")) return;
+      {targetSlot && createPortal(<Toolbar {...props} />, targetSlot)}
+
+      {/* Everything that belongs to a Space slides together as the background cross-fades. */}
+      <div className="sb-stage">
+        <div className="sb-space" ref={pane}>
+          {favorites.length > 0 ? (
+            <div
+              ref={favGrid}
+              className={`favorites${favOver ? " over" : ""}`}
+              style={{ gridTemplateColumns: `repeat(${favColumns}, 1fr)`, maxHeight: `min(${favRows * 55}px, 50vh)` }}
+              onDragOver={(e) => {
+                if (!accepts(e) || dragged?.kind === "folder") return;
+                e.preventDefault();
+                // A Favorite moving within the grid shows no outline: that is for a tab from the list (SidebarView.swift:367-373).
+                setFavOver(!draggedFavorite());
+              }}
+              onDragLeave={(e) => {
+                if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+                setFavOver(false);
+                // Off the grid: the tiles slide back.
+                setFavPreview(null);
+              }}
+              onDrop={(e) => {
+                setFavOver(false);
+                const fav = draggedFavorite();
+                if (fav && favPreview) {
                   e.preventDefault();
-                  setOver(`d${f.id}`);
-                }}
-                onDragLeave={() => setOver((now) => (now === `d${f.id}` ? null : now))}
-                onDrop={(e) => {
-                  const id = e.dataTransfer.getData("text/melon-tab");
-                  setOver(null);
-                  if (id) {
+                  const at = favPreview.indexOf(fav);
+                  dispatch({ type: "reorder", id: fav, before: favPreview[at + 1], favorite: true });
+                  dragged = null;
+                  setFavPreview(null);
+                  return;
+                }
+                const ids = dropTabs(e);
+                if (!ids.length) return;
+                e.preventDefault();
+                dragged = null;
+                // Past the tiles: the last Favorite.
+                for (const id of ids) dispatch({ type: "reorder", id, favorite: true });
+              }}
+            >
+              {favShown.map((t, i) => (
+                <div
+                  key={t.id}
+                  data-cell={t.id}
+                  className={`fav-cell${over?.key === `v${t.id}` ? ` over-${over.zone}` : ""}`}
+                  onDragOver={(e) => {
+                    if (!accepts(e) || dragged?.kind === "folder") return;
+                    e.preventDefault();
+                    const fav = draggedFavorite();
+                    setFavOver(!fav);
+                    if (fav) {
+                      // The dragged tile takes this one's place: after it going forward, before it going back.
+                      const line = favShown.map((x) => x.id);
+                      const from = line.indexOf(fav);
+                      const to = line.indexOf(t.id);
+                      if (from < 0 || to < 0 || from === to) return;
+                      const next = line.filter((id) => id !== fav);
+                      next.splice(next.indexOf(t.id) + (from < to ? 1 : 0), 0, fav);
+                      setFavPreview(next);
+                      return;
+                    }
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    const zone = e.clientX - r.left > r.width / 2 ? "after" : "before";
+                    setOver((now) => (now?.key === `v${t.id}` && now.zone === zone ? now : { key: `v${t.id}`, zone, depth: 0 }));
+                  }}
+                  onDragLeave={() => setOver((now) => (now?.key === `v${t.id}` ? null : now))}
+                  onDrop={(e) => {
+                    // A live reorder: the grid saves the order it shows.
+                    if (draggedFavorite() && favPreview) return;
+                    const ids = dropTabs(e);
+                    if (!ids.length) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    dispatch({ type: "folder.set", id, folder: f.id });
-                  }
-                }}
-              >
-                <button className="title" onClick={() => dispatch({ type: "folder.toggle", id: f.id })} onDoubleClick={() => setRenaming(f.id)}>
-                  <Icon name="folder.fill" size={16} />
-                  {renaming === f.id ? (
-                    <input
-                      autoFocus
-                      defaultValue={f.name}
-                      onFocus={(e) => e.target.select()}
-                      onClick={(e) => e.stopPropagation()}
-                      onBlur={(e) => {
-                        dispatch({ type: "folder.rename", id: f.id, name: e.target.value.trim() || f.name });
-                        setRenaming(null);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                        if (e.key === "Escape") setRenaming(null);
-                        e.stopPropagation();
-                      }}
-                    />
-                  ) : (
-                    <span>{f.name}</span>
-                  )}
-                </button>
-              </div>
-              {!f.collapsed && <ul className="in-folder">{pinned.filter((t) => t.folder === f.id).map((t) => pinnedRow(t))}</ul>}
-            </li>
-          ))}
-        </ul>
-      )}
-      <button className="row new" onClick={props.newTab}>
-        <Icon name="plus" size={14} />
-        New Tab
-      </button>
-      <ul {...drop("end", false)}>
-        {rows.map((group) => {
-          const main = group.find((t) => t.id === activeId) ?? group[0]!;
-          const others = group.filter((t) => t !== main);
-          const tree = others.length > 0 ? tabs.splits.find((s) => leaves(s).includes(main.id)) : undefined;
-          if (tree) {
-            // The row sits where its first tab is in the list, so a drop "before" it goes before that tab.
-            const lead = here.find((t) => group.includes(t))!;
-            // The pane the split reopens on: the one in front, else the one used last (as macOS's MRU).
-            const focused = group.some((t) => t.id === activeId) ? main : group.reduce((a, b) => ((b.seen ?? 0) > (a.seen ?? 0) ? b : a));
-            const shown = group.some((t) => t.id === activeId);
-            return (
-              <li
-                key={group[0]!.id}
-                {...drag(focused.id)}
-                {...drop(`r${lead.id}`, false, lead.id)}
-                data-over={over === `r${lead.id}` || undefined}
-                className={shown ? "split-group on" : "split-group"}
-                aria-label={`Split view with ${group.length} tabs`}
-                onContextMenu={openMenu(focused)}
-                // Anywhere off a pane opens the split on its focused pane; a pane picks itself.
-                onClick={() => !shown && dispatch({ type: "select", id: focused.id })}
-              >
-                <SplitGroupBody
-                  tree={tree}
-                  tabs={new Map(group.map((t) => [t.id, t]))}
-                  active={activeId}
-                  focused={focused.id}
-                  style={splitStyle}
-                  label={label}
-                  hover={hover}
-                  icon={(t, size) => <TabIcon tab={t} size={size} loading={props.pages[t.id]?.loading} />}
-                  sound={sound}
-                  select={(id) => dispatch({ type: "select", id })}
-                  close={(id) => dispatch({ type: "close", id })}
-                  menu={openMenu}
-                  drag={drag}
-                />
-              </li>
-            );
-          }
-          return (
-            <li
-              key={group[0]!.id}
-              {...drag(main.id)}
-              {...drop(`r${main.id}`, false, main.id)}
-              data-over={over === `r${main.id}` || undefined}
-              className={group.some((t) => t.id === activeId) ? "row selected" : "row"}
-              onContextMenu={openMenu(main)}
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    const before = e.clientX - r.left > r.width / 2 ? favShown[i + 1]?.id : t.id;
+                    setOver(null);
+                    setFavOver(false);
+                    dragged = null;
+                    for (const id of ids) if (id !== before) dispatch({ type: "reorder", id, before, favorite: true });
+                  }}
+                >
+                  <button
+                    {...drag(t.id)}
+                    title={label(t) + (isAwayFromHome(t) ? " — away from its pinned page (closing it goes back)" : "")}
+                    className={`tile${t.id === activeId ? " selected" : ""}`}
+                    onClick={() => {
+                      if (selection.size) setSelection(new Set());
+                      dispatch({ type: "select", id: t.id });
+                    }}
+                    onAuxClick={(e) => e.button === 1 && dispatch({ type: "close", id: t.id })}
+                    onContextMenu={openMenu(t)}
+                  >
+                    <TabIcon tab={t} size={22} />
+                    {isAwayFromHome(t) && <i className="away-bar" />}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div
+              className={`fav-strip${favOver ? " over" : ""}`}
+              onDragOver={(e) => {
+                if (!accepts(e) || dragged?.kind === "folder") return;
+                e.preventDefault();
+                setFavOver(true);
+              }}
+              onDragLeave={() => setFavOver(false)}
+              onDrop={(e) => {
+                setFavOver(false);
+                const ids = dropTabs(e);
+                if (!ids.length) return;
+                e.preventDefault();
+                dragged = null;
+                for (const id of ids) dispatch({ type: "reorder", id, favorite: true });
+              }}
             >
-              <button className="title" title={hover(main)} onClick={() => dispatch({ type: "select", id: main.id })}>
-                {group.map((t) => (
-                  <TabIcon key={t.id} tab={t} loading={props.pages[t.id]?.loading} />
-                ))}
-                <span>
-                  {label(main)}
-                  {others.length > 0 && <small>with {others.map(label).join(", ")}</small>}
-                </span>
+              {favOver ? "Drop to add to Favorites" : ""}
+            </div>
+          )}
+
+          <h1 className="sb-head">
+            <span className="sb-head-icon">{space?.icon && !space.icon.startsWith("img:") ? space.icon : "🍉"}</span>
+            {renamingSpace && space ? (
+              <RenameField
+                initial={space.name}
+                placeholder="Space name"
+                commit={(name, changed) => {
+                  setRenamingSpace(false);
+                  if (changed && name) props.renameSpace?.(space.id, name);
+                }}
+                cancel={() => setRenamingSpace(false)}
+              />
+            ) : (
+              <span className="sb-head-name" title="Double-click to rename" onDoubleClick={() => space && props.renameSpace && setRenamingSpace(true)}>
+                {space?.name ?? "Melon"}
+              </span>
+            )}
+            {space?.folder?.environmentId && (
+              <RemotePill
+                connection={props.connection}
+                popMenu={(e, entries) => props.menu(e, entries)}
+                connect={() => props.setConnected(true)}
+                disconnect={() => props.setConnected(false)}
+              />
+            )}
+          </h1>
+
+          <div className="sb-scroll">
+            <ul
+              className="sb-list"
+              ref={list}
+              onScroll={() => {
+                readScroll();
+                setScrolling(true);
+                clearTimeout(hideScroller.current);
+                hideScroller.current = window.setTimeout(() => setScrolling(false), 800);
+              }}
+            >
+              {lines.map((l) => (l.kind === "folder" ? folderRow(l.folder, l.depth) : tabRow(l.tab, l.depth, true)))}
+              {/* Arc's line between Pinned and Today: "Clear" on hover; dropping on it pins at the end. */}
+              <li
+                className="sb-divider"
+                data-motion="divider"
+                onPointerEnter={() => setDividerHover(true)}
+                onPointerLeave={() => setDividerHover(false)}
+                {...target("divider", (ids) => place(ids, undefined, undefined))}
+              >
+                <i className="line" />
+                {clearable && (
+                  <button className={`clear${dividerHover ? " shown" : ""}`} title="Archive the tabs under this line" tabIndex={dividerHover ? 0 : -1} onClick={clearToday}>
+                    <Icon name="arrow.down" size={9} weight="semibold" />
+                    Clear
+                  </button>
+                )}
+                {over?.key === "divider" && <i className="sb-dropbar top" />}
+              </li>
+              <li
+                className="sb-newtab"
+                data-motion="newtab"
+                {...target("newtab", (ids) => ids.forEach((id) => dispatch({ type: "reorder", id, before: firstToday, favorite: false, pinned: false })))}
+              >
+                <button className="row new" onClick={props.newTab}>
+                  <span className="sb-icon">
+                    <Icon name="plus" size={12} weight="semibold" />
+                  </span>
+                  <span className="sb-title">New Tab</span>
+                </button>
+                {over?.key === "newtab" && <i className="sb-dropbar bottom" />}
+              </li>
+              {rows.map((group, gi) => {
+                const main = group.find((t) => t.id === activeId) ?? group[0]!;
+                const others = group.filter((t) => t !== main);
+                const tree = others.length > 0 ? tabs.splits.find((s) => leaves(s).includes(main.id)) : undefined;
+                const next = rows[gi + 1]?.[0]?.id;
+                if (tree) {
+                  // The row sits where its first tab is in the list, so a drop "before" it goes before that tab.
+                  const lead = here.find((t) => group.includes(t))!;
+                  // The pane the split reopens on: the one in front, else the one used last (as macOS's MRU).
+                  const focused = group.some((t) => t.id === activeId) ? main : group.reduce((a, b) => ((b.seen ?? 0) > (a.seen ?? 0) ? b : a));
+                  const shown = group.some((t) => t.id === activeId);
+                  const picked = group.some((t) => selection.has(t.id));
+                  return (
+                    <li
+                      key={group[0]!.id}
+                      data-motion={`s${group[0]!.id}`}
+                      {...drag(focused.id)}
+                      {...todayDrop(lead, false, next)}
+                      className={`split-group${shown ? " on" : ""}${picked ? " picked" : ""}`}
+                      aria-label={`Split view with ${group.length} tabs`}
+                      onContextMenu={openMenu(focused)}
+                      // Anywhere off a pane opens the split on its focused pane; a pane picks itself.
+                      onClick={(e) => {
+                        if (click(focused.id, e)) return;
+                        if (!shown) dispatch({ type: "select", id: focused.id });
+                      }}
+                    >
+                      {splitHeader(group)}
+                      <SplitGroupBody
+                        tree={tree}
+                        tabs={new Map(group.map((t) => [t.id, t]))}
+                        active={activeId}
+                        focused={focused.id}
+                        style={splitStyle}
+                        label={label}
+                        hover={hover}
+                        icon={(t, size) => <TabIcon tab={t} size={size} />}
+                        sound={sound}
+                        select={(id) => dispatch({ type: "select", id })}
+                        close={(id) => dispatch({ type: "close", id })}
+                        menu={openMenu}
+                        drag={drag}
+                      />
+                      {bar(`r${lead.id}`, "top")}
+                      {bar(`r${lead.id}`, "bottom")}
+                    </li>
+                  );
+                }
+                return tabRow(main, 0, false, next);
+              })}
+              {/* The space under the list takes a drop to the end of Today. */}
+              <li
+                className="sb-end"
+                {...target("end", (ids) => ids.forEach((id) => dispatch({ type: "reorder", id, favorite: false, pinned: false })))}
+                onClick={() => selection.size && setSelection(new Set())}
+              >
+                {over?.key === "end" && <i className="sb-dropbar top end" />}
+              </li>
+              <li className="sb-ghosts" aria-hidden="true" />
+            </ul>
+            {thumb > 0 && (
+              <i className={`sb-scroller${scrolling ? " shown" : ""}`} style={{ height: thumb, transform: `translateY(${progress * (scroll.view - thumb)}px)` }} />
+            )}
+            {edge && (
+              <button key={edge} className={`sb-totab ${edge}`} title="Show Current Tab" aria-label="Scroll to current tab" onClick={() => scrollToRow(true, 300)}>
+                <Icon name={edge === "up" ? "arrow.up" : "arrow.down"} size={13} weight="semibold" />
               </button>
-              {sound(main.id)}
-              <button aria-label="Close tab" className="x" onClick={() => dispatch({ type: "close", id: main.id })}>
-                <Icon name="xmark" size={11} />
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {rows.length > 0 && (pinned.length > 0 || folders.length > 0) && (
-        <button
-          className="clear"
-          title="Archive the tabs above"
-          onClick={() => rows.flat().forEach((t) => !isToolURL(t.url) && dispatch({ type: "archive", id: t.id, at: Date.now() }))}
-        >
-          <Icon name="arrow.down" size={12} /> Clear
-        </button>
-      )}
+            )}
+          </div>
+        </div>
+      </div>
+
       {mediaTab && (
         <div className="nowplaying">
           <button className="np-title" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
@@ -508,50 +1173,115 @@ export function Sidebar(props: Props) {
           </button>
         </div>
       )}
-      {props.update && (
-        <button className="update-ready" onClick={props.restartToUpdate} title="Melon installs the update and opens again">
-          Restart to Update
-          <small>Melon {props.update}</small>
-        </button>
-      )}
-      {props.spaces.length > 1 && (
-      <footer>
-        {props.spaces.map((s) => {
-          const current = s.id === space?.id;
-          // Orbs, as on macOS: a Space without an icon is a quiet dot, and the current one an orb of its own colours
-          // (no plate under it). A Space with an icon shows it either way.
-          const orb = orbs && !s.icon;
-          return (
-          <button
-            key={s.id}
-            title={s.name}
-            onDragOver={(e) => e.dataTransfer.types.includes("text/melon-tab") && e.preventDefault()}
-            onDrop={(e) => {
-              const id = e.dataTransfer.getData("text/melon-tab");
-              if (id) dispatch({ type: "move", id, space: s.id });
-            }}
-            className={`space${current ? " selected" : ""}${orb ? " orb" : ""}`}
-            onClick={() => dispatch({ type: "space", space: s.id })}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              props.editSpace(s.id);
-            }}
-          >
-            {s.icon ||
-              (!orb ? (
-                s.name.slice(0, 1).toUpperCase()
-              ) : current ? (
-                <span className="space-orb" style={{ "--orb-a": accentOf(s), "--orb-b": accent2Of(s) } as React.CSSProperties}>
-                  <i />
-                </span>
-              ) : (
-                <span className="space-dot" />
-              ))}
+      <footer className="sb-bar">
+        {props.update && (
+          <button className="update-ready" onClick={props.restartToUpdate} title="Restart Melon to install the update">
+            <Icon name="arrow.down.circle.fill" size={12} />
+            New Melon Version Available
           </button>
-          );
-        })}
+        )}
+        {/* Always there, even with a single Space (SidebarView.swift:216,1370-1382). */}
+        <SpaceSwitcher
+          spaces={props.spaces}
+          current={space?.id}
+          orbs={orbs}
+          select={(id) => dispatch({ type: "space", space: id })}
+          newSpace={props.newSpace}
+          tileMenu={(e, s) => {
+            const st = s.id === space?.id ? props.connection?.state : undefined;
+            props.menu(e, spaceMenu(menus, s, st !== "connected" && st !== "connecting" && st !== "reconnecting"));
+          }}
+          plusMenu={(e) => props.menu(e, newSpaceMenu(menus))}
+          dropTab={(tab, to) => dispatch({ type: "move", id: tab, space: to })}
+          reorder={props.reorderSpaces}
+        />
       </footer>
-      )}
+      <div
+        className="sb-resize"
+        onPointerDown={resize}
+        onDoubleClick={() => {
+          setWidth(240);
+          localStorage.removeItem(WIDTH_KEY);
+        }}
+      />
     </nav>
+  );
+}
+
+/** An in-place name field: Enter or leaving it keeps the name, Esc puts the old one back. */
+/**
+ * The Space's connection in its header (SidebarView.swift RemoteStatusPill:3890-4000): a coloured dot that, connected,
+ * shows only itself until hovered, then grows to the label (spring .3/.86); a spinner while connecting; a click pops
+ * the connection's menu.
+ */
+function RemotePill(props: {
+  connection?: { state: string; detail?: string } | null;
+  popMenu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
+  connect(): void;
+  disconnect(): void;
+}) {
+  const c = props.connection;
+  const state = c?.state;
+  const busy = state === "connecting" || state === "reconnecting";
+  const step = c?.detail?.trim() && c.detail.trim().length <= 60 ? (c.detail.trim().endsWith("…") ? c.detail.trim() : `${c.detail.trim()}…`) : undefined;
+  const text = !c
+    ? "Checking…"
+    : state === "connected"
+      ? "Connected"
+      : state === "connecting"
+        ? (step ?? "Connecting…")
+        : state === "reconnecting"
+          ? (step ?? "Reconnecting…")
+          : state === "disconnected"
+            ? "Disconnected"
+            : "Offline";
+  return (
+    <button
+      className={`remote ${state ?? "none"}${state === "connected" ? " quiet" : ""}`}
+      aria-label={text}
+      onClick={(e) => {
+        e.stopPropagation();
+        const first = state === "connected" ? "Reconnect Now" : busy ? "Retry Now" : "Connect";
+        const entries: MenuEntry[] = [{ label: first, run: props.connect }];
+        if (state !== "disconnected") entries.push({ label: busy ? "Stop Connecting" : "Disconnect", run: props.disconnect });
+        if (c?.detail && state !== "connected") entries.push(null, { label: c.detail, disabled: true });
+        props.popMenu(e, entries);
+      }}
+    >
+      {busy ? <span className="spinner" /> : <i className="remote-dot" />}
+      <span className="remote-label">
+        <span>{text}</span>
+      </span>
+    </button>
+  );
+}
+
+function RenameField(props: { initial: string; placeholder?: string; commit(name: string, changed: boolean): void; cancel(): void }) {
+  const done = useRef(false);
+  return (
+    <input
+      className="sb-rename"
+      autoFocus
+      defaultValue={props.initial}
+      placeholder={props.placeholder}
+      onFocus={(e) => e.target.select()}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onDragStart={(e) => e.preventDefault()}
+      onBlur={(e) => {
+        if (done.current) return;
+        done.current = true;
+        const name = e.target.value.trim();
+        props.commit(name, name !== props.initial.trim());
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") {
+          done.current = true;
+          props.cancel();
+        }
+      }}
+    />
   );
 }

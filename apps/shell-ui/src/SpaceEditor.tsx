@@ -110,6 +110,16 @@ type StopMode = "keepCopies" | "removeEverywhere" | "detachHere";
 
 // MARK: - Editor
 
+/** A click outside the editor: a short horizontal nudge that says "Save or Cancel" (SpaceEditor.swift:234-244). */
+export function nudgeEditor(card: HTMLElement | null) {
+  if (!card || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // The Mac's steps, 45 ms apart: −8, 7, −5, 4, −2, 0.
+  card.animate(
+    [0, -8, 7, -5, 4, -2, 0].map((dx) => ({ translate: `${dx}px 0` })),
+    { duration: 270, easing: "steps(6, jump-none)" },
+  );
+}
+
 export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEditor(props, ref) {
   const { space, host } = props;
   const [name, setName] = useState(space?.name ?? "");
@@ -507,11 +517,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       </div>
 
       <div className="se-footer">
-        {props.remove && (
-          <button type="button" className="se-button destructive" onClick={props.remove}>
-            Delete Space
-          </button>
-        )}
+        {/* No Delete here, as on macOS: Delete Space is in the Space's menu and Settings ▸ Spaces, and asks first. */}
         <span className="se-grow" />
         <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={props.cancel}>
           Cancel

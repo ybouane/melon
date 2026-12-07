@@ -7,6 +7,7 @@ import { leaves, type PaneNode, type Tab } from "@melon/shell-model";
 import { type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon } from "./icons.js";
 import { SPLIT_TAB_STYLES, type SplitTabStyle } from "./settings.js";
+import { DEFAULT_BACKGROUND, surfaceFor, type SpaceBackground } from "./spaceBackground.js";
 
 // MARK: - Geometry
 
@@ -392,9 +393,9 @@ function SketchGroup({ style, tree, focused }: { style: SplitTabStyle; tree: Pan
 }
 
 /** A style drawn as the top of a sidebar: a plain tab, then a two-column split and a column beside a stack. */
-function SplitStyleSketch({ style }: { style: SplitTabStyle }) {
+function SplitStyleSketch({ style, dark }: { style: SplitTabStyle; dark?: boolean }) {
   return (
-    <div className="sk">
+    <div className={dark ? "sk dark" : "sk"}>
       <div className="sk-tab">
         <i className="sk-sq" style={{ width: 6, height: 6, borderRadius: 1.5, background: "#E5484D" }} />
         <Bar width={46} height={2.4} alpha={0.45} />
@@ -405,9 +406,26 @@ function SplitStyleSketch({ style }: { style: SplitTabStyle }) {
   );
 }
 
-/** Settings ▸ Appearance ▸ Split tabs: each style as a preview card, the chosen one ringed in the accent. */
-export function SplitStylePicker({ value, set, label }: { value: SplitTabStyle; set(style: SplitTabStyle): void; label: string }) {
+/** The Mac's preview teal (SplitTabStylePicker's hex). */
+const PICKER_HEX = "#3E9B8F";
+
+/** Settings ▸ Appearance ▸ Split tabs: each style as a preview card on the default background, the chosen one ringed in the
+ *  system blue. */
+export function SplitStylePicker({
+  value,
+  set,
+  label,
+  background = DEFAULT_BACKGROUND,
+}: {
+  value: SplitTabStyle;
+  set(style: SplitTabStyle): void;
+  label: string;
+  background?: SpaceBackground;
+}) {
   const summary = SPLIT_TAB_STYLES.find((s) => s.id === value)?.summary;
+  const surface = surfaceFor(PICKER_HEX, null, background);
+  // The mesh is sized to the window (vw); here it's sized to the preview.
+  const fill = surface.fill.replace(/(\d+(?:\.\d+)?)vw/g, "$1cqw");
   return (
     <div className="sg-picker">
       <span className="sg-picker-label">{label}</span>
@@ -422,8 +440,9 @@ export function SplitStylePicker({ value, set, label }: { value: SplitTabStyle; 
             onClick={() => set(s.id)}
           >
             <span className="sg-pick-frame">
-              <span className="sg-pick-preview">
-                <SplitStyleSketch style={s.id} />
+              <span className={`sg-pick-preview ${background.style}`}>
+                <span className="sg-pick-fill" style={{ background: fill }} />
+                <SplitStyleSketch style={s.id} dark={surface.dark} />
               </span>
             </span>
             <span className="sg-pick-title">

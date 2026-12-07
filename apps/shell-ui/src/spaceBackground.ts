@@ -5,6 +5,7 @@
  * Flat is an opaque tone (or a lit two-color mesh when a second color is set) under film grain; Glass is the desktop
  * blurred through the window, tinted by the Space's color as strongly as See-through leaves it.
  */
+import { useSyncExternalStore } from "react";
 
 export type BackgroundStyle = "flat" | "glass";
 export type BackgroundTone = "dark" | "light";
@@ -58,6 +59,23 @@ export function parseBackground(raw: string | null | undefined): SpaceBackground
 
 export const backgroundString = (bg: SpaceBackground) =>
   `${bg.style} ${bg.tone} noise=${bg.noise.toFixed(2)} see=${bg.seeThrough.toFixed(2)}`;
+
+/** What actually renders: Glass falls back to Flat in the same tone under Reduce Transparency (Accessibility.swift:143-149). */
+export const effectiveBackground = (bg: SpaceBackground, reducedTransparency: boolean): SpaceBackground =>
+  reducedTransparency && bg.style === "glass" ? { ...bg, style: "flat" } : bg;
+
+const transparencyQuery = () => window.matchMedia("(prefers-reduced-transparency: reduce)");
+/** Windows' "Transparency effects" off (prefers-reduced-transparency), followed live as macOS's Reduce Transparency is. */
+export function useReducedTransparency(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const q = transparencyQuery();
+      q.addEventListener("change", changed);
+      return () => q.removeEventListener("change", changed);
+    },
+    () => transparencyQuery().matches,
+  );
+}
 
 /** The grain layer's opacity (overlay blend); Glass is the desktop itself, so it has none. */
 export const grainOpacity = (bg: SpaceBackground) => (bg.style === "flat" ? bg.noise * 0.5 * (bg.tone === "light" ? 1 : 0.75) : 0);
