@@ -509,6 +509,25 @@
 .pane-header.current .pill {
   opacity: 1;
 }
+/* The address in the sidebar: a split pane's header is a bare centered label (PaneHeader labelOnly: 12 pt, 22 tall,
+   radius 7, no field until hovered; the focused pane's in full ink and medium, the others muted at 0.8). */
+.pane-header.label .pill {
+  height: 22px;
+  line-height: 22px;
+  border-radius: 7px;
+  font-size: 12px;
+  background: none;
+  color: var(--fr-muted);
+  opacity: 0.8;
+}
+.pane-header.label.current .pill {
+  color: var(--fr-text);
+  font-weight: 500;
+  opacity: 1;
+}
+.pane-header.label .pill:not(:disabled):hover {
+  background: var(--fr-field-hover);
+}
 .pane-header .pill .path {
   color: var(--fr-faint);
 }

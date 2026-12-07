@@ -317,6 +317,23 @@ export function App({ host }: { host: Host }) {
     const t = setTimeout(() => window.dispatchEvent(new Event("resize")), 50);
     return () => clearTimeout(t);
   }, [frames]);
+  // Automatic Picture in Picture (macOS TabModel.autoPictureInPicture): the tab in front gets its video back; the one
+  // left pops its playing video out once the panes have settled, unless it is still on screen (a split).
+  const pipFrom = useRef<string | undefined>(undefined);
+  const framesRef = useRef("[]");
+  framesRef.current = frames;
+  useEffect(() => {
+    const old = pipFrom.current;
+    pipFrom.current = activeId;
+    if (!settings.autoPictureInPicture || !activeId || old === activeId) return;
+    host.send({ type: "page.autoPip", page: activeId, enter: false });
+    if (!old) return;
+    const timer = setTimeout(() => {
+      const shown = (JSON.parse(framesRef.current) as { page: string }[]).some((f) => f.page === old);
+      if (!shown) host.send({ type: "page.autoPip", page: old, enter: true });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [activeId, host, settings.autoPictureInPicture]);
 
   const panel = showDownloads || showArchive || showControls;
   const ask = permissions.find((p) => p.page === activeId);
@@ -853,6 +870,9 @@ export function App({ host }: { host: Host }) {
         layout.panes.map((p) => {
           const tab = tabs.tabs.find((t) => t.id === p.tab);
           const current = p.tab === activeId;
+          // With the address in the sidebar, the header is only a label saying what's in the pane (PaneHeader
+          // labelOnly): the sidebar field speaks for the focused pane, so a click on another label just focuses it.
+          const labelOnly = settings.addressBar === "sidebar" && !collapsed;
           // As on macOS, the top row's headers take the title strip (the toolbar goes away in a split); the others
           // sit just above their page.
           const top = p.y <= area.y;
@@ -861,7 +881,7 @@ export function App({ host }: { host: Host }) {
           return (
             <div
               key={p.tab}
-              className={current ? "pane-header current" : "pane-header"}
+              className={`pane-header${current ? " current" : ""}${labelOnly ? " label" : ""}`}
               // Hidden, not removed, while a tab is dragged: the header that started the drag must still get its end.
               style={{ left: left + 8, top: top ? 7 : p.y, width: Math.max(0, right - left - 16), height: HEADER, visibility: dragTab ? "hidden" : undefined }}
               onPointerDown={() => dispatch({ type: "select", id: p.tab })}
@@ -877,7 +897,7 @@ export function App({ host }: { host: Host }) {
                 setEdge(null);
               }}
             >
-              {current && (
+              {current && !labelOnly && (
                 <>
                   <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })} {...paneHistory("back")}>
                     <Icon name="chevron.backward" size={13} weight="medium" />
@@ -899,7 +919,7 @@ export function App({ host }: { host: Host }) {
                 title={tab?.url}
                 onClick={() => {
                   dispatch({ type: "select", id: p.tab });
-                  run("location");
+                  if (!labelOnly || current) run("location");
                 }}
               >
                 {tab && isStartURL(tab.url) ? (
@@ -911,7 +931,7 @@ export function App({ host }: { host: Host }) {
                   </>
                 ) : tab && !isToolURL(tab.url) ? <AddressText url={tab.url} /> : tab ? (toolFor(tab.url)?.name ?? tab.title) : ""}
               </button>
-              {current && (
+              {current && !labelOnly && (
                 <button
                   aria-label="Controls and Extensions"
                   title="Controls & Extensions"
