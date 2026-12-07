@@ -12,15 +12,18 @@ mkdir -p "$OUT"
 mkdir -p "$SRC/melon/desktop_shell" "$SRC/melon/embedder"
 rsync -a --checksum --delete "$REPO/engine/overlay/melon/desktop_shell/" "$SRC/melon/desktop_shell/"
 rsync -a --checksum --exclude BUILD.gn "$REPO/engine/overlay/melon/embedder/" "$SRC/melon/embedder/"
-# The program, its documents and its taskbar entry carry the Melon icon.
-for ico in chromium.ico chromium_doc.ico; do cp "$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico" "$SRC/chrome/app/theme/chromium/win/$ico"; done
+# The program, its documents and its taskbar entry carry the Melon icon: official builds the watermelon (on transparency),
+# a self-build the titanium melon, as on macOS (tooling/build-app.sh), so the two are easy to tell apart.
+ICON="$REPO/engine/overlay/melon/desktop_shell/resources/melon-titanium.ico"
+[ "${MELON_OFFICIAL:-0}" = "1" ] && ICON="$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico"
+for ico in chromium.ico chromium_doc.ico; do cp "$ICON" "$SRC/chrome/app/theme/chromium/win/$ico"; done
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
 # The shell UI, served from the folder beside the program.
 if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   mkdir -p "$OUT/shell_ui"
   rsync -a --checksum "$REPO/apps/shell-ui/dist/" "$OUT/shell_ui/"
-  cp "$REPO/engine/overlay/melon/desktop_shell/resources/melon.ico" "$OUT/shell_ui/"
+  cp "$ICON" "$OUT/shell_ui/melon.ico"
 fi
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Make the Windows app icon from the artwork the macOS app icon is made from (tooling/build-app.sh).
 
-  python3 -I tooling/win/make-ico.py assets/melon-logo-titanium.png out.ico
+  python3 -I tooling/win/make-ico.py assets/melon-logo-soft3d-transparent.png engine/overlay/melon/desktop_shell/resources/melon.ico   (official)
+  python3 -I tooling/win/make-ico.py assets/melon-logo-titanium.png engine/overlay/melon/desktop_shell/resources/melon-titanium.ico
 """
 import os
 import struct
