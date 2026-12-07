@@ -3,6 +3,7 @@
  * SplitGroupBody and SplitTabs.swift): a mini-map of chips, a group of rows, or a grid card, with Hybrid choosing per
  * layout. Also the Settings picker that previews each style. Styles are in sidebar-looks.css.
  */
+import { AgentBadgeView, badgeLabel, isEmpty, type AgentBadge } from "./agentBadges.js";
 import { leaves, type PaneNode, type Tab } from "@melon/shell-model";
 import { type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon } from "./icons.js";
@@ -115,7 +116,10 @@ export interface SplitGroupProps {
   style: SplitTabStyle;
   label(tab: Tab): string;
   hover(tab: Tab): string;
-  icon(tab: Tab, size: number): ReactNode;
+  /** `mini`: a split card's mini-map cell, too small to carry an agent's badge. */
+  icon(tab: Tab, size: number, mini?: boolean): ReactNode;
+  /** The split's agents together, at the card's trailing edge (SplitCardView). */
+  agentBadge?: AgentBadge;
   /** The mute button of a tab playing sound, or nothing. */
   sound(id: string): ReactNode;
   select(id: string): void;
@@ -305,7 +309,7 @@ function SplitCard(props: SplitGroupProps) {
               onDragEnd={d.onDragEnd}
               onContextMenu={paneMenu(props, tab)}
             >
-              {props.icon(tab, size)}
+              {props.icon(tab, size, true)}
             </div>
           );
         })}
@@ -315,6 +319,11 @@ function SplitCard(props: SplitGroupProps) {
         <small>with {others.join(", ")}</small>
       </div>
       {playing && <Sound id={playing} props={props} />}
+      {props.agentBadge && !isEmpty(props.agentBadge) && (
+        <span className="sg-card-badge" aria-label={badgeLabel(props.agentBadge)}>
+          <AgentBadgeView badge={props.agentBadge} size={14} style={{ position: "static" }} />
+        </span>
+      )}
     </div>
   );
 }

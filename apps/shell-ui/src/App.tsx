@@ -12,7 +12,7 @@ import { EditPinned } from "./menus/EditPinned.js";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
-import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
+import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { PageControls } from "./PageControls.js";
 import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
@@ -77,6 +77,10 @@ const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
+
+/** The hovered-link pill needs the UI over the page without taking its mouse; the engine's overlay.set has no
+ *  pass-through yet, and a raised UI would end the very hover that shows it. On once the engine has `passthrough`. */
+const HOVER_PILL = false;
 
 export function App({ host }: { host: Host }) {
   const { spaces: coreSpaces, create, update, remove, reload } = useSpaces(host);
@@ -308,6 +312,12 @@ export function App({ host }: { host: Host }) {
   const arrived = arrival && downloads.find((d) => d.id === arrival.id);
   const showArrival = !!arrived && !panel && !bar && !askId && !finding && !showSettings && !switcher && !welcome && !peek;
   const arrivalUp = showArrival ? arrival?.phase : undefined;
+  // The hovered link's address at the bottom left of its page (ContentContainerView's HoverLabel).
+  const hoverFrame = HOVER_PILL
+    ? (JSON.parse(frames) as { page: string; x: number; y: number; height: number; width: number }[]).find((f) => pages[f.page]?.hoverURL)
+    : undefined;
+  const hoverURL = hoverFrame && pages[hoverFrame.page]?.hoverURL;
+  const hoverPill = useRef<HTMLDivElement>(null);
   // The shell is over the pages while it shows: a click anywhere else lets it go at once, so the next click is the page's.
   useEffect(() => {
     if (!arrivalUp) return;
@@ -326,7 +336,7 @@ export function App({ host }: { host: Host }) {
     if (capture === "region")
       return command({ type: "overlay.set", rect: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, radius: 0 }, blur: false });
     const hud = quitHud ? document.querySelector<HTMLElement>(".quit-hud") : null;
-    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : null)));
+    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : hoverPill.current)));
     if (!box) return command({ type: "overlay.set", rect: null });
     const place = () => {
       const { x, y, width, height } = box.getBoundingClientRect();
@@ -344,6 +354,8 @@ export function App({ host }: { host: Host }) {
         ...(hud ? { focus: false } : {}),
         // A download arriving never takes the keyboard from the page; the flying icon has no glass under it.
         ...(arrivalUp ? { focus: false, blur: arrivalUp !== "fly" } : {}),
+        // The link pill is only shown: the page under it keeps the mouse and the keyboard.
+        ...(box === hoverPill.current ? { focus: false, blur: false, passthrough: true } : {}),
       });
     };
     place();
@@ -355,7 +367,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, hoverURL]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -516,6 +528,8 @@ export function App({ host }: { host: Host }) {
     openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
   };
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
   const menus = useMenus(menuBase, host, !!switcher, (args) => {
     // The --melon-* launch flags (macOS's test hooks): open a surface for a screenshot. Surfaces with their own state
     // (the guide's --melon-onboarding-step) read them from this event.
@@ -538,6 +552,14 @@ export function App({ host }: { host: Host }) {
     const report = args.find((a) => a.startsWith("--melon-open-feedback="))?.split("=")[1] ?? value("--melon-open-feedback");
     if (report === "form" || report === "sending" || report === "sent") setTimeout(() => setFeedback({ kind: "bug", picture: activeId ? thumbs[activeId] : undefined, demo: report }), 3000);
     if (args.includes("--melon-open-picker")) setTimeout(() => menus.ctx.openFile?.(), 1500);
+    // Edit Pinned Page on the tab Melon opened with, for screenshots.
+    if (args.includes("--melon-test-edit-pinned"))
+      setTimeout(() => {
+        const id = activeIdRef.current;
+        if (!id) return;
+        dispatch({ type: "pin", id, pinned: true });
+        setEditPinned(id);
+      }, 3000);
     const menu = value("--melon-show-menu");
     if (menu === "main") setTimeout(() => void menus.openMainMenu({ clientX: 172, clientY: 44 }), 600);
   });
@@ -588,6 +610,7 @@ export function App({ host }: { host: Host }) {
           // The command bar's selected row: a readable version of the Space's hue (Theme.selectionFill).
           "--selection": css(meshPalette(preview ? preview.accent : space?.accent, null, false).primary),
           "--surface-solid": css(frameColor(accentRGB(preview ? preview.accent : space?.accent), background.tone === "light")),
+          "--panel-tint": css(panelTint(accentRGB(preview ? preview.accent : space?.accent), surface.dark)),
         } as React.CSSProperties
       }
     >
@@ -873,6 +896,11 @@ export function App({ host }: { host: Host }) {
             }}
           />
         </>
+      )}
+      {hoverFrame && hoverURL && (
+        <div ref={hoverPill} className="hover-pill" style={{ left: hoverFrame.x, top: hoverFrame.y + hoverFrame.height, maxWidth: hoverFrame.width * 0.6 }}>
+          {hoverURL}
+        </div>
       )}
       {showArrival && arrival && arrived && arrival.phase === "fly" && <DownloadFly ref={card} item={arrived} to={arrival.to} />}
       {showArrival && arrival && arrived && arrival.phase !== "fly" && (

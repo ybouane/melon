@@ -1,0 +1,44 @@
+/* AgentBadgeView (macos/Sources/Melon/UI/SidebarView.swift:1968-2070). Its colours don't change with the theme. */
+.agent-badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  pointer-events: none;
+  box-shadow: 0 0.5px 3px rgb(0 0 0 / 28%);
+  z-index: 1;
+}
+/* The white running dot is outlined so it reads on white. */
+.agent-badge.plain {
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 18%), 0 0.5px 3px rgb(0 0 0 / 28%);
+}
+.agent-badge.ringed {
+  box-shadow: 0 0 0 1.5px #fff, 0 0.5px 3px rgb(0 0 0 / 28%);
+}
+.agent-badge.ringed.plain {
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 18%), 0 0 0 1.5px #fff, 0 0.5px 3px rgb(0 0 0 / 28%);
+}
+.agent-badge-bang {
+  font-weight: 900;
+  line-height: 1;
+  font-family: var(--m-font-system);
+}
+/* One turn every 0.9 s, clockwise, also with reduced motion (it is a status, not decoration). */
+.agent-badge-spin {
+  animation: agent-badge-spin 0.9s linear infinite;
+}
+@keyframes agent-badge-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* A tab's icon carries its run's badge at its top-right corner. */
+.tab-icon-badged {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+.sg-card-badge {
+  flex: none;
+  display: grid;
+}

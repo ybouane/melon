@@ -1,0 +1,663 @@
+/* Diagnostics.tsx: the sidebar's notices (sidebarGlass) and the dialogs (UI/DialogStyle.swift's DialogTheme). */
+
+/* sidebarGlass, as the update row's. */
+.sb-glass {
+  color: var(--text);
+  background: var(--m-color-sidebar-card-fill);
+  backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 10%);
+}
+
+/* CoreStatusBanner: radius 10, padding 6 × 10, outside 10 / 4 bottom. */
+.core-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 4px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font: 400 11px var(--m-font-system);
+}
+.core-banner-icon {
+  flex: none;
+  color: #ff9f0a;
+}
+.core-banner-icon.failed {
+  color: #ff453a;
+}
+.core-banner-text {
+  flex: 1;
+  min-width: 0;
+  opacity: 0.85;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.core-banner-retry {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-decoration: underline;
+  font: inherit;
+}
+.core-banner-retry:hover {
+  text-decoration: underline;
+}
+
+/* CrashNoticeRow: 30 high, radius 9, padding 10 / 7, above the update row. */
+.crash-row {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0 7px 0 10px;
+  border-radius: 9px;
+  font: 500 11.5px var(--m-font-system);
+}
+.crash-row-text {
+  flex: 1;
+  min-width: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.crash-row-send {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 600 11.5px var(--m-font-system);
+}
+.crash-row-send:disabled {
+  opacity: 0.5;
+}
+.crash-row-x {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: inherit;
+  opacity: 0.7;
+}
+.crash-row-x:hover {
+  opacity: 1;
+}
+
+/* CloudNoticeCard: padding 10, radius 12, outside 8 / 4 bottom, sliding up as it comes. */
+.cloud-notice {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 8px 4px;
+  padding: 10px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 0.75px rgb(255 255 255 / 10%),
+    0 2px 12px rgb(0 0 0 / 18%);
+  animation: cn-in 0.25s ease-out;
+}
+.shell.light .cloud-notice {
+  box-shadow:
+    inset 0 0 0 0.75px rgb(255 255 255 / 60%),
+    0 2px 12px rgb(0 0 0 / 6%);
+}
+.cloud-notice.loud {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--tone) 70%, transparent),
+    0 2px 12px rgb(0 0 0 / 18%);
+}
+.cloud-notice.leaving {
+  animation: cn-out 0.18s ease-out forwards;
+}
+@keyframes cn-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes cn-out {
+  to {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-notice,
+  .cloud-notice.leaving {
+    animation-duration: 1ms;
+  }
+}
+.cn-top {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+.cn-icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #fff;
+  background: linear-gradient(color-mix(in srgb, var(--tone) 95%, transparent), color-mix(in srgb, var(--tone) 70%, transparent));
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 25%);
+}
+.cn-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cn-text b {
+  font: 600 12px var(--m-font-system);
+  color: var(--text);
+}
+.cn-text p {
+  margin: 1px 0 0;
+  font: 400 11px var(--m-font-system);
+  color: var(--soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cn-x {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text);
+}
+.cn-x svg {
+  opacity: 0.5;
+}
+.cn-x:hover {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+.cn-x:hover svg {
+  opacity: 0.9;
+}
+.cn-cta {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 33px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 92%);
+  color: rgb(0 0 0 / 85%);
+  font: 600 11px var(--m-font-system);
+}
+.shell.light .cn-cta {
+  background: rgb(0 0 0 / 82%);
+  color: #fff;
+}
+
+/* The dialogs: DialogTheme's dark card (#171719), Melon green buttons. */
+.dg-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 520px;
+  height: 610px;
+  max-height: calc(100% - 32px);
+  box-sizing: border-box;
+  border-radius: var(--m-radius-dialog);
+  background: var(--m-color-dialog-bg);
+  color: var(--m-color-dialog-text);
+  color-scheme: dark;
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 14%),
+    0 22px 70px rgb(0 0 0 / 45%);
+  font-family: var(--m-font-system);
+  overflow: hidden;
+}
+.dg-dialog.checkin {
+  width: 500px;
+  translate: -50% calc(-50% - 40px);
+}
+.dg-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--m-color-dialog-secondary);
+}
+.dg-close:hover {
+  background: var(--m-color-dialog-chip);
+  color: var(--m-color-dialog-text);
+}
+.dg-form {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 34px 26px 22px;
+}
+.dg-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+}
+.dg-head.small {
+  margin-bottom: 18px;
+  gap: 12px;
+}
+.dg-head b {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+}
+.dg-head.small b {
+  font-size: 17px;
+}
+.dg-head p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--m-color-dialog-secondary);
+}
+.dg-head.small p {
+  font-size: 12px;
+}
+.dg-tile {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 16%, transparent);
+  color: var(--m-color-dialog-accent);
+}
+.dg-kinds {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 18px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+}
+.dg-kinds button {
+  flex: 1;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--m-color-dialog-secondary);
+  font: 500 12.5px var(--m-font-system);
+  transition: background 0.18s ease-out;
+}
+.dg-kinds button.on {
+  background: var(--m-color-dialog-card-hi);
+  color: var(--m-color-dialog-text);
+  font-weight: 600;
+}
+.dg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dg-fields.wide {
+  gap: 18px;
+}
+.dg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.dg-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--m-color-dialog-label);
+}
+.dg-field textarea,
+.dg-field input {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  color: var(--m-color-dialog-text);
+  font: 400 13px var(--m-font-system);
+}
+.dg-field textarea {
+  padding: 10px 12px;
+  resize: none;
+}
+.dg-field textarea.focused {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--m-color-dialog-accent) 50%, transparent);
+}
+.dg-field input {
+  height: 36px;
+  padding: 0 12px;
+}
+.dg-field input.dg-email {
+  height: 32px;
+  margin-top: 4px;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+.dg-field ::placeholder {
+  color: rgb(255 255 255 / 30%);
+}
+.dg-hint {
+  font-size: 11px;
+  color: var(--m-color-dialog-secondary);
+}
+.dg-card {
+  border-radius: 12px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+}
+.dg-attach {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+.dg-attach + .dg-attach {
+  border-top: 1px solid var(--m-color-dialog-stroke);
+}
+.dg-attach > div,
+.dg-default > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dg-attach b,
+.dg-default b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.dg-attach small,
+.dg-default small {
+  font-size: 11.5px;
+  color: var(--m-color-dialog-secondary);
+}
+.dg-thumb {
+  flex: none;
+  width: 54px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--m-color-dialog-card-hi);
+  color: var(--m-color-dialog-secondary);
+}
+.dg-thumb.off {
+  opacity: 0.35;
+}
+.dg-thumb.icon {
+  background: none;
+}
+.dg-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* A small switch, Melon green when on. */
+.dg-switch {
+  flex: none;
+  position: relative;
+  width: 32px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 18%);
+  transition: background 0.15s;
+}
+.dg-switch::after {
+  content: "";
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  transition: translate 0.15s;
+}
+.dg-switch.on {
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 70%, #000);
+}
+.dg-switch.on::after {
+  translate: 14px 0;
+}
+.dg-switch:disabled {
+  opacity: 0.4;
+}
+.dg-default {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.dg-default-tile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--m-color-dialog-secondary);
+  transition: background 0.2s ease-out;
+}
+.dg-default-tile.on {
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 16%, transparent);
+  color: var(--m-color-dialog-accent);
+}
+.dg-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.dg-foot > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.dg-error {
+  font-size: 11.5px;
+  color: #ffb86b;
+}
+/* SoftButton: 13 semibold, 16 × 9, radius 10. */
+.dg-dialog .dg-button {
+  flex: none;
+  min-width: 64px;
+  padding: var(--m-metric-dialog-button-padding-y) var(--m-metric-dialog-button-padding-x);
+  border: 0;
+  border-radius: 10px;
+  background: var(--m-color-dialog-card-hi);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  color: var(--m-color-dialog-text);
+  font: 600 13px var(--m-font-system);
+}
+.dg-dialog .dg-button.primary {
+  background: var(--m-color-dialog-accent);
+  box-shadow: none;
+  color: rgb(0 0 0 / 85%);
+}
+.dg-dialog .dg-button:active {
+  opacity: 0.8;
+  scale: 0.98;
+}
+.dg-dialog .dg-button:disabled {
+  opacity: 0.4;
+}
+.dg-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dg-upload span {
+  display: flex;
+  justify-content: space-between;
+  font: 500 11.5px var(--m-font-system);
+  color: var(--m-color-dialog-secondary);
+}
+.dg-upload em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.dg-track {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 8%);
+}
+.dg-track b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--m-color-dialog-accent) 75%, transparent), var(--m-color-dialog-accent));
+  transition: width 0.25s ease-out;
+}
+.dg-track b.sweep {
+  width: 35%;
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 80%, transparent);
+  animation: dg-sweep 1.1s ease-in-out infinite;
+}
+@keyframes dg-sweep {
+  from {
+    left: -40%;
+  }
+  to {
+    left: 105%;
+  }
+}
+/* The thank-you view: concentric rings around a check, coming in with a spring. */
+.dg-thanks {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 40px 26px;
+  text-align: center;
+  animation: dg-thanks 0.4s var(--m-motion-spring-easing);
+}
+@keyframes dg-thanks {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+.dg-thanks > b {
+  margin-top: 8px;
+  font-size: 19px;
+  font-weight: 600;
+}
+.dg-thanks > p {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  color: var(--m-color-dialog-secondary);
+}
+.dg-check {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  display: grid;
+  place-items: center;
+  color: var(--m-color-dialog-accent);
+}
+.dg-check > * {
+  grid-area: 1 / 1;
+}
+.dg-check i {
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 14%, transparent);
+  width: 84px;
+  height: 84px;
+}
+.dg-check i + i {
+  width: 60px;
+  height: 60px;
+  background: color-mix(in srgb, var(--m-color-dialog-accent) 22%, transparent);
+}
+.dg-copy {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--m-color-dialog-card);
+  box-shadow: inset 0 0 0 1px var(--m-color-dialog-stroke);
+  color: var(--m-color-dialog-text);
+  font: 600 12.5px ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+.dg-field textarea:focus-visible,
+.dg-field input:focus-visible {
+  outline: none;
+}
+.dg-field input:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--m-color-dialog-accent) 50%, transparent);
+}
+/* Not the shell's generic `.primary` (styles.css: its top margin and Space-accent hover). */
+.dg-dialog .dg-button.primary,
+.dg-dialog .dg-button.primary:not(:disabled):hover {
+  margin: 0;
+  background: var(--m-color-dialog-accent);
+}
+/* The thank-you's message sits in the upper middle, Done at the foot (FeedbackWindow sentView). */
+.dg-thanks {
+  justify-content: flex-start;
+  padding-top: 176px;
+}
+.dg-dialog .dg-thanks > .dg-button.primary {
+  margin-top: auto;
+}
+.dg-thanks > .dg-button:focus-visible {
+  outline: none;
+}

@@ -2,6 +2,7 @@ import type { DownloadState, PageState } from "@melon/bridge";
 import { isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import { favoriteMenu, folderMenu as folderMenuOf, newSpaceMenu, sidebarMenu, spaceMenu, splitMenu, tabMenu, type MenuContext } from "./menus/contextMenus.js";
@@ -33,6 +34,11 @@ interface Props {
   /** The version of an update that is ready to install. */
   update?: string;
   restartToUpdate(): void;
+  /** At the sidebar's foot, in the Mac's order (SidebarView.swift:213-216): the Core's state, then (after the player)
+   * the cloud's notice, then in the Space bar the crash notice above the update row. */
+  coreBanner?: React.ReactNode;
+  cloudNotice?: React.ReactNode;
+  crashNotice?: React.ReactNode;
   newSpace(): void;
   editSpace(id: string): void;
   /** Renames a Space (double-click its name in the sidebar). */
@@ -81,9 +87,29 @@ const label = (tab: Tab) => tab.name || tab.title || (isStartURL(tab.url) ? "New
 /** What a tab shows when the pointer rests on it: its name, and where it is. */
 const hover = (tab: Tab) => (isToolURL(tab.url) || isStartURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);
 
-function TabIcon({ tab, size }: { tab: Tab; size?: number }) {
+/** A tab's icon; an agents tab's carries its run's badge (Favicon's showsAgentBadge, off in a split's mini-map cells). */
+function TabIcon({ tab, size = 16, badge = true }: { tab: Tab; size?: number; badge?: boolean }) {
   const tool = toolFor(tab.url);
-  return tool ? <Icon name={tool.icon} size={size} /> : <Favicon src={tab.icon} size={size} />;
+  const icon = tool ? <Icon name={tool.icon} size={size} /> : <Favicon src={tab.icon} size={size} />;
+  const run = badge ? runOf(tab.url) : undefined;
+  if (!run) return icon;
+  const b = Math.max(8, size * 0.5);
+  return (
+    <span className="tab-icon-badged" style={{ width: size, height: size }}>
+      {icon}
+      <AgentBadgeView badge={badgeForRun(run)} size={b} style={{ top: -size * 0.25, right: -size * 0.25 }} />
+    </span>
+  );
+}
+
+/** A split's agents together (SplitCardView.agentBadge): its mini-map cells are too small to carry one each. */
+function splitBadge(group: readonly Tab[]) {
+  let b = EMPTY_BADGE;
+  for (const t of group) {
+    const run = runOf(t.url);
+    if (run) b = mergeBadges(b, badgeForRun(run));
+  }
+  return b;
 }
 
 // What is being dragged: set when a drag starts in the sidebar (a drop can't read the drag's data until it lands).
@@ -120,6 +146,7 @@ export function Sidebar(props: Props) {
   const { tabs, space, dispatch } = props;
   const splitStyle = useSetting("splitTabs");
   const orbs = useSetting("spaceSwitcher") === "orbs";
+  useAgentBadges();
   const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
@@ -1120,7 +1147,8 @@ export function Sidebar(props: Props) {
                         style={splitStyle}
                         label={label}
                         hover={hover}
-                        icon={(t, size) => <TabIcon tab={t} size={size} />}
+                        icon={(t, size, mini) => <TabIcon tab={t} size={size} badge={!mini} />}
+                        agentBadge={splitBadge(group)}
                         sound={sound}
                         select={(id) => dispatch({ type: "select", id })}
                         close={(id) => dispatch({ type: "close", id })}
@@ -1156,6 +1184,7 @@ export function Sidebar(props: Props) {
         </div>
       </div>
 
+      {props.coreBanner}
       {mediaTab && (
         <div className="nowplaying">
           <button className="np-title" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
@@ -1182,7 +1211,9 @@ export function Sidebar(props: Props) {
           </button>
         </div>
       )}
+      {props.cloudNotice}
       <footer className="sb-bar">
+        {props.crashNotice}
         {props.update && (
           <button className="update-ready" onClick={props.restartToUpdate} title="Restart Melon to install the update">
             <Icon name="arrow.down.circle.fill" size={12} />

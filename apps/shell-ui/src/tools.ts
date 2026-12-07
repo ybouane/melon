@@ -11,6 +11,14 @@ export const TOOLS = [
   { kind: "search", name: "Search", icon: "magnifyingglass" },
   { kind: "notes", name: "Notes", icon: "note.text" },
   { kind: "tasks", name: "Tasks", icon: "checklist" },
+  // Opened from their own flows or a melon:// address, never listed in the command bar (TabModel.swift:590-593; the
+  // names and icons of ContentTopBar.swift:241-247,425-440, its fallbacks for the last three).
+  { kind: "activity", name: "Activity", icon: "waveform.path.ecg" },
+  { kind: "screenshot", name: "Screenshot", icon: "camera" },
+  { kind: "videostudio", name: "Videostudio", icon: "video" },
+  { kind: "preview", name: "Preview", icon: "wrench.and.screwdriver" },
+  { kind: "docs", name: "Docs", icon: "wrench.and.screwdriver" },
+  { kind: "logs", name: "Logs", icon: "wrench.and.screwdriver" },
 ] as const;
 
 export type ToolKind = (typeof TOOLS)[number]["kind"];

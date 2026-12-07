@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AgentBadgeView, badgeForSpace, useAgentBadges } from "./agentBadges.js";
 import { Icon } from "./icons.js";
 import { accent2Of, accentOf, type Space } from "./spaces.js";
 
@@ -38,6 +39,7 @@ interface Props {
 const hasIcon = (s: Space) => !!s.icon && !s.icon.startsWith("img:");
 
 export function SpaceSwitcher(props: Props) {
+  useAgentBadges();
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(224);
@@ -238,6 +240,8 @@ export function SpaceSwitcher(props: Props) {
             {s.name.slice(0, 1).toUpperCase()}
           </span>
         )}
+        {/* Its agents' badge at the top-right corner (SpaceTile: offset 3, -3; at least 10 across). */}
+        <AgentBadgeView badge={badgeForSpace(s.id)} size={Math.max(10, size * 0.38)} style={{ top: -3, right: -3 }} />
       </div>
     );
   });

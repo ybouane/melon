@@ -1,0 +1,291 @@
+/* Melon's file picker (macos/Sources/Melon/UI/FilePicker.swift): a 680-wide glass card (radius 16, veil 0.7), its
+   top at max(70, 13 % of the window), over the window's 30 % dim. Sizes are the Mac's points. */
+.scrim.file-picker-dim {
+  background: var(--m-color-scrim-file-picker);
+}
+.file-picker {
+  --veil: 0.7;
+  position: fixed;
+  top: max(70px, 13vh);
+  left: 50%;
+  width: min(680px, calc(100% - 48px));
+  translate: -50% 0;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--m-font-system);
+}
+.fp-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 0.5px solid var(--m-color-separator);
+}
+.fp-search > svg {
+  flex: none;
+  color: var(--m-color-text-muted);
+}
+.fp-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--m-color-text);
+  font: 400 16px var(--m-font-system);
+}
+.fp-search input::placeholder {
+  color: var(--m-color-text-faint);
+}
+.fp-clear {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--m-color-text-faint);
+}
+.fp-crumbs {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 10px;
+  border-bottom: 0.5px solid var(--m-color-separator);
+}
+.fp-crumb-step {
+  display: contents;
+  color: var(--m-color-text-faint);
+}
+.fp-crumb {
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--m-color-text-muted);
+  font: 400 12px var(--m-font-system);
+  white-space: nowrap;
+}
+.fp-crumb.on {
+  color: var(--m-color-text);
+  font-weight: 500;
+}
+.fp-crumb:hover {
+  background: var(--m-color-elevated-hover);
+}
+.fp-spacer {
+  flex: 1;
+  min-width: 8px;
+}
+.fp-icon {
+  width: 28px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--m-color-text-muted);
+}
+.fp-icon:hover {
+  background: var(--m-color-elevated-hover);
+  color: var(--m-color-text);
+}
+.fp-list {
+  height: 340px;
+  overflow-y: auto;
+  padding: 6px;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+}
+.fp-row {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 10px;
+  border-radius: 9px;
+  color: var(--m-color-text);
+  font: 400 13px var(--m-font-system);
+  cursor: default;
+}
+.fp-row:hover {
+  background: var(--m-color-elevated-hover);
+}
+.fp-row.on {
+  background: var(--selection, var(--accent));
+  color: #fff;
+}
+.fp-ico {
+  width: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--m-color-text-muted);
+}
+.fp-ico.dir {
+  color: var(--accent);
+}
+.fp-row.on .fp-ico,
+.fp-row.on .fp-chev,
+.fp-row.on .fp-where {
+  color: #fff;
+}
+.fp-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fp-where {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--m-color-text-faint);
+  direction: rtl;
+  text-overflow: ellipsis;
+}
+.fp-chev {
+  flex: none;
+  color: var(--m-color-text-faint);
+}
+.fp-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  outline: 2px solid rgb(64 176 255 / 62%);
+  background: var(--m-color-raised);
+  color: var(--m-color-text);
+  font: 400 13px var(--m-font-system);
+}
+.fp-skeleton {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 10px;
+}
+.fp-skeleton i {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--m-color-elevated-hover);
+}
+.fp-skeleton b {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--m-color-elevated-hover);
+}
+.fp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 56px 0;
+  color: var(--m-color-text-faint);
+  font: 400 13px var(--m-font-system);
+}
+.fp-foot {
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  border-top: 0.5px solid var(--m-color-separator);
+  color: var(--m-color-text-faint);
+  font: 400 11px var(--m-font-system);
+}
+.fp-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* The Mac's alerts (Delete, Move…, New Folder) as a sheet inside the card. */
+.fp-ask-scrim {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 18%);
+}
+.fp-ask {
+  width: 300px;
+  padding: 18px;
+  border-radius: 12px;
+  background: var(--m-color-raised);
+  box-shadow: var(--m-shadow-glass-card);
+  color: var(--m-color-text);
+  font: 400 12px var(--m-font-system);
+}
+.fp-ask b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fp-ask p {
+  margin: 6px 0 10px;
+  color: var(--m-color-text-muted);
+}
+.fp-ask input {
+  width: 100%;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 0.5px solid var(--m-color-separator);
+  border-radius: 5px;
+  outline: 0;
+  background: var(--m-color-elevated-hover);
+  color: var(--m-color-text);
+  font: inherit;
+}
+.fp-ask-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.fp-ask-buttons button {
+  min-width: 64px;
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--m-color-elevated-hover);
+  color: var(--m-color-text);
+  font: 500 12px var(--m-font-system);
+}
+.fp-ask-buttons .primary {
+  background: var(--accent);
+  color: #fff;
+}
+.fp-ask-buttons .danger {
+  background: #ff453a;
+  color: #fff;
+}
+.fp-search input:focus-visible,
+.fp-rename:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.fp-rename:focus-visible {
+  outline: 2px solid rgb(64 176 255 / 62%);
+}
+.fp-ask input:focus-visible {
+  outline: 2px solid rgb(64 176 255 / 62%);
+}
+.fp-ask-buttons .primary,
+.fp-ask-buttons .primary:not(:disabled):hover {
+  margin: 0;
+  padding: 0 12px;
+  background: var(--accent);
+}
