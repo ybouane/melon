@@ -147,6 +147,17 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
   if (!StockUI() && !line->HasSwitch(switches::kProcessType)) {
     // No window of Chrome's own: the shell opens one.
     line->AppendSwitch(switches::kNoStartupWindow);
+    // The shell always runs in its own profile (Spaces open theirs through it). Chrome would otherwise start in the one
+    // named here or the last one used, which a web app's shortcut ("--profile-directory=melon-<space> --app-id=…")
+    // makes a Space's. The app and its profile are kept aside for Melon to open it (OpenAppFromCommandLine), and
+    // Chrome's own app launch is left out.
+    if (line->HasSwitch("app-id")) {
+      line->AppendSwitchNative("melon-app-id", line->GetSwitchValueNative("app-id"));
+      line->AppendSwitchNative("melon-app-profile", line->GetSwitchValueNative("profile-directory"));
+      line->RemoveSwitch("app-id");
+    }
+    line->RemoveSwitch("profile-directory");
+    line->AppendSwitchASCII("profile-directory", "Default");
 #if BUILDFLAG(IS_WIN)
     // Without a redirection surface the system backdrop shows through the window's transparent pixels.
     const std::string features =

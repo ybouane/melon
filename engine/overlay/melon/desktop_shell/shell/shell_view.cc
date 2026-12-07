@@ -237,6 +237,53 @@ base::DictValue EventOf(const char* type) {
   return base::DictValue().Set("type", type);
 }
 
+// A web app's desktop shortcut starts Melon with --app-id: it opens at the app's start URL in a tab, as File ▸ Web Apps
+// ▸ Open does (macOS WebApps.swift openApp). The app is looked for in the shortcut's profile (a Space's, opened if need
+// be, as a Space's first tab does), else in every open one, once each registry has loaded.
+void OpenAppFromCommandLine(base::WeakPtr<ShellView> view, const base::CommandLine& line) {
+  const std::string app =
+      line.GetSwitchValueASCII(line.HasSwitch("melon-app-id") ? "melon-app-id" : "app-id");
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (app.empty() || !manager) {
+    return;
+  }
+  const base::FilePath::StringType directory = line.HasSwitch("melon-app-profile")
+                                                   ? line.GetSwitchValueNative("melon-app-profile")
+                                                   : line.GetSwitchValueNative("profile-directory");
+  std::vector<Profile*> profiles;
+  if (!directory.empty() && directory.find_first_of(FILE_PATH_LITERAL("/\\.")) == base::FilePath::StringType::npos) {
+    if (Profile* named = manager->GetProfile(manager->user_data_dir().Append(directory))) {
+      profiles.push_back(named);
+    }
+  }
+  if (profiles.empty()) {
+    profiles = manager->GetLoadedProfiles();
+  }
+  auto opened = std::make_shared<bool>(false);
+  for (Profile* profile : profiles) {
+    web_app::WebAppProvider* provider = web_app::WebAppProvider::GetForWebApps(profile);
+    if (!provider) {
+      continue;
+    }
+    provider->on_registry_ready().Post(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<ShellView> view, base::WeakPtr<Profile> profile, std::string app,
+                          std::shared_ptr<bool> opened) {
+                         web_app::WebAppProvider* provider =
+                             profile ? web_app::WebAppProvider::GetForWebApps(profile.get()) : nullptr;
+                         if (!view || !provider || *opened) {
+                           return;
+                         }
+                         const GURL url = provider->registrar_unsafe().GetAppStartUrl(app);
+                         if (url.is_valid()) {
+                           *opened = true;
+                           view->OpenFromOutside({url.spec()}, true);
+                         }
+                       },
+                       view, profile->GetWeakPtr(), app, opened));
+  }
+}
+
 // Install Page as App, the macOS way (melon_webapps.mm): Chrome's web-app system does the manifest, registry, icons and
 // OS integration; Mode B has no install dialog to anchor, so the shell UI asks (webapp.prompt → webapp.decide).
 struct PendingInstall {
@@ -1633,6 +1680,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         }
       }
       OpenFromOutside(urls, true);
+      OpenAppFromCommandLine(weak_factory_.GetWeakPtr(), line);
     }
   }
   const std::string type = String(command, "type");
@@ -3091,6 +3139,7 @@ void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd) 
     return;
   }
   view->OpenFromOutside(URLsFromCommandLine(line, cwd));
+  OpenAppFromCommandLine(view->GetWeakPtr(), line);
   views::Widget* widget = view->GetWidget();
   if (widget->IsMinimized()) {
     widget->Restore();
