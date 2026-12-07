@@ -17,7 +17,8 @@ export interface Space {
 export const folderOf = (input: Pick<SpaceInput, "folder" | "server">) =>
   input.folder ? { path: input.folder, ...(input.server ? { environmentId: input.server.environmentId, ssh: input.server.ssh } : {}) } : undefined;
 
-const COLOR = "#2f5fd0";
+/** A Space without a colour: the neutral grey of the macOS chrome over a plain desktop. */
+const COLOR = "#b4b4b2";
 
 export interface SpaceInput {
   name: string;
@@ -55,7 +56,7 @@ export function useSpaces(host: Host) {
       try {
         let list = await callCore<Space[]>(host, "spaces.list", {}, 2000);
         if (!list.length) {
-          list = [await callCore<Space>(host, "spaces.create", { name: "Personal", icon: "🍉", accent: COLOR })];
+          list = [await callCore<Space>(host, "spaces.create", { name: "Melon", icon: "🍉" })];
         }
         if (!gone) setSpaces(list);
       } catch {
