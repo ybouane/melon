@@ -129,7 +129,7 @@ export function App({ host }: { host: Host }) {
   // The window's material follows the Space's background (below), not Settings alone.
   const keepMaterial = useCallback((_: Material) => {}, []);
   const { settings, change } = useSettings(keepMaterial, host);
-  const { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
+  const { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [finding, setFinding] = useState(false);
@@ -274,7 +274,9 @@ export function App({ host }: { host: Host }) {
   );
   // The space around the page and between split panes, and the page's corners (Settings ▸ Appearance ▸ Layout).
   const GAP = settings.pageMargin;
-  const PAGE_RADIUS = settings.pageCorners;
+  /** The wallpaper layer is larger than the window by this much on every side, so the blur has no soft edge at the window's. */
+const WALLPAPER_BLEED = 80;
+const PAGE_RADIUS = settings.pageCorners;
   // Screenshots and recordings (Capture.tsx): the chooser up, the region overlay, a recording running.
   const [capture, setCapture] = useState<CaptureStep>(null);
   const recording = useRecording(host);
@@ -731,6 +733,18 @@ export function App({ host }: { host: Host }) {
         } as React.CSSProperties
       }
     >
+      {background.style === "glass" && settings.material !== "none" && windowState?.backdrop === "wallpaper" && wallpaper && windowState.monitorWidth ? (
+        // Windows can't blur the desktop on every machine (a virtual GPU): the wallpaper, blurred here, stands in for it.
+        <div className="wallpaper-blur" aria-hidden>
+          <div
+            style={{
+              backgroundImage: `url(${wallpaper})`,
+              backgroundSize: `${windowState.monitorWidth}px ${windowState.monitorHeight}px`,
+              backgroundPosition: `${(windowState.monitorX ?? 0) - (windowState.x ?? 0) + WALLPAPER_BLEED}px ${(windowState.monitorY ?? 0) - (windowState.y ?? 0) + WALLPAPER_BLEED}px`,
+            }}
+          />
+        </div>
+      ) : null}
       <header className="titlebar">
         <div className="toolbar" ref={setSlot} />
         <button

@@ -61,6 +61,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const [tabs, setTabs] = useState(restore);
   const [pages, setPages] = useState<Record<string, Partial<PageState>>>({});
   const [maximized, setMaximized] = useState(false);
+  const [windowState, setWindowState] = useState<Extract<Event, { type: "window.state" }>>();
+  const [wallpaper, setWallpaper] = useState<string>();
   const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
   const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [passwords, setPasswords] = useState<readonly { page: string; site: string; username: string; update: boolean }[]>([]);
@@ -234,6 +236,14 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           setPermissions((all) => all.filter((p) => p.id !== event.id));
         } else if (event.type === "window.state") {
           setMaximized(event.maximized);
+          setWindowState((was) =>
+            was && was.x === event.x && was.y === event.y && was.monitorWidth === event.monitorWidth && was.monitorHeight === event.monitorHeight &&
+            was.monitorX === event.monitorX && was.monitorY === event.monitorY && was.backdrop === event.backdrop
+              ? was
+              : event,
+          );
+        } else if (event.type === "window.backdrop") {
+          setWallpaper(event.image);
         }
       }),
     [host, dispatch, keepSessions],
@@ -254,5 +264,5 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     },
     [host],
   );
-  return { tabs, pages, extensions, maximized, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command };
+  return { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command };
 }
