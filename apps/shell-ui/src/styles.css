@@ -1814,6 +1814,26 @@ main:has(.start) {
   display: flex;
   order: 3;
 }
+/* As SidebarView's address: the top strip keeps back/forward/reload clear of the menu and sidebar toggles, the
+   controls sit inside the field at its end, and splits are made from the menus (the field shows the mini map). */
+.side-toolbar {
+  position: relative;
+}
+.side-toolbar > button[aria-label="Split View"] {
+  display: none;
+}
+.side-toolbar > .downloads-button {
+  order: 3;
+}
+.side-toolbar .address {
+  padding-right: 34px;
+}
+.side-toolbar > .page-controls {
+  position: absolute;
+  /* Row one (28) and the gap (4), then centered in the 34-tall field. */
+  top: 37px;
+  right: 11px;
+}
 
 
 
