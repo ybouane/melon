@@ -333,7 +333,7 @@ export async function startSyncServer(
     try {
       w.head(range ? 206 : 200, {
         ...CORS,
-        "content-type": f.path.toLowerCase().endsWith(".mov") ? "video/quicktime" : "video/mp4",
+        "content-type": /\.mov$/i.test(f.path) ? "video/quicktime" : /\.webm$/i.test(f.path) ? "video/webm" : "video/mp4",
         "cache-control": "no-cache",
         "accept-ranges": "bytes",
         "content-length": String(end - start + 1),
@@ -664,7 +664,7 @@ export async function startSyncServer(
       }
       // `pending`: a file the app is still making (the camera without its background). Its address is given out now and
       // answers 404 until the file is there (the app moves it into place complete).
-      const video = /\.(mp4|mov|m4v)$/i.test(file) && isAbsolute(file);
+      const video = /\.(mp4|mov|m4v|webm)$/i.test(file) && isAbsolute(file);
       const st = video && existsSync(file) ? statSync(file) : null;
       if (pending && video && !st && existsSync(dirname(file))) {
         const id = randomUUID();
