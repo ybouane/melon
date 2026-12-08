@@ -1,0 +1,15 @@
+diff --git a/build/config/mac/mac_sdk.gni b/build/config/mac/mac_sdk.gni
+index 77b97b5dc9..7c80c38a0f 100644
+--- a/build/config/mac/mac_sdk.gni
++++ b/build/config/mac/mac_sdk.gni
+@@ -11,8 +11,9 @@ import("//build/toolchain/toolchain.gni")
+ import("//build_overrides/build.gni")
+ 
+ # Allow Android builds on macOS
++# Allow Linux builds on macOS, whose host helper toolchain reaches this file.
+ assert(current_os == "mac" || current_toolchain == default_toolchain ||
+-       target_os == "android")
++       target_os == "android" || target_os == "linux")
+ 
+ declare_args() {
+   # The following two variables control the minimum supported version for

@@ -1,0 +1,38 @@
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -313,6 +313,7 @@
+         "//chrome/browser:startup_data",
+         "//chrome/browser/lifetime",
+         "//chrome/common:version_header",
++        "//melon/desktop_shell:melon_desktop",
+ 
+         # For the sampling profiler.
+         "//chrome/common/profiler",
+--- a/chrome/app/chrome_main.cc
++++ b/chrome/app/chrome_main.cc
+@@ -21,7 +21,10 @@
+ #include "build/build_config.h"
+ #if !defined(BUILDING_CHROME_RENDERER)
+ #include "chrome/app/chrome_main_delegate.h"
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
++#include "melon/desktop_shell/chrome/melon_desktop_delegate.h"
+ #endif
++#endif
+ #include "chrome/app/startup_timestamps.h"
+ #include "chrome/browser/headless/headless_mode_init.h"
+ #include "chrome/common/buildflags.h"
+@@ -131,9 +134,14 @@
+       base::TimeTicks::FromInternalValue(preread_end_ticks)};
+   ChromeMainDelegate chrome_main_delegate(timestamps);
+ #else  // BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_LINUX)
++  melon::DesktopMainDelegate chrome_main_delegate(
++      {.exe_entry_point_ticks = base::TimeTicks::Now()});
++#else
+   ChromeMainDelegate chrome_main_delegate(
+       {.exe_entry_point_ticks = base::TimeTicks::Now()});
+ #endif
++#endif
+   content::ContentMainParams params(&chrome_main_delegate);
+ 
+ #if BUILDFLAG(IS_WIN)
