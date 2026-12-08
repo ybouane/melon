@@ -147,6 +147,41 @@ enum VaultTestHook {
                     }
                 }
             }
+        case "clickat":       // `clickat <x> <y>`: a left click at a point of the front window (points from its top-left), sent to the window
+            // `clickat <x> <y> [window title]`: another window (the undocked DevTools, say) by its title
+            let raw = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
+            let a = raw.prefix(2).compactMap { Double($0) }
+            let titled = raw.count == 3 ? NSApp.windows.first(where: { ($0.title == raw[2] || (raw[2] == "peek" && String(describing: type(of: $0)) == "KeyPeekPanel")) && $0.isVisible }) : nil
+            if a.count == 2, let w = titled ?? MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }),
+               let cv = w.contentView {
+                let p = NSPoint(x: a[0], y: w.frame.height - a[1]); _ = cv
+                for (i, type) in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp].enumerated() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.12) {
+                        if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: w.windowNumber, context: nil, eventNumber: i, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
+                            w.sendEvent(e)
+                        }
+                    }
+                }
+            }
+        case "devtools":      // ⌥⌘I on the active tab
+            if let b = SyncExtras.shared.browser, let id = b.activeTabId { b.hostView?.toggleDevTools(for: id) }
+        case "dtaction":      // `dtaction <undock|dock-bottom|…>`: what the DevTools front-end's own controls send
+            if parts.count == 2 { MainWindowController.frontmost?.browser.hostView?.applyDevToolsDockAction(parts[1]) }
+        case "windows":       // every window this app has, to the log
+            for w in NSApp.windows {
+                NSLog("%@", "[Melon] window \(type(of: w)) #\(w.windowNumber) title=\"\(w.title)\" visible=\(w.isVisible) frame=\(NSStringFromRect(w.frame)) ctl=\(w.windowController.map { String(describing: type(of: $0)) } ?? "-")")
+            }
+            NSLog("%@", "[Melon] peek open=\(MainWindowController.frontmost?.isPeeking ?? false)")
+        case "shotwin":       // `shotwin <title>`: the picker's capture of the window with that title (as if clicked)
+            if parts.count == 2, let b = SyncExtras.shared.browser, let w = NSApp.windows.first(where: { $0.title == parts[1] && $0.isVisible }) {
+                ScreenshotCapture.shared.testCapture(windowNumber: w.windowNumber, browser: b)
+            }
+        case "pickwindow":    // Screenshot ▸ Window's picker
+            if let b = SyncExtras.shared.browser,
+               let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
+                ScreenshotCapture.shared.testCapture(.pickWindow, browser: b, over: w)
+            }
         case "closestudio":   // close the screenshot / video editor
             ScreenshotStudio.shared.dismiss()
         case "select":        // select the tab at index N of the current Space

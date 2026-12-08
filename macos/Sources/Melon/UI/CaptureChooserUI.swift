@@ -20,7 +20,7 @@ struct CaptureChooserView: View {
             }
             HStack(spacing: 10) {
                 card("rectangle.inset.filled", "Visible", "Current view", .viewport)
-                card("macwindow", "Window", "Whole window", .window)
+                card("macwindow", "Window", "Pick a window", .pickWindow)
                 card("doc.plaintext", "Full Page", "Top → bottom", .fullPage)
                 card("crop", "Region", "Drag to select", .region)
                 card("square.dashed.inset.filled", "Element", "Pick on page", .element)

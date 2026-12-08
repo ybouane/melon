@@ -2,21 +2,23 @@ import AppKit
 import SwiftUI
 import ScreenCaptureKit
 
-/// Coordinates "take a screenshot": when invoked it shows a small premium CHOOSER (Visible area · Full
-/// page · Selected region · Pick element), performs the chosen capture against the active tab's engine
+/// Coordinates "take a screenshot": when invoked it shows a small premium CHOOSER (Visible area · Window ·
+/// Full page · Selected region · Pick element), performs the chosen capture against the active tab's engine
 /// WebContents, then hands the PNG to the editor modal (ScreenshotRelay → ScreenshotStudio).
 ///
 /// • Visible area — the rendered viewport (engine compositor read-back).
+/// • Window       — pick any on-screen window (WindowPickOverlay), like macOS's own tool; Melon's own keeps its glass.
 /// • Full page    — scroll-and-stitch the whole document into one tall image.
 /// • Region       — a native drag-select overlay over the page; crop the viewport to it.
 /// • Element       — inject a hover/click picker into the page; crop the viewport to the element's rect.
 @MainActor
 final class ScreenshotCapture: NSObject {
     static let shared = ScreenshotCapture()
-    enum Mode { case viewport, window, fullPage, region, element }
+    enum Mode { case viewport, window, pickWindow, fullPage, region, element }
 
     private let chooserCtl = ChooserPanelController()
     private var regionOverlay: RegionSelectWindow?
+    private var windowPicker: WindowPickOverlay?
 
     /// Entry point — used by the toolbar / omnibar / ⇧⌘S. Shows the chooser over `window`.
     func begin(browser: BrowserModel, over window: NSWindow) {
@@ -29,6 +31,11 @@ final class ScreenshotCapture: NSObject {
 
     /// The test hook's way in (`screenshot viewport|window`): capture without the chooser.
     func testCapture(_ mode: Mode, browser: BrowserModel, over window: NSWindow) { capture(mode, browser: browser, over: window) }
+    /// The test hook's way to take a picked window (without the pointer): any on-screen window by its number.
+    func testCapture(windowNumber: Int, browser: BrowserModel) {
+        guard let w = WindowPickOverlay.pickableWindows().first(where: { $0.id == CGWindowID(windowNumber) }) else { return }
+        captureOtherWindow(w, browser: browser)
+    }
 
     // MARK: - Chooser
 
@@ -50,6 +57,8 @@ final class ScreenshotCapture: NSObject {
             if let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "viewport") }
         case .window:
             captureWindow(window: window, browser: browser)
+        case .pickWindow:
+            pickWindow(browser: browser, over: window)
         case .fullPage:
             captureFullPage(host: host, view: view, browser: browser)
         case .region:
@@ -115,6 +124,72 @@ final class ScreenshotCapture: NSObject {
                 }
             } else {
                 Self.fallbackWindowCapture(winID: winID, browser: browser)
+            }
+        }
+    }
+
+    // MARK: - Any window (pick it, like macOS's own screenshot tool)
+
+    /// Light up the window under the pointer on every screen; the click's window is captured. Melon's own window goes
+    /// through the on-screen path above (glass, corners); any other window is captured alone, without its shadow.
+    private func pickWindow(browser: BrowserModel, over window: NSWindow) {
+        guard Self.hasScreenAccess() else { return }
+        let mainID = CGWindowID(window.windowNumber)
+        let picker = WindowPickOverlay(defaultWindowID: mainID)
+        windowPicker = picker
+        picker.begin { [weak self] picked in
+            self?.windowPicker = nil
+            guard let self, let picked else { return }
+            if picked.id == mainID { self.captureWindow(window: window, browser: browser); return }
+            self.captureOtherWindow(picked, browser: browser)
+        }
+    }
+
+    /// Screen Recording permission: asks for it the first time; false (with a note) while it isn't granted.
+    private static func hasScreenAccess() -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        _ = CGRequestScreenCaptureAccess()
+        let a = NSAlert()
+        a.messageText = "Screen Recording permission needed"
+        a.informativeText = "Allow Melon in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording to capture a window, then try again."
+        a.addButton(withTitle: "Open Settings")
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn,
+           let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(u) }
+        return false
+    }
+
+    private func captureOtherWindow(_ picked: PickableWindow, browser: BrowserModel) {
+        // A beat for the picker overlay to leave the screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard #available(macOS 14.0, *) else {
+                Self.fallbackWindowCapture(winID: picked.id, browser: browser); return
+            }
+            Task { @MainActor in
+                do {
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    guard let sc = content.windows.first(where: { $0.windowID == picked.id }) else {
+                        NSLog("[Melon] window screenshot: the window is gone"); return
+                    }
+                    // Its screen's pixels per point (the window's centre, in AppKit coordinates).
+                    let primaryH = NSScreen.screens.first?.frame.height ?? 0
+                    let centre = CGPoint(x: sc.frame.midX, y: primaryH - sc.frame.midY)
+                    let scale = NSScreen.screens.first { $0.frame.contains(centre) }?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+                    let cfg = SCStreamConfiguration()
+                    cfg.width = Int((sc.frame.width * scale).rounded())
+                    cfg.height = Int((sc.frame.height * scale).rounded())
+                    cfg.showsCursor = false
+                    cfg.ignoreShadowsSingleWindow = true
+                    cfg.backgroundColor = .clear
+                    cfg.pixelFormat = kCVPixelFormatType_32BGRA
+                    let cg = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: sc), configuration: cfg)
+                    let radius = Int((await OnScreenWindowCapture.cornerRadius(of: sc, scale: scale) * scale).rounded())
+                    guard let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { return }
+                    ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "window", radius: radius)
+                } catch {
+                    NSLog("%@", "[Melon] window screenshot of \(picked.label) failed: \(error.localizedDescription)")
+                    Self.fallbackWindowCapture(winID: picked.id, browser: browser)
+                }
             }
         }
     }

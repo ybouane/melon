@@ -34,8 +34,13 @@ enum OnScreenWindowCapture {
         let fallback: CGFloat = 16
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
               let scWindow = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return fallback }
+        return await cornerRadius(of: scWindow, scale: window.backingScaleFactor)
+    }
+
+    /// The corner radius (points) of any on-screen window, measured the same way.
+    static func cornerRadius(of scWindow: SCWindow, scale: CGFloat) async -> CGFloat {
+        let fallback: CGFloat = 16
         let cfg = SCStreamConfiguration()
-        let scale = window.backingScaleFactor
         cfg.width = Int(scWindow.frame.width * scale)
         cfg.height = Int(scWindow.frame.height * scale)
         cfg.ignoreShadowsSingleWindow = true
