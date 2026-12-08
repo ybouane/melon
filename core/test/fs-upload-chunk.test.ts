@@ -25,6 +25,9 @@ test("fs.uploadChunk writes a file in pieces", async () => {
   assert.deepEqual(await router.dispatch("fs.uploadChunk", { spaceId: space.id, path, dataBase64: b64("hello "), offset: 0 }), { bytes: 6 });
   await router.dispatch("fs.uploadChunk", { spaceId: space.id, path, dataBase64: b64("world"), offset: 6, final: true });
   assert.equal(await readFile(join(dir, path), "utf8"), "hello world");
+  // An upload that stops halfway leaves the file that was there as it was (the pieces wait in `<path>.melon-part`).
+  await router.dispatch("fs.uploadChunk", { spaceId: space.id, path, dataBase64: b64("half"), offset: 0 });
+  assert.equal(await readFile(join(dir, path), "utf8"), "hello world");
   // Starting again replaces the old file instead of writing over its start.
   await router.dispatch("fs.uploadChunk", { spaceId: space.id, path, dataBase64: b64("hi"), offset: 0, final: true });
   assert.equal(await readFile(join(dir, path), "utf8"), "hi");

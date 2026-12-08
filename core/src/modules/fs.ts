@@ -330,13 +330,17 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           return { bytes: offset + buf.length };
         }
         const abs = ctx.resolveInSpace(space, path);
+        // Pieces build `<path>.melon-part`; the final one moves it over the target, so an upload that stops halfway
+        // (a closed window, a dropped connection) leaves the file that was there untouched, as the SSH path does.
+        const part = `${abs}.melon-part`;
         if (offset === 0) await mkdir(dirname(abs), { recursive: true });
-        const fh = await open(abs, offset === 0 ? "w" : "r+");
+        const fh = await open(part, offset === 0 ? "w" : "r+");
         try {
           await fh.write(buf, 0, buf.length, offset);
         } finally {
           await fh.close();
         }
+        if (final) await rename(part, abs);
         return { bytes: offset + buf.length };
       },
       // Metadata for one path (Quick Look, external-change checks, the editor's read-only state). A missing path
