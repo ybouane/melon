@@ -56,6 +56,8 @@ export interface SpaceInput {
   background?: string;
   /** The sync to store with the Space; undefined leaves it as it is. */
   sync?: SpaceSync;
+  /** On a non-Default profile: fill it with the Default profile's extensions (macOS importExtensionsFromDefault). */
+  importExtensions?: boolean;
   /** False when the location wasn't touched: an edit then leaves the folder binding as it is. */
   locationChanged?: boolean;
 }

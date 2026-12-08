@@ -14,6 +14,7 @@ import { showMenu, type MenuEntry } from "./menu.js";
 import { Line, type LineName } from "./settingsKit.js";
 import { backgroundString, DEFAULT_BACKGROUND, grainImage, parseBackground, surfaceFor, type BackgroundStyle, type BackgroundTone, type SpaceBackground } from "./spaceBackground.js";
 import type { Space, SpaceInput, SpaceSync } from "./spaces.js";
+import { imageIconURL, storeImageIcon } from "./spaceIcons.js";
 import "./space-editor.css";
 
 const EMOJIS = ["🍉", "🚀", "💼", "🎨", "🧪", "📚", "🛠️", "🌐", "🔬", "🎯", "⚡️", "🌙", "🔥", "🧠", "📦", "🎵", "🐙", "🌸", "💡", "🏗️"];
@@ -138,6 +139,11 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   /** "" = the shared Default profile; "__own__" = an isolated own profile; else another profile's id. */
   const [profileId, setProfileId] = useState(space ? (space.profileId === space.id ? "__own__" : space.profileId) : "");
   const [spaces, setSpaces] = useState<readonly Space[]>([]);
+  /** The named profiles of the Core (profiles.list), as macOS's model.profiles. */
+  const [profiles, setProfiles] = useState<readonly { id: string; name: string }[]>([]);
+  const [importExt, setImportExt] = useState(false);
+  const [newProfile, setNewProfile] = useState(false);
+  const iconFile = useRef<HTMLInputElement>(null);
   const [servers, setServers] = useState<readonly Environment[]>([]);
   const [sub, setSub] = useState<"local" | "remote" | null>(null);
   // The test harness's way into the location dialogs (tooling/win/scenarios/remote.ps1).
@@ -160,6 +166,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
 
   useEffect(() => {
     callCore<Space[]>(host, "spaces.list", {}, 4000).then(setSpaces, () => {});
+    callCore<{ id: string; name: string }[]>(host, "profiles.list", {}, 4000).then(setProfiles, () => {});
     const load = () => callCore<Environment[]>(host, "remote.environments", {}, 6000).then(setServers, () => {});
     void load();
     const timer = setInterval(load, 3000);
@@ -190,23 +197,18 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
 
   // MARK: Profile
 
-  /** The shared Default profile: the one most Spaces that aren't on their own share. */
+  /** The shared "Default" profile id (named "Default", else the first profile), as macOS's defaultProfileId. */
   const defaultProfileId = useMemo(() => {
+    if (profiles.length) return (profiles.find((p) => p.name === "Default") ?? profiles[0])!.id;
     const counts = new Map<string, number>();
     for (const s of spaces) if (s.profileId && s.profileId !== s.id) counts.set(s.profileId, (counts.get(s.profileId) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-  }, [spaces]);
+  }, [spaces, profiles]);
   const isDefault = profileId === "" || profileId === defaultProfileId;
-  /** Other shared profiles, named by the Spaces on them (the shell can't read profile names). */
-  const otherProfiles = useMemo(() => {
-    const by = new Map<string, string[]>();
-    for (const s of spaces) {
-      if (!s.profileId || s.profileId === s.id || s.profileId === defaultProfileId) continue;
-      by.set(s.profileId, [...(by.get(s.profileId) ?? []), s.name]);
-    }
-    if (profileId && profileId !== "__own__" && !isDefault && !by.has(profileId)) by.set(profileId, []);
-    return [...by].map(([id, names]) => ({ id, title: names.length ? `Shared with ${names.join(", ")}` : "Shared profile" }));
-  }, [spaces, defaultProfileId, profileId, isDefault]);
+  /** Named profiles other than the Default (which is its own menu item). */
+  const otherProfiles = useMemo(() => profiles.filter((p) => p.id !== defaultProfileId).map((p) => ({ id: p.id, title: p.name })), [profiles, defaultProfileId]);
+  /** Only a scoped (non-Default) profile has its own extensions to fill from the Default's. */
+  const profileIsScoped = profileId === "__own__" || (profileId !== "" && profileId !== defaultProfileId);
   const profileName = profileId === "__own__" ? "Own profile" : isDefault ? "Default" : (otherProfiles.find((p) => p.id === profileId)?.title ?? "Shared profile");
 
   // MARK: Sync
@@ -260,6 +262,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       server: location.kind === "server" ? { environmentId: location.environmentId, ssh: location.ssh } : undefined,
       ownProfile: profileId === "__own__",
       profileId: profileId === "__own__" ? undefined : profileId === "" ? (space ? defaultProfileId : undefined) : profileId,
+      importExtensions: importExt && profileIsScoped,
       sync: syncToSave(),
       locationChanged: space ? changed : true,
     });
@@ -438,7 +441,22 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 }}
               />
             )}
-            {icon.startsWith("img:") && <span className="se-note">custom image</span>}
+            <button type="button" className="se-pill" onClick={() => iconFile.current?.click()}>
+              <Line name="photo" size={13} /> Upload Image
+            </button>
+            <input
+              ref={iconFile}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                const token = f && (await storeImageIcon(f));
+                if (token) setIcon(token);
+              }}
+            />
+            {imageIconURL(icon) && <span className="se-note">custom image</span>}
           </div>
         </Section>
 
@@ -479,6 +497,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 ...otherProfiles.map((p) => ({ label: `${profileId === p.id ? "✓  " : ""}${p.title}`, run: () => setProfileId(p.id) })),
                 null,
                 { label: `${profileId === "__own__" ? "✓  " : ""}Own profile (isolated)`, run: () => setProfileId("__own__") },
+                { label: "New Profile…", run: () => setNewProfile(true) },
               ])
             }
           >
@@ -488,6 +507,12 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
             <UpDownGlyph />
           </button>
           <p className="se-hint">Spaces on the same profile share cookies, logins, history &amp; extensions.</p>
+          {profileIsScoped && (
+            <label className="se-check">
+              <input type="checkbox" checked={importExt} onChange={(e) => setImportExt(e.target.checked)} />
+              <span>Import extensions from the Default profile</span>
+            </label>
+          )}
         </Section>
 
         {status?.configured !== false && (
@@ -567,7 +592,20 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
         </div>
       )}
 
-      {sub && <div className="se-dim" />}
+      {(sub || newProfile) && <div className="se-dim" />}
+      {newProfile && (
+        <NewProfileDialog
+          cancel={() => setNewProfile(false)}
+          create={async (nm) => {
+            const p = await callCore<{ id: string; name: string }>(host, "profiles.create", { name: nm }, 6000).catch(() => undefined);
+            if (p) {
+              setProfiles((l) => [...l, p]);
+              setProfileId(p.id);
+            }
+            setNewProfile(false);
+          }}
+        />
+      )}
       {sub === "local" && (
         <LocalFolderDialog
           initial={location.kind === "local" ? location.path : ""}
@@ -669,9 +707,10 @@ function StopChoice({ title, detail, destructive, pick }: { title: string; detai
 
 /** A Space icon: an emoji (an uploaded image, which this computer can't show, falls back to 🍉 as macOS does without the file). */
 function SpaceIcon({ icon, size }: { icon: string; size: number }) {
+  const img = imageIconURL(icon);
   return (
     <span className="se-icon" style={{ fontSize: size }}>
-      {icon && !icon.startsWith("img:") ? icon : "🍉"}
+      {img ? <img src={img} alt="" draggable={false} style={{ width: "1em", height: "1em", borderRadius: "22%", objectFit: "cover" }} /> : icon && !icon.startsWith("img:") ? icon : "🍉"}
     </span>
   );
 }
@@ -1022,3 +1061,38 @@ const Chevron = ({ dir }: { dir: "left" | "right" }) => (
     <path d={dir === "right" ? "M6 3l5 5-5 5" : "M10 3 5 8l5 5"} />
   </Glyph>
 );
+
+/** The "New Profile" alert (SpaceEditor.swift promptNewProfile): a name, Create / Cancel. */
+function NewProfileDialog({ create, cancel }: { create(name: string): void; cancel(): void }) {
+  const [nm, setNm] = useState("");
+  const ok = nm.trim().length > 0;
+  return (
+    <div className="se-alert-wrap" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), cancel())}>
+      <div className="se-alert" role="alertdialog" aria-label="New Profile">
+        <strong>New Profile</strong>
+        <p>Spaces assigned to this profile share cookies, logins, and extensions.</p>
+        <input
+          autoFocus
+          value={nm}
+          placeholder="Profile name (e.g. Work)"
+          onChange={(e) => setNm(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (ok) create(nm.trim());
+            }
+          }}
+        />
+        <div className="se-alert-buttons">
+          <button type="button" className="se-plain" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="button" className="se-plain primary" disabled={!ok} onClick={() => ok && create(nm.trim())}>
+            Create
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

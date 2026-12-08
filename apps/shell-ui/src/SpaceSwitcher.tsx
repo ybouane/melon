@@ -3,6 +3,7 @@ import { AgentBadgeView, badgeForSpace, useAgentBadges } from "./agentBadges.js"
 import { ConnectionBadgeView } from "./RemotePill.js";
 import { connectionProblem, stateColor, useRemoteConnections } from "./remoteStatus.js";
 import { Icon } from "./icons.js";
+import { imageIconURL } from "./spaceIcons.js";
 import { accent2Of, accentOf, type Space } from "./spaces.js";
 
 /**
@@ -38,7 +39,7 @@ interface Props {
   reorder?(ids: string[]): void;
 }
 
-const hasIcon = (s: Space) => !!s.icon && !s.icon.startsWith("img:");
+const hasIcon = (s: Space) => !!s.icon && (!s.icon.startsWith("img:") || !!imageIconURL(s.icon));
 
 export function SpaceSwitcher(props: Props) {
   useAgentBadges();
@@ -231,7 +232,7 @@ export function SpaceSwitcher(props: Props) {
         <i className="sw-plate" />
         {icon ? (
           <span className="sw-icon" style={{ fontSize: Math.max(14, size * 0.56) }}>
-            {s.icon}
+            {imageIconURL(s.icon) ? <img src={imageIconURL(s.icon)} alt="" draggable={false} style={{ width: "1em", height: "1em", borderRadius: "22%", objectFit: "cover" }} /> : s.icon}
           </span>
         ) : active && props.orbs ? (
           <span className="space-orb" style={{ "--orb-a": accentOf(s), "--orb-b": accent2Of(s) } as React.CSSProperties}>
