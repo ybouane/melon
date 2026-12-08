@@ -303,6 +303,8 @@ export type Event =
       monitorHeight?: number;
       /** Who blurs the desktop behind a Glass window: the system, or the shell UI itself with the wallpaper (a virtual GPU can't). */
       backdrop?: "system" | "wallpaper";
+      /** Windows' "Transparency effects" setting: off means the UI draws its opaque Flat look (never a simulated blur). */
+      transparency?: boolean;
     }
   /** The wallpaper on the window's monitor, shrunk and cropped to its aspect, as a data: URL (when `backdrop` is "wallpaper"). */
   | { type: "window.backdrop"; image: string }

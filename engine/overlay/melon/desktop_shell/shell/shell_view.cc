@@ -2602,7 +2602,7 @@ void ShellView::SendWindowState() {
   const gfx::Rect bounds = widget->GetWindowBoundsInScreen();
   const display::Display screen =
       display::Screen::Get()->GetDisplayNearestWindow(widget->GetNativeWindow());
-  const bool wallpaper = !SystemBlurWorks();
+  const bool wallpaper = WallpaperBackdropRequested();
   SendEvent(EventOf("window.state")
                 .Set("width", width())
                 .Set("height", height())
@@ -2615,7 +2615,8 @@ void ShellView::SendWindowState() {
                 .Set("monitorY", screen.bounds().y())
                 .Set("monitorWidth", screen.bounds().width())
                 .Set("monitorHeight", screen.bounds().height())
-                .Set("backdrop", wallpaper ? "wallpaper" : "system"));
+                .Set("backdrop", wallpaper ? "wallpaper" : "system")
+                .Set("transparency", TransparencyEnabled()));
   if (wallpaper) {
     SendBackdrop(screen.GetSizeInPixel());
   }

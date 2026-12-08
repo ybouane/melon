@@ -15,9 +15,12 @@ enum class Material { kNone, kMica, kMicaAlt, kAcrylic };
 // False when this system cannot draw `material`: the shell then paints an opaque tint instead.
 bool ApplyWindowMaterial(views::Widget* widget, Material material);
 
-// Whether to rely on the system to blur the desktop behind a translucent window. False only with transparency effects off
-// (or MELON_BACKDROP=wallpaper): the shell UI then blurs the wallpaper itself. A virtual GPU is not excluded.
-bool SystemBlurWorks();
+// Whether the shell UI should blur the wallpaper itself instead of relying on the system's backdrop. Only when asked for
+// (MELON_BACKDROP=wallpaper): never decided by the GPU, and never because Windows transparency is off.
+bool WallpaperBackdropRequested();
+
+// The system's "Transparency effects" setting. Off means opaque windows (the UI draws its Flat look), not a simulated blur.
+bool TransparencyEnabled();
 
 // The wallpaper cropped to the monitor's aspect and shrunk, as a `data:` URL; empty when it can't be read. Reads and decodes
 // files: call it off the UI thread.

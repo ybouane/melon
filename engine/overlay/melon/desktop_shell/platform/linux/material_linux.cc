@@ -7,8 +7,12 @@ bool ApplyWindowMaterial(views::Widget*, Material) {
   return false;
 }
 
-bool SystemBlurWorks() {
+bool WallpaperBackdropRequested() {
   return false;
+}
+
+bool TransparencyEnabled() {
+  return true;
 }
 
 std::string WallpaperDataUrl(int, int) {

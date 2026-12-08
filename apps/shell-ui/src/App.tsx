@@ -183,7 +183,7 @@ export function App({ host }: { host: Host }) {
   const space = spaces.find((s) => s.id === tabs.space);
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
   // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
-  const reducedTransparency = useReducedTransparency();
+  const reducedTransparency = useReducedTransparency() || windowState?.transparency === false;
   const background = effectiveBackground(
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
