@@ -195,8 +195,12 @@ base::Process Launch(const std::string& pipe) {
   // Melon Cloud: an official build carries cloud.json beside the program (tooling/win/stage.sh with MELON_OFFICIAL=1)
   // and hands the Core its cloud, version and build key, as the Mac's CoreProcess does from Info.plist. A self-build
   // has none, and the Core's cloud features stay off (its cloud.status says not configured).
+  // Development: MELON_CLOUD_URL / _VERSION / _BUILD_KEY / _ALLOW_UNSIGNED / _PUBKEY in the program's own environment
+  // reach the Core as they are (it inherits them, as on the Mac) and win over cloud.json. Without any of them a
+  // self-build stays cloud-off.
+  const bool cloud_from_env = base::Environment::Create()->HasVar("MELON_CLOUD_URL");
   std::string cloud_text;
-  if (base::ReadFileToString(assets.AppendASCII("cloud.json"), &cloud_text)) {
+  if (!cloud_from_env && base::ReadFileToString(assets.AppendASCII("cloud.json"), &cloud_text)) {
     std::optional<base::DictValue> cloud = base::JSONReader::ReadDict(cloud_text, base::JSON_PARSE_RFC);
     const std::string* url = cloud ? cloud->FindString("url") : nullptr;
     const std::string* build_key = cloud ? cloud->FindString("buildKey") : nullptr;

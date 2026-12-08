@@ -101,6 +101,8 @@ interface Access {
   tunnel: { state: string; url?: string; restarts: number; error?: string };
   endpoint?: { urls: { kind: string; url: string; via?: string }[] };
   listening: boolean;
+  /** Windows only: the Firewall may block devices on the network until it is allowed. */
+  firewall?: { platform: string; program: string; port: number };
   portMapping?: { state: string; mapping?: { externalIp: string; externalPort: number; protocol: string }; reason?: string };
 }
 interface PendingRevocation {
@@ -742,6 +744,13 @@ function ThisComputer({ m }: { m: Model }) {
                 <small className="cw-mono cw-select">{u.url}</small>
               </div>
             ))}
+            {a.firewall && (
+              <small className="cw-sec cw-fine cw-indent">
+                If Windows asked to allow Melon through the firewall, choose Allow on private networks. Until then other devices on the network can't
+                connect straight to this computer; they use the tunnel instead. To allow it later, run as administrator: netsh advfirewall firewall add rule
+                name="Melon direct access" dir=in action=allow protocol=TCP localport={a.firewall.port} profile=private program="{a.firewall.program}"
+              </small>
+            )}
             <Check on={!!a.settings.portMapping} disabled={m.busy.has("access")} set={(v) => void m.setAccess({ portMapping: v })}>
               Ask the router to forward a port (NAT-PMP / UPnP)
             </Check>

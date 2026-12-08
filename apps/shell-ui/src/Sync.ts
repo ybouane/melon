@@ -71,6 +71,113 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
   };
 }
 
+interface SessionMaterial {
+  signedIn: boolean;
+  url?: string;
+  accessToken?: string;
+  version?: string;
+  buildKey?: string;
+  deviceId?: string;
+  discoveryKey?: string;
+  notesKeys?: Record<string, string>;
+  accountAccess?: { epoch: number; keys: Record<string, string> };
+}
+
+/**
+ * Hands the Core the account's Melon Cloud session (`remote.cloudSession`), as CloudSync.swift `updateCloudSession` does on
+ * the Mac: discovery of the account's servers, this computer's published address while a synced Space runs here, account
+ * access keys, notes sync. The Core holds the session and keyring, so `cloud.sessionMaterial` supplies them. Re-sent when the
+ * token refreshes, which Spaces sync, or the servers change; signing out (or the Core restarting: `core.ready`) resets it.
+ */
+export function useCloudSession(host: Host, spaces: readonly Space[]) {
+  const { status } = useCloudStatus(host, 5000);
+  const signedIn = !!status?.signedIn && status.configured !== false;
+  const me = status?.deviceId ?? undefined;
+  const handed = useRef<string | null>(null);
+  const busy = useRef(false);
+  const latest = useRef(spaces);
+  latest.current = spaces;
+
+  const update = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      if (!signedIn) {
+        if (handed.current !== null && handed.current !== "signedOut") {
+          await callCore(host, "remote.cloudSession", { signedOut: true }, 30_000);
+          handed.current = "signedOut";
+        } else if (handed.current === null) handed.current = "signedOut";
+        return;
+      }
+      const list = latest.current;
+      const synced = list.filter((s) => s.sync?.enabled !== false);
+      const owned = (s: Space) => !s.sync?.ownerDeviceId || s.sync.ownerDeviceId === me;
+      const publishLocal = synced.some((s) => owned(s) && !s.folder?.environmentId && !s.folder?.ssh && !!s.folder?.path);
+      // The servers a synced Space here runs on, plus this computer's own: where account access keys are derived.
+      const ids = new Set<string>();
+      const info = await callCore<{ serverId?: string; environmentId?: string }>(host, "remote.info", {}, 8000).catch(() => undefined);
+      const own = info?.serverId ?? info?.environmentId;
+      if (own) ids.add(own);
+      const envs = synced.some((s) => s.folder?.environmentId || s.folder?.ssh)
+        ? await callCore<{ environmentId: string; serverId?: string; sshHost?: string }[]>(host, "remote.environments", {}, 8000).catch(() => [])
+        : [];
+      for (const s of synced) {
+        const f = s.folder;
+        if (f?.environmentId?.startsWith("ms2_")) ids.add(f.environmentId);
+        const env = f && (f.environmentId || f.ssh) ? envs.find((e) => (f.environmentId ? e.environmentId === f.environmentId : e.sshHost === f.ssh)) : undefined;
+        const sid = env?.serverId ?? env?.environmentId;
+        if (sid) ids.add(sid);
+        const loc = locationOf(s)?.serverId;
+        if (loc) ids.add(loc);
+      }
+      const m = await callCore<SessionMaterial>(host, "cloud.sessionMaterial", { serverIds: [...ids].filter((i) => i.startsWith("ms2_")).sort() }, 30_000);
+      if (!m.signedIn || !m.url || !m.accessToken) return;
+      const notesSpaces = synced.map((s) => s.id).sort();
+      const stamp = JSON.stringify([publishLocal, m.accessToken, m.discoveryKey ?? null, m.accountAccess ?? null, m.notesKeys ?? null, notesSpaces, m.deviceId ?? null]);
+      if (stamp === handed.current) return;
+      const params = {
+        url: m.url,
+        accessToken: m.accessToken,
+        version: m.version ?? "",
+        publishLocal,
+        notesSpaces,
+        ...(m.buildKey ? { buildKey: m.buildKey } : {}),
+        ...(m.discoveryKey ? { discoveryKey: m.discoveryKey } : {}),
+        ...(m.accountAccess ? { accountAccess: m.accountAccess } : {}),
+        ...(m.notesKeys && Object.keys(m.notesKeys).length ? { notesKeys: m.notesKeys } : {}),
+        ...(m.deviceId ? { deviceId: m.deviceId } : {}),
+      };
+      await callCore(host, "remote.cloudSession", params, 60_000);
+      handed.current = stamp;
+    } catch {
+      // retried on the next change or poll
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  // The token is renewed by the Core; polling the material also picks up a refresh, a new keyring and Space changes.
+  const key = JSON.stringify([signedIn, me, status?.vault?.holdsKey ?? null, spaces.map((s) => [s.id, s.sync?.enabled, s.sync?.ownerDeviceId, s.folder?.environmentId, s.folder?.ssh, !!s.folder?.path])]);
+  useEffect(() => {
+    void update();
+    const t = signedIn ? setInterval(() => void update(), 60_000) : undefined;
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // A restarted Core has lost the session (it is kept in memory only).
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type === "core.status" && e.state === "ready") {
+          handed.current = null;
+          void update();
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+}
+
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /** Keeps the Core's sync in step with the tabs: pushes snapshots, applies what other devices changed. */
