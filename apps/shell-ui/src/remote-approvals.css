@@ -268,9 +268,22 @@
   color: inherit;
   font-size: 13px;
 }
+.ssh-alert-buttons button:not(:disabled):hover {
+  background: rgb(255 255 255 / 20%);
+}
 .ssh-alert-buttons button.default {
   background: #0a84ff;
   color: #fff;
+}
+.ssh-alert-buttons button.default:not(:disabled):hover {
+  background: #2b95ff;
+}
+.ssh-alert-buttons button.default:focus-visible {
+  outline: 0;
+}
+.ssh-alert-buttons button:not(.default):focus-visible {
+  outline: 2px solid rgb(10 132 255 / 60%);
+  outline-offset: 1px;
 }
 
 /* Delete Space (SpaceDeleteDialog.swift): the alert, with what goes with the Space and its notes listed. */

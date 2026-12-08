@@ -24,10 +24,14 @@ export const AlertDialog = forwardRef<
   }
 >(function AlertDialog({ title, message, icon, buttons, field }, ref) {
   const last = buttons[buttons.length - 1];
+  // macOS 26: the app icon above the text; two buttons sit side by side (the default one rightmost), three or more stack
+  // with the default on top.
+  const row = buttons.length <= 2;
+  const shown = row ? [...buttons].reverse() : buttons;
   return (
     <form
       ref={ref as Ref<HTMLFormElement>}
-      className="edit-pinned confirm alert panel-glass"
+      className="ssh-alert ns-alert"
       role="alertdialog"
       aria-label={title}
       onSubmit={(e) => {
@@ -36,28 +40,27 @@ export const AlertDialog = forwardRef<
       }}
       onKeyDown={(e) => e.key === "Escape" && last?.run()}
     >
-      <div className="alert-head">
-        {icon && <img src={icon} width={44} height={44} alt="" />}
-        <div className="alert-text">
-          <h2>{title}</h2>
-          {message && <p className="alert-message">{message}</p>}
-        </div>
-      </div>
+      <img className="ns-alert-icon" src={icon || "appicon.png"} width={56} height={56} alt="" draggable={false} />
+      <strong>{title}</strong>
+      {message && <p className="alert-message">{message}</p>}
       {field && (
         <input value={field.value} placeholder={field.placeholder} aria-label={field.placeholder} spellCheck={false} autoFocus onChange={(e) => field.set(e.target.value)} />
       )}
-      <div className="buttons reversed">
-        {buttons.map((b, i) => (
-          <button
-            key={b.label}
-            type={i === 0 ? "submit" : "button"}
-            className={i === 0 ? (b.destructive ? "default destructive" : "default") : undefined}
-            autoFocus={i === 0 && !field}
-            onClick={i === 0 ? undefined : b.run}
-          >
-            {b.label}
-          </button>
-        ))}
+      <div className={row ? "ssh-alert-buttons" : "ssh-alert-buttons stacked"}>
+        {shown.map((b) => {
+          const isDefault = b === buttons[0];
+          return (
+            <button
+              key={b.label}
+              type={isDefault ? "submit" : "button"}
+              className={isDefault ? (b.destructive ? "default destructive" : "default") : undefined}
+              autoFocus={isDefault && !field}
+              onClick={isDefault ? undefined : b.run}
+            >
+              {b.label}
+            </button>
+          );
+        })}
       </div>
     </form>
   );

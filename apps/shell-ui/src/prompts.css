@@ -32,28 +32,33 @@
   border-color: var(--accent, #7b6cf6);
 }
 
-/* NSAlert: an icon beside the title and the message, the first button the default, drawn rightmost. */
-.edit-pinned.alert {
-  width: 360px;
+/* NSAlert on macOS 26 (the ssh-alert card in remote-approvals.css): the app icon, bold title, message, pill buttons. */
+.ssh-alert.ns-alert {
+  width: 260px;
+  padding: 20px 16px 16px;
+  gap: 6px;
 }
-.edit-pinned.alert .alert-head {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
+.ssh-alert.ns-alert .ns-alert-icon {
+  align-self: flex-start;
+  margin: 0 0 6px 4px;
+  border-radius: 12px;
 }
-.edit-pinned.alert .alert-head img {
-  border-radius: 10px;
-  flex: none;
+.ssh-alert.ns-alert strong {
+  padding: 0 6px;
 }
-.edit-pinned.alert .alert-message {
+.ssh-alert.ns-alert .alert-message {
+  padding: 0 6px;
   white-space: pre-line;
   max-height: 220px;
   overflow: auto;
 }
-.edit-pinned .buttons.reversed {
-  flex-direction: row-reverse;
-  justify-content: flex-start;
+.ssh-alert.ns-alert .ssh-alert-buttons {
+  margin-top: 12px;
 }
-.edit-pinned.alert .buttons button {
-  padding: 0 14px;
+.ssh-alert-buttons.stacked {
+  flex-direction: column;
+}
+.ssh-alert-buttons button.default.destructive {
+  background: var(--m-color-system-red);
+  color: #fff;
 }

@@ -1,5 +1,6 @@
 import type { Tab } from "@melon/shell-model";
 import { forwardRef, useState } from "react";
+import { AlertDialog } from "../Prompts.js";
 
 /** A question with a destructive answer, as macOS's NSAlert sheets (Clear History). */
 export const ConfirmDialog = forwardRef<
@@ -7,18 +8,15 @@ export const ConfirmDialog = forwardRef<
   { title: string; message: string; action: string; confirm(): void; close(): void }
 >(function ConfirmDialog({ title, message, action, confirm, close }, ref) {
   return (
-    <div ref={ref} className="edit-pinned confirm panel-glass" role="alertdialog" aria-label={title} onKeyDown={(e) => e.key === "Escape" && close()}>
-      <h2>{title}</h2>
-      <p>{message}</p>
-      <div className="buttons">
-        <button type="button" onClick={close}>
-          Cancel
-        </button>
-        <button type="button" className="default destructive" autoFocus onClick={confirm}>
-          {action}
-        </button>
-      </div>
-    </div>
+    <AlertDialog
+      ref={ref}
+      title={title}
+      message={message}
+      buttons={[
+        { label: action, destructive: true, run: confirm },
+        { label: "Cancel", run: close },
+      ]}
+    />
   );
 });
 

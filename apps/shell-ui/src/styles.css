@@ -1878,3 +1878,10 @@ main:has(.start) {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
+
+/* Every scroll area of the shell is the thin overlay pill (macOS overlay scrollbars), never the classic Windows bar. Rules
+   that name their own scrollbar-width / colour (Settings, Space editor, sidebar) are more specific and keep theirs. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 30%, transparent) transparent;
+}

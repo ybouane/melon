@@ -135,6 +135,17 @@
 .scrim.dim {
   background: var(--m-color-scrim-command-bar);
 }
+/* A macOS sheet (Settings) dims the window behind it (measured: a white page reads 196 of 238), and the dialog's glass
+   blurs that dimmed picture, which is why it is darker than over the bare page. */
+.scrim.sheet-dim {
+  background: rgb(0 0 0 / 19%);
+  animation: sheet-dim-in 0.2s ease-out;
+}
+@keyframes sheet-dim-in {
+  from {
+    opacity: 0;
+  }
+}
 
 /* ── Toolbar (PaneHeader) ──────────────────────────────────────────────────────────────────────────────────────── */
 
