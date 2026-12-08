@@ -43,7 +43,7 @@ App.tsx line numbers refer to the current working copy.
 | # | Item | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | W-1 | Window frame | Titled + fullSizeContentView, transparent title bar, system rounded corners and shadow | MainWindowController.swift:55-68 | Done | Frameless Views window with system corners and shadow; shell_view.cc:99 (kTitleBar 48) |
-| W-2 | Minimum window size | 740×500 | MainWindowController.swift:71 | Missing | No minimum size in the shell |
+| W-2 | Minimum window size | 740×500 | MainWindowController.swift:71 | Done | shell_view.cc GetMinimumSize 740x500 |
 | W-3 | Window frame save/restore | Saved under "MelonMainWindowV4", fitted to the screens on restore | MainWindowController.swift:76-78,1124-1132,1200 | Done | Position, size and maximized state saved |
 | W-4 | Traffic lights | At x=16, centred on a 25pt line (50pt title bar) | MainWindowController.swift:2443-2460; Theme.swift:54-61 | N/A | Windows caption buttons instead, 46×40, close hover #c42b1c (App.tsx:353-366, styles.css:118-128). Still to do: Windows 11 Snap Layouts flyout on maximize (needs `HTMAXBUTTON` hit-testing) |
 | W-5 | Window drag band | 8pt strip above pane headers and the sidebar's top strip drag the window; double-click zooms; empty space under the tab list also drags | Theme.swift:51-54; SidebarView.swift:186,820-827 | Partial | 48px title strip drags except where buttons report themselves (App.tsx:57-79, shell_view.cc:187,1450-1455). Empty sidebar space doesn't drag |
@@ -120,7 +120,7 @@ App.tsx line numbers refer to the current working copy.
 | W-61 | Split control | Alone: menu of split directions. In a split: per-pane menu with directions, Separate Tab, Close Pane | ContentTopBar.swift:290-345 | Done | Split View direction menu; pane menu with directions, Separate Tab, Close Pane (App.tsx) |
 | W-62 | Extensions in the toolbar | Only pinned extensions; the rest in the controls popover | ContentTopBar.swift:66 | Partial | Every extension shown + puzzle button (Sidebar.tsx:335-346) |
 | W-63 | Controls (sliders) button | Opens the page controls popover | ContentTopBar.swift:69-76 | Done | Toolbar.tsx; glows while a permission waits |
-| W-64 | Narrow pane | Below 322pt, nav and secondary buttons fold into the controls popover | ContentTopBar.swift:47-76 | Missing | — |
+| W-64 | Narrow pane | Below 322pt, nav and secondary buttons fold into the controls popover | ContentTopBar.swift:47-76 | Partial | App.tsx: a pane header under 322 hides back/forward/reload; PageControls shows them as a nav row (`nav`); not exercised on the VM |
 | W-65 | Tool tab header | Tool icon + title, split options, view controls, Save for the editor | ContentTopBar.swift:351-490 | Partial | Address shows the tool's name; rest is the web toolbar |
 | W-66 | Address in the sidebar | Nav buttons in the sidebar top strip; 34-tall address field with security/tool/split icon, Copy Link, progress, split/controls buttons; right-click Reload / Copy Link / Separate Tab | SidebarView.swift:166-195,3571-3783 | Partial | Simpler sidebar toolbar (styles.css:2483-2516) |
 | W-67 | Page reaches the window top | With the address in the sidebar, a lone page has no header and runs to the top edge | TabHostView.swift:840-845 | Missing | 48px row stays |
@@ -228,8 +228,8 @@ accelerator labels and enable rules. Status says whether the *command* works on 
 | M-39 | Zoom In | ⌘+ (⌘= / ⇧⌘=) | Ctrl+= / Ctrl++ | | :273; Shortcuts.swift:224-227 | Done | shell_view.cc:712 |
 | M-40 | Zoom Out | ⌘- | Ctrl+- | | :274 | Done | shell_view.cc:716 |
 | — | separator | | | | :275 | | |
-| M-41 | Reader Mode | ⌥⌘R | Ctrl+Alt+R | Enabled when `isRealSite` | :276; MainWindowController.swift:3301 | Missing | |
-| M-42 | Translate Page | ⌥⌘T | Ctrl+Alt+T | Apple on-device translation; enabled when `isRealSite` | :277; MainWindowController.swift:3299; Browser/PageTranslator.swift | Missing | Needs a Windows translation backend |
+| M-41 | Reader Mode | ⌥⌘R | Ctrl+Alt+R | Enabled when `isRealSite` | :276; MainWindowController.swift:3301 | Done | menus/commands.ts readerMode, shell_view.cc page.reader |
+| M-42 | Translate Page | ⌥⌘T | Ctrl+Alt+T | Apple on-device translation; enabled when `isRealSite` | :277; MainWindowController.swift:3299; Browser/PageTranslator.swift | Missing | Greyed out (no backend) |
 | M-43 | Toggle Sidebar | ⌘/ | Ctrl+/ | | :278 | Done | Title-strip toggle (App.tsx:353), background menu "Hide Sidebar"; no key |
 | M-44 | Toggle Split View | ⌘\ | Ctrl+\ | `browser.toggleSplit()` | :279; MainWindowController.swift:3285 | Done | Toolbar split = `splitWithPrevious` (App.tsx:326); no key, no toggle-off |
 | M-45 | Enter Full Screen | ⌃⌘F | F11 | Window full screen | :280 | Partial | |
@@ -634,30 +634,30 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-1 | Command bar | Glass panel, search field (muted prompt, no placeholder). Engine chip "Search ‹engine›" + "Tab" (tab-to-search). Sections: tab rows ("Switch to Tab"), history, suggestions, Go/URL row, "Peek ‹q›" (hint "Little Melon"), Ask row (sparkles), commands, tools. Footer "esc Close" | ⌘T / ⌘L / click address; New Tab; current-tab mode | `--melon-debug commandbar`; `--melon-test-cmdbar` (+`MELON_TEST_QUERIES`, `MELON_SHOT_PATH`) | UI/CommandBar.swift:263,343,523,533,607,686 | Partial | glass, rows, sections, hints, tab-to-search hint + chip with Melon's engines (keywordEngines.ts); no history/suggestion rows (needs engine data) |
 | D-2 | Tab switcher (⌃Tab MRU) | Floating card of thumbnails + favicon + title; hold ⌃, Tab steps, release commits; click/Esc/arrows | ⌃Tab | `--melon-test-switcher` | UI/TabSwitcher.swift:8,123,157 | Done | App:649 (`page.thumbnail`); `switcher.ps1` |
 | D-3 | Downloads popover | In-window panel (width 384, veil 0.58): "Downloads" + "Clear"; rows with thumbnail, progress, pause/resume/cancel/retry, reveal; footer "Show All in Finder"; empty "No downloads yet" / "Files you download appear here."; row menu; drag-out; keyboard | Downloads button | `--melon-test-downloads <dir>` [`-menu <row>`, `-ql <row>`, `-out <file>`] | UI/DownloadsPopover.swift:11,30,56,84,114,209,234,621 | Done | Downloads.tsx: glass panel, Clear, folder, ring badge, keys, empty state, Show All |
-| D-4 | Download arrival toast + pulse | Card drops under the downloads button; click opens list; button pulses | Download starts | `--melon-test-downloads` | UI/DownloadArrival.swift:11,98,208; UI/DownloadsPopover.swift:803 | Missing | busy state only (Sidebar:322) |
+| D-4 | Download arrival toast + pulse | Card drops under the downloads button; click opens list; button pulses | Download starts | `--melon-test-downloads` | UI/DownloadArrival.swift:11,98,208; UI/DownloadsPopover.swift:803 | Done | verified in code: DownloadArrival.tsx (fly, card, button .arrived pulse) |
 | D-5 | Quick Look preview | QLPreviewPanel | Space on a row | `--melon-test-downloads-ql <row>` | UI/DownloadsPopover.swift:754 | N/A | macOS Quick Look |
 | D-6 | Archive popover | "Archive" + "Clear"; "Search archived tabs"; rows reopen | "Archived Tabs…" | age tabs (Settings archive hours) | UI/ArchivePopover.swift:5,15,29,37 | Done | App:611 / Archive.tsx:23 (check title wording "Archived tabs" vs "Archive") |
 | D-7 | Page controls popover (web) | Share, Screenshot, Record, Cast… (when available), DevTools; EXTENSIONS strip + "Manage"; Zoom −/%/+, View Source, Print; "Site permissions" (Allow / Block / Ask (default)); "Block ads and trackers"; security line; More menu (C-22) | Sliders button | `--melon-test-perm-list <page>` | UI/BrowserControls.swift:9,68,102,133,161-166,345,427 | Partial | App:564 / PageControls.tsx:41. Record opens the record chooser and turns into a red Stop while recording; Cast… opens Chrome's Cast picker (capture.cast). Missing: Block-ads row, Load Unpacked…/Install from ID |
 | D-8 | Tool controls popover | Zoom, record, tool items | Sliders on a tool tab | `--melon-open-tool <kind>` | UI/ContentTopBar.swift:461,492,558 | Partial | Same PageControls with web items disabled; Record works on a tool tab too |
 | D-9 | Now-playing card | Last audible off-screen tab: title (jumps), prev / play-pause / next, dismiss | Audio off screen | `--melon-test-batch2` (+`MELON_TEST_PORT`) | UI/NowPlayingCard.swift:6; UI/SidebarView.swift:214; Browser/MediaController.swift:26 | Done | Sidebar:486 (`page.media`); `audio.ps1`. Look differs (W-46) |
 | D-10 | Permission request banner | "‹host› wants to ‹label›" + Block / Allow | Page requests a permission | `--melon-test-perm <page>` (+`MELON_TEST_OUT`) | UI/PermissionPrompt.swift:157,227,239-249 | Done | banner on top of page controls, auto-opens (PageControls.tsx, permissions.ts) |
-| D-11 | "Notifications are off for Melon" alert | Open System Settings / Not Now | Allowed notifications while OS blocks Melon | — | UI/PermissionPrompt.swift:133-137 | Missing | Windows: detect + `ms-settings:notifications` |
+| D-11 | "Notifications are off for Melon" alert | Open System Settings / Not Now | Allowed notifications while OS blocks Melon | — | UI/PermissionPrompt.swift:133-137 | Done | Windows: ToastEnabled check after allowing notifications, "Open Settings" -> ms-settings:notifications (Prompts.tsx, shell_view.cc os.notifications) |
 | D-12 | JS alert / confirm / prompt | "“‹host›” says:" + message (+ field); OK / Cancel | `alert()` etc. | `--melon-open <url>` | E: embedder/melon_engine.mm:4120-4180 | Done | Chrome tab-modal dialog; `alert.ps1`. Styling is Chrome's |
 | D-13 | HTTP auth (401) | Username/password alert | Auth page | open an auth URL | embedder/melon_engine.mm:5048 | Partial | Chrome's login handler; unverified |
 | D-14 | Leave site? / Reload site? | "Changes you made on ‹host› may not be saved." Leave/Reload, Stay. On quit the asking page is brought forward first; POST reload asks | Close/quit with beforeunload; POST reload | `--melon-test-leave-site`; `--melon-test-memory-relief` + `MELON_TEST_POST=1` | embedder/melon_engine.mm:4184-4206; Browser/PageClose.swift | Done | Chrome dialog on tab close; quit sequence missing (`quit.ps1` checks exit only) |
-| D-15 | Close-timeout alert | "“‹title›” isn’t responding": Close Anyway / Wait / Cancel | beforeunload times out | `--melon-test-close` | Browser/PageClose.swift:46-51 | Missing | |
+| D-15 | Close-timeout alert | "“‹title›” isn’t responding": Close Anyway / Wait / Cancel | beforeunload times out | `--melon-test-close` | Browser/PageClose.swift:46-51 | Done | page.closeTimeout after 4 s without an answer (dialog showing resets it): Close Anyway / Wait / Cancel (Prompts.tsx, ShellView::WatchClosingPages) |
 | D-16 | Page Unresponsive | "“‹title›” isn’t responding" / "This page isn’t responding": Exit Page / Wait | Renderer hang | `--melon-eval 'while(1){}'` | Browser/PageClose.swift:77-80; embedder/melon_engine.mm:4286 | Done | no hung-renderer handling |
 | D-17 | Password save/update banner | Key icon, "Save password?"/"Update password?", "‹user› on ‹host›"; Save/Update, Not now, Never; ✕; Esc | Form submit | `--melon-test-pwbanner` | Browser/PasswordSaveBanner.swift:7,38-49 | Done | glass card 8 inside the page's top right (App.tsx `.prompt-card`); screen-verified on Windows (typed per character + Sign in click): "Save password?", user · host, Save / Not now / Never |
-| D-18 | Autofill save prompts (PromptCard) | Card save ("Name on card", "Expiry month (MM)", "Expiry year (YYYY)"), IBAN ("Nickname (optional)"), address save/update | Autofill offer | `--melon-test-autofill card`; submit a card form | Browser/AutofillPrompts.swift:8,26-57; Browser/PromptCard.swift:6 | Missing | |
-| D-19 | Translate offer card + opt-in | "Translate this page?" … Translate / Not Now (20 s); first-use "Translate pages with Google Translate?" | Foreign page | `--melon-test-batch2` | Browser/PageTranslator.swift:88,117 | Missing | settings rows `NOT_YET` (SettingsPanel.tsx:728) |
-| D-20 | Install web app card | "Install ‹name›?" host, "It will be added to Web Apps in this Space and open in its own tab." Install / Cancel; error "Couldn't install app" | Install Page as App | PWA page | Browser/WebApps.swift:31,43 | Missing | |
+| D-18 | Autofill save prompts (PromptCard) | Card save ("Name on card", "Expiry month (MM)", "Expiry year (YYYY)"), IBAN ("Nickname (optional)"), address save/update | Autofill offer | `--melon-test-autofill card`; submit a card form | Browser/AutofillPrompts.swift:8,26-57; Browser/PromptCard.swift:6 | Done | Chrome autofill controllers behind a native card: embedder/melon_autofill_ui_desktop.cc -> autofill.prompt -> Prompts.tsx AutofillCard (needs a live card form to exercise; `--melon-test-prompts=card|iban|address`) |
+| D-19 | Translate offer card + opt-in | "Translate this page?" … Translate / Not Now (20 s); first-use "Translate pages with Google Translate?" | Foreign page | `--melon-test-batch2` | Browser/PageTranslator.swift:88,117 | Missing | Windows has no Google Translate pipeline (PageTranslator is Swift); Chrome translate bubble is a stub |
+| D-20 | Install web app card | "Install ‹name›?" host, "It will be added to Web Apps in this Space and open in its own tab." Install / Cancel; error "Couldn't install app" | Install Page as App | PWA page | Browser/WebApps.swift:31,43 | Done | verified in code: App.tsx appAsk card (webapp.prompt/decide) |
 | D-21 | macOS AutoFill overlay | Invisible native field → macOS AutoFill panel | Focus web field | `--melon-test-autofill password\|code\|card` | Browser/WebAutoFill.swift:234; Browser/AutoFillOverlay.swift:8 | N/A | no Windows system web autofill |
 | D-22 | iCloud Passwords alert | "Turn Off iCloud Passwords?" | iCloud ext blocks saving | install the extension | Browser/ICloudPasswordsGuard.swift:53 | N/A | Apple-only |
 | D-23 | Extension action button + popup | Toolbar icons; popup in a pinned popover; menu Options / Remove | Click icon | `--melon-loadext <dir>`; `--melon-install <id>` | UI/ExtensionsUI.swift:10,65,93-94; UI/ExtensionPopupWindow.swift:10 | Done | extension_actions.cc:170 bubble; `extension.ps1`. Popup radius/glass not matched |
 | D-24 | Extensions manage popover | "Extensions" list; empty "No extensions loaded" + "“Load” an unpacked extension folder (with manifest.json)."; Options / Remove | Manage | `--melon-loadext <dir>` | UI/ExtensionsUI.swift:172-220 | Partial | opens chrome://extensions |
-| D-25 | Install from ID / URL prompt | "Install Extension" / "Install from Chrome Web Store" field; Install / Cancel; "Load Unpacked Extension…" folder panel | Controls ▸ More | `--melon-install <id\|url>` | UI/BrowserControls.swift:326-336; UI/ExtensionsUI.swift:233-244 | Missing | |
-| D-26 | Extension installed review / error | "“‹name›” was added to Melon": Keep / Remove; "Couldn't install extension": OK | After a Web Store install | `--melon-install <id>` | Browser/WebExtensions.swift:52-56,86-102 | Missing | Chrome install dialog unverified |
-| D-27 | Extension options window | Standalone window | Options | `--melon-loadext` | Browser/WebExtensions.swift:444 | Missing | |
+| D-25 | Install from ID / URL prompt | "Install Extension" / "Install from Chrome Web Store" field; Install / Cancel; "Load Unpacked Extension…" folder panel | Controls ▸ More | `--melon-install <id\|url>` | UI/BrowserControls.swift:326-336; UI/ExtensionsUI.swift:233-244 | Done | Install from ID / URL…: Prompts.tsx dialog -> extension.install -> CRX download + CrxInstaller (extension_actions.cc InstallFromWebStore); Load Unpacked existed |
+| D-26 | Extension installed review / error | "“‹name›” was added to Melon": Keep / Remove; "Couldn't install extension": OK | After a Web Store install | `--melon-install <id>` | Browser/WebExtensions.swift:52-56,86-102 | Done | Keep / Remove review with permission warnings, and "Couldn't install extension" (Prompts.tsx) |
+| D-27 | Extension options window | Standalone window | Options | `--melon-loadext` | Browser/WebExtensions.swift:444 | Partial | options page opens in a tab (extension.manage options), not a standalone window |
 | D-28 | Extension side panel | Side-panel window docked over the main window | action / `chrome.sidePanel` | `--melon-test-batch2` | UI/SidePanelWindow.swift:7,28; UI/ExtensionsUI.swift:98 | Missing | |
 | D-29 | Device chooser panel | Glass chooser for Bluetooth/USB/HID/Serial | `requestDevice` | WebUSB/WebHID page | UI/ChooserPanel.swift:10,64; embedder/melon_device_chooser.mm | Missing | Chrome bubbles need a BrowserView anchor |
 | D-30 | Share picker | Share sheet for `navigator.share` / Share… | Page share / menu | `navigator.share` page | UI/BrowserControls.swift:848 | Partial | Windows "Share" copies the URL; needs DataTransferManager |
@@ -693,8 +693,8 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-60 | Remote access prep card | macOS privacy prep before serving | Enabling Remote Access | Settings ▸ Remote Access | UI/MacPrivacy.swift:554-651 | N/A | macOS TCC |
 | D-61 | Recovery key dialog | 24 words (copy hidden from clipboard history; save as text); Remind Me Later / Later / Cancel | Key setup / reminder / New Recovery Key… | Settings ▸ Account (local melon-cloud) | UI/VaultViews.swift:10,30,50-107,362 | Partial | words inline (Account.tsx:198); no dialog/save/reminder |
 | D-62 | Recovery entry | Words field; "Lost your key too?", Cancel, Continue | New device joins vault | Settings ▸ Account | UI/VaultViews.swift:187-223 | Partial | inline "Or type your recovery words" (Account.tsx:225) |
-| D-63 | Reset sync | Warning; Cancel / "Reset Sync" | "Lost your key too?" | from D-62 | UI/VaultViews.swift:250-277 | Missing | |
-| D-64 | Vault waiting card / approval | "Use Recovery Key…" / "Later"; approval panel on the key holder | New device needs key | two-device recipe (sync-e2e-vault memory) | UI/VaultViews.swift:301-333; Cloud/CloudVault.swift:606,896 | Missing | |
+| D-63 | Reset sync | Warning; Cancel / "Reset Sync" | "Lost your key too?" | from D-62 | UI/VaultViews.swift:250-277 | Done | verified in code: Account.tsx Reset Sync confirm |
+| D-64 | Vault waiting card / approval | "Use Recovery Key…" / "Later"; approval panel on the key holder | New device needs key | two-device recipe (sync-e2e-vault memory) | UI/VaultViews.swift:301-333; Cloud/CloudVault.swift:606,896 | Done | verified in code: Account.tsx waiting card / Use Recovery Key / words |
 | D-65 | Report a Problem window | Kind, description, screenshot preview, upload bar, copyable report number; Cancel / Send → Done | Help ▸ Report a Problem…; Settings ▸ Privacy "Report…" | `--melon-open-feedback form\|sending\|sent` | Diagnostics/FeedbackWindow.swift:7,22,54,117-331 | Partial | FeedbackDialog (Diagnostics.tsx), compared (compare/agents/04-feedback-*.png); picture = the active tab's thumbnail; sending sends via Core `cloud.feedback` (done, tested); live once the Windows build hands the Core its cloud configuration |
 | D-66 | Crash notice row | "Melon quit unexpectedly", "Send Report"/"Sending…", ✕ "Don't send" | Launch after a crash | pending crash in isolated MELON_HOME | UI/SidebarView.swift:1411-1436 | Done | CrashNoticeRow built (compare/agents/w-shot-02-notices.png); needs the native `app.crashed` event |
 | D-67 | Task Manager | Tabs/processes with memory/CPU; "Show Tab", "End Process" | Window ▸ Task Manager | `--melon-test-task-manager` | UI/TaskManagerWindow.swift:9,99-149,183 | Partial | Chrome's on Shift+Esc (shell_view.cc:836); no Show Tab |
@@ -712,11 +712,11 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-79 | In-window panel | Panel anchored to its button, veil, height animation | Downloads, archive, controls | `--melon-test-downloads` | UI/InWindowPanel.swift:7,20,152 | Done | anchored like InWindowPanel (App.tsx anchorFor), veil glass, 0.14 s drop |
 | D-80 | Agents panel/window | Pending agent approvals Allow / Deny; agent list | Window ▸ Agents | `--melon-test-badges` | UI/AgentsPanel.swift:7,142,207 | N/A | The Mac's AgentsWindow.show has no caller (no Window ▸ Agents item): agents open as the melon://agents tool tab on both |
 | D-81 | Rename Tab prompt | "Rename Tab": "Leave it empty to use the page's title."; OK / Cancel | Tab menu ▸ Rename | `--melon-test-ctxmenu <out>` | UI/SidebarView.swift:1273,1296-1300 | Done | Inline rename with the focus ring (compare/sidebar2/10-rename.png); empty → page title |
-| D-82 | Edit Pinned Page prompt | "Edit Pinned Page": title + URL; Save / Cancel | Pinned menu ▸ Edit | as above | UI/SidebarView.swift:1307-1318 | Missing | |
+| D-82 | Edit Pinned Page prompt | "Edit Pinned Page": title + URL; Save / Cancel | Pinned menu ▸ Edit | as above | UI/SidebarView.swift:1307-1318 | Done | verified in code: menus/EditPinned.tsx |
 | D-83 | Rename Space prompt | "Rename Space" field | Space menu ▸ Rename | as above | UI/SidebarView.swift:1328 | Partial | via the editor only |
-| D-84 | Rename Split View / Change Icon | Name field / icon choice | Split menu | `--melon-test-split-dnd` | UI/SidebarView.swift:1091-1103 | Missing | |
+| D-84 | Rename Split View / Change Icon | Name field / icon choice | Split menu | `--melon-test-split-dnd` | UI/SidebarView.swift:1091-1103 | Done | verified in code: Sidebar.tsx splitEdit (rename / icon) |
 | D-85 | Clear history confirm | "Clear all browsing history?" | History ▸ Clear | History menu | MainWindowController.swift:3494 | Done | goes to chrome://settings/clearBrowserData |
-| D-86 | Discard unsaved editor changes | "Discard unsaved changes?" closing an editor tab | Close dirty editor tab | `--melon-open-tool editor`, edit, ⌘W | Browser/TabModel.swift:1002-1006 | Missing | |
+| D-86 | Discard unsaved editor changes | "Discard unsaved changes?" closing an editor tab | Close dirty editor tab | `--melon-open-tool editor`, edit, ⌘W | Browser/TabModel.swift:1002-1006 | Done | page.dirty (window.__melonDirty) -> "Discard unsaved changes?" (store.ts, Prompts.tsx, shell_view.cc) |
 | D-87 | macOS privacy panes | Camera, mic, screen, files, automation, local network rows | Settings ▸ Privacy / prompts | Settings ▸ Privacy | UI/MacPrivacy.swift:26-518 | N/A | ms-settings links on Windows |
 | D-88 | Web notification toasts | System notifications from sites | Site notification | `--melon-test-batch2` | Notifier.swift | Done | Chrome message center → Windows toast (`notify.ps1`) |
 
@@ -847,7 +847,7 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | S-10 | "Memory Saver" (switch, engine pref) | on | :233-238 | Done | :208-212 |
 | S-11 | Tabs footer ("Pinned tabs and tabs in folders are never archived… History ▸ Archived Tabs…") | — | :226 | Done | W/SettingsPanel.tsx General ▸ Tabs footer, macOS text |
 | S-12 | Browsing ▸ "Open links from other apps in Little Melon", "Off opens them as tabs." | on; `linksInLittleMelon` | :243-246 | Done | :217-219 disabled "Not available on Windows yet" |
-| S-13 | "Picture in Picture when you switch tabs" | on; `autoPictureInPicture` | :247-250 | Missing | :220-222 disabled |
+| S-13 | "Picture in Picture when you switch tabs" | on; `autoPictureInPicture` | :247-250 | Done | Settings ▸ General (autoPictureInPicture) |
 | S-14 | Default browser card: "Melon is your default browser" ✓ or "Make Melon the default browser" + "Make Default" / "Waiting…" | rechecked on activation | :273-303 | Done | :227-280 (`browser.default` / `browser.makeDefault`) |
 
 ### 5.2 Appearance
@@ -918,8 +918,8 @@ Prefixes: `M/` = `macos/Sources/Melon/`, `W/` = `apps/shell-ui/src/`. Windows se
 | S-60 | Help improve Melon ▸ "Share anonymous usage statistics" | opt-in | M/UI/SettingsDialog.swift:488-495 | Done | W/SettingsPanel.tsx PrivacyPane, when the build has Melon Cloud; Core `cloud.telemetry.*` (cloud/telemetry.ts) sends `POST /v1/telemetry` as Telemetry.swift (opt-in, random id renewed on re-enable, queue 200 / batch 25 / 30 s) |
 | S-61 | "Send crash and error reports automatically" | `Diagnostics.autoSend` | :497-499 | Done | same section; Core keeps `autoSend`; on `app.crashed` the shell sends `cloud.feedback` source "auto" instead of showing the crash row |
 | S-62 | "Report a problem" + "Report…" | — | :500-502 | Done | "Report…" opens the Report a Problem card over Settings |
-| S-63 | Ads and trackers ▸ "Block ads and trackers" | on; `blockAds` | :507-512 | Missing | W/SettingsPanel.tsx:708 disabled |
-| S-64 | Safe Browsing ▸ "Block dangerous sites with Melon's list" | on; `localSafeBrowsing` | :514-521 | Missing | :718 disabled |
+| S-63 | Ads and trackers ▸ "Block ads and trackers" | on; `blockAds` | :507-512 | Partial | Settings switch wired to `content.blocking`; see F-128 |
+| S-64 | Safe Browsing ▸ "Block dangerous sites with Melon's list" | on; `localSafeBrowsing` | :514-521 | Partial | Settings switch wired to `safeBrowsing.local` |
 | S-65 | "Also check sites with Google Safe Browsing" (build key only) | off; `googleSafeBrowsing` | :522-527 | Done | shown only when the engine reports `safeBrowsing` in prefs.state (absent in the ungoogled build, as macOS hides it without a key); the footer follows |
 | S-66 | Google services ▸ "Translate pages with Google Translate" | off; `googleTranslate` | :532-535 | Done | Chrome's translate.enabled ("Use Google Translate") via prefs.set `translate`; default off |
 | S-67 | "Offer to translate pages in other languages" | on; `offerTranslation` | :536-539 | Missing | :731 |
@@ -1018,23 +1018,23 @@ macOS screenshots and verified on the VM. Prefixes as in §5.
 | E-14 | New Space starts as Glass (Settings default tone/amounts) | — | :307-311 | Partial | WIP (:119-121) |
 | E-15 | ICON: 20 preset emoji, 10-col grid, 34pt cells, accent ring | 🍉🚀💼🎨🧪📚🛠️🌐🔬🎯⚡️🌙🔥🧠📦🎵🐙🌸💡🏗️ | :683-695,256 | Done | SpaceEditor.tsx:18,402 |
 | E-16 | "More Emoji" → Character Palette captured as icon | — | :698,959-1000 | Partial | field "Press Win + . or paste an emoji" (:410-417) — reasonable Windows equivalent; match look |
-| E-17 | "Upload Image" → custom image icon ("custom image") | SpaceIcons.store | :699-702,952-955 | Missing | WIP only shows "custom image" for synced `img:` icons (:426,658) |
+| E-17 | "Upload Image" → custom image icon ("custom image") | SpaceIcons.store | :699-702,952-955 | Partial | Upload Image pill + 128px PNG kept in local storage (spaceIcons.ts), drawn in the hero/sidebar header/switcher; the file picker (<input type=file>) is not exercised on the VM, and the image does not sync between devices |
 | E-18 | Section headers uppercase 10.5 bold, tracking 0.7; double-click resets | — | :671-677 | Partial | WIP `Section` with `reset` (:597); check type metrics |
 | E-19 | LOCATION card: symbol tile (square.dashed / laptop / desktop / server), title ("No project folder", "This Mac — X", "<Device> — X", "Remote server — host"), detail, "Choose…"/"Change…" menu | — | :383,845-935 | Partial | WIP Section "Location" (:430-451) with Choose…/Change… menu |
 | E-20 | "Folder on This Mac…" → LocalFolderDialog 600×470 (places, recents, breadcrumb, "Go to folder", "Go Home", "Choose in Finder…", "Use “X”") | — | :937-945; SpaceLocationDialogs.swift:119-445 | Partial | WIP `LocalFolderDialog` "Project Folder" (:904) — "this PC"; "Choose in Explorer…" |
 | E-21 | "Remote Server (SSH)…" → RemoteServerDialog 600×600 (host discovery, check, trust, key setup, password, path, "Edit SSH Config…", "Use This Server") | — | :947-952; SpaceLocationDialogs.swift:448-477; RemoteHostSetup.swift | Done | RemoteServerDialog 600 tall: host popover (~/.ssh/config + Connected Before + typed user@host:port), staged check/trust/key/password card, folder browser over `ssh.listDir`, "Edit SSH Config…", "Use This Server" |
 | E-22 | "Remove Location" | — | :868-870 | Partial | WIP menu item (:447) |
 | E-23 | Location on another of the account's devices (online/offline dot, "runs on <device>") | — | :851-858,885-900 | Missing | |
-| E-24 | PROFILE menu: Default ✓, named profiles, divider, "Own profile (isolated)", "New Profile…" (existing Spaces too) | `profileId` | :384,478-503 | Partial | WIP menu (:456-470) lacks "New Profile…" |
+| E-24 | PROFILE menu: Default ✓, named profiles, divider, "Own profile (isolated)", "New Profile…" (existing Spaces too) | `profileId` | :384,478-503 | Done | "New Profile…" + profiles.list (SpaceEditor.tsx), verified on the VM |
 | E-25 | Footnote "Spaces on the same profile share cookies, logins, history & extensions." | — | :504 | Done | :475 |
-| E-26 | "Import extensions from the Default profile" checkbox | — | :505-511 | Missing | |
-| E-27 | "New Profile" alert (name, Create / Cancel) | — | :519-535 | Missing | |
+| E-26 | "Import extensions from the Default profile" checkbox | — | :505-511 | Partial | Checkbox shown on a non-Default profile; `extensions.importDefault` loads the Default profile's user extensions from their folders into the target (shell_view.cc); not exercised |
+| E-27 | "New Profile" alert (name, Create / Cancel) | — | :519-535 | Done | NewProfileDialog (profiles.create via the `profiles.` Core prefix), verified on the VM |
 | E-28 | SYNCHRONIZATION: "Don't sync this Space" | — | :385,545-568 | Partial | WIP (:479-486) |
 | E-29 | Sync footnote variants (signed out, device-hosted, stop modes) | — | :605-620 | Partial | WIP; compare text |
 | E-30 | "Available on all my devices" (on by default for remote servers) | `sync.accountAccess` | :571-603 | Partial | WIP (:498-501) |
 | E-31 | "Stop syncing X?": Keep existing copies / Remove from all devices / Cancel | — | :624-667 | Partial | WIP `se-confirm` (:524-552) |
 | E-32 | Footer "Cancel" / "Create Space" or "Save" (Return default, Esc cancel) | — | :401-420 | Done | |
-| E-33 | Editor dims (black 0.35, 0.15s) while a location dialog is open | — | :425-426 | Missing | unverified in WIP |
+| E-33 | Editor dims (black 0.35, 0.15s) while a location dialog is open | — | :425-426 | Done | `se-dim` 0.35 black, 0.15s (also under the New Profile alert) |
 | E-34 | Delete: not in the Mac editor (context menu ▸ Delete Space → SpaceDeleteDialog) | — | M/UI/SpaceDeleteDialog.swift | Done | Footer Delete removed; deletion via the Space menu / Settings with confirmation |
 
 ## 7. Animations
@@ -1180,8 +1180,8 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | K-38 | Actual Size | ⌘0 (Websites) | Ctrl+0 | | :174 | Done | |
 | K-39 | Zoom In | ⌘= / ⌘+ (Websites) | Ctrl+= / Ctrl++ | | :175,224-227 | Done | |
 | K-40 | Zoom Out | ⌘- (Websites) | Ctrl+- | | :176 | Done | |
-| K-41 | Reader Mode | ⌥⌘R | Ctrl+Alt+R | | :177 | Missing | |
-| K-42 | Translate Page | ⌥⌘T | Ctrl+Alt+T | | :178 | Missing | |
+| K-41 | Reader Mode | ⌥⌘R | Ctrl+Alt+R | | :177 | Done | Ctrl+Alt+R runs page.reader (shell_view.cc); enabled on real sites (menus/commands.ts) |
+| K-42 | Translate Page | ⌥⌘T | Ctrl+Alt+T | | :178 | Missing | No translation backend on Windows (ungoogled strips Chromium Translate); row stays greyed out, as intended until a backend exists |
 | K-43 | Toggle Sidebar (View) | ⌘/ (Use Both) | Ctrl+/ | | :179 | Done | |
 | K-44 | Toggle Split View | ⌘\ (Websites) | Ctrl+\ | | :180 | Done | |
 | K-45 | Add Split View | ⌃⇧= | Ctrl+Alt+= (proposed) | `browser.addPane()` | :181; MainWindowController.swift:2896 | Done | |
@@ -1202,29 +1202,29 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | K-60 | ⌃Tab / ⌃⇧Tab MRU switcher; releasing ⌃ commits | ⌃Tab | Ctrl+Tab | | MainWindowController.swift:2795-2799,2821-2825; UI/TabSwitcher.swift | Done | App.tsx:229-252,645-662; shell_view.cc:676 |
 | K-61 | Switcher open: Esc cancels, Return commits, ←/→ step | | | | MainWindowController.swift:2809-2819 | Done | Esc only from UI focus; Return/arrows missing |
 | K-62 | Command bar: ↑/↓ and ⌃N/⌃P move the highlight | | | | UI/CommandBar.swift:493-503 | Partial | arrows only (CommandBar.tsx:153) |
-| K-63 | Command bar: Tab/⇧Tab move; Tab on a keyword starts tab-to-search; ⌫ on empty leaves engine mode; "keyword + space" picks engine | | | | UI/CommandBar.swift:429-484 | Missing | |
+| K-63 | Command bar: Tab/⇧Tab move; Tab on a keyword starts tab-to-search; ⌫ on empty leaves engine mode; "keyword + space" picks engine | | | | UI/CommandBar.swift:429-484 | Done | CommandBar.tsx: Tab/Shift+Tab, Tab-to-search, Backspace leaves, keyword+space; Shift+Enter / Ctrl+Alt+Enter looks at an address in Little Melon |
 | K-64 | Command bar Return: plain; ⌥⏎ split; ⌘⏎ new tab (foreground); ⌘⌥⏎ or ⇧⏎ Little Melon; tab rows: ⌥ split with it, ⌘ new tab, ⌘⌥ peek | | | | MainWindowController.swift:3075-3083,2950-2962; CommandBar.swift:455-466 | Partial | Alt+Enter split; Ctrl+Enter opens in background (Mac: foreground); peek keys missing; tab rows ignore modifiers (CommandBar.tsx:135-147) |
 | K-65 | Command bar Esc: leaves engine mode first, then closes | | | | CommandBar.swift:485 | Partial | closes only |
 | K-66 | ⌘-click / middle-click link → background tab | ⌘-click | Ctrl-click | | MainWindowController.swift:2190-2192; E/melon_engine.mm:4704 | Done | Chrome disposition (shell_view.cc:654) |
 | K-67 | ⌘⇧-click → foreground tab | ⌘⇧-click | Ctrl+Shift-click | | same | Done | |
-| K-68 | ⌥-click → open in a split | ⌥-click | Alt-click | engine kSaveToDisk → `opensplit` | MainWindowController.swift:2205; E/melon_engine.mm:4696-4772 | Partial | Windows Alt-click opens Little Melon (shell_view.cc:247-262) |
+| K-68 | ⌥-click → open in a split | ⌥-click | Alt-click | engine kSaveToDisk → `opensplit` | MainWindowController.swift:2205; E/melon_engine.mm:4696-4772 | Partial | Alt-click opens in a split (page.open split); VM harness could not confirm |
 | K-69 | ⇧-click → Little Melon | ⇧-click | Shift-click | | MainWindowController.swift:2197 | Done | shell_view.cc:247 |
-| K-70 | ⌘⌥-click → Little Melon | ⌘⌥-click | Ctrl+Alt-click | | E/melon_engine.mm:4768-4772 | Missing | |
-| K-71 | Cross-site link from a Pinned/Favorite tab → Little Melon | click | click | CrossSiteLinkThrottle; `--melon-test-pinned-link` | E/melon_blocklist.cc | Missing | |
-| K-72 | Little Melon: ⌘O opens as a tab | ⌘O | Ctrl+O | | UI/LittleArc.swift:196-211 | Partial | button only (little_melon.cc:50) |
-| K-73 | Little Melon: ⌘⇧O "Open in Space" menu, keys 1–9 | ⌘⇧O | Ctrl+Shift+O | | LittleArc.swift:204,214-237 | Missing | |
-| K-74 | Little Melon: ⌘W closes the peek | ⌘W | Ctrl+W | | LittleArc.swift:205 | Missing | |
-| K-75 | Little Melon: ⇧⌘C copies the peek's link | ⇧⌘C | Ctrl+Shift+C | | LittleArc.swift:207-210 | Missing | |
-| K-76 | Little Melon: Esc closes unless the page used it, it's a repeat, or full screen | Esc | Esc | | LittleArc.swift:293-320,404-407 | Missing | |
-| K-77 | Little Melon: ⌘S saves a dirty peeked editor | ⌘S | Ctrl+S | | LittleArc.swift:175-178 | Missing | |
+| K-70 | ⌘⌥-click → Little Melon | ⌘⌥-click | Ctrl+Alt-click | | E/melon_engine.mm:4768-4772 | Partial | Shift-click and Ctrl+Alt-click open Little Melon (shell_view.cc click script); Shift-click verified on the VM, synthetic Ctrl+Alt/Alt clicks did not register in the VM harness |
+| K-71 | Cross-site link from a Pinned/Favorite tab → Little Melon | click | click | CrossSiteLinkThrottle; `--melon-test-pinned-link` | E/melon_blocklist.cc | Partial | Built: page.home flag from the UI + SetCrossSiteLinkHook -> ShellView::PeekCrossSiteLink (peek, tab keeps its page); not yet verified on the VM |
+| K-72 | Little Melon: ⌘O opens as a tab | ⌘O | Ctrl+O | | UI/LittleArc.swift:196-211 | Done | little_melon.cc HandleKey; also routed through ShellView::OnPageKey |
+| K-73 | Little Melon: ⌘⇧O "Open in Space" menu, keys 1–9 | ⌘⇧O | Ctrl+Shift+O | | LittleArc.swift:204,214-237 | Partial | Ctrl+Shift+O -> native "Open in Space" menu (ShellView::ChoosePeekSpace, peek.spaces/peek.toSpace); digits 1-9 not selectable; menu not yet seen on the VM |
+| K-74 | Little Melon: ⌘W closes the peek | ⌘W | Ctrl+W | | LittleArc.swift:205 | Done | Ctrl+W closes the peek (HandleKey) |
+| K-75 | Little Melon: ⇧⌘C copies the peek's link | ⇧⌘C | Ctrl+Shift+C | | LittleArc.swift:207-210 | Done | Ctrl+Shift+C copies the link (HandleKey) |
+| K-76 | Little Melon: Esc closes unless the page used it, it's a repeat, or full screen | Esc | Esc | | LittleArc.swift:293-320,404-407 | Done | Esc is the page's first; it closes the peek only when the page lets it go (OnUnhandledPageKey); verified on the VM |
+| K-77 | Little Melon: ⌘S saves a dirty peeked editor | ⌘S | Ctrl+S | | LittleArc.swift:175-178 | Partial | The page (editor) keeps Ctrl+S inside the peek; no dirty Save button |
 | K-78 | Find bar: Return next, Esc closes | | | | UI/FindController.swift:89-103 | Done | FindBar.tsx:27-35 |
 | K-79 | Downloads: ↑/↓ select, Space Quick Look, Return opens (reveals if missing) | | | | UI/DownloadsPopover.swift:122-140 | Done | ↑/↓ choose a row, Return opens it (shows it in its folder when not finished), Delete removes it; the list takes the keyboard when it opens. Space (Quick Look) N/A on Windows |
 | K-80 | Esc closes panels, chooser, capture chooser, studio, extension popup, Quick Ask; password banner Esc = "Not now" | Esc | Esc | | InWindowPanel.swift:93; ChooserPanel.swift:67-69; CaptureChooserUI.swift:181,221; ScreenshotStudio.swift:101-103; ExtensionPopupWindow.swift:156; QuickAsk.swift:85; PasswordSaveBanner.swift:19 | Partial | "dismiss" closes bar, switcher, downloads, archive, settings — UI focus only; not page controls, permission or password cards |
 | K-81 | Rename fields (Space, tab, folder): Return commits, Esc cancels | | | | SidebarView.swift:424,2530,2796 | Partial | folder only (Sidebar.tsx:389-391) |
 | K-82 | Dialogs: Return = default, Esc = Cancel | | | | FeedbackWindow.swift:251-256; SpaceEditor.swift:420,645; ImportSheet.swift:1053-1058; ConnectionsSettings.swift:361,741-768; Onboarding.swift:320; RemoteApprovals.swift:131; SettingsDialog.swift:109; DayOneCheckIn.swift:243-266; SpaceLocationDialogs.swift:429,471 | Partial | Space editor only |
 | K-83 | Keyboard navigation: focus ring (thicker under Increase Contrast), Return/Space activate sidebar rows, Space icons, New Tab, folders, address pill, style/background tiles; ↑/↓ between tab rows | | | | UI/Accessibility.swift:56-130; SidebarView.swift:1642,1692,2624,2824,3124; ContentTopBar.swift:185; SplitTabs.swift:79; BackgroundPicker.swift:191 | Partial | mini-map only (SplitGroup.tsx:150) |
-| K-84 | Split divider focusable: arrows resize 16px (⇧ 64px); VoiceOver "Move divider …" | | | | Browser/TabHostView.swift:590-610 | Missing | pointer-only (App.tsx:509-516) |
-| K-85 | Space editor blocks browser shortcuts (and ⌃Tab) while open | | | | UI/SpaceEditor.swift:210-219 | Missing | global keys still fire |
+| K-84 | Split divider focusable: arrows resize 16px (⇧ 64px); VoiceOver "Move divider …" | | | | Browser/TabHostView.swift:590-610 | Done | App.tsx divider: tabIndex, role=separator, arrows resize 16 px (Shift 64) |
+| K-85 | Space editor blocks browser shortcuts (and ⌃Tab) while open | | | | UI/SpaceEditor.swift:210-219 | Done | menus/useMenus.ts blocks browser shortcuts (and Ctrl+Tab) while the Space editor (.se) is open, allowing caret/edit keys |
 | K-86 | File picker: ↑/↓, Delete, Esc, rename with Esc cancel | | | | UI/FilePicker.swift:97,161-217 | Done | ↑/↓, Return, Backspace up a folder, Esc; rename Return/Esc (FilePicker.tsx) |
 | K-87 | Task Manager: Delete ends the process | Delete | Delete | | UI/TaskManagerWindow.swift:151 | N/A | Chrome's Task Manager used |
 | K-88 | macOS AutoFill overlay keys | | | | Browser/AutoFillOverlay.swift:162-163; WebAutoFill.swift:546 | N/A | macOS AutoFill only |
@@ -1251,10 +1251,10 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-14 | Close other tabs | | Browser/TabModel.swift:753 | Done | Sidebar.tsx:190 |
 | F-15 | Multi-select rows + bulk move/close/archive | | Browser/SidebarSelection.swift:9-77; Browser/TabModel.swift:1503,1552,1596,1617 | Partial | Select + drag as a group; bulk menu is the menu worker's |
 | F-16 | Select tab N | | Browser/TabModel.swift:1203 | Done | App.tsx:244 |
-| F-17 | Move tab up/down (keyboard) | | Browser/TabModel.swift:1280,1302; UI/AccessibilityCommands.swift:7-8 | Missing | |
+| F-17 | Move tab up/down (keyboard) | | Browser/TabModel.swift:1280,1302; UI/AccessibilityCommands.swift:7-8 | Done | moveTabUp/Down (Ctrl+Shift+PgUp/PgDn) via moveTabAction; menu rows |
 | F-18 | Middle-click closes a tab row | | UI/SidebarView.swift:65-90 | Done | Middle-click closes (auxclick) |
 | F-19 | Audio indicator and mute | | Browser/TabModel.swift:974-979 | Done | Sidebar.tsx `sound()`; `page.mute` |
-| F-20 | Pinned tab: typed address leaving the pinned site opens a new tab | | Browser/TabModel.swift:2284,2291 | Missing | App.tsx:296 navigates in place |
+| F-20 | Pinned tab: typed address leaving the pinned site opens a new tab | | Browser/TabModel.swift:2284,2291 | Done | App.tsx keepsHome (pinned, favorite or in a folder): typed address leaving the page opens a new tab |
 | F-21 | Multiple windows | | MainWindowController.swift:3481 | Done | one ShellView |
 | F-22 | Private window | | MainWindowController.swift:3211,3254 | Done | |
 | F-23 | Popups / window.open adopted as tabs (opener kept) | | Browser/TabModel.swift:811,832 | Done | shell_view.cc:645-662; store.ts:122 |
@@ -1299,11 +1299,11 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-47 | Tab row → Pinned, folder, folder row, divider, list end | | UI/SidebarView.swift:375,700,821,2852 | Done | Sidebar.tsx:361-371 |
 | F-48 | Tab row → Space switcher icon (move) with hover spring-switch | | UI/SidebarView.swift:1664,1789-1850 | Partial | Move + 1s hold spring-switch |
 | F-49 | Tab row → New Tab button | | UI/SidebarView.swift:1354 | Done | Drop on New Tab → top of Today |
-| F-50 | Drag a whole split group | | UI/SidebarView.swift:973-988,1125 | Missing | |
+| F-50 | Drag a whole split group | | UI/SidebarView.swift:973-988,1125 | Partial | Sidebar.tsx: dragging a split row takes every pane in order (`tabs` drag); not exercised on the VM |
 | F-51 | Pane favicon chip drag from a split row | | UI/SidebarView.swift:3165-3180 | Done | SplitGroup.tsx:163,299 |
 | F-52 | Reorder Spaces in the switcher | | UI/SidebarView.swift:1661-1677 | Partial | Drag tiles in the switcher; Settings ▸ Spaces too |
 | F-53 | Drag a multi-selection | | Browser/TabHostView.swift:159 | Done | A multi-selection drags as one |
-| F-54 | External links/files/images/text onto the sidebar (spring-open rows) or New Tab | | UI/SidebarView.swift:2141-2144 | Missing | only `text/melon-tab` accepted |
+| F-54 | External links/files/images/text onto the sidebar (spring-open rows) or New Tab | | UI/SidebarView.swift:2141-2144 | Partial | Sidebar.tsx: file/link/text/image drags rest 1 s on a tab row to show that tab (spring-load); Space tiles already did; not exercised on the VM |
 | F-55 | Files/links dropped onto a page | Chromium | engine | Partial | unverified |
 | F-56 | Download row dragged out as the file | | UI/DownloadsPopover.swift:621-690 | Partial | finished rows are draggable with DownloadURL + text/uri-list (Downloads.tsx); not verified, synthetic drags on the VM don't start an OLE drag |
 | F-57 | Tab dragged between windows | | UI/SidebarView.swift:7-43 | Partial | single window |
@@ -1365,8 +1365,8 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | # | Feature | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | F-90 | Silent save; panel with progress, speed, pause/resume/cancel/retry/open/show/clear | | Browser/DownloadsManager.swift:44-174; UI/DownloadsPopover.swift:24 | Done | downloads.cc; Downloads.tsx |
-| F-91 | Row context menu | | UI/DownloadsPopover.swift:159-274 | Missing | see C-18 |
-| F-92 | Arrival animation / toast | | UI/DownloadArrival.swift:11-187 | Missing | |
+| F-91 | Row context menu | | UI/DownloadsPopover.swift:159-274 | Done | Downloads.tsx downloadMenu (no Share/Quick Look: no Windows equivalent) |
+| F-92 | Arrival animation / toast | | UI/DownloadArrival.swift:11-187 | Done | DownloadArrival.tsx |
 | F-93 | File thumbnails | | UI/DownloadsPopover.swift:554 | Missing | generic tile with the kind drawn on it; real thumbnails need the engine (e.g. a download.thumbnail event from the shell icon/thumbnail cache) |
 | F-94 | Keyboard navigation | | UI/DownloadsPopover.swift:122 | Done | same as K-79 |
 
@@ -1375,7 +1375,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | # | Feature | Mac behaviour | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
 | F-95 | Find bar: count, next/prev, Esc | | UI/FindController.swift:14-62 | Done | FindBar.tsx; shell_view.cc:1004-1015 |
-| F-96 | Find next/previous with the bar closed | | UI/FindController.swift:49 | Missing | |
+| F-96 | Find next/previous with the bar closed | | UI/FindController.swift:49 | Done | App.tsx find(): next/previous repeat the last search with the bar closed; nothing when none made |
 
 ### 8.11 Permissions & page lifecycle
 
@@ -1396,7 +1396,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 |---|---|---|---|---|---|
 | F-105 | Chrome password engine save/update card | | Browser/PasswordEngine.swift:7; Browser/PasswordSaveBanner.swift:7-87 | Done | shell_view.cc:569-617; App.tsx:663-677 (look: D-17) |
 | F-106 | Password manager page | | Browser/MelonScheme.swift | Done | tools.ts:29 |
-| F-107 | Card / IBAN / address save bubbles | | Browser/AutofillPrompts.swift:8-13 | Missing | |
+| F-107 | Card / IBAN / address save bubbles | | Browser/AutofillPrompts.swift:8-13 | Done | same as D-18 |
 | F-108 | Autofill suggestion dropdown | Chrome | engine | Partial | unverified on the hidden host Browser |
 | F-109 | macOS AutoFill | | Browser/WebAutoFill.swift:13-557; Browser/AutoFillOverlay.swift | N/A | no Windows API |
 | F-110 | iCloud Passwords guard | | Browser/ICloudPasswordsGuard.swift:11 | N/A | Apple only |
@@ -1419,16 +1419,16 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 |---|---|---|---|---|---|
 | F-118 | Reader Mode | | MainWindowController.swift:3301 | Done | |
 | F-119 | Apple translation | | Browser/PageTranslator.swift:13-79 | N/A | Apple framework (Windows needs F-120) |
-| F-120 | Google Translate option | | Browser/GoogleServices.swift | Missing | |
+| F-120 | Google Translate option | | Browser/GoogleServices.swift | Missing | as D-19 |
 | F-121 | Picture in Picture (command, user activation) | | engine; MainWindowController | Done | page's own PiP only (unverified) |
 | F-122 | Auto PiP on tab switch | | Browser/TabModel.swift:301 | Done | |
 | F-123 | Now Playing card | | UI/NowPlayingCard.swift:6; Browser/MediaController.swift:26-150 | Done | Sidebar.tsx:483-509 |
-| F-124 | Cast tab | | Browser/TabModel.swift:981-982 | Missing | |
+| F-124 | Cast tab | | Browser/TabModel.swift:981-982 | Partial | capture.cast opens Chrome's Cast dialog (capture.cc); canCast not reported |
 | F-125 | Zoom | | Browser/TabModel.swift:2919-2927 | Done | `page.zoom` |
 | F-126 | Print, view source | | MainWindowController | Done | App.tsx:570-577 |
 | F-127 | Site security info | | Browser/TabModel.swift:980 | Done | PageControls.tsx |
-| F-128 | Ad/tracker blocking + per-site exceptions | | Browser/ContentBlocker.swift:8-51 | Missing | |
-| F-129 | Safe Browsing | | Browser/GoogleServices.swift:13-36 | Missing | |
+| F-128 | Ad/tracker blocking + per-site exceptions | | Browser/ContentBlocker.swift:8-51 | Partial | content_blocker.cc: hidden DNR extension per profile fed by blocklist/ads.txt; Settings switch + per-site row in the controls popover (contentBlocker.ts); the Core now gets MELON_ADBLOCK_FILE; blocking not yet exercised on the VM |
+| F-129 | Safe Browsing | | Browser/GoogleServices.swift:13-36 | Partial | Melon's local list: MELON_BLOCKLIST_FILE is set for the Core and the engine, Settings switch sends `safeBrowsing.local`; Google Safe Browsing stays hidden without a key |
 | F-130 | Google services switches (favicons, extension updates, Cast, Widevine) | | Browser/GoogleServices.swift:36 | Missing | |
 | F-131 | Install site as web app | | Browser/WebApps.swift:7-50 | Partial | |
 | F-132 | Website key priority (Arc-style shortcuts) | | Browser/Shortcuts.swift:12-216 | Partial | read-only (see K-55/K-56) |
@@ -1463,12 +1463,12 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Done | engine emits `app.crashed`; row shown, or sent automatically when Settings ▸ Privacy says so |
 | F-152 | Hang watchdog | | Diagnostics/HangWatchdog.swift:13-134 | Missing | |
 | F-153 | Report a Problem / Request a Feature | | Diagnostics/FeedbackWindow.swift:7-96; AppDelegate.swift:148-149 | Partial | See D-65 |
-| F-154 | Show logs | | AppDelegate.swift:150 | Missing | |
+| F-154 | Show logs | | AppDelegate.swift:150 | Done | Help ▸ Show Logs in Explorer (`app.revealLogs`) |
 | F-155 | Opt-in telemetry | | Cloud/Telemetry.swift:20-97 | Done | Core cloud/telemetry.ts + shell telemetry.ts; every macOS event with its params except page_translate (translation is Chrome's own UI here, no shell hook) |
 | F-156 | Start page: date, greeting, search, recent sites, cloud messages | | Browser/StartPage.swift:7-261 | Partial | recents from tabs/archive, not history; no messages |
 | F-157 | melon://history and bookmarks (Melon's own HTML) | | Browser/MelonScheme.swift:25-138 | Partial | mapped to chrome:// pages (tools.ts:27-32) |
 | F-158 | melon://settings opens Settings | | Browser/MelonScheme.swift | Done | App.tsx:739 |
-| F-159 | Quit confirm (hold to quit, Warn Before Quitting) | | UI/QuitConfirm.swift:7-111; AppDelegate.swift:153-154 | Missing | Ctrl+Shift+Q hold + HUD (see M-8, D-43) |
+| F-159 | Quit confirm (hold to quit, Warn Before Quitting) | | UI/QuitConfirm.swift:7-111; AppDelegate.swift:153-154 | Done | Ctrl+Shift+Q hold + HUD + Warn Before Quitting (menus/useMenus.ts) |
 | F-160 | Accessibility: labels, keyboard row nav, Reduce Motion, accessibility menu | | UI/Accessibility.swift:7-56; UI/AccessibilityCommands.swift:6-53 | Partial | aria-labels + partial reduced-motion; no row nav; not tested with Narrator |
 
 ## 9. Totals (2026-12-07)
