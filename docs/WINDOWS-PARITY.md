@@ -1604,7 +1604,21 @@ relink covers them.
 - DevTools dock (bottom, left, right, own window; remembered): Done. Docked-right with the dock menu and maximize/restore
   checked on the VM (`tooling/win/scenarios/dock-max.ps1`); left, bottom and undocked share the Linux-verified layout code.
 - Window buttons: unchanged (Windows caption buttons); only Linux switches to GNOME-style.
-- Regression of the shared capture edits (Linux recording and the Window screenshot are `#if BUILDFLAG(IS_LINUX)`): the
-  tree builds, deploys with verified hashes, and launches with the guide rendering correctly. A fresh profile's guide did not
-  take the scenario's synthetic clicks or Enter this run, so the Windows recording and window-screenshot scenarios
-  (`capture-record.ps1`, `capture-modes.ps1`) were not re-run end to end after the edit; re-run them on a profile past the guide.
+- Regression of the shared capture edits (Linux recording and the Window screenshot are `#if BUILDFLAG(IS_LINUX)`): re-run
+  on the VM at 200% (192 dpi) on a profile past the guide. `capture-record.ps1`: the Record chooser opens, Tab recording
+  starts and writes MP4 files to `Videos` (`Melon Recording ... .mp4`, 1.6-3 MB, one per run; the stop HUD is excluded from screen
+  captures by design, so it is not in the pictures). `capture-modes.ps1`: Full Page opens the Screenshot Studio with its presets
+  (`engine/build/out/win-run/chrome/20261208-181321-3077/shot-m1-fullpage.png`). No regression found; the scenario's own
+  clicks for the Video Studio and the Window picker still assume a 100% layout and need re-measuring.
+
+**Batch 18 - Audit (2026-12-08)**
+- Quit: closing the last window left the program running (one `chrome.exe` for minutes). The shell's supervisor thread waits for
+  the Core with `WaitForExit` and the Core only leaves when its parent does, so the thread pool's shutdown waited forever.
+  `StopCore` now terminates the Core; `quit.ps1` shows the program gone within 5 s. Fixed on Windows and Linux (shared).
+- The VM display is now 2854x1910 at 200%: `tooling/win/drive.ps1` multiplies scenario coordinates (physical px at 100%) by the
+  window's DPI scale (`Zoom`), so the existing scenarios work at either scale; scenarios that compute from `Rect` divide by `Zoom`.
+- Agents API-key note said "Stored in your Keychain" on every platform; it now says "Stored encrypted on this computer" off the Mac.
+- Checked unchanged and matching the Mac (shared with Linux, `docs/LINUX-PARITY.md`): start page, command bar, Settings
+  General, Space editor (buttons aligned), private window opening on the command bar, tab context menu, permission prompt, alerts,
+  downloads, tab switcher, find, files/terminal/editor/git/agent tools. Not re-verified this round on Windows: extensions,
+  split grid, drag and drop, autofill banners (covered by earlier batches).
