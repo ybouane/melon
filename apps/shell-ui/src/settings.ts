@@ -1,3 +1,4 @@
+import { applyBlocking } from "./contentBlocker.js";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Host, Material } from "@melon/bridge";
 import { accentOf, isLight, type Space } from "./spaces.js";
@@ -17,6 +18,10 @@ export interface Settings {
   linksInLittleMelon: boolean;
   /** A playing video moves to Picture in Picture when you switch away from its tab (Settings ▸ General ▸ Browsing). */
   autoPictureInPicture: boolean;
+  /** Block ads and trackers (Settings ▸ Privacy); a site can be exempted from the page controls. */
+  blockAds: boolean;
+  /** Block known malware and phishing sites with Melon's own list (Settings ▸ Privacy ▸ Safe Browsing). */
+  localSafeBrowsing: boolean;
   /** The window's glass: what shows through the sidebar and edges. */
   material: Material;
   /** How strongly the Space's color covers it, 0 to 100. */
@@ -99,6 +104,8 @@ const KEY = "melon.shell.settings";
 export const DEFAULTS: Settings = {
   linksInLittleMelon: true,
   autoPictureInPicture: true,
+  blockAds: true,
+  localSafeBrowsing: true,
   material: "acrylic",
   tint: 78,
   engine: ENGINES[0].name,
@@ -174,6 +181,8 @@ const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> =
   archiveHours: ["auto_archive_hours", String],
   linksInLittleMelon: ["links_in_little_melon", String],
   autoPictureInPicture: ["auto_pip", String],
+  blockAds: ["block_ads", String],
+  localSafeBrowsing: ["local_safe_browsing", String],
   addressBar: ["address_placement", String],
   tabPill: ["tab_pill_style", String],
   spaceSwitcher: ["space_switcher", String],
@@ -192,6 +201,8 @@ export function useSettings(apply: (material: Material) => void, host?: Host) {
   }, [settings]);
   useEffect(() => apply(settings.material), [apply, settings.material]);
   useEffect(() => host?.send({ type: "prefs.set", name: "searchSuggestions", value: settings.searchSuggestions }), [host, settings.searchSuggestions]);
+  useEffect(() => host && applyBlocking(host.send, settings.blockAds), [host, settings.blockAds]);
+  useEffect(() => host?.send({ type: "safeBrowsing.local", enabled: settings.localSafeBrowsing }), [host, settings.localSafeBrowsing]);
   useTelemetryHost(host, WINDOW_ROLE === "primary");
   const change = useCallback((patch: Partial<Settings>) => {
     for (const [key, value] of Object.entries(patch) as [keyof Settings, never][]) {

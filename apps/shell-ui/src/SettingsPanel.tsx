@@ -757,7 +757,7 @@ function ShortcutsPane({ host }: { host: Host }) {
 /** A switch for a row Windows doesn't have yet: off and greyed out. */
 const Off = ({ label }: { label: string }) => <Toggle label={label} disabled on={false} set={() => {}} />;
 
-function PrivacyPane({ host, open, reportProblem }: Props) {
+function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
   const telemetry = useTelemetry(host);
   const chrome = useChromePrefs(host);
   const t = telemetry.state;
@@ -794,8 +794,8 @@ function PrivacyPane({ host, open, reportProblem }: Props) {
         footer="Requests to known ad and tracker domains are blocked when a page loads them from another site. If a site breaks, turn blocking off for it in the page's controls menu."
       >
         <Card>
-          <Row icon="shield.lefthalf.filled" title="Block ads and trackers" unavailable={NOT_YET}>
-            <Off label="Block ads and trackers" />
+          <Row icon="shield.lefthalf.filled" title="Block ads and trackers" reset={() => change({ blockAds: DEFAULTS.blockAds })}>
+            <Toggle label="Block ads and trackers" on={settings.blockAds} set={(blockAds) => change({ blockAds })} />
           </Row>
         </Card>
       </Section>
@@ -808,8 +808,8 @@ function PrivacyPane({ host, open, reportProblem }: Props) {
         }
       >
         <Card>
-          <Row icon="exclamationmark.shield" title="Block dangerous sites with Melon's list" unavailable={NOT_YET}>
-            <Off label="Block dangerous sites with Melon's list" />
+          <Row icon="exclamationmark.shield" title="Block dangerous sites with Melon's list" reset={() => change({ localSafeBrowsing: DEFAULTS.localSafeBrowsing })}>
+            <Toggle label="Block dangerous sites with Melon's list" on={settings.localSafeBrowsing} set={(localSafeBrowsing) => change({ localSafeBrowsing })} />
           </Row>
           {p?.safeBrowsing !== undefined && (
             <Row icon="checkmark.shield" title="Also check sites with Google Safe Browsing" reset={() => chrome.set("safeBrowsing", false)}>

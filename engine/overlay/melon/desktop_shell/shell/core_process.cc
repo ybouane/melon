@@ -24,6 +24,7 @@
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "melon/desktop_shell/platform/secret.h"
+#include "melon/desktop_shell/shell/content_blocker.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -188,6 +189,9 @@ base::Process Launch(const std::string& pipe) {
   if (line.HasSwitch("melon-home")) {
     set("MELON_HOME", line.GetSwitchValuePath("melon-home").value());
   }
+  // The lists the Core keeps fresh for Safe Browsing and ad blocking (the engine reads the same files).
+  set("MELON_BLOCKLIST_FILE", BlocklistFile("hosts.txt").value());
+  set("MELON_ADBLOCK_FILE", BlocklistFile("ads.txt").value());
   // Melon Cloud: an official build carries cloud.json beside the program (tooling/win/stage.sh with MELON_OFFICIAL=1)
   // and hands the Core its cloud, version and build key, as the Mac's CoreProcess does from Info.plist. A self-build
   // has none, and the Core's cloud features stay off (its cloud.status says not configured).
@@ -281,6 +285,9 @@ void StartCore() {
 #if BUILDFLAG(IS_WIN)
   // The relay reads it with getenv, which sees the C runtime's copy of the environment.
   _putenv_s("MELON_SOCK", PipeName().c_str());
+  _putenv_s("MELON_BLOCKLIST_FILE", BlocklistFile("hosts.txt").AsUTF8Unsafe().c_str());
+#else
+  base::Environment::Create()->SetVar("MELON_BLOCKLIST_FILE", BlocklistFile("hosts.txt").AsUTF8Unsafe());
 #endif
   LaunchSupervised();
 }

@@ -14,6 +14,7 @@
 #include "chrome/common/pref_names.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "melon/desktop_shell/shell/content_blocker.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
 
@@ -66,6 +67,7 @@ void ApplyProfileDefaults(Profile* profile) {
                              base::Value(blink::kWebRTCIPHandlingDefault));
   // Settings ▸ General ▸ Search suggestions, once the shell UI has said.
   ApplySettingsPrefs(profile);
+  ApplyContentBlocker(profile);
 }
 
 }  // namespace melon
