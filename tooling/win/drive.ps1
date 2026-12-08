@@ -28,6 +28,7 @@ function State($label) {
 }
 function Move-To($x, $y) { $r = Rect; [void][Drive.N]::SetCursorPos($r.Left + $x, $r.Top + $y); Start-Sleep -Milliseconds 80 }
 function Click($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 400 }
+function Wheel($x, $y, $notches) { Move-To $x $y; [Drive.N]::mouse_event(0x800, 0, 0, (-120 * $notches), 0); Start-Sleep -Milliseconds 300 }
 function RightClick($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(8, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(16, 0, 0, 0, 0); Start-Sleep -Milliseconds 500 }
 function DoubleClick($x, $y) { Move-To $x $y; foreach ($i in 1..2) { [Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 600 }
 # Press at (x, y), move by (dx, dy) in steps, release. The rect is read once: the window itself may be what moves.
@@ -52,6 +53,9 @@ function Shot($name) {
 }
 # Minimize windows that stay on top (Task Manager) so clicks and screenshots reach the program under test.
 function Clear-Overlays {
+  # The VM session's own windows (a terminal, Settings) stay out of the shots.
+  Get-Process WindowsTerminal, SystemSettings -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } |
+    ForEach-Object { [void][Drive.N]::ShowWindow($_.MainWindowHandle, 6) }
   Get-Process Taskmgr -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } |
     ForEach-Object { Note "minimize taskmgr: $([Drive.N]::ShowWindow($_.MainWindowHandle, 6))" }
   Start-Sleep -Milliseconds 600
