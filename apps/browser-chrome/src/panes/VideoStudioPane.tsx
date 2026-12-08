@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
-import { downloadBlob } from "./save.js";
+import { downloadBlob, fileStamp } from "./save.js";
 import {
   computeGeo,
   hasGlassBackdrop,
@@ -693,7 +693,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
   const save = async () => {
     if (exporting || !clip || !clipUrl) return;
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const stamp = fileStamp();
     if (instant) {
       // Nothing would change: the original file, as recorded.
       downloadBlob(clip.blob, `Melon Recording ${stamp}.${extFor(clip.blob.type)}`);

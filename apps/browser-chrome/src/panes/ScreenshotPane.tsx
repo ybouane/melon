@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon } from "@melon/ui";
 import { paneParams } from "./util.js";
-import { downloadBlob } from "./save.js";
+import { downloadBlob, fileStamp } from "./save.js";
 import {
   computeGeo,
   paintComposition,
@@ -301,7 +301,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
       flash("Couldn't render the image", "error");
       return;
     }
-    downloadBlob(blob, `Melon ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`);
+    downloadBlob(blob, `Melon ${fileStamp()}.png`);
     flash("Downloaded");
   };
 
