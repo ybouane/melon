@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";
 import { ConfirmDialog, EditPinned } from "./menus/EditPinned.js";
+import { usePrompts } from "./Prompts.js";
 import { Favicon, Icon } from "./icons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
@@ -21,6 +22,14 @@ import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprova
 import { CONNECTION_TIP } from "./RemotePill.js";
 import { followRemoteStatus, refreshRemoteStatus, useRemoteConn } from "./remoteStatus.js";
 import { PageControls } from "./PageControls.js";
+import { applyBlocking, isBlockingOn, setBlockingFor } from "./contentBlocker.js";
+const hostOf = (url?: string) => {
+  try {
+    return new URL(url ?? "").hostname;
+  } catch {
+    return "";
+  }
+};
 import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
 import { useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
@@ -129,8 +138,31 @@ export function App({ host }: { host: Host }) {
   // The window's material follows the Space's background (below), not Settings alone.
   const keepMaterial = useCallback((_: Material) => {}, []);
   const { settings, change } = useSettings(keepMaterial, host);
-  const { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command } = useShell(host, spaces, settings.archiveHours);
+  const { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command, discard, answerDiscard } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
+  // A Favorite's or pinned tab keeps its page: the engine opens a link to another site in Little Melon (macOS keepsHomePage).
+  const homeSent = useRef(new Map<string, boolean>());
+  useEffect(() => {
+    for (const t of tabs.tabs) {
+      if (!pages[t.id]) continue;
+      const keeps = !!(t.pinned || t.favorite || t.folder) && !t.asleep && !!t.url && !isStartURL(t.url) && !isToolURL(t.url);
+      if (homeSent.current.get(t.id) === keeps || (!keeps && !homeSent.current.has(t.id))) continue;
+      homeSent.current.set(t.id, keeps);
+      command({ type: "page.home", page: t.id, keeps });
+    }
+  }, [tabs.tabs, pages, command]);
+  // Little Melon's Open in Space menu (Ctrl+Shift+O) lists the Spaces; the chosen one opens the page there as a tab.
+  const spaceNames = spaces.map((x) => `${x.id}\u0000${x.name}`).join("\u0001");
+  useEffect(() => host.send({ type: "peek.spaces", spaces: spaces.map((x) => ({ id: x.id, name: x.name })) }), [host, spaceNames]);
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type !== "peek.toSpace") return;
+        dispatch({ type: "space", space: e.space });
+        dispatch({ type: "open", id: crypto.randomUUID(), url: e.url, background: false });
+      }),
+    [host, dispatch],
+  );
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [finding, setFinding] = useState(false);
   const [showDownloads, setShowDownloads] = useState(false);
@@ -204,6 +236,8 @@ export function App({ host }: { host: Host }) {
     if (remoteId) void callCore(host, "remote.connectSpace", { spaceId: remoteId }, 90_000).catch(() => {}).then(() => refreshRemoteStatus(host));
   }, [host, remoteId]);
   const activeId = tabs.active[tabs.space];
+  // Autofill offers, a page that won't close, unsaved editor changes, Notifications off, Install from ID / URL (Prompts.tsx).
+  const prompts = usePrompts(host, activeId, discard ? { id: discard, yes: () => answerDiscard(true), no: () => answerDiscard(false) } : null);
   // The tab switcher's pictures: taken a moment after a tab shows (only a page on screen can be copied).
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   useEffect(
@@ -303,6 +337,13 @@ const PAGE_RADIUS = settings.pageCorners;
 
   const split = layout.panes.length > 1;
   const HEADER = settings.paneHeaders ? HEADER_HEIGHT : 0;
+  /** A pane header narrower than 322 folds its navigation into the controls popover (ContentTopBar.swift:47-76). */
+  const paneIsNarrow = (p: { x: number; y: number; width: number }) => {
+    const top = p.y <= area.y;
+    const left = top && collapsed && p.x < 56 ? 56 : p.x;
+    const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
+    return right - left - 16 < 322;
+  };
   const frames = JSON.stringify(
     layout.panes.map(({ tab, ...box }) => ({
       page: tab,
@@ -455,7 +496,7 @@ const PAGE_RADIUS = settings.pageCorners;
       observer.disconnect();
       clearTimeout(settled);
     };
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, hoverURL, overlayTick, askDelete]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, hoverURL, overlayTick, askDelete]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -598,8 +639,10 @@ const PAGE_RADIUS = settings.pageCorners;
     find: (again) => {
       if (!activeId) return;
       const text = menus.lastFind.current;
-      if (again && text) command({ type: "find.start", page: activeId, text, forward: again === "next" });
-      else setFinding(true);
+      // Find Next / Previous repeat the last search, bar open or not; with none made yet they do nothing (FindController.repeatLast).
+      if (again) {
+        if (text) command({ type: "find.start", page: activeId, text, forward: again === "next" });
+      } else setFinding(true);
     },
     switcher: (name) => run(name === "switcherNext" ? "nextTab" : name === "switcherPrevious" ? "prevTab" : "ctrlUp"),
     dismiss: () => run("dismiss"),
@@ -893,6 +936,7 @@ const PAGE_RADIUS = settings.pageCorners;
           const top = p.y <= area.y;
           const left = top && collapsed && p.x < 56 ? 56 : p.x;
           const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
+          const narrow = paneIsNarrow(p);
           return (
             <div
               key={p.tab}
@@ -912,7 +956,7 @@ const PAGE_RADIUS = settings.pageCorners;
                 setEdge(null);
               }}
             >
-              {current && !labelOnly && (
+              {current && !labelOnly && !narrow && (
                 <>
                   <button aria-label="Back" title="Back" disabled={!pages[p.tab]?.canGoBack} onClick={() => command({ type: "page.back", page: p.tab })} {...paneHistory("back")}>
                     <Icon name="chevron.backward" size={13} weight="medium" />
@@ -1004,6 +1048,18 @@ const PAGE_RADIUS = settings.pageCorners;
           className={`divider ${d.axis}`}
           style={{ left: d.x, top: d.y, width: d.width, height: d.height }}
           onPointerDown={dragDivider(d)}
+          // A splitter the keyboard and screen readers can find: arrows resize by 16 px (Shift 64), as macOS's (TabHostView).
+          tabIndex={0}
+          role="separator"
+          aria-orientation={d.axis === "horizontal" ? "vertical" : "horizontal"}
+          aria-label={d.axis === "horizontal" ? "Resize panes side by side" : "Resize panes top and bottom"}
+          onKeyDown={(e) => {
+            const horizontal = d.axis === "horizontal";
+            const step = (e.shiftKey ? 64 : 16) * (e.key === (horizontal ? "ArrowLeft" : "ArrowUp") ? -1 : e.key === (horizontal ? "ArrowRight" : "ArrowDown") ? 1 : 0);
+            if (!step) return;
+            e.preventDefault();
+            dispatch({ type: "resize", path: d.path, delta: step / (horizontal ? area.width : area.height) });
+          }}
         />
       ))}
       {showSettings && !bar && (
@@ -1088,8 +1144,33 @@ const PAGE_RADIUS = settings.pageCorners;
             ref={card}
             at={anchor}
             request={ask}
-            answer={(allow) => ask && answer(ask.id, allow)}
-            page={page ?? {}}
+            answer={(allow) => {
+              if (!ask) return;
+              answer(ask.id, allow);
+              if (allow && ask.kinds.includes("notifications")) prompts.checkNotifications(ask.origin);
+            }}
+            page={{ ...(page ?? {}), blockingAds: isBlockingOn(settings.blockAds, hostOf(page?.url)) }}
+            blockAds={
+              settings.blockAds && activeId && page?.url && /^https?:/.test(page.url)
+                ? (on) => {
+                    setBlockingFor(hostOf(page.url), on);
+                    applyBlocking(host.send, settings.blockAds);
+                    command({ type: "page.reload", page: activeId });
+                  }
+                : undefined
+            }
+            nav={
+              split && HEADER > 0 && activeId && layout.panes.some((p) => p.tab === activeId && paneIsNarrow(p))
+                ? {
+                    back: () => command({ type: "page.back", page: activeId }),
+                    forward: () => command({ type: "page.forward", page: activeId }),
+                    reload: () => command({ type: page?.loading ? "page.stop" : "page.reload", page: activeId }),
+                    canBack: !!page?.canGoBack,
+                    canForward: !!page?.canGoForward,
+                    loading: !!page?.loading,
+                  }
+                : undefined
+            }
             extensions={(activeId && extensions[activeId]) || []}
             runExtension={(id, rect) => command({ type: "extension.act", page: activeId ?? "", id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
             extensionMenu={(id, e) => {
@@ -1129,7 +1210,7 @@ const PAGE_RADIUS = settings.pageCorners;
               else setCapture("record");
             }}
             more={(at) => {
-              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => command({ type: "extension.loadUnpacked", page: activeId }) : undefined }));
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => command({ type: "extension.loadUnpacked", page: activeId }) : undefined, installFromId: activeId ? () => prompts.askInstall(activeId) : undefined }));
             }}
             devtools={() => {
               setShowControls(false);
@@ -1400,6 +1481,15 @@ const PAGE_RADIUS = settings.pageCorners;
           </div>
         </div>
       )}
+      {prompts.active && !bar && !panel && !showSettings && (
+        prompts.render(
+          card,
+          (() => {
+            const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);
+            return f ? { top: f.y + 8, right: Math.max(0, window.innerWidth - (f.x + f.width) + 8) } : undefined;
+          })(),
+        )
+      )}
       {bar && (
         <>
           {/* The command bar dims the window (WindowScrim, 24 %, no fade); the Space editor floats with nothing dimmed. */}
@@ -1424,14 +1514,19 @@ const PAGE_RADIUS = settings.pageCorners;
               }}
               save={(input) => {
                 const editing = spaces.find((x) => x.id === bar.id);
+                const importInto = (profile?: string) => profile && input.importExtensions && command({ type: "extensions.importDefault", profile });
                 const done = bar.id
                   ? (async () => {
                       const patch = patchOf(input);
                       // A location chosen here is the newest for every device of the account (spaceLocation.ts).
                       const location = patch.folder !== undefined ? await locationForEdit(host, editing, bar.id!, patch.folder) : undefined;
-                      return update(bar.id!, location ? { ...patch, location } : patch);
+                      await update(bar.id!, location ? { ...patch, location } : patch);
+                      importInto(input.ownProfile ? bar.id! : (input.profileId ?? editing?.profileId));
                     })()
-                  : create(input).then((made) => dispatch({ type: "space", space: made.id }));
+                  : create(input).then((made) => {
+                      importInto(made.profileId);
+                      dispatch({ type: "space", space: made.id });
+                    });
                 done.catch((error) => console.error(error));
                 setPreview(undefined);
                 setBar(null);
@@ -1463,7 +1558,7 @@ const PAGE_RADIUS = settings.pageCorners;
                 else if (!internal && isToolURL(url)) return void (toolFor(url) && openTab(url, how === "here" ? "tab" : how));
                 // A Favorite or pinned tab keeps its place, as in Arc: another page opens in a new tab (TabModel.openFromAddressBar).
                 const samePage = (a: string, b: string) => a.replace(/#.*$|\/$/g, "") === b.replace(/#.*$|\/$/g, "");
-                const keepsHome = !!active && (active.pinned || active.favorite) && !!active.url && !isStartURL(active.url) && !isToolURL(active.url);
+                const keepsHome = !!active && (active.pinned || active.favorite || !!active.folder) && !!active.url && !isStartURL(active.url) && !isToolURL(active.url);
                 if (how === "here" && bar.target === "current" && activeId && keepsHome && !samePage(active!.url, url)) {
                   openTab(url, "tab");
                 } else if (how === "here" && bar.target === "current" && activeId) {

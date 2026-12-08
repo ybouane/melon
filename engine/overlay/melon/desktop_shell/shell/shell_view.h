@@ -99,6 +99,8 @@ class ShellView : public views::View,
   bool ConfirmClose(base::OnceClosure close);
   // Closes without asking again (they were asked already, on quit).
   void CloseNow();
+  // The id of the page showing `contents` in this window, or empty.
+  std::string PageIdOf(content::WebContents* contents) const { return IdOf(contents); }
   base::WeakPtr<ShellView> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
   // Where the UI has buttons in the title strip (client DIPs); the rest of the strip drags the window.
   const std::vector<gfx::Rect>& no_drag() const { return no_drag_; }
@@ -178,6 +180,9 @@ class ShellView : public views::View,
   void CheckPasswordPrompts();
 
  public:
+  // A link clicked in a Favorite's or pinned tab that leaves its site: it opens in Little Melon and the tab keeps its page
+  // (melon_blocklist.h's cross-site hook). True when it was taken.
+  static bool PeekCrossSiteLink(content::WebContents* contents, const GURL& url);
   // A link in a page was chosen for Little Melon; `context` is a tool page's (its Space and theme, JSON). With a
   // `question` and `provider` it is Quick Ask instead.
   void PeekAt(const std::string& page,
@@ -231,6 +236,15 @@ class ShellView : public views::View,
   base::RepeatingTimer closing_timer_;
   std::string asking_page_;
   bool close_confirmed_ = false;
+  // Pages asked "Leave site?" by a tab close that haven't answered: how long each has been quiet (in half seconds,
+  // a showing dialog resets it), so the UI can offer "Close Anyway" as macOS's PageCloser does.
+  struct Closing {
+    int quiet = 0;
+    bool seen_dialog = false;
+  };
+  std::map<std::string, Closing> closing_pages_;
+  base::RepeatingTimer close_watch_;
+  void WatchClosingPages();
   void AskNextHost(bool proceed);
   // One per profile in use. The keep-alives outlive the browsers: declared first, destroyed last.
   std::vector<std::unique_ptr<ScopedProfileKeepAlive>> profile_keep_alives_;
@@ -271,6 +285,9 @@ class ShellView : public views::View,
   bool launch_sent_ = false;
   // The page shown edge to edge (a video in full screen), and whether the window was full screen before it.
   std::string fullscreen_page_;
+  // The Spaces Little Melon's Open in Space menu lists (id, name), as the UI last sent them.
+  std::vector<std::pair<std::string, std::string>> peek_spaces_;
+  void ChoosePeekSpace(const GURL& url);
   // The UI is lifted over the pages (overlay.set).
   bool overlay_ = false;
   bool window_was_fullscreen_ = false;

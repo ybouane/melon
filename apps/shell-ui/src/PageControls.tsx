@@ -40,6 +40,8 @@ interface Props {
   recording?: boolean;
   devtools(): void;
   permission(kind: string, value: Choice): void;
+  /** A narrow pane folded its back / forward / reload into this popover (macOS `compact`). */
+  nav?: { back(): void; forward(): void; reload(): void; canBack: boolean; canForward: boolean; loading: boolean };
   /** The ⋯ menu: extensions and history. */
   more(at: DOMRect): void;
 }
@@ -80,6 +82,19 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
               Allow
             </button>
           </div>
+        </div>
+      )}
+      {props.nav && (
+        <div className="quick nav">
+          <button aria-label="Back" title="Back" disabled={!props.nav.canBack} onClick={props.nav.back}>
+            <Icon name="chevron.backward" size={13} weight="medium" />
+          </button>
+          <button aria-label="Forward" title="Forward" disabled={!props.nav.canForward} onClick={props.nav.forward}>
+            <Icon name="chevron.forward" size={13} weight="medium" />
+          </button>
+          <button aria-label={props.nav.loading ? "Stop Loading" : "Reload"} title={props.nav.loading ? "Stop Loading" : "Reload"} onClick={props.nav.reload}>
+            <Icon name={props.nav.loading ? "xmark" : "arrow.clockwise"} size={13} weight="medium" />
+          </button>
         </div>
       )}
       <div className="quick">

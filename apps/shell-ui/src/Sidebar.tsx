@@ -16,6 +16,7 @@ import { Toolbar } from "./Toolbar.js";
 import { RemotePill } from "./RemotePill.js";
 import type { SpaceConnection } from "./remoteStatus.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
+import { imageIconURL } from "./spaceIcons.js";
 import "./sidebar-looks.css";
 import "./sidebar.css";
 
@@ -119,6 +120,27 @@ type Dragged = { kind: "tab"; id: string } | { kind: "tabs"; ids: string[] } | {
 let dragged: Dragged | null = null;
 const TAB_TYPE = "text/melon-tab";
 const FOLDER_TYPE = "text/melon-folder";
+
+/** A file, link, text or image dragged in from elsewhere: a row it rests on for a second shows its tab, so it can be
+ * dropped into that page (SidebarView.swift TabDropDelegate.springTypes, SpringLoad). */
+let springTimer: { id: string; t: number } | null = null;
+const isOutsideDrag = (e: React.DragEvent) => {
+  const types = e.dataTransfer.types;
+  return !dragged && !types.includes(TAB_TYPE) && !types.includes(FOLDER_TYPE) && ["Files", "text/uri-list", "text/plain", "text/html"].some((t) => types.includes(t));
+};
+const disarmSpring = (id?: string) => {
+  if (springTimer && (!id || springTimer.id === id)) {
+    clearTimeout(springTimer.t);
+    springTimer = null;
+  }
+};
+const armSpring = (id: string, run: () => void) => {
+  if (springTimer?.id === id) return;
+  disarmSpring();
+  springTimer = { id, t: window.setTimeout(() => ((springTimer = null), run()), 1000) };
+};
+
+if (typeof window !== "undefined") for (const t of ["drop", "dragend"]) window.addEventListener(t, () => disarmSpring(), true);
 
 type Zone = "before" | "after" | "middle";
 /** The top and bottom 30% of a row put the drop before or after it; the band between splits or goes into a folder. */
@@ -428,6 +450,7 @@ export function Sidebar(props: Props) {
     const zoneOf = (e: React.DragEvent) => zoneAt(e, middleFor());
     return {
       onDragOver: (e: React.DragEvent) => {
+        if (line.kind === "tab" && isOutsideDrag(e)) return armSpring(line.tab.id, () => dispatch({ type: "select", id: (line as { tab: Tab }).tab.id }));
         if (!accepts(e) || !allowed()) return;
         e.preventDefault();
         e.stopPropagation();
@@ -439,6 +462,7 @@ export function Sidebar(props: Props) {
       },
       onDragLeave: (e: React.DragEvent) => {
         if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+        disarmSpring();
         setOver((now) => (now?.key === key ? null : now));
       },
       onDrop: (e: React.DragEvent) => {
@@ -481,6 +505,7 @@ export function Sidebar(props: Props) {
     const middle = () => splits && (!dragged || (dragged.kind === "tab" && dragged.id !== lead.id));
     return {
       onDragOver: (e: React.DragEvent) => {
+        if (isOutsideDrag(e)) return armSpring(lead.id, () => dispatch({ type: "select", id: lead.id }));
         if (!accepts(e) || dragged?.kind === "folder" || (dragged?.kind === "tabs" && dragged.ids.includes(lead.id))) return;
         if (dragged?.kind === "tab" && dragged.id === lead.id) return;
         e.preventDefault();
@@ -492,6 +517,7 @@ export function Sidebar(props: Props) {
       },
       onDragLeave: (e: React.DragEvent) => {
         if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) return;
+        disarmSpring();
         setOver((now) => (now?.key === key ? null : now));
       },
       onDrop: (e: React.DragEvent) => {
@@ -1050,7 +1076,7 @@ export function Sidebar(props: Props) {
 
           <h1 className="sb-head">
             <span className="sb-head-icon">
-              {IS_PRIVATE ? <Icon name="eyeglasses" size={16} /> : space?.icon && !space.icon.startsWith("img:") ? space.icon : "🍉"}
+              {IS_PRIVATE ? <Icon name="eyeglasses" size={16} /> : space?.icon && imageIconURL(space.icon) ? <img src={imageIconURL(space.icon)} alt="" draggable={false} style={{ width: 16, height: 16, borderRadius: 4, objectFit: "cover" }} /> : space?.icon && !space.icon.startsWith("img:") ? space.icon : "🍉"}
             </span>
             {renamingSpace && space ? (
               <RenameField
@@ -1136,6 +1162,11 @@ export function Sidebar(props: Props) {
                       key={group[0]!.id}
                       data-motion={`s${group[0]!.id}`}
                       {...drag(focused.id)}
+                      // The whole split moves, panes in order (SidebarView.swift:973-988); a selection drags as one.
+                      onDragStart={(e: React.DragEvent) => {
+                        const ids = selection.has(focused.id) && selection.size > 1 ? order.filter((t) => selection.has(t)) : group.map((t) => t.id);
+                        begin(ids.length > 1 ? { kind: "tabs", ids } : { kind: "tab", id: focused.id }, e);
+                      }}
                       {...todayDrop(lead, false, next)}
                       className={`split-group${shown ? " on" : ""}${picked ? " picked" : ""}`}
                       aria-label={`Split view with ${group.length} tabs`}

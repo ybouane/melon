@@ -83,7 +83,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       localStorage.setItem(CLOSED_KEY, JSON.stringify(closed.current.slice(-25)));
     }, 1000);
   }, []);
-  const dispatch = useCallback((action: TabsAction | { type: "reopen" } | { type: "copySession"; from: string; to: string }) => {
+  const apply = useCallback((action: TabsAction | { type: "reopen" } | { type: "copySession"; from: string; to: string }) => {
     if (action.type === "copySession") {
       const session = sessions.current[action.from];
       if (session) sessions.current[action.to] = session;
@@ -120,6 +120,44 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       return reduce(state, action);
     });
   }, []);
+
+  // Closing an editor tool tab with unsaved changes asks first (macOS TabModel.requestCloseTab: the web pane keeps
+  // `window.__melonDirty`). Closes the page itself asks for (page.closed) go straight through `apply`.
+  const tabsNow = useRef(tabs);
+  tabsNow.current = tabs;
+  const dirtyAsk = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [discard, setDiscard] = useState<string | null>(null);
+  const dispatch = useCallback(
+    (action: Parameters<typeof apply>[0]) => {
+      if (action.type === "close" && !action.force) {
+        const tab = tabsNow.current.tabs.find((t) => t.id === action.id);
+        if (tab && tab.url.startsWith("melon://editor/") && !dirtyAsk.current) {
+          const id = action.id;
+          host.send({ type: "page.dirty", page: id });
+          // No answer (the page is gone): close.
+          dirtyAsk.current = {
+            id,
+            timer: setTimeout(() => {
+              dirtyAsk.current = null;
+              apply({ type: "close", id });
+            }, 1500),
+          };
+          return;
+        }
+      }
+      apply(action);
+    },
+    [apply, host],
+  );
+  const answerDiscard = useCallback(
+    (yes: boolean) => {
+      setDiscard((id) => {
+        if (id && yes) apply({ type: "close", id });
+        return null;
+      });
+    },
+    [apply],
+  );
 
   // Tabs left alone for a while (twelve hours unless Settings says otherwise) are put in the archive, as on macOS.
   useEffect(() => {
@@ -195,7 +233,10 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           setPages((all) => ({ ...all, [page]: { ...all[page], ...state } }));
           dispatch({ type: "update", id: page, url: state.url, title: state.title, icon: state.favicon });
         } else if (event.type === "page.open") {
-          dispatch({ type: "open", id: crypto.randomUUID(), url: event.url, background: event.background });
+          const id = crypto.randomUUID();
+          dispatch({ type: "open", id, url: event.url, background: event.background });
+          // Alt-click: beside the page the link was in, as macOS's openInSplitWithCurrent.
+          if (event.split && event.opener) dispatch({ type: "split", id, target: event.opener, edge: "right" });
         } else if (event.type === "page.adopted") {
           // The page exists already: its tab takes the page's id, and no create is sent for it.
           created.current.add(event.page);
@@ -207,8 +248,16 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
             dispatch({ type: "reorder", id: event.page, before: was.before, favorite: was.favorite, pinned: was.pinned });
             if (closed.current.at(-1)?.url === event.url) closed.current.pop();
           }
+        } else if (event.type === "page.dirty") {
+          const ask = dirtyAsk.current;
+          if (ask && ask.id === event.page) {
+            clearTimeout(ask.timer);
+            dirtyAsk.current = null;
+            if (event.dirty) setDiscard(event.page);
+            else apply({ type: "close", id: event.page });
+          }
         } else if (event.type === "page.closed") {
-          dispatch({ type: "close", id: event.page });
+          apply({ type: "close", id: event.page });
         } else if (event.type === "page.session") {
           sessions.current[event.page] = { entries: event.entries, index: event.index };
           keepSessions();
@@ -247,7 +296,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           setWallpaper(event.image);
         }
       }),
-    [host, dispatch, keepSessions],
+    [host, dispatch, apply, keepSessions],
   );
 
   const command = useCallback((c: Command) => host.send(c), [host]);
@@ -265,5 +314,5 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     },
     [host],
   );
-  return { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command };
+  return { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command, discard, answerDiscard };
 }

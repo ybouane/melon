@@ -653,6 +653,15 @@
   gap: 8px;
   padding: 12px 12px 10px;
 }
+.controls-pop .quick.nav {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 12px 12px 2px;
+}
+.controls-pop .quick.nav button {
+  height: 34px;
+  border-radius: 8px;
+}
 .controls-pop .quick button {
   height: 38px;
   border-radius: var(--m-radius-default);

@@ -20,7 +20,7 @@ export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "
  * the MCP clients allowed to manage Melon's agents (Settings ▸ Agents), what runs where (the agents' badges), and a
  * Space's files (Melon's file picker).
  */
-export type CoreMethod = `${"spaces" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search"}.${string}`;
+export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search"}.${string}`;
 
 export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
 
@@ -85,6 +85,10 @@ export type Command =
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
   /** Little Melon; with `ask`, Quick Ask (the question answered by `provider` in a small card). */
   | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string } }
+  /** A Favorite's or pinned tab keeps its page: a link to another site opens in Little Melon instead (macOS keepsHomePage). */
+  | { type: "page.home"; page: PageId; keeps: boolean }
+  /** The Spaces Little Melon's Open in Space menu (Ctrl+Shift+O) lists. */
+  | { type: "peek.spaces"; spaces: { id: string; name: string }[] }
   /** The window's look, for what the native shell draws itself (Little Melon, Quick Ask). */
   | { type: "window.look"; light: boolean }
   | { type: "page.mute"; page: PageId; muted: boolean }
@@ -111,6 +115,16 @@ export type Command =
   | { type: "webapp.uninstall"; profile: string; app: string }
   /** The answer to a webapp.prompt. */
   | { type: "webapp.decide"; id: string; accept: boolean }
+  /** Install from ID / URL…: a Web Store address or extension id, into the page's profile (`extension.installed` follows). */
+  | { type: "extension.install"; page: PageId; input: string }
+  /** The answer to a page.closeTimeout: close the page without waiting, wait longer, or leave it open. */
+  | { type: "page.closeAnyway" | "page.closeWait" | "page.closeCancel"; page: PageId }
+  /** Asks whether a tool tab has unsaved work (its `window.__melonDirty`); answered by `page.dirty`. */
+  | { type: "page.dirty"; page: PageId }
+  /** The answer to an autofill.prompt: "accept" (with the fields it asked for), "decline" or "closed". */
+  | { type: "autofill.respond"; id: string; action: "accept" | "decline" | "closed"; values?: Record<string, string> }
+  /** `check` asks whether the OS shows notifications (answered by `os.notifications`); `open` opens its settings. */
+  | { type: "os.notifications"; action: "check" | "open" }
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
@@ -121,6 +135,12 @@ export type Command =
   | { type: "find.start"; page: PageId; text: string; forward: boolean }
   | { type: "find.stop"; page: PageId }
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus" | "page.reader" | "page.installApp"; page: PageId }
+  /** Ad and tracker blocking on or off, and the hosts where nothing is blocked (macOS ContentBlocker.apply). */
+  | { type: "content.blocking"; enabled: boolean; exceptions: readonly string[] }
+  /** Melon's own Safe Browsing list on or off (macOS GoogleServices.apply). */
+  | { type: "safeBrowsing.local"; enabled: boolean }
+  /** Fills a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)). */
+  | { type: "extensions.importDefault"; profile: string }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
   /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
@@ -179,6 +199,21 @@ export type Command =
   | { type: "prefs.set"; name: ChromePref | ChromePrivacyPref; value: boolean }
   | { type: "window.material"; material: Material };
 
+/** What Chrome's autofill controllers say about a save offer (macOS AutofillPrompts.swift's details). */
+export interface AutofillDetails {
+  title?: string;
+  body?: string;
+  summary?: string;
+  original?: string;
+  footer?: string;
+  holder?: string;
+  expiry?: string;
+  ok?: string;
+  cancel?: string;
+  requestName?: boolean;
+  requestExpiry?: boolean;
+}
+
 export interface PageState {
   url: string;
   title: string;
@@ -233,7 +268,9 @@ export type Event =
   | { type: "ready"; materials: Material[] }
   | ({ type: "page.state"; page: PageId } & Partial<PageState>)
   /** A page asked for another (a link opening a tab, window.open). */
-  | { type: "page.open"; opener: PageId; url: string; background: boolean }
+  | { type: "page.open"; opener: PageId; url: string; background: boolean; split?: boolean }
+  /** Little Melon's Open in Space menu chose a Space: the page's address opens there as a tab. */
+  | { type: "peek.toSpace"; space: string; url: string }
   /** The browser opened a page by itself (a popup or a link, keeping its opener): the UI gives it a tab, and does not
    * create it. `opener` is empty when none is known. */
   /** `split`: put it in a split beside its opener (Little Melon's and Quick Ask's Open in Split View). */
@@ -266,6 +303,17 @@ export type Event =
   | { type: "permission.canceled"; id: string }
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
+  /** An extension installed (what it can do, for the Keep / Remove review), or `error`. */
+  | { type: "extension.installed"; id?: string; name?: string; icon?: string; warnings?: string[]; error?: string }
+  /** A page asked "Leave site?" on close and has not answered for four seconds. */
+  | { type: "page.closeTimeout"; page: PageId; title: string }
+  | { type: "page.dirty"; page: PageId; dirty: boolean }
+  /** Chrome offers to save a card, an IBAN or an address (kind: card-save, iban-save, address-save, address-update). */
+  | { type: "autofill.prompt"; id: string; page: PageId; kind: string; details: AutofillDetails }
+  /** The offer is gone: the page left or the tab closed. */
+  | { type: "autofill.canceled"; id: string }
+  /** Whether Windows shows notifications for Melon at all. */
+  | { type: "os.notifications"; off: boolean }
   /** The installed apps of a profile, for File ▸ Web Apps. */
   | { type: "webapp.list"; profile: string; apps: readonly { id: string; name: string; url: string }[] }
   /** The install's end: the new app's id, or an error, or `cancelled`. */

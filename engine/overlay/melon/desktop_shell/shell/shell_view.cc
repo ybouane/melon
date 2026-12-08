@@ -16,7 +16,11 @@
 #include "net/base/filename_util.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_policy.h"
+#include "extensions/browser/extension_registry.h"
+#include "melon/desktop_shell/shell/content_blocker.h"
+#include "melon/embedder/melon_blocklist.h"
 #include "extensions/browser/unpacked_installer.h"
+#include "extensions/common/manifest.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "content/public/browser/navigation_details.h"
 #include "content/public/browser/navigation_entry_restore_context.h"
@@ -82,11 +86,16 @@
 #include "chrome/browser/status_icons/status_tray.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/permissions.h"
+#include "melon/embedder/melon_autofill_ui.h"
+#if BUILDFLAG(IS_WIN)
+#include "base/win/registry.h"
+#endif
 #include "melon/desktop_shell/shell/extension_actions.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/little_melon.h"
+#include "melon/embedder/melon_blocklist.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "content/public/common/isolated_world_ids.h"
@@ -549,6 +558,9 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
   void OnIsCapturingDisplayChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
 
   views::WebView* view() { return view_; }
+  // A Favorite's or pinned tab's page keeps its place: a link to another site opens in Little Melon (macOS keepsHomePage).
+  bool keeps_home() const { return keeps_home_; }
+  void set_keeps_home(bool keeps) { keeps_home_ = keeps; }
   StatusBubble* hover() { return hover_.get(); }
   content::WebContents* contents() { return web_contents(); }
 
@@ -659,11 +671,15 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
     }
     host->ExecuteJavaScriptInIsolatedWorld(
         uR"(document.addEventListener('click', function (e) {
-  if (!(e.shiftKey || e.altKey) || e.button !== 0) return;
+  // Arc's link modifiers (macOS): Shift or Ctrl+Alt looks at it in Little Melon, Alt alone opens it in a split.
+  var peek = e.shiftKey || (e.ctrlKey && e.altKey);
+  var split = e.altKey && !e.ctrlKey && !e.shiftKey;
+  if (!(peek || split) || e.button !== 0) return;
   var a = e.target && e.target.closest && e.target.closest('a[href]');
   if (!a || !/^https?:/.test(a.href)) return;
   e.preventDefault(); e.stopPropagation();
   document.documentElement.dataset.melonPeek = a.href;
+  document.documentElement.dataset.melonPeekHow = split ? 'split' : 'peek';
 }, true);)",
         base::NullCallback(), content::ISOLATED_WORLD_ID_CONTENT_END + 1);
   }
@@ -691,7 +707,7 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
   // Asks the page whether a link was chosen for Little Melon since last asked.
   void CollectPeek() {
     contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
-        uR"((function () { var d = document.documentElement; var u = d.dataset.melonPeek || ''; delete d.dataset.melonPeek; return u; })())",
+        uR"((function () { var d = document.documentElement; var u = d.dataset.melonPeek || ''; var how = d.dataset.melonPeekHow || 'peek'; delete d.dataset.melonPeek; delete d.dataset.melonPeekHow; return { url: u, split: how === 'split' }; })())",
         base::BindOnce(&Page::OnPeek, weak_factory_.GetWeakPtr()),
         content::ISOLATED_WORLD_ID_CONTENT_END + 1);
   }
@@ -720,8 +736,15 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
 
  private:
   void OnPeek(base::Value result) {
-    const std::string* url = result.GetIfString();
-    if (url && !url->empty()) {
+    const base::DictValue* link = result.GetIfDict();
+    const std::string* url = link ? link->FindString("url") : nullptr;
+    if (!url || url->empty()) {
+      return;
+    }
+    if (link->FindBool("split").value_or(false)) {
+      // Opened in a split beside this page, as macOS's openInSplitWithCurrent.
+      shell_->SendEvent(EventOf("page.open").Set("opener", id_).Set("url", *url).Set("background", false).Set("split", true));
+    } else {
       shell_->PeekAt(id_, GURL(*url));
     }
   }
@@ -787,6 +810,7 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
 
   raw_ptr<ShellView> shell_;
   const std::string id_;
+  bool keeps_home_ = false;
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
   double progress_ = 1;
@@ -796,6 +820,26 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
 ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
     : profile_(profile), role_(role), open_(open) {
   ShellViews().insert(ShellViews().begin(), this);
+  SetCrossSiteLinkHook(&ShellView::PeekCrossSiteLink);
+}
+
+bool ShellView::PeekCrossSiteLink(content::WebContents* contents, const GURL& url) {
+  for (ShellView* view : ShellViews()) {
+    for (auto& [id, page] : view->pages_) {
+      if (page->contents() != contents) {
+        continue;
+      }
+      if (!page->keeps_home() || !url.SchemeIsHTTPOrHTTPS()) {
+        return false;
+      }
+      // Not inside the navigation's throttle: the peek's page is made a moment later.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&ShellView::PeekAt, view->weak_factory_.GetWeakPtr(), id, url, std::string(),
+                                    std::string(), std::string()));
+      return true;
+    }
+  }
+  return false;
 }
 
 ShellView::~ShellView() {
@@ -1344,8 +1388,10 @@ void ShellView::ShowPeek(Profile* profile,
                          const GURL& url,
                          const PeekOptions& options,
                          const std::string& page) {
+  PeekOptions with_menu = options;
+  with_menu.choose_space = base::BindRepeating(&ShellView::ChoosePeekSpace, weak_factory_.GetWeakPtr());
   ShowLittleMelon(
-      GetWidget(), contents, url, options,
+      GetWidget(), contents, url, with_menu,
       base::BindOnce(
           [](base::WeakPtr<ShellView> self, Profile* profile, base::WeakPtr<content::WebContents> contents,
              std::string page, PeekOptions options, PeekHandoff kind) {
@@ -1373,6 +1419,38 @@ void ShellView::ShowPeek(Profile* profile,
             }
           },
           weak_factory_.GetWeakPtr(), profile, contents->GetWeakPtr()));
+}
+
+// Ctrl+Shift+O in Little Melon: a menu of the Spaces under its title; the chosen one gets the page as a tab
+// (LittleArc.chooseSpace).
+void ShellView::ChoosePeekSpace(const GURL& url) {
+  if (peek_spaces_.empty() || !GetWidget()) {
+    return;
+  }
+  base::ListValue items;
+  items.Append(base::DictValue().Set("label", "Open in Space").Set("disabled", true));
+  int n = 0;
+  for (const auto& [id, name] : peek_spaces_) {
+    base::DictValue row;
+    row.Set("label", name);
+    if (++n <= 9) {
+      row.Set("accelerator", base::NumberToString(n));
+    }
+    items.Append(std::move(row));
+  }
+  const gfx::Rect bounds = GetBoundsInScreen();
+  RunMenu(items, gfx::Point(bounds.CenterPoint().x() - 90, bounds.y() + 90),
+          base::BindRepeating(
+              [](base::WeakPtr<ShellView> self, GURL url, int index) {
+                // Row 0 is the heading.
+                if (!self || index < 1 || static_cast<size_t>(index) > self->peek_spaces_.size()) {
+                  return;
+                }
+                self->SendEvent(EventOf("peek.toSpace").Set("space", self->peek_spaces_[index - 1].first).Set("url", url.spec()));
+                CloseLittleMelon();
+              },
+              weak_factory_.GetWeakPtr(), url),
+          base::DoNothing());
 }
 
 void ShellView::AdoptPeek(content::WebContents* contents, const std::string& opener, bool split) {
@@ -1547,8 +1625,10 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
   }
   const int modifiers = event.GetModifiers();
   const bool repeat = modifiers & blink::WebInputEvent::kIsAutoRepeat;
-  // Esc closes Little Melon or Quick Ask even when the window behind it has the keyboard.
-  if (key == ui::VKEY_ESCAPE && !repeat && !(modifiers & blink::WebInputEvent::kKeyModifiers) && CloseLittleMelon()) {
+  // Little Melon's own keys (Ctrl+W, Ctrl+O, Ctrl+Shift+O, Ctrl+Shift+C) come before the page's and the shortcut table's.
+  if (HandleLittleMelonKey(key, (modifiers & blink::WebInputEvent::kControlKey ? ui::EF_CONTROL_DOWN : 0) |
+                                    (modifiers & blink::WebInputEvent::kShiftKey ? ui::EF_SHIFT_DOWN : 0) |
+                                    (modifiers & blink::WebInputEvent::kAltKey ? ui::EF_ALT_DOWN : 0))) {
     return Result::HANDLED;
   }
   // Esc takes a page out of full screen (Chrome's BrowserView does this; there is none here).
@@ -1587,6 +1667,11 @@ bool ShellView::OnUnhandledPageKey(content::WebContents* contents,
                                    const input::NativeWebKeyboardEvent& event) {
   if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
     return false;
+  }
+  // A plain Esc the page let go closes Little Melon or Quick Ask (not a repeat, which is the key held down).
+  if (event.windows_key_code == ui::VKEY_ESCAPE && !(event.GetModifiers() & (blink::WebInputEvent::kKeyModifiers | blink::WebInputEvent::kIsAutoRepeat)) &&
+      CloseLittleMelon()) {
+    return true;
   }
   const KeyBinding* binding = MatchKey(contents, event);
   if (!binding || binding->priority == 0) {
@@ -1782,12 +1867,146 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     } else {
       platform_util::OpenItem(profile_, log.DirName(), platform_util::OPEN_FOLDER, base::DoNothing());
     }
+  } else if (type == "content.blocking") {
+    std::vector<std::string> hosts;
+    if (const base::ListValue* list = command.FindList("exceptions")) {
+      for (const base::Value& v : *list) {
+        if (v.is_string()) hosts.push_back(v.GetString());
+      }
+    }
+    SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts));
+  } else if (type == "safeBrowsing.local") {
+    // Melon's list on or off; Google's stays off (no key in this build).
+    SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true), false, std::string());
+  } else if (type == "extensions.importDefault") {
+    // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
+    // extension of the Default not yet in the target is loaded from its folder there.
+    const std::string target_id = String(command, "profile");
+    if (!target_id.empty() && target_id != "default" && role_ != WindowRole::kPrivate) {
+      std::string name = "melon-";
+      for (char c : target_id) {
+        name += base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ? c : '_';
+      }
+      ProfileManager* manager = g_browser_process->profile_manager();
+      Profile* target = manager->GetProfile(manager->user_data_dir().AppendASCII(name));
+      if (target && target != profile_) {
+        auto* from = extensions::ExtensionRegistry::Get(profile_);
+        auto* to = extensions::ExtensionRegistry::Get(target);
+        if (from && to) {
+          std::vector<base::FilePath> paths;
+          for (const auto& ext : from->enabled_extensions()) {
+            if (extensions::Manifest::IsComponentLocation(ext->location()) ||
+                to->GetExtensionById(ext->id(), extensions::ExtensionRegistry::EVERYTHING)) {
+              continue;
+            }
+            paths.push_back(ext->path());
+          }
+          for (const base::FilePath& path : paths) {
+            extensions::UnpackedInstaller::Create(target)->Load(path);
+          }
+        }
+      }
+    }
   } else if (type == "window.fullscreen") {
     widget->SetFullscreen(!widget->IsFullscreen());
   } else if (type == "page.create") {
     CreatePage(command);
   } else if (type == "page.close") {
     ClosePage(String(command, "page"));
+  } else if (type == "page.closeAnyway" || type == "page.closeWait" || type == "page.closeCancel") {
+    // The answer to page.closeTimeout (the page never answered "Leave site?").
+    const std::string id = String(command, "page");
+    auto page = pages_.find(id);
+    if (page == pages_.end()) {
+      closing_pages_.erase(id);
+    } else if (type == "page.closeWait") {
+      closing_pages_[id] = Closing();
+    } else if (type == "page.closeCancel") {
+      closing_pages_.erase(id);
+    } else {
+      closing_pages_.erase(id);
+      content::WebContents* contents = page->second->contents();
+      auto host = hosts_.find(Profile::FromBrowserContext(contents->GetBrowserContext()));
+      if (host != hosts_.end()) {
+        host->second->CloseNow(contents);
+      }
+    }
+  } else if (type == "extension.install") {
+    // Install from ID / URL…: a Web Store address or a 32-letter id, into the page's profile (macOS installFromWebStore).
+    std::string id;
+    const std::string input = String(command, "input");
+    for (size_t i = 0; i + 32 <= input.size() && id.empty(); ++i) {
+      const std::string candidate = input.substr(i, 32);
+      if (std::all_of(candidate.begin(), candidate.end(), [](char c) { return c >= 'a' && c <= 'p'; }) &&
+          (i + 32 == input.size() || !(input[i + 32] >= 'a' && input[i + 32] <= 'p')) &&
+          (i == 0 || !(input[i - 1] >= 'a' && input[i - 1] <= 'p'))) {
+        id = candidate;
+      }
+    }
+    Page* target = Find(command);
+    Profile* target_profile = target ? Profile::FromBrowserContext(target->contents()->GetBrowserContext()) : nullptr;
+    if (id.empty() || !target_profile) {
+      SendEvent(EventOf("extension.installed").Set("error", "Paste a Chrome Web Store address or a 32-letter extension ID."));
+    } else {
+      InstallFromWebStore(target_profile, id,
+                          base::BindOnce(
+                              [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string id,
+                                 std::string error) {
+                                if (!self) {
+                                  return;
+                                }
+                                base::DictValue event = EventOf("extension.installed");
+                                if (!error.empty()) {
+                                  event.Set("error", error);
+                                } else {
+                                  base::DictValue review = ExtensionReview(profile.get(), id);
+                                  event.Set("id", id);
+                                  event.Set("page", "");
+                                  event.Merge(std::move(review));
+                                }
+                                self->SendEvent(std::move(event));
+                              },
+                              weak_factory_.GetWeakPtr(), target_profile->GetWeakPtr(), id));
+    }
+  } else if (type == "page.dirty") {
+    // An editor tool tab asks before it closes with unsaved changes (the web pane sets window.__melonDirty).
+    const std::string id = String(command, "page");
+    auto page = pages_.find(id);
+    if (page == pages_.end()) {
+      SendEvent(EventOf("page.dirty").Set("page", id).Set("dirty", false));
+    } else {
+      page->second->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+          u"window.__melonDirty === true",
+          base::BindOnce(
+              [](base::WeakPtr<ShellView> self, std::string id, base::Value result) {
+                if (self) {
+                  self->SendEvent(EventOf("page.dirty").Set("page", id).Set("dirty", result.is_bool() && result.GetBool()));
+                }
+              },
+              weak_factory_.GetWeakPtr(), id),
+          content::ISOLATED_WORLD_ID_GLOBAL);
+    }
+  } else if (type == "autofill.respond") {
+    RespondToAutofillPrompt(String(command, "id"), String(command, "action"),
+                            command.FindDict("values") ? command.FindDict("values")->Clone() : base::DictValue());
+  } else if (type == "os.notifications") {
+    // After a site was allowed notifications: whether Windows shows any (Settings ▸ System ▸ Notifications), and
+    // "open" takes the person there (macOS PermissionPrompt's "Notifications are off for Melon").
+#if BUILDFLAG(IS_WIN)
+    if (String(command, "action") == "open") {
+      base::CommandLine settings(base::FilePath(FILE_PATH_LITERAL("explorer.exe")));
+      settings.AppendArg("ms-settings:notifications");
+      base::LaunchProcess(settings, base::LaunchOptions());
+    } else {
+      base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications",
+                            KEY_READ);
+      DWORD enabled = 1;
+      key.ReadValueDW(L"ToastEnabled", &enabled);
+      SendEvent(EventOf("os.notifications").Set("off", enabled == 0));
+    }
+#else
+    SendEvent(EventOf("os.notifications").Set("off", false));
+#endif
   } else if (type == "extensions.query") {
     if (Page* page = Find(command)) {
       SendEvent(EventOf("extensions.list")
@@ -1890,6 +2109,16 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         if (const base::DictValue* d = v.GetIfDict()) {
           no_drag_.emplace_back(d->FindInt("x").value_or(0), d->FindInt("y").value_or(0),
                                      d->FindInt("width").value_or(0), d->FindInt("height").value_or(0));
+        }
+      }
+    }
+  } else if (type == "peek.spaces") {
+    // The Spaces Little Melon's Open in Space menu lists.
+    peek_spaces_.clear();
+    if (const base::ListValue* list = command.FindList("spaces")) {
+      for (const base::Value& v : *list) {
+        if (const base::DictValue* d = v.GetIfDict()) {
+          peek_spaces_.emplace_back(String(*d, "id"), String(*d, "name"));
         }
       }
     }
@@ -2192,6 +2421,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   window.__melonAutoPip = false;
 })())JS",
           base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+    } else if (type == "page.home") {
+      page->set_keeps_home(command.FindBool("keeps").value_or(false));
     } else if (type == "page.installApp") {
       InstallPageAsApp(weak_factory_.GetWeakPtr(), page->contents());
     } else if (type == "page.reader") {
@@ -2282,7 +2513,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "activity.", "fs.", "search."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "activity.", "fs.", "search.", "profiles."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);
@@ -2368,12 +2599,49 @@ void ShellView::ClosePage(const std::string& id) {
                   .Set("url", contents->GetVisibleURL().spec())
                   .Set("background", false)
                   .Set("kept", true));
+    closing_pages_[id] = Closing();
+    if (!close_watch_.IsRunning()) {
+      close_watch_.Start(FROM_HERE, base::Milliseconds(500),
+                         base::BindRepeating(&ShellView::WatchClosingPages, base::Unretained(this)));
+    }
     host->second->Close(contents);
     return;
   }
   RemovePage(id);
   if (host != hosts_.end()) {
     host->second->Close(contents);
+  }
+}
+
+// A tab asked "Leave site?" that hasn't answered for four seconds gets the UI's "isn't responding" alert (macOS
+// PageCloser.watch): "Close Anyway", "Wait" or "Cancel". While a dialog of the page shows, the clock waits; a dialog
+// that went away with the page still here was answered Stay.
+void ShellView::WatchClosingPages() {
+  auto* dialog = javascript_dialogs::AppModalDialogQueue::GetInstance()->active_dialog();
+  content::WebContents* asking = dialog && dialog->is_before_unload_dialog() ? dialog->web_contents() : nullptr;
+  for (auto it = closing_pages_.begin(); it != closing_pages_.end();) {
+    auto page = pages_.find(it->first);
+    if (page == pages_.end()) {
+      it = closing_pages_.erase(it);
+      continue;
+    }
+    Closing& closing = it->second;
+    if (asking && asking == page->second->contents()) {
+      closing.seen_dialog = true;
+      closing.quiet = 0;
+    } else if (closing.seen_dialog) {
+      it = closing_pages_.erase(it);
+      continue;
+    } else if (closing.quiet >= 0 && ++closing.quiet >= 8) {
+      closing.quiet = -1;  // the UI is asking
+      SendEvent(EventOf("page.closeTimeout")
+                    .Set("page", it->first)
+                    .Set("title", base::UTF16ToUTF8(page->second->contents()->GetTitle())));
+    }
+    ++it;
+  }
+  if (closing_pages_.empty()) {
+    close_watch_.Stop();
   }
 }
 
@@ -3004,6 +3272,25 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
   if (!registered) {
     registered = true;
     RegisterShellUI();
+    // Chrome's autofill save prompts (card, IBAN, address) are cards in the window that has the page.
+    SetAutofillPromptObserver(
+        base::BindRepeating([](content::WebContents* contents, const std::string& id, const std::string& kind,
+                               base::DictValue details) {
+          for (ShellView* view : ShellView::All()) {
+            const std::string page = view->PageIdOf(contents);
+            if (!page.empty()) {
+              view->SendEvent(EventOf("autofill.prompt").Set("id", id).Set("page", page).Set("kind", kind).Set(
+                  "details", std::move(details)));
+              return;
+            }
+          }
+          RespondToAutofillPrompt(id, "closed", base::DictValue());
+        }),
+        base::BindRepeating([](const std::string& id) {
+          for (ShellView* view : ShellView::All()) {
+            view->SendEvent(EventOf("autofill.canceled").Set("id", id));
+          }
+        }));
     static base::NoDestructor<PermissionRouter> router;
     SetPermissionObserver(router.get());
   }

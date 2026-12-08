@@ -122,6 +122,17 @@ void HostBrowser::Close(content::WebContents* contents) {
   }
 }
 
+void HostBrowser::CloseNow(content::WebContents* contents) {
+  if (!browser_) {
+    return;
+  }
+  TabStripModel* strip = browser_->tab_strip_model();
+  const int index = strip->GetIndexOfWebContents(contents);
+  if (index != TabStripModel::kNoTab) {
+    strip->DetachAndDeleteWebContentsAt(index);
+  }
+}
+
 void HostBrowser::MoveTo(content::WebContents* contents, HostBrowser* to) {
   if (!browser_ || !to || !to->browser_) {
     return;
