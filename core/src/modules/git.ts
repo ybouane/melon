@@ -86,7 +86,8 @@ export function parsePorcelainStatus(raw: string): GitStatus {
   let i = 0;
   // Branch header: "## main...origin/main [ahead 1, behind 2]" (present with -b).
   if (tokens[i]?.startsWith("## ")) {
-    const head = tokens[i]!.slice(3);
+    // A repo with no commit yet reports "## No commits yet on main" / "## Initial commit on main" (older git).
+    const head = tokens[i]!.slice(3).replace(/^(?:No commits yet on|Initial commit on) /, "");
     const m = /^([^.\s]+)(?:\.\.\.(\S+))?(?:\s\[(.*)\])?/.exec(head);
     if (m) {
       const name = m[1] ?? "";
