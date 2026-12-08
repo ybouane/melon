@@ -192,7 +192,8 @@ export function App({ host }: { host: Host }) {
   // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
   useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
   // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
-  const material: Material = background.style === "glass" ? settings.material : "none";
+  // The first-run guide is glass whatever Space look is not set yet (macOS' guide window blurs the desktop too).
+  const material: Material = background.style === "glass" || (welcome && !reducedTransparency) ? settings.material : "none";
   useEffect(() => host.send({ type: "window.material", material }), [host, material]);
   // A Space on a server is brought online when it is opened, and its state is shown in the sidebar.
   useEffect(() => followRemoteStatus(host), [host]);

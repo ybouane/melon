@@ -63,6 +63,10 @@ else
   SSH_OPTS=(-o ConnectTimeout=20 -o LogLevel=ERROR -o BatchMode=yes)
 fi
 
+# When the IPv4 route to the test machine is not usable (a UTM host network moved), MELON_WIN_HOSTNAME in vm.env gives another
+# address (an IPv6 one works) that ssh/scp use instead of the one in MELON_WIN_HOST.
+[ -n "${MELON_WIN_HOSTNAME:-}" ] && SSH_OPTS+=(-o "HostName=${MELON_WIN_HOSTNAME}" -o "HostKeyAlias=${MELON_WIN_HOST#*@}")
+
 win_ssh() {
   [ -n "${MELON_WIN_HOST:-}" ] || die "set MELON_WIN_HOST in tooling/win/vm.env"
   ssh "${SSH_OPTS[@]}" ${MELON_WIN_KEY:+-i "$MELON_WIN_KEY"} "$MELON_WIN_HOST" "$@"
