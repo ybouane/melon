@@ -3021,7 +3021,7 @@ function SetupCard(props: {
         </div>
       )}
       {pl.apiKeyEnv && (
-        <SecretField envName={pl.apiKeyEnv} label="Stored in your Keychain as" onChanged={props.onKeyChanged} />
+        <SecretField envName={pl.apiKeyEnv} label={/Mac/.test(navigator.userAgent) ? "Stored in your Keychain as" : "Stored encrypted on this computer as"} onChanged={props.onKeyChanged} />
       )}
     </div>
   );
