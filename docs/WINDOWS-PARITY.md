@@ -657,9 +657,9 @@ pages (`overlay.set` + backdrop blur); macOS uses child windows/panels with Liqu
 | D-24 | Extensions manage popover | "Extensions" list; empty "No extensions loaded" + "“Load” an unpacked extension folder (with manifest.json)."; Options / Remove | Manage | `--melon-loadext <dir>` | UI/ExtensionsUI.swift:172-220 | Partial | opens chrome://extensions |
 | D-25 | Install from ID / URL prompt | "Install Extension" / "Install from Chrome Web Store" field; Install / Cancel; "Load Unpacked Extension…" folder panel | Controls ▸ More | `--melon-install <id\|url>` | UI/BrowserControls.swift:326-336; UI/ExtensionsUI.swift:233-244 | Done | Install from ID / URL…: Prompts.tsx dialog -> extension.install -> CRX download + CrxInstaller (extension_actions.cc InstallFromWebStore); Load Unpacked existed |
 | D-26 | Extension installed review / error | "“‹name›” was added to Melon": Keep / Remove; "Couldn't install extension": OK | After a Web Store install | `--melon-install <id>` | Browser/WebExtensions.swift:52-56,86-102 | Done | Keep / Remove review with permission warnings, and "Couldn't install extension" (Prompts.tsx) |
-| D-27 | Extension options window | Standalone window | Options | `--melon-loadext` | Browser/WebExtensions.swift:444 | Partial | options page opens in a tab (extension.manage options), not a standalone window |
-| D-28 | Extension side panel | Side-panel window docked over the main window | action / `chrome.sidePanel` | `--melon-test-batch2` | UI/SidePanelWindow.swift:7,28; UI/ExtensionsUI.swift:98 | Missing | |
-| D-29 | Device chooser panel | Glass chooser for Bluetooth/USB/HID/Serial | `requestDevice` | WebUSB/WebHID page | UI/ChooserPanel.swift:10,64; embedder/melon_device_chooser.mm | Missing | Chrome bubbles need a BrowserView anchor |
+| D-27 | Extension options window | Standalone window | Options | `--melon-loadext` | Browser/WebExtensions.swift:444 | Done | The Mac opens the options page as a tab too (WebExtensions.swift:262; its ExtensionOptionsWindow is unused); Windows: Options in the button's menu opens chrome-extension://…/options.html as a tab (verified with the test extension) |
+| D-28 | Extension side panel | Side-panel window docked over the main window | action / `chrome.sidePanel` | `--melon-test-batch2` | UI/SidePanelWindow.swift:7,28; UI/ExtensionsUI.swift:98 | Done | extension_actions.cc SidePanelView (380 wide, 34 header: name + close, #1a1b1e) docked right under the title strip (the window buttons are on the right here); chrome.sidePanel.open, setPanelBehavior openPanelOnActionClick, the button menu's Open/Close Side Panel; verified with a test extension |
+| D-29 | Device chooser panel | Glass chooser for Bluetooth/USB/HID/Serial | `requestDevice` | WebUSB/WebHID page | UI/ChooserPanel.swift:10,64; embedder/melon_device_chooser.mm | Done | shell/device_chooser.cc: Chrome's own ChooserDialogView as a window-modal dialog over the shell window (the bubble needs a Browser's toolbar); WebUSB, WebHID, Serial verified; Bluetooth not testable on the VM (no adapter) |
 | D-30 | Share picker | Share sheet for `navigator.share` / Share… | Page share / menu | `navigator.share` page | UI/BrowserControls.swift:848 | Partial | Windows "Share" copies the URL; needs DataTransferManager |
 | D-31 | Color picker | Native colour panel | `<input type=color>` | `--melon-test-color` | MainWindowController.swift:1745 | Partial | Chrome's Windows chooser; unverified |
 | D-32 | Upload / save file dialog | System open/save panel | file input, Save As | file-input page | embedder/melon_engine.mm:4315 | Partial | Chrome SelectFileDialog; unverified |
@@ -1197,7 +1197,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | K-55 | Customisation: record, remove (Delete), Esc stops, reset one, Reset All, conflict flag, per-command priority (Prefer Melon / Prefer Websites / Use Both — second press within 0.45 s) | — | — | UserDefaults `shortcuts.v1` | Shortcuts.swift:4-29,221-310; UI/ShortcutsSettings.swift:150-170 | Partial | read-only list (SettingsPanel.tsx:665,684) |
 | K-56 | Web-priority routing: Prefer-Websites keys go to the page first and run only if not `preventDefault`ed; Use Both needs a second press | — | — | | MainWindowController.swift:2836-2856 | Done | OnPageKey always consumes Melon keys first |
 | K-57 | Customised keys shown in the menus | — | — | `applyToMenu` | Shortcuts.swift:276-296 | Partial | needs M-0 |
-| K-58 | Extension `chrome.commands` (action command opens the popup at the card's top-right) | per ext | per ext | | MainWindowController.swift:2665-2690 | Missing | extension_actions.cc has no commands |
+| K-58 | Extension `chrome.commands` (action command opens the popup at the card's top-right) | per ext | per ext | | MainWindowController.swift:2665-2690 | Done | FireExtensionCommand (extension_actions.cc): named commands dispatch commands.onCommand, the action command opens the popup from the card's top-right; keys are taken in OnPageKey and the shell UI's PreHandleKeyboardEvent; verified (Ctrl+Shift+Y/U/K) |
 | K-59 | Edit keys reach web views and tools; unhandled ones re-dispatched | ⌘… | Ctrl+… | | AppDelegate.swift:411-421; MainWindowController.swift:2858-2880 | Done | Chromium native |
 | K-60 | ⌃Tab / ⌃⇧Tab MRU switcher; releasing ⌃ commits | ⌃Tab | Ctrl+Tab | | MainWindowController.swift:2795-2799,2821-2825; UI/TabSwitcher.swift | Done | App.tsx:229-252,645-662; shell_view.cc:676 |
 | K-61 | Switcher open: Esc cancels, Return commits, ←/→ step | | | | MainWindowController.swift:2809-2819 | Done | Esc only from UI focus; Return/arrows missing |
@@ -1408,10 +1408,10 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 |---|---|---|---|---|---|
 | F-112 | Toolbar buttons per profile + popup | | UI/ExtensionsUI.swift:10; UI/ExtensionPopupWindow.swift:37 | Done | extension_actions.cc |
 | F-113 | Pin/unpin, manage popover | | Browser/WebExtensions.swift:113-114; UI/ExtensionsUI.swift:172 | Partial | no pin; Manage → chrome://extensions |
-| F-114 | Side panel | | UI/SidePanelWindow.swift:7-100 | Missing | |
+| F-114 | Side panel | | UI/SidePanelWindow.swift:7-100 | Done | see D-28 |
 | F-115 | Install permission dialog, options page | | UI/ExtensionsUI.swift | Partial | unverified |
-| F-116 | Keyboard commands | | engine | Missing | |
-| F-117 | Inspect popup (pinned open) | | UI/ExtensionPopupWindow.swift:26-34 | Missing | |
+| F-116 | Keyboard commands | | engine | Done | see K-58 |
+| F-117 | Inspect popup (pinned open) | | UI/ExtensionPopupWindow.swift:26-34 | Done | right-click in the popup: Reload / Inspect; Inspect pins the popup (no close on focus loss) and opens its developer tools in a window of its own; closing them unpins |
 
 ### 8.14 Page features & Google services
 
