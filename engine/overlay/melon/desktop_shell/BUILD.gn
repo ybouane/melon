@@ -14,7 +14,6 @@ executable("melon_shell_poc") {
   ]
   deps = [
     "//base",
-    "//build/win:default_exe_manifest",
     "//content",
     "//skia",
     "//ui/aura",
@@ -32,6 +31,7 @@ executable("melon_shell_poc") {
   if (is_win) {
     sources += [ "platform/windows/material_win.cc" ]
     deps += [
+      "//build/win:default_exe_manifest",
       "//content:sandbox_helper_win",
       "//sandbox",
     ]
@@ -168,7 +168,14 @@ source_set("melon_desktop") {
     sources += [
       "platform/linux/material_linux.cc",
       "platform/linux/crash_watch_linux.cc",
+      "platform/linux/secret_linux.cc",
       "platform/linux/taskbar_linux.cc",
+      "shell/capture_recorder_linux.cc",
+    ]
+    deps += [
+      "//components/viz/common",
+      "//ui/gfx/x",
+      "//ui/ozone",
     ]
   }
 }
