@@ -88,7 +88,8 @@ class Dock : public DevToolsDock {
 
   bool Open(content::WebContents* inspected,
             views::WebView* view,
-            base::RepeatingClosure closed) {
+            base::RepeatingClosure closed,
+            bool standalone) {
     Profile* profile = Profile::FromBrowserContext(inspected->GetBrowserContext());
     if (!profile || !DevToolsWindow::AllowDevToolsFor(profile, inspected)) {
       return false;
@@ -97,12 +98,13 @@ class Dock : public DevToolsDock {
     {
       // Always docked: a saved "undocked" would lay the front-end out as a window of its own.
       ScopedDictPrefUpdate update(profile->GetPrefs(), prefs::kDevToolsPreferences);
-      update->Set("currentDockState", "\"bottom\"");
+      update->Set("currentDockState", standalone ? "\"undocked\"" : "\"bottom\"");
     }
     GURL url = DevToolsUIBindings::SanitizeFrontendURL(GURL(
         "devtools://devtools/bundled/devtools_app.html?remoteBase=" +
         DevToolsUI::GetRemoteBaseURL().spec() +
-        "&targetType=tab&can_dock=true&panel=elements&dockSide=bottom"));
+        "&targetType=tab&can_dock=" + std::string(standalone ? "false" : "true") +
+        "&panel=elements&dockSide=" + std::string(standalone ? "undocked" : "bottom")));
     front_end_ = content::WebContents::Create(content::WebContents::CreateParams(profile));
     front_end_->SetDelegate(&delegate_);
     front_end_->GetController().LoadURL(url, content::Referrer(),
@@ -128,9 +130,10 @@ class Dock : public DevToolsDock {
 
 std::unique_ptr<DevToolsDock> DevToolsDock::Create(content::WebContents* inspected,
                                                    views::WebView* view,
-                                                   base::RepeatingClosure closed) {
+                                                   base::RepeatingClosure closed,
+                                                   bool standalone) {
   auto dock = std::make_unique<Dock>();
-  if (!dock->Open(inspected, view, std::move(closed))) {
+  if (!dock->Open(inspected, view, std::move(closed), standalone)) {
     return nullptr;
   }
   return dock;

@@ -1,0 +1,7 @@
+<!doctype html><title>Device chooser test</title>
+<body style="font:20px sans-serif;padding:20px">
+<h1>Device chooser</h1>
+<button id=usb onclick="navigator.usb.requestDevice({filters:[]}).then(d=>document.title='usb-'+d.productName,e=>document.title='usb-'+e.name)">WebUSB</button>
+<button id=hid onclick="navigator.hid.requestDevice({filters:[]}).then(d=>document.title='hid-'+d.length,e=>document.title='hid-'+e.name)">WebHID</button>
+<button id=serial onclick="navigator.serial.requestPort({}).then(d=>document.title='serial-ok',e=>document.title='serial-'+e.name)">Serial</button>
+<button id=bt onclick="navigator.bluetooth.requestDevice({acceptAllDevices:true}).then(d=>document.title='bt-'+d.name,e=>document.title='bt-'+e.name)">Bluetooth</button>

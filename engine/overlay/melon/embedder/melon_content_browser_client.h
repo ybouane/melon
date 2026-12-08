@@ -58,6 +58,9 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
       content::GuestPageHolder* guest_page_holder,
       content::LoginDelegate::LoginAuthRequiredCallback auth_required_callback) override;
 
+#endif  // BUILDFLAG(IS_MAC)
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   // Device choosers (WebUSB/HID/Serial/Bluetooth): Chrome's delegates with a native AppKit picker
   // instead of the Browser-anchored Views bubble. See melon_device_chooser.h.
   content::UsbDelegate* GetUsbDelegate() override;
@@ -70,7 +73,7 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
   std::unique_ptr<content::HidDelegate> hid_delegate_;
   std::unique_ptr<content::SerialDelegate> serial_delegate_;
   std::unique_ptr<content::BluetoothDelegate> bluetooth_delegate_;
-#endif  // BUILDFLAG(IS_MAC)
+#endif
 };
 
 }  // namespace melon
