@@ -81,6 +81,8 @@ class Capture {
   // The Space and theme of the tab the capture started from, for the studio tool (its page context).
   std::string context_;
   std::string record_page_;
+  // Linux: the page being recorded (a tab recording shows it).
+  base::WeakPtr<content::WebContents> record_tab_;
   std::string record_scope_;
   // What is recorded, in screen pixels (a window's, where it was when it started).
   gfx::Rect record_rect_;

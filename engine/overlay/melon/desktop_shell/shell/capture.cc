@@ -46,8 +46,10 @@
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/view.h"
+#include "ui/views/window/client_view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
@@ -416,6 +418,35 @@ void Capture::CaptureWindow(const std::string& page) {
     // The editor keeps the window's round corners (what is outside them on screen is not the window).
     OpenShot(page, "window", std::move(png), CornerRadiusOf(hwnd));
   }
+#elif BUILDFLAG(IS_LINUX)
+  // The window as the compositor composes it (Wayland lets a program read nothing of the desktop): its client area with its
+  // transparency, so the editor puts its backdrop behind the rounded, glass window as on the Mac.
+  views::Widget* widget = shell_->GetWidget();
+  ui::Compositor* compositor = widget ? widget->GetCompositor() : nullptr;
+  if (!compositor || !compositor->root_layer() || !widget->client_view()) {
+    return;
+  }
+  const gfx::Rect client = widget->client_view()->ConvertRectToWidget(widget->client_view()->GetLocalBounds());
+  const float scale = compositor->device_scale_factor();
+  const bool square = widget->IsMaximized() || widget->IsFullscreen();
+  auto request = std::make_unique<viz::CopyOutputRequest>(
+      viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
+      base::BindOnce(
+          [](base::WeakPtr<Capture> self, std::string page, int radius, std::unique_ptr<viz::CopyOutputResult> result) {
+            if (!self || !result || result->IsEmpty()) {
+              return;
+            }
+            auto scoped = result->ScopedAccessSkBitmap();
+            std::optional<std::vector<uint8_t>> png =
+                gfx::PNGCodec::EncodeBGRASkBitmap(scoped.GetOutScopedBitmap(), /*discard_transparency=*/false);
+            if (png) {
+              self->OpenShot(page, "window", std::string(png->begin(), png->end()), radius);
+            }
+          },
+          weak_factory_.GetWeakPtr(), page, square ? 0 : static_cast<int>(12 * scale)));
+  request->set_area(gfx::ScaleToEnclosingRect(client, scale));
+  compositor->ScheduleFullRedraw();
+  compositor->root_layer()->RequestCopyOfOutput(std::move(request));
 #endif
 }
 
@@ -489,6 +520,25 @@ void Capture::StartRecording(const std::string& scope,
     return;
   }
   RecordScreen(false);
+#elif BUILDFLAG(IS_LINUX)
+  views::Widget* widget = shell_->GetWidget();
+  if (!widget) {
+    return;
+  }
+  record_scope_ = scope;
+  record_page_ = page;
+  record_tab_ = contents->GetWeakPtr();
+  record_tint_.clear();
+  record_radius_ = scope == "window" && !widget->IsMaximized() ? 12 : 0;
+  if (camera) {
+    const std::string* name = camera->FindString("camera");
+    const std::string* mic = camera->FindString("mic");
+    camera_ = std::make_unique<CameraBubble>(contents->GetBrowserContext(), widget->GetNativeWindow(),
+                                             name ? *name : std::string(), mic ? *mic : std::string(),
+                                             base::BindOnce(&Capture::RecordScreen, weak_factory_.GetWeakPtr()));
+    return;
+  }
+  RecordScreen(false);
 #else
   ShowError("Screen recording isn't available here.");
 #endif
@@ -548,6 +598,35 @@ void Capture::RecordScreen(bool with_camera) {
     recorder_->Start(record_scope_ == "window" ? hwnd : nullptr, record_rect_, ScreenRecorder::NewPath(),
                      std::move(started));
   }
+#elif BUILDFLAG(IS_LINUX)
+  if (!with_camera && camera_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(camera_));
+  }
+  views::Widget* widget = shell_->GetWidget();
+  if (!widget || recorder_ || !record_tab_) {
+    return;
+  }
+  // The stop HUD first, as on the Mac; this program cannot keep it out of a screen recording, so it is out of a tab's.
+  hud_ = std::make_unique<CaptureHud>(widget->GetNativeWindow(),
+                                      base::BindRepeating(&Capture::StopRecording, weak_factory_.GetWeakPtr()));
+  recorder_ = std::make_unique<ScreenRecorder>();
+  SendRecording(true);
+  recorder_->StartLinux(
+      record_tab_->GetBrowserContext(), record_scope_, record_tab_.get(),
+      widget->GetNativeWindow(), ScreenRecorder::NewPath(),
+      base::BindOnce(
+          [](base::WeakPtr<Capture> self, std::string error) {
+            if (!self || error.empty()) {
+              return;
+            }
+            LOG(ERROR) << "[Melon] recording: couldn't start: " << error;
+            self->hud_.reset();
+            self->recorder_.reset();
+            self->camera_.reset();
+            self->SendRecording(false);
+            self->ShowError("Couldn't start recording (" + error + ").");
+          },
+          weak_factory_.GetWeakPtr()));
 #endif
 }
 
@@ -616,7 +695,7 @@ std::string Capture::CameraPlace() const {
 }
 
 void Capture::StopRecording() {
-#if BUILDFLAG(IS_WIN)
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   if (!recorder_) {
     return;
   }
@@ -679,6 +758,7 @@ void Capture::OnRecordingStopped() {
   auto open = base::BindOnce(
       [](base::WeakPtr<Capture> self, base::FilePath path, std::string tail, std::optional<std::string> reply) {
         const std::string id = IdOf(reply);
+        LOG(INFO) << "[Melon] recording: " << path << " -> clip " << (id.empty() ? "none" : id);
         if (!self) {
           return;
         }

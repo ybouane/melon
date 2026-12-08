@@ -14,11 +14,17 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
 
 class SkBitmap;
+
+namespace content {
+class BrowserContext;
+class WebContents;
+}  // namespace content
 
 namespace base {
 class SequencedTaskRunner;
@@ -49,6 +55,17 @@ class ScreenRecorder {
                     const base::FilePath& path,
                     base::OnceCallback<void(std::string error)> started);
   void PushFrame(const SkBitmap& frame);
+#if BUILDFLAG(IS_LINUX)
+  // Linux: records through Chrome's own capture (a small page of the app asks for the stream and MediaRecorder writes it,
+  // WebM): `scope` "tab" the page of `tab` (nothing to ask), "window" this window, "display" the screen (Wayland: the
+  // desktop's own picker asks once, as for any browser). `started` gets "" or why it couldn't start.
+  void StartLinux(content::BrowserContext* context,
+                  const std::string& scope,
+                  content::WebContents* tab,
+                  gfx::NativeWindow window,
+                  const base::FilePath& path,
+                  base::OnceCallback<void(std::string error)> started);
+#endif
   // When the first frame was taken (the camera's clip is placed against it).
   base::Time start_time() const { return start_time_; }
 

@@ -1,13 +1,477 @@
-// Screen recording is not on Linux yet (it needs the desktop portal and PipeWire): capture.cc only starts a recorder on
-// Windows. This keeps the shared types defined.
+// Screen recording on Linux. A small page of the app (chrome://melon-screenrec, like the camera bubble's) records with
+// MediaRecorder (H.264 in .mp4, like the other platforms) and hands its chunks to this program, which writes the file.
+// What it records: the screen is Chromium's own capture (X11, or Wayland through the ScreenCast portal and PipeWire);
+// a tab and the Melon window are read here (the page's surface, the compositor's output) and drawn into the recording.
+#include <map>
+#include <memory>
+#include <utility>
+
+#include "base/base64.h"
+#include "base/containers/span.h"
+#include "base/files/file.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/logging.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "ui/base/page_transition_types.h"
+#include "content/public/browser/web_contents.h"
+#include "base/memory/ref_counted_memory.h"
+#include "base/no_destructor.h"
+#include "base/path_service.h"
+#include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/thread_pool.h"
+#include "base/threading/sequence_bound.h"
+#include "base/timer/timer.h"
+#include "chrome/common/chrome_paths.h"
+#include "content/public/browser/browser_context.h"
+#include "content/public/browser/desktop_media_id.h"
+#include "content/public/browser/desktop_streams_registry.h"
+#include "content/public/browser/media_stream_request.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
+#include "content/public/browser/web_ui.h"
+#include "content/public/browser/web_ui_controller.h"
+#include "content/public/browser/web_ui_data_source.h"
+#include "content/public/browser/webui_config.h"
+#include "content/public/browser/webui_config_map.h"
+#include "content/public/common/url_constants.h"
 #include "melon/desktop_shell/shell/capture_recorder.h"
+#include "third_party/blink/public/common/mediastream/media_stream_request.h"
+#include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/aura/window.h"
+#include "ui/gfx/codec/jpeg_codec.h"
+#include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/window/client_view.h"
+#include "ui/compositor/compositor.h"
+#include "ui/compositor/layer.h"
+#include "components/viz/common/frame_sinks/copy_output_request.h"
+#include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "content/public/browser/render_widget_host_view.h"
+#include <optional>
+#include <vector>
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace melon {
 
-class ScreenRecorder::Worker {};
+namespace {
+
+constexpr char kHost[] = "melon-screenrec";
+
+constexpr char kHtml[] = R"(<!doctype html><html><head><meta charset="utf-8"></head><body><script src="rec.js"></script></body></html>)";
+
+// Asks for the stream the browser registered for this page, records it at 30 fps, and sends the file's pieces back.
+constexpr char kJs[] = R"(const send = (m) => chrome.send('screenrec', [m]);
+// H.264 in MP4, like the other platforms' recordings (the editor decodes and exports from it).
+const TYPES = ['video/mp4;codecs=avc1', 'video/mp4'];
+let recorder = null;
+let stream = null;
+let chain = Promise.resolve();
+const begin = (s) => {
+  stream = s;
+  const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 });
+  recorder.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
+    const blob = e.data;
+    chain = chain.then(() => new Promise((done) => {
+      const r = new FileReader();
+      r.onload = () => {
+        const url = String(r.result);
+        send({ type: 'chunk', data: url.slice(url.indexOf(';base64,') + 8) });
+        done();
+      };
+      r.onerror = () => done();
+      r.readAsDataURL(blob);
+    }));
+  };
+  recorder.onstop = () => {
+    chain = chain.then(() => send({ type: 'done' }));
+    stream.getTracks().forEach((t) => t.stop());
+  };
+  recorder.start(1000);
+  send({ type: 'started', at: Date.now() });
+};
+// A stream the browser registered (the screen).
+window.melonRecStart = async (id, kind) => {
+  try {
+    begin(await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: kind, chromeMediaSourceId: id, maxFrameRate: 30 } },
+    }));
+  } catch (e) {
+    send({ type: 'error', why: String((e && (e.name || e.message)) || e) });
+  }
+};
+// Frames the browser reads from the page or the window and hands over as JPEGs, drawn on a canvas that is recorded.
+let canvas = null;
+let ctx = null;
+let busy = false;
+window.melonRecFrame = async (b64) => {
+  if (busy) return;
+  busy = true;
+  try {
+    const blob = await (await fetch('data:image/jpeg;base64,' + b64)).blob();
+    const bitmap = await createImageBitmap(blob);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.width = bitmap.width & ~1;
+      canvas.height = bitmap.height & ~1;
+      ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      begin(canvas.captureStream(30));
+    } else {
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    }
+    bitmap.close();
+  } catch (e) {
+    if (!canvas) send({ type: 'error', why: String((e && (e.name || e.message)) || e) });
+  }
+  busy = false;
+};
+window.melonRecStop = () => {
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+  else send({ type: 'done' });
+};
+send({ type: 'ready' });
+)";
+
+std::string FileOf(const std::string& path) {
+  return path.substr(0, path.find_first_of("?#"));
+}
+
+}  // namespace
+
+class ScreenRecorder::Worker : public content::WebContentsDelegate {
+ public:
+  class Writer {
+   public:
+    explicit Writer(const base::FilePath& path) : file_(path, base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_WRITE) {}
+    void Append(std::string bytes) {
+      if (file_.IsValid() && !file_.WriteAtCurrentPosAndCheck(base::as_byte_span(bytes))) {
+        file_.Close();
+      }
+    }
+    void Close() { file_.Close(); }
+
+   private:
+    base::File file_;
+  };
+
+  static std::map<content::WebContents*, Worker*>& All() {
+    static base::NoDestructor<std::map<content::WebContents*, Worker*>> all;
+    return *all;
+  }
+
+  using Grab = base::RepeatingCallback<void(base::OnceCallback<void(SkBitmap)>)>;
+
+  // `grab`, when set, reads the pictures to record (a tab, the window); else `source` is a stream Chromium captures itself.
+  Worker(content::BrowserContext* context,
+         content::DesktopMediaID source,
+         Grab grab,
+         const base::FilePath& path,
+         base::OnceCallback<void(std::string)> started)
+      : source_(source), grab_(std::move(grab)), path_(path), started_(std::move(started)) {
+    writer_ = base::SequenceBound<Writer>(
+        base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE}), path_);
+    contents_ = content::WebContents::Create(content::WebContents::CreateParams(context));
+    contents_->SetDelegate(this);
+    All()[contents_.get()] = this;
+    contents_->GetController().LoadURL(GURL("chrome://melon-screenrec/"), content::Referrer(),
+                                       ui::PAGE_TRANSITION_AUTO_TOPLEVEL, std::string());
+    timeout_.Start(FROM_HERE, base::Seconds(120), base::BindOnce(&Worker::Started, base::Unretained(this), "timed out"));
+  }
+  ~Worker() override { All().erase(contents_.get()); }
+
+  void Attach(content::WebUI* web_ui) { web_ui_ = web_ui; }
+  base::Time started_at() const { return started_at_; }
+  const base::FilePath& path() const { return path_; }
+
+  void Stop(base::OnceCallback<void(base::FilePath, std::string)> done) {
+    done_ = std::move(done);
+    pump_.Stop();
+    if (web_ui_) {
+      web_ui_->CallJavascriptFunctionUnsafe("melonRecStop");
+    }
+    timeout_.Start(FROM_HERE, base::Seconds(5), base::BindOnce(&Worker::Finished, base::Unretained(this)));
+  }
+
+  void OnMessage(const base::ListValue& args) {
+    const base::DictValue* message = args.size() == 1 ? args[0].GetIfDict() : nullptr;
+    const std::string* type = message ? message->FindString("type") : nullptr;
+    if (!type) {
+      return;
+    }
+    if (*type == "ready" && grab_) {
+      pump_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps, base::BindRepeating(&Worker::Pump, base::Unretained(this)));
+    } else if (*type == "ready") {
+      // The stream the page may ask for: registered for this frame, once.
+      content::RenderFrameHost* frame = contents_->GetPrimaryMainFrame();
+      // A tab is read by tab capture (no prompt, the page's own pixels); the window and the screen by desktop capture.
+      const bool tab = source_.type == content::DesktopMediaID::TYPE_WEB_CONTENTS;
+      const std::string id = content::DesktopStreamsRegistry::GetInstance()->RegisterStream(
+          frame->GetProcess()->GetDeprecatedID(), frame->GetRoutingID(), frame->GetLastCommittedOrigin(), source_,
+          tab ? content::kRegistryStreamTypeTab : content::kRegistryStreamTypeDesktop);
+      web_ui_->CallJavascriptFunctionUnsafe("melonRecStart", base::Value(id), base::Value(tab ? "tab" : "desktop"));
+    } else if (*type == "started") {
+      started_at_ = base::Time::FromMillisecondsSinceUnixEpoch(message->FindDouble("at").value_or(0));
+      Started(std::string());
+    } else if (*type == "error") {
+      const std::string* why = message->FindString("why");
+      Started(why ? *why : std::string("unknown"));
+    } else if (*type == "chunk") {
+      const std::string* data = message->FindString("data");
+      std::string bytes;
+      if (data && base::Base64Decode(*data, &bytes) && !bytes.empty()) {
+        written_ += static_cast<int64_t>(bytes.size());
+        writer_.AsyncCall(&Writer::Append).WithArgs(std::move(bytes));
+      }
+    } else if (*type == "done") {
+      Finished();
+    }
+  }
+
+  // content::WebContentsDelegate: the app's own page may record what the browser registered for it.
+  void RequestMediaAccessPermission(content::WebContents*,
+                                    const content::MediaStreamRequest& request,
+                                    content::MediaResponseCallback callback) override {
+    blink::mojom::StreamDevicesSet set;
+    set.stream_devices.emplace_back(blink::mojom::StreamDevices::New());
+    const bool ok = (request.video_type == blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE ||
+                     request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) &&
+                    !request.requested_video_device_ids.empty();
+    if (ok) {
+      set.stream_devices[0]->video_device =
+          blink::MediaStreamDevice(request.video_type, request.requested_video_device_ids[0], "Screen");
+    }
+    std::move(callback).Run(set,
+                            ok ? blink::mojom::MediaStreamRequestResult::OK
+                               : blink::mojom::MediaStreamRequestResult::NOT_SUPPORTED,
+                            nullptr);
+  }
+  bool CheckMediaAccessPermission(content::RenderFrameHost*, const url::Origin&, blink::mojom::MediaStreamType) override {
+    return true;
+  }
+
+ private:
+  // One picture at a time, at the frame rate or slower: JPEG, to the page, which draws it.
+  void Pump() {
+    if (pending_ || !web_ui_ || done_) {
+      return;
+    }
+    pending_ = true;
+    grab_.Run(base::BindOnce(
+        [](base::WeakPtr<Worker> self, SkBitmap bitmap) {
+          if (!self) {
+            return;
+          }
+          self->pending_ = false;
+          if (bitmap.drawsNothing() || !self->web_ui_) {
+            return;
+          }
+          std::optional<std::vector<uint8_t>> jpeg = gfx::JPEGCodec::Encode(bitmap, 88);
+          if (jpeg) {
+            self->web_ui_->CallJavascriptFunctionUnsafe("melonRecFrame", base::Value(base::Base64Encode(*jpeg)));
+          }
+        },
+        weak_factory_.GetWeakPtr()));
+  }
+
+  void Started(const std::string& error) {
+    timeout_.Stop();
+    if (started_) {
+      std::move(started_).Run(error);
+    }
+  }
+  void Finished() {
+    timeout_.Stop();
+    pump_.Stop();
+    if (!done_) {
+      return;
+    }
+    writer_.AsyncCall(&Writer::Close).Then(base::BindOnce(
+        [](base::WeakPtr<Worker> self) {
+          if (!self || !self->done_) {
+            return;
+          }
+          if (self->written_ > 0) {
+            std::move(self->done_).Run(self->path_, std::string());
+          } else {
+            std::move(self->done_).Run(base::FilePath(), "nothing was recorded");
+          }
+        },
+        weak_factory_.GetWeakPtr()));
+  }
+
+  content::DesktopMediaID source_;
+  Grab grab_;
+  base::RepeatingTimer pump_;
+  bool pending_ = false;
+  base::FilePath path_;
+  base::OnceCallback<void(std::string)> started_;
+  base::OnceCallback<void(base::FilePath, std::string)> done_;
+  base::SequenceBound<Writer> writer_;
+  std::unique_ptr<content::WebContents> contents_;
+  raw_ptr<content::WebUI> web_ui_ = nullptr;
+  base::OneShotTimer timeout_;
+  base::Time started_at_;
+  int64_t written_ = 0;
+  base::WeakPtrFactory<Worker> weak_factory_{this};
+};
+
+namespace {
+
+class RecorderUI : public content::WebUIController {
+ public:
+  explicit RecorderUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
+    content::WebUIDataSource* source =
+        content::WebUIDataSource::CreateAndAdd(web_ui->GetWebContents()->GetBrowserContext(), kHost);
+    source->SetRequestFilter(
+        base::BindRepeating([](const std::string& path) {
+          const std::string file = FileOf(path);
+          return file.empty() || file == "index.html" || file == "rec.js";
+        }),
+        base::BindRepeating([](const std::string& path, content::WebUIDataSource::GotDataCallback done) {
+          std::string body = FileOf(path) == "rec.js" ? kJs : kHtml;
+          std::move(done).Run(base::MakeRefCounted<base::RefCountedString>(std::move(body)));
+        }));
+    auto it = ScreenRecorder::Worker::All().find(web_ui->GetWebContents());
+    if (it == ScreenRecorder::Worker::All().end()) {
+      return;
+    }
+    it->second->Attach(web_ui);
+    web_ui->RegisterMessageCallback("screenrec", base::BindRepeating(
+                                                     [](content::WebContents* contents, const base::ListValue& args) {
+                                                       auto it = ScreenRecorder::Worker::All().find(contents);
+                                                       if (it != ScreenRecorder::Worker::All().end()) {
+                                                         it->second->OnMessage(args);
+                                                       }
+                                                     },
+                                                     web_ui->GetWebContents()));
+  }
+};
+
+class RecorderUIConfig : public content::WebUIConfig {
+ public:
+  RecorderUIConfig() : content::WebUIConfig(content::kChromeUIScheme, kHost) {}
+  std::unique_ptr<content::WebUIController> CreateWebUIController(content::WebUI* web_ui, const GURL&) override {
+    return std::make_unique<RecorderUI>(web_ui);
+  }
+};
+
+}  // namespace
 
 ScreenRecorder::ScreenRecorder() = default;
 ScreenRecorder::~ScreenRecorder() = default;
+
+// static
+base::FilePath ScreenRecorder::NewPath() {
+  base::FilePath dir;
+  if (!base::PathService::Get(chrome::DIR_USER_VIDEOS, &dir) || !base::CreateDirectory(dir)) {
+    base::GetTempDir(&dir);
+  }
+  base::Time::Exploded t;
+  base::Time::Now().LocalExplode(&t);
+  return base::GetUniquePath(dir.AppendASCII(base::StringPrintf("Melon Recording %04d-%02d-%02d at %02d.%02d.%02d.mp4",
+                                                                 t.year, t.month, t.day_of_month, t.hour, t.minute,
+                                                                 t.second)));
+}
+
+void ScreenRecorder::StartLinux(content::BrowserContext* context,
+                                const std::string& scope,
+                                content::WebContents* tab,
+                                gfx::NativeWindow window,
+                                const base::FilePath& path,
+                                base::OnceCallback<void(std::string error)> started) {
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    content::WebUIConfigMap::GetInstance().AddWebUIConfig(std::make_unique<RecorderUIConfig>());
+  }
+  content::DesktopMediaID source;
+  Worker::Grab grab;
+  if (scope == "display") {
+    // Chromium's own screen capture (X11; on Wayland the desktop's ScreenCast portal, which Chromium asks once).
+    source = content::DesktopMediaID(content::DesktopMediaID::TYPE_SCREEN, -1 /* the whole desktop */);
+  } else if (scope == "window" && window) {
+    // The window as the compositor composes it, read here and drawn into the recording.
+    grab = base::BindRepeating(
+        [](base::WeakPtr<views::Widget> widget, base::OnceCallback<void(SkBitmap)> done) {
+          ui::Compositor* compositor = widget ? widget->GetCompositor() : nullptr;
+          if (!compositor || !compositor->root_layer() || !widget->client_view()) {
+            std::move(done).Run(SkBitmap());
+            return;
+          }
+          auto request = std::make_unique<viz::CopyOutputRequest>(
+              viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
+              base::BindOnce(
+                  [](base::OnceCallback<void(SkBitmap)> done, std::unique_ptr<viz::CopyOutputResult> result) {
+                    SkBitmap bitmap;
+                    if (result && !result->IsEmpty()) {
+                      auto scoped = result->ScopedAccessSkBitmap();
+                      bitmap.allocPixels(scoped.GetOutScopedBitmap().info());
+                      scoped.GetOutScopedBitmap().readPixels(bitmap.pixmap(), 0, 0);
+                    }
+                    std::move(done).Run(std::move(bitmap));
+                  },
+                  std::move(done)));
+          const gfx::Rect client = widget->client_view()->ConvertRectToWidget(widget->client_view()->GetLocalBounds());
+          request->set_area(gfx::ScaleToEnclosingRect(client, compositor->device_scale_factor()));
+          compositor->root_layer()->RequestCopyOfOutput(std::move(request));
+        },
+        views::Widget::GetWidgetForNativeWindow(window)->GetWeakPtr());
+  } else if (tab) {
+    // The page as it shows, read from its view.
+    grab = base::BindRepeating(
+        [](base::WeakPtr<content::WebContents> contents, base::OnceCallback<void(SkBitmap)> done) {
+          content::RenderWidgetHostView* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+          if (!view || !view->IsSurfaceAvailableForCopy()) {
+            std::move(done).Run(SkBitmap());
+            return;
+          }
+          view->CopyFromSurface(gfx::Rect(), gfx::Size(), base::Seconds(1),
+                                base::BindOnce(
+                                    [](base::OnceCallback<void(SkBitmap)> done, const content::CopyFromSurfaceResult& result) {
+                                      std::move(done).Run(result.has_value() ? result->bitmap : SkBitmap());
+                                    },
+                                    std::move(done)));
+        },
+        tab->GetWeakPtr());
+  } else {
+    std::move(started).Run("nothing to record");
+    return;
+  }
+  path_ = path;
+  worker_ = std::make_unique<Worker>(context, source, std::move(grab), path, base::BindOnce(
+      [](base::WeakPtr<ScreenRecorder> self, base::OnceCallback<void(std::string)> started, std::string error) {
+        if (self && error.empty()) {
+          self->start_time_ = self->worker_->started_at();
+        }
+        std::move(started).Run(error);
+      },
+      weak_factory_.GetWeakPtr(), std::move(started)));
+}
+
+void ScreenRecorder::Stop(base::OnceCallback<void(base::FilePath path, std::string error)> done) {
+  if (!worker_) {
+    std::move(done).Run(base::FilePath(), "not recording");
+    return;
+  }
+  // The worker outlives this object (the caller drops the recorder at once; the page finishes the file a moment later).
+  Worker* raw = worker_.get();
+  raw->Stop(base::BindOnce(
+      [](std::unique_ptr<Worker> owned, base::OnceCallback<void(base::FilePath, std::string)> done, base::FilePath path,
+         std::string error) {
+        std::move(done).Run(path, error);
+        base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(owned));
+      },
+      std::move(worker_), std::move(done)));
+}
 
 }  // namespace melon
