@@ -48,7 +48,7 @@ input:focus-visible {
 .shell {
   display: grid;
   /* The sidebar's width is the one it was dragged to (Sidebar.tsx). */
-  grid: 48px 1fr / var(--sidebar-w, 240px) 1fr;
+  grid: 48px minmax(0, 1fr) / var(--sidebar-w, 240px) minmax(0, 1fr);
   color: var(--text);
   /* The native material shows through; the Space's color tints it. */
 }
