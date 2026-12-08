@@ -26,14 +26,16 @@ function State($label) {
     $r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top), [Drive.N]::IsZoomed((Handle)), [Drive.N]::IsIconic((Handle)),
     ([Drive.N]::GetForegroundWindow() -eq (Handle)), [Drive.N]::GetDpiForWindow((Handle)))
 }
-function Move-To($x, $y) { $r = Rect; [void][Drive.N]::SetCursorPos($r.Left + $x, $r.Top + $y); Start-Sleep -Milliseconds 80 }
+# Scenario coordinates are physical pixels at 100% scale: on a scaled display (200% = 192 dpi) they are multiplied by the window's scale.
+function Zoom { $d = [Drive.N]::GetDpiForWindow((Handle)); if ($d -gt 0) { $d / 96.0 } else { 1.0 } }
+function Move-To($x, $y) { $r = Rect; $z = Zoom; [void][Drive.N]::SetCursorPos($r.Left + [int]($x * $z), $r.Top + [int]($y * $z)); Start-Sleep -Milliseconds 80 }
 function Click($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 400 }
 function Wheel($x, $y, $notches) { Move-To $x $y; [Drive.N]::mouse_event(0x800, 0, 0, (-120 * $notches), 0); Start-Sleep -Milliseconds 300 }
 function RightClick($x, $y) { Move-To $x $y; [Drive.N]::mouse_event(8, 0, 0, 0, 0); Start-Sleep -Milliseconds 40; [Drive.N]::mouse_event(16, 0, 0, 0, 0); Start-Sleep -Milliseconds 500 }
 function DoubleClick($x, $y) { Move-To $x $y; foreach ($i in 1..2) { [Drive.N]::mouse_event(2, 0, 0, 0, 0); [Drive.N]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -Milliseconds 60 }; Start-Sleep -Milliseconds 600 }
 # Press at (x, y), move by (dx, dy) in steps, release. The rect is read once: the window itself may be what moves.
 function Drag([int]$x, [int]$y, [int]$dx, [int]$dy) {
-  $r = Rect; $sx = $r.Left + $x; $sy = $r.Top + $y
+  $r = Rect; $z = Zoom; $sx = $r.Left + [int]($x * $z); $sy = $r.Top + [int]($y * $z); $dx = [int]($dx * $z); $dy = [int]($dy * $z)
   [void][Drive.N]::SetCursorPos($sx, $sy); Start-Sleep -Milliseconds 150
   [Drive.N]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 120
   foreach ($i in 1..12) { [void][Drive.N]::SetCursorPos($sx + [int]($dx * $i / 12), $sy + [int]($dy * $i / 12)); [Drive.N]::mouse_event(1, 0, 0, 0, 0); Start-Sleep -Milliseconds 40 }

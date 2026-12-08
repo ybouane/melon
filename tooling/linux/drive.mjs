@@ -6,7 +6,8 @@ const base = `http://127.0.0.1:${port}`;
 const targets = await (await fetch(`${base}/json`)).json();
 // MELON_CDP_URL picks a window (e.g. "window=private"); the default is the first normal window.
 const shells = targets.filter((t) => t.type === "page" && t.url.startsWith("chrome://melon-shell"));
-const page = process.env.MELON_CDP_URL ? shells.find((t) => t.url.includes(process.env.MELON_CDP_URL)) : shells.find((t) => !t.url.includes("window=")) ?? shells[0];
+// MELON_CDP_PAGE=<substring of url or title> drives a page target instead (a web page or a tool tab); MELON_GESTURE=1 evaluates as a user gesture.
+const page = process.env.MELON_CDP_PAGE ? targets.find((t) => t.type === "page" && (t.url + t.title).includes(process.env.MELON_CDP_PAGE)) : process.env.MELON_CDP_URL ? shells.find((t) => t.url.includes(process.env.MELON_CDP_URL)) : shells.find((t) => !t.url.includes("window=")) ?? shells[0];
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === "targets") { console.log(targets.map((t) => `${t.type}\t${t.title}\t${t.url}`).join("\n")); process.exit(0); }
 if (!page) throw new Error("no shell page");
@@ -17,7 +18,7 @@ ws.onmessage = (m) => { const d = JSON.parse(m.data); wait.get(d.id)?.(d); };
 const send = (method, params = {}) => new Promise((r) => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
 const mouse = async (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...extra });
 if (cmd === "eval") {
-  const r = await send("Runtime.evaluate", { expression: args[0], awaitPromise: true, returnByValue: true });
+  const r = await send("Runtime.evaluate", { expression: args[0], awaitPromise: true, returnByValue: true, userGesture: process.env.MELON_GESTURE === "1" });
   console.log(JSON.stringify(r.result?.result?.value ?? r.result));
 } else if (cmd === "click") {
   const [x, y] = args.map(Number);
