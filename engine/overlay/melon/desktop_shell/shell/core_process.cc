@@ -1,6 +1,7 @@
 #include "melon/desktop_shell/shell/core_process.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -17,6 +18,8 @@
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/process/launch.h"
+#include "base/process/process.h"
+#include "base/process/process_handle.h"
 #include "base/rand_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -244,6 +247,12 @@ base::Process Launch(const std::string& pipe) {
   return process;
 }
 
+// The Core's process id while it runs (read on the UI thread at quit, written by the thread that waits for it).
+std::atomic<base::ProcessId>& CorePid() {
+  static std::atomic<base::ProcessId> pid{base::kNullProcessId};
+  return pid;
+}
+
 std::string& PipeName() {
   static base::NoDestructor<std::string> name;
   return *name;
@@ -264,7 +273,9 @@ void LaunchSupervised() {
             base::Process process = Launch(pipe);
             int code = -1;
             if (process.IsValid()) {
+              CorePid().store(process.Pid());
               process.WaitForExit(&code);
+              CorePid().store(base::kNullProcessId);
             }
             ui->PostTask(FROM_HERE, base::BindOnce(&Exited, code));
           },
@@ -315,6 +326,15 @@ void RetryCore() {
 
 void StopCore() {
   Core().stopping = true;
+  // The thread waiting for the Core would otherwise hold the program open at quit (the thread pool waits for it, and the Core
+  // only leaves when its parent does).
+  const base::ProcessId pid = CorePid().load();
+  if (pid != base::kNullProcessId) {
+    base::Process core = base::Process::Open(pid);
+    if (core.IsValid()) {
+      core.Terminate(0, /*wait=*/false);
+    }
+  }
 }
 
 void CallCore(const std::string& method,
