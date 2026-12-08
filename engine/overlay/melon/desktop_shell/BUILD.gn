@@ -102,6 +102,7 @@ source_set("melon_desktop") {
     "shell/settings_prefs.h",
     "shell/permissions.h",
     "shell/host_browser.h",
+    "shell/device_chooser.cc",
     "shell/devtools_dock.cc",
     "shell/devtools_dock.h",
     "shell/shell_ui.cc",

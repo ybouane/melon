@@ -31,7 +31,7 @@ const hostOf = (url?: string) => {
   }
 };
 import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
-import { useCloudSync } from "./Sync.js";
+import { useCloudSession, useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
@@ -140,6 +140,7 @@ export function App({ host }: { host: Host }) {
   const { settings, change } = useSettings(keepMaterial, host);
   const { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command, discard, answerDiscard } = useShell(host, spaces, settings.archiveHours);
   useCloudSync(host, tabs, spaces, dispatch, reload);
+  useCloudSession(host, spaces);
   // A Favorite's or pinned tab keeps its page: the engine opens a link to another site in Little Melon (macOS keepsHomePage).
   const homeSent = useRef(new Map<string, boolean>());
   useEffect(() => {
@@ -871,6 +872,10 @@ const PAGE_RADIUS = settings.pageCorners;
           pages={pages}
           extensions={(activeId && extensions[activeId]) || []}
           runExtension={(id, rect) => activeId && command({ type: "extension.act", page: activeId, id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
+          extensionMenu={(id, e) => {
+            const x = activeId ? (extensions[activeId] ?? []).find((y) => y.id === id) : undefined;
+            if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x));
+          }}
           openExtensions={() => openTab("chrome://extensions", "tab")}
           dragging={setDragTab}
           mute={(id, muted) => command({ type: "page.mute", page: id, muted })}
@@ -1064,7 +1069,7 @@ const PAGE_RADIUS = settings.pageCorners;
       ))}
       {showSettings && !bar && (
         <>
-          <div className="scrim" onPointerDown={() => setShowSettings(false)} />
+          <div className="scrim sheet-dim" onPointerDown={() => setShowSettings(false)} />
           <SettingsPanel
             ref={card}
             initialPane={settingsPane}

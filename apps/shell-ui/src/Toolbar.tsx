@@ -25,6 +25,8 @@ interface Props {
   downloads: readonly DownloadState[];
   extensions: readonly { id: string; name: string; icon: string }[];
   runExtension(id: string, at: DOMRect): void;
+  /** An extension button's right-click menu (Open Side Panel, Options, Remove). */
+  extensionMenu?(id: string, e: React.MouseEvent<HTMLElement>): void;
   showControls(): void;
   showDownloads(): void;
   editAddress(): void;
@@ -258,7 +260,7 @@ export function Toolbar(props: Props) {
       {props.extensions.length > 0 && (
         <div className="extensions">
           {props.extensions.map((x) => (
-            <button key={x.id} title={x.name} aria-label={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}>
+            <button key={x.id} title={x.name} aria-label={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())} onContextMenu={(e) => { e.preventDefault(); props.extensionMenu?.(x.id, e); }}>
               {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={15} />}
             </button>
           ))}

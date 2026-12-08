@@ -91,6 +91,7 @@
 #include "base/win/registry.h"
 #endif
 #include "melon/desktop_shell/shell/extension_actions.h"
+#include "ui/events/event_constants.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
@@ -446,6 +447,13 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
                                   const url::Origin&,
                                   blink::mojom::MediaStreamType) override {
     return true;
+  }
+  // Extension keyboard commands work while the UI has the keyboard too (macOS's local key monitor sees every key).
+  content::KeyboardEventProcessingResult PreHandleKeyboardEvent(content::WebContents* source,
+                                                                const input::NativeWebKeyboardEvent& event) override {
+    ShellView* view = ShellView::ForShellContents(source);
+    return view && view->HandleExtensionKey(source, event) ? content::KeyboardEventProcessingResult::HANDLED
+                                                           : content::KeyboardEventProcessingResult::NOT_HANDLED;
   }
 };
 
@@ -901,6 +909,12 @@ ShellView* ShellView::ForPage(content::WebContents* contents) {
 }
 
 void ShellView::Populate() {
+  // chrome.sidePanel.open() and a click on an extension that opens its panel: the frontmost window shows it.
+  SetSidePanelOpener(base::BindRepeating([](Profile* profile, const std::string& id) {
+    if (!ShellView::All().empty()) {
+      ShellView::All().front()->OpenSidePanel(profile, id);
+    }
+  }));
   ui_contents_ = content::WebContents::Create(
       content::WebContents::CreateParams(profile_));
   ui_ = AddChildView(std::make_unique<views::WebView>(profile_));
@@ -999,6 +1013,9 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
       std::make_unique<views::WebView>(contents->GetBrowserContext()));
   view->SetVisible(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
+  if (side_panel_) {
+    ReorderChildView(side_panel_, children().size());
+  }
   InstallPermissionPrompts(contents);
   if (auto* helper = find_in_page::FindTabHelper::FromWebContents(contents)) {
     helper->AddObserver(this);
@@ -1631,6 +1648,9 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
                                     (modifiers & blink::WebInputEvent::kAltKey ? ui::EF_ALT_DOWN : 0))) {
     return Result::HANDLED;
   }
+  if (HandleExtensionKey(contents, event)) {
+    return Result::HANDLED;
+  }
   // Esc takes a page out of full screen (Chrome's BrowserView does this; there is none here).
   if (key == ui::VKEY_ESCAPE && !fullscreen_page_.empty() && contents) {
     contents->ExitFullscreen(/*will_cause_resize=*/true);
@@ -2009,10 +2029,18 @@ void ShellView::HandleCommand(const base::DictValue& command) {
 #endif
   } else if (type == "extensions.query") {
     if (Page* page = Find(command)) {
-      SendEvent(EventOf("extensions.list")
-                    .Set("page", String(command, "page"))
-                    .Set("items", ListExtensionActions(Profile::FromBrowserContext(
-                                      page->contents()->GetBrowserContext()))));
+      SendExtensionList(String(command, "page"), page->contents());
+    }
+  } else if (type == "extension.sidepanel") {
+    // Open / Close Side Panel in an extension's menu.
+    if (Page* page = Find(command)) {
+      const std::string id = String(command, "id");
+      if (side_panel_ && side_panel_ext_ == id) {
+        CloseSidePanel();
+      } else {
+        OpenSidePanel(Profile::FromBrowserContext(page->contents()->GetBrowserContext()), id);
+      }
+      SendExtensionList(String(command, "page"), page->contents());
     }
   } else if (type == "extension.act") {
     if (Page* page = Find(command)) {
@@ -2569,6 +2597,7 @@ HostBrowser* ShellView::HostForProfile(Profile* profile) {
     profile_keep_alives_.push_back(std::make_unique<ScopedProfileKeepAlive>(
         profile->GetOriginalProfile(), ProfileKeepAliveOrigin::kBrowserWindow));
     host = std::make_unique<HostBrowser>(profile, this);
+    LoadExtensionFromCommandLine(profile);
     if (GetWidget()) {
       host->SetNativeWindow(GetWidget()->GetNativeWindow());
     }
@@ -2827,6 +2856,104 @@ void ShellView::SetOverlay(const base::DictValue& command) {
   }
 }
 
+// The extension buttons of `contents`' profile, with whether each one's side panel is showing.
+void ShellView::SendExtensionList(const std::string& page, content::WebContents* contents) {
+  base::ListValue items = ListExtensionActions(Profile::FromBrowserContext(contents->GetBrowserContext()));
+  for (base::Value& item : items) {
+    if (base::DictValue* dict = item.GetIfDict()) {
+      const std::string* id = dict->FindString("id");
+      dict->Set("panelOpen", id && *id == side_panel_ext_);
+    }
+  }
+  SendEvent(EventOf("extensions.list").Set("page", page).Set("items", std::move(items)));
+}
+
+bool ShellView::HandleExtensionKey(content::WebContents* contents, const input::NativeWebKeyboardEvent& event) {
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) {
+    return false;
+  }
+  const int modifiers = event.GetModifiers();
+  // A command always has Ctrl or Alt (never plain typing); AltGr types characters.
+  if (modifiers & blink::WebInputEvent::kAltGrKey) {
+    return false;
+  }
+  const bool ctrl = modifiers & blink::WebInputEvent::kControlKey;
+  const bool alt = modifiers & blink::WebInputEvent::kAltKey;
+  if (!ctrl && !alt) {
+    return false;
+  }
+  // The tab it is for: the page that has the keyboard, or the one on screen when the UI has it.
+  content::WebContents* page = contents && !IsShellContents(contents) ? contents : nullptr;
+  std::string page_id = page ? IdOf(page) : focused_page_;
+  if (!page) {
+    auto it = pages_.find(page_id);
+    page = it != pages_.end() ? it->second->contents() : nullptr;
+  }
+  if (!page || !GetWidget()) {
+    return false;
+  }
+  // The popup of the action command hangs from the card's top-right corner (macOS activeCardTopRight).
+  gfx::Rect anchor(ui_->GetBoundsInScreen().origin(), gfx::Size());
+  if (auto frame = frames_.find(page_id); frame != frames_.end()) {
+    anchor = gfx::Rect(anchor.x() + frame->second.right() - 12, anchor.y() + frame->second.y(), 0, 6);
+  }
+  const int ui_modifiers = (ctrl ? ui::EF_CONTROL_DOWN : 0) | (alt ? ui::EF_ALT_DOWN : 0) |
+                           (modifiers & blink::WebInputEvent::kShiftKey ? ui::EF_SHIFT_DOWN : 0);
+  return FireExtensionCommand(Profile::FromBrowserContext(page->GetBrowserContext()), page, event.windows_key_code,
+                              ui_modifiers, GetWidget(), anchor);
+}
+
+void ShellView::OpenSidePanel(Profile* profile, const std::string& id) {
+  if (side_panel_ && side_panel_ext_ == id) {
+    return;
+  }
+  CloseSidePanel();
+  content::WebContents* active = nullptr;
+  if (auto it = pages_.find(focused_page_); it != pages_.end()) {
+    active = it->second->contents();
+  }
+  auto panel = CreateExtensionSidePanel(
+      profile, active, id,
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> self, std::string id) {
+            // Not from inside the panel's own call.
+            base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                FROM_HERE, base::BindOnce(
+                               [](base::WeakPtr<ShellView> self, std::string id) {
+                                 if (self && self->side_panel_ext_ == id) {
+                                   self->CloseSidePanel();
+                                 }
+                               },
+                               self, id));
+          },
+          weak_factory_.GetWeakPtr(), id));
+  if (!panel) {
+    return;
+  }
+  side_panel_ext_ = id;
+  side_panel_ = AddChildView(std::move(panel));
+  InvalidateLayout();
+  RefreshExtensionList();
+}
+
+void ShellView::CloseSidePanel() {
+  if (!side_panel_) {
+    return;
+  }
+  views::View* panel = std::exchange(side_panel_, nullptr);
+  side_panel_ext_.clear();
+  RemoveChildViewT(panel);
+  InvalidateLayout();
+  RefreshExtensionList();
+}
+
+// The menu of an extension's button says Open or Close Side Panel by what shows now.
+void ShellView::RefreshExtensionList() {
+  if (auto it = pages_.find(focused_page_); it != pages_.end()) {
+    SendExtensionList(focused_page_, it->second->contents());
+  }
+}
+
 void ShellView::Layout(PassKey) {
   if (!ui_) {
     return;
@@ -2834,6 +2961,12 @@ void ShellView::Layout(PassKey) {
   gfx::Rect bounds = GetLocalBounds();
   // The UI fills the whole window; the sizing edge is a hit-test strip over its outer pixels, so the Space reaches the edge.
   ui_->SetBoundsRect(bounds);
+  if (side_panel_) {
+    // Docked to the right edge under the title strip: the window buttons sit on this side here (on macOS they are on the
+    // left, and the panel covers the full height).
+    side_panel_->SetBoundsRect(gfx::Rect(std::max(0, bounds.width() - kSidePanelWidth), kTitleBar,
+                                         std::min(bounds.width(), kSidePanelWidth), std::max(0, bounds.height() - kTitleBar)));
+  }
   if (!fullscreen_page_.empty()) {
     PlaceFrame(fullscreen_page_);
   }

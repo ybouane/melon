@@ -66,7 +66,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const [downloads, setDownloads] = useState<readonly DownloadState[]>([]);
   const [found, setFound] = useState<{ page: string; matches: number; active: number } | null>(null);
   const [passwords, setPasswords] = useState<readonly { page: string; site: string; username: string; update: boolean }[]>([]);
-  const [extensions, setExtensions] = useState<Record<string, readonly { id: string; name: string; icon: string }[]>>({});
+  const [extensions, setExtensions] = useState<Record<string, readonly { id: string; name: string; icon: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[]>>({});
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
   const moving = useRef<(id: string) => void>(() => {});

@@ -60,6 +60,7 @@ interface Props {
   dragging(on: boolean): void;
   extensions: readonly { id: string; name: string; icon: string }[];
   runExtension(id: string, at: DOMRect): void;
+  extensionMenu?(id: string, e: React.MouseEvent<HTMLElement>): void;
   openExtensions(): void;
   showControls(): void;
   dispatch(action: TabsAction | { type: "reopen" }): void;

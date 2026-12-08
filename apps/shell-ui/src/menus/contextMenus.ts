@@ -444,8 +444,11 @@ export function pageControlsMore(ctx: MenuContext, extensions: { loadUnpacked?()
 }
 
 /** An extension's action button (UI/ExtensionsUI.swift:87-94). */
-export function extensionMenu(ctx: MenuContext, page: string, extension: { id: string; hasOptions?: boolean }): MenuEntry[] {
+export function extensionMenu(ctx: MenuContext, page: string, extension: { id: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }): MenuEntry[] {
   return [
+    ...(extension.hasSidePanel
+      ? [{ label: extension.panelOpen ? "Close Side Panel" : "Open Side Panel", run: () => ctx.command({ type: "extension.sidepanel", page, id: extension.id }) }]
+      : []),
     ...(extension.hasOptions !== false
       ? [{ label: "Options", run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "options" }) }]
       : []),

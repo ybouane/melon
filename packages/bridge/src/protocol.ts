@@ -155,6 +155,7 @@ export type Command =
   | { type: "page.edit"; page: PageId; action: EditAction }
   /** An extension of a page's profile: open its options page in a tab (`page.open`), or remove it. */
   | { type: "extension.manage"; page: PageId; id: string; action: "options" | "remove" }
+  | { type: "extension.sidepanel"; page: PageId; id: string }
   /** The pages on screen, all of them: a page not listed is hidden. */
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
   /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
@@ -280,7 +281,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
-  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; hasOptions?: boolean }[] }
+  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[] }
   /** `newTab`: chosen with a middle click or Ctrl; `shift`: with Shift. */
   | { type: "menu.picked"; token: string; index: number; newTab?: boolean; shift?: boolean }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */

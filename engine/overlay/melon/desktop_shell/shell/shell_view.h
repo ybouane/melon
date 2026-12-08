@@ -126,6 +126,15 @@ class ShellView : public views::View,
   // A right-click on a tool page that the tool left alone: a tailored menu (Copy, Paste…), not Chrome's page menu.
   void ShowToolContextMenu(content::WebContents* contents, const std::string& json);
 
+  // An extension's keyboard command (chrome.commands) for this key, from a page or the shell UI: fires it, true if one matched.
+  bool HandleExtensionKey(content::WebContents* contents, const input::NativeWebKeyboardEvent& event);
+  // The window's extension side panel (macOS SidePanelWindow): shows `id`'s panel in `profile` on the window's right edge,
+  // or closes the one showing. One at a time.
+  void OpenSidePanel(Profile* profile, const std::string& id);
+  void SendExtensionList(const std::string& page, content::WebContents* contents);
+  void RefreshExtensionList();
+  void CloseSidePanel();
+
   // find_in_page::FindResultObserver:
   void OnFindResultAvailable(content::WebContents* contents) override;
   void OnFindTabHelperDestroyed(find_in_page::FindTabHelper* helper) override;
@@ -288,6 +297,9 @@ class ShellView : public views::View,
   // The Spaces Little Melon's Open in Space menu lists (id, name), as the UI last sent them.
   std::vector<std::pair<std::string, std::string>> peek_spaces_;
   void ChoosePeekSpace(const GURL& url);
+  // The extension's side panel over the window's right edge, and whose it is.
+  raw_ptr<views::View> side_panel_ = nullptr;
+  std::string side_panel_ext_;
   // The UI is lifted over the pages (overlay.set).
   bool overlay_ = false;
   bool window_was_fullscreen_ = false;
