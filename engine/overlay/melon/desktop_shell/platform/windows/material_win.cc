@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "base/logging.h"
 #include "base/base_paths.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
@@ -74,9 +75,15 @@ void SetAccent(HWND hwnd, int state) {
   if (!set) {
     return;
   }
-  AccentPolicy policy = {state, 0, static_cast<int>(0x01000000), 0};  // ACCENT_ENABLE_ACRYLICBLURBEHIND, AABBGGRR
+  int color = 0x01000000;
+  if (std::optional<std::string> forced = base::Environment::Create()->GetVar("MELON_ACCENT_COLOR")) {
+    color = static_cast<int>(std::stoul(*forced, nullptr, 16));
+  }
+  AccentPolicy policy = {state, 0, color, 0};  // ACCENT_ENABLE_ACRYLICBLURBEHIND, AABBGGRR
   CompositionData data = {19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy)};
-  set(hwnd, &data);
+  const BOOL ok = set(hwnd, &data);
+  VLOG(1) << "melon-material: accent state=" << state << " color=" << std::hex << color << std::dec << " ok=" << ok
+            << " err=" << ::GetLastError() << " hwnd=" << hwnd;
 }
 
 // Windows 11 outlines a window whose frame is extended over the client area in a one-pixel border; the Space's own edge is the
