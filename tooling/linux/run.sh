@@ -2,9 +2,10 @@
 # run:linux — start a deployed program in the VM's signed-in desktop session, take window pictures through the shell's
 # own test watcher (MELON_SHOT_DIR), bring back logs and pictures, stop the program.
 #   tooling/linux/run.sh <name> <program relative to out/linux> [args ...]
+# The Core's data lives in <profile folder>/melon (--melon-home), so test runs never touch ~/.local/share/melon; pass your own --melon-home to override.
 # Env: MELON_LINUX_WAIT (seconds before the first picture, default 20), MELON_LINUX_SHOTS ("name1 name2": pictures, 3 s
-# apart; default "main"), MELON_LINUX_HOME (a profile folder on the VM to reuse), MELON_LINUX_SANDBOX=1 (keep the
-# sandbox: Ubuntu 24.04 needs the AppArmor profile of apparmor.sh first, else the program refuses to start; default --no-sandbox), MELON_LINUX_STAY=1 (leave it running), MELON_LINUX_ENV ("A=1 B=2": extra environment).
+# apart; default "main"), MELON_LINUX_HOME (a profile folder on the VM to reuse), MELON_LINUX_NO_SANDBOX=1 (opt in to --no-sandbox;
+# the default keeps the sandbox, which Ubuntu 24.04 allows only after the AppArmor profile of apparmor.sh), MELON_LINUX_STAY=1 (leave it running), MELON_LINUX_ENV ("A=1 B=2": extra environment).
 source "$(dirname "$0")/common.sh"
 [ $# -ge 2 ] || die "usage: run.sh <name> <program> [args ...]"
 NAME="$1"; PROG="$2"; shift 2
@@ -12,7 +13,7 @@ APP="$REMOTE/apps/$NAME/out/linux"
 RUN="$REMOTE/runs/$NAME-$(date +%H%M%S)"
 RES=$(results_dir "$NAME")
 SHOTS="${MELON_LINUX_SHOTS:-main}"
-SANDBOX=""; [ "${MELON_LINUX_SANDBOX:-0}" = 1 ] || SANDBOX=--no-sandbox
+SANDBOX=""; [ "${MELON_LINUX_NO_SANDBOX:-0}" = 1 ] && SANDBOX=--no-sandbox
 ARGS=""; for a in "$@"; do ARGS="$ARGS $(printf '%q' "$a")"; done
 lin_ssh "bash -s" <<REMOTE_SH > "$RES/run.out" 2>&1 || true
 set -u
@@ -24,7 +25,7 @@ for v in XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS DESKTOP_SESSION; do
 done
 export MELON_SHOT_DIR='$RUN/shots' ${MELON_LINUX_ENV:-}
 cd '$APP'
-nohup ./$PROG --enable-logging=stderr --user-data-dir='${MELON_LINUX_HOME:-$RUN/home}' --no-first-run $SANDBOX $ARGS > '$RUN/chrome.log' 2>&1 &
+nohup ./$PROG --enable-logging=stderr --user-data-dir='${MELON_LINUX_HOME:-$RUN/home}' --no-first-run --melon-home='${MELON_LINUX_HOME:-$RUN/home}/melon' $SANDBOX $ARGS > '$RUN/chrome.log' 2>&1 &
 PID=\$!
 echo "pid \$PID"
 sleep ${MELON_LINUX_WAIT:-20}
