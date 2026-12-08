@@ -11,6 +11,7 @@ import { BLANK_WINDOW_KEY } from "./menus/commands.js";
 import { ConfirmDialog, EditPinned } from "./menus/EditPinned.js";
 import { usePrompts } from "./Prompts.js";
 import { Favicon, Icon } from "./icons.js";
+import { buttonLayout, WindowButtons } from "./WindowButtons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit } from "./spaceLocation.js";
@@ -178,7 +179,7 @@ export function App({ host }: { host: Host }) {
   const noDrag = useRef("");
   useEffect(() => {
     const report = () => {
-      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button")].map((el) => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button")].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
@@ -216,12 +217,16 @@ export function App({ host }: { host: Host }) {
   const space = spaces.find((s) => s.id === tabs.space);
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
   // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
-  const reducedTransparency = useReducedTransparency() || windowState?.transparency === false;
+  // A maximized, fullscreen or tiled window has no desktop around it to see through: it is opaque (the Space's Flat tone, as
+  // macOS's Noise look) and glass comes back when it is restored.
+  const reducedTransparency =
+    useReducedTransparency() || windowState?.transparency === false || maximized || !!windowState?.fullscreen || !!windowState?.tiled;
   const background = effectiveBackground(
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
   );
-  setDesktopBlurred(windowState?.blur !== false || windowState?.backdrop === "wallpaper");
+  const desktopBlurred = (windowState?.blur !== false && settings.material !== "none") || windowState?.backdrop === "wallpaper";
+  setDesktopBlurred(desktopBlurred);
   const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
   // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
   useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
@@ -757,7 +762,7 @@ const PAGE_RADIUS = settings.pageCorners;
 
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
@@ -811,21 +816,9 @@ const PAGE_RADIUS = settings.pageCorners;
         >
           <Icon name="line.3.horizontal" />
         </button>
-        <div className="window-buttons">
-          <button aria-label="Minimize" onClick={() => command({ type: "window.minimize" })}>
-            <Icon name="window.minimize" />
-          </button>
-          <button
-            aria-label={maximized ? "Restore" : "Maximize"}
-            onClick={() => command({ type: "window.toggleMaximize" })}
-          >
-            <Icon name={maximized ? "window.restore" : "window.maximize"} />
-          </button>
-          <button aria-label="Close" className="close" onClick={() => command({ type: "window.close" })}>
-            <Icon name="window.close" />
-          </button>
-        </div>
+        <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="right" />
       </header>
+      <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="left" />
       {collapsed && !peek && !welcome && <div className="sb-edge" onPointerEnter={() => setPeek(true)} />}
       <ToolbarContext.Provider
         value={{

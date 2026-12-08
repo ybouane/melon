@@ -343,6 +343,12 @@ export type Event =
       maximized: boolean;
       active: boolean;
       fullscreen?: boolean;
+      /** Linux: the compositor tiled the window to a screen edge (it has no desktop around it to see through). */
+      tiled?: boolean;
+      /** The OS the shell runs on: the window's buttons are drawn like its desktop's. */
+      platform?: "windows" | "linux";
+      /** Linux: where the desktop puts the window buttons, "left|right" with minimize, maximize, close (GNOME button-layout, KDE). */
+      buttons?: string;
       /** The window's top-left and its monitor's bounds, in screen DIPs. */
       x?: number;
       y?: number;

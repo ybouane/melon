@@ -110,8 +110,10 @@ export function setDesktopBlurred(blurred: boolean) {
   desktopBlurred = blurred;
 }
 
-/** How strongly the tint covers the glass: the inverse of see-through, never fully clear or fully opaque. */
-export const glassTint = (seeThrough: number) => (desktopBlurred ? 0.82 - 0.66 * seeThrough : 0.94 - 0.5 * seeThrough);
+/** How strongly the tint covers the glass: the inverse of see-through, never fully clear or fully opaque. Where nothing blurs
+ *  what is behind the window (GNOME, a Clear material) the tint keeps a legibility floor: text must hold over any window
+ *  or wallpaper behind it, so See-through only softens it (0.98 down to 0.92), whatever the Space asks for. */
+export const glassTint = (seeThrough: number) => (desktopBlurred ? 0.82 - 0.66 * seeThrough : 0.98 - 0.06 * seeThrough);
 
 // ── Colors ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
