@@ -158,6 +158,26 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     }
     line->RemoveSwitch("profile-directory");
     line->AppendSwitchASCII("profile-directory", "Default");
+    // HTTPS-First's "this site doesn't support HTTPS" is a tab-scoped dialog, which needs a Browser window to host it
+    // (CHECK in TabDialogManager::CreateTabScopedDialog): the full-page interstitial is used instead.
+    {
+      const std::string disabled =
+          line->GetSwitchValueASCII(switches::kDisableFeatures);
+      line->RemoveSwitch(switches::kDisableFeatures);
+      line->AppendSwitchASCII(
+          switches::kDisableFeatures,
+          disabled.empty() ? "HttpsFirstDialogUi"
+                           : base::StrCat({disabled, ",HttpsFirstDialogUi"}));
+    }
+#if BUILDFLAG(IS_LINUX)
+    // Chrome asks the desktop's keyring (Secret Service / KWallet) for the key that encrypts cookies and saved
+    // passwords, and every request waits for the answer: on a session whose keyring is locked or has no prompt it never
+    // comes and no page loads. Melon's own secrets live in the Core's store; the browser's data uses the "basic" store
+    // (a key kept in the profile) unless one is asked for.
+    if (!line->HasSwitch("password-store")) {
+      line->AppendSwitchASCII("password-store", "basic");
+    }
+#endif
 #if BUILDFLAG(IS_WIN)
     // Without a redirection surface the system backdrop shows through the window's transparent pixels.
     const std::string features =
