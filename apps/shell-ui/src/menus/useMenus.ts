@@ -32,6 +32,10 @@ const typing = (e: KeyboardEvent) => {
  */
 export type MenuBase = Omit<MenuContext, "showMainMenu" | "quit">;
 
+/** Keys of the open Space editor's own fields: caret moves and deletes by line, select all, copy, paste, cut, undo. */
+const editorAllows = (e: KeyboardEvent) =>
+  e.ctrlKey && !e.altKey && !(e.key === "Tab") && ([37, 38, 39, 40, 8, 46, 36, 35].includes(e.keyCode) || ["a", "c", "v", "x", "z", "y"].includes(e.key.toLowerCase()));
+
 export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, launch: (args: readonly string[]) => void) {
   const live = useRef<MenuContext>(base as MenuContext);
   const switcherOpenRef = useRef(switcherOpen);
@@ -116,6 +120,12 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
     const onKey = (e: KeyboardEvent) => {
       const c = live.current;
       if (e.key === "Control" || e.key === "Shift" || e.key === "Alt") return;
+      // The open Space editor lets through typing and text editing, not the browser's shortcuts (new tab, switch Space
+      // or tab, close…), which would act on the window behind it (macOS SpaceEditor.allowsKey).
+      if ((e.ctrlKey || e.altKey) && !e.getModifierState("AltGraph") && document.querySelector(".se") && !editorAllows(e)) {
+        if (e.key !== "Escape") e.preventDefault();
+        return;
+      }
       if (e.ctrlKey && e.key === "Tab" && !e.altKey) {
         e.preventDefault();
         return run(e.shiftKey ? "switcherPrevious" : "switcherNext", e.repeat);

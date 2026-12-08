@@ -523,27 +523,35 @@ class Peek : public views::View,
 
   // ui::EventHandler: the peek's keys, taken before the page sees them (LittleArc.installKeys, PeekEscape).
   void OnKeyEvent(ui::KeyEvent* event) override {
-    if (event->type() != ui::EventType::kKeyPressed || dismissing_) {
+    if (event->type() != ui::EventType::kKeyPressed) {
       return;
     }
-    const int mods = event->flags() & (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN);
-    const ui::KeyboardCode key = event->key_code();
-    bool handled = true;
-    if (key == ui::VKEY_ESCAPE && mods == 0 && !event->is_repeat()) {
-      Dismiss();
-    } else if (!ask() && key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
-      Dismiss();
-    } else if (!ask() && key == ui::VKEY_O && mods == ui::EF_CONTROL_DOWN) {
-      Handoff(PeekHandoff::kTab);
-    } else if (!ask() && key == ui::VKEY_C && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN) && copy_ &&
-               copy_->GetVisible()) {
-      Copy();
-    } else {
-      handled = false;
-    }
-    if (handled) {
+    if (HandleKey(event->key_code(), event->flags() & (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN))) {
       event->StopPropagation();
     }
+  }
+
+  // Ctrl+W closes, Ctrl+O keeps it as a tab, Ctrl+Shift+O asks which Space, Ctrl+Shift+C copies the link. Esc is the
+  // page's first: it closes the peek only when the page lets it go (ShellView::OnUnhandledPageKey), so a page that uses
+  // it (a menu, a dialog, full screen) keeps it (LittleArc.handleUnhandledPageKey).
+  bool HandleKey(ui::KeyboardCode key, int mods) {
+    if (dismissing_ || ask()) {
+      return false;
+    }
+    if (key == ui::VKEY_O && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)) {
+      if (options_.choose_space) {
+        options_.choose_space.Run(url_);
+      }
+    } else if (key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
+      Dismiss();
+    } else if (key == ui::VKEY_O && mods == ui::EF_CONTROL_DOWN) {
+      Handoff(PeekHandoff::kTab);
+    } else if (key == ui::VKEY_C && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN) && copy_ && copy_->GetVisible()) {
+      Copy();
+    } else {
+      return false;
+    }
+    return true;
   }
 
   // views::WidgetObserver (the parent window): the peek follows it, and goes when it goes.
@@ -830,6 +838,10 @@ void ShowLittleMelon(views::Widget* parent,
   }
   auto* peek = new Peek(parent, contents, url, options, std::move(handoff), std::move(closed));
   peek->Open(new PeekWindow());
+}
+
+bool HandleLittleMelonKey(int key, int modifiers) {
+  return g_open && g_open->view && g_open->view->HandleKey(static_cast<ui::KeyboardCode>(key), modifiers);
 }
 
 bool CloseLittleMelon() {

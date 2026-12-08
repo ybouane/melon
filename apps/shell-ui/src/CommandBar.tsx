@@ -162,8 +162,18 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
   const index = Math.min(picked, rows.length - 1);
   // The engine Tab would search: what's typed, or the site of the highlighted tab.
   const tabEngine = engine ? undefined : tabTarget(text, rows[index]?.tab?.url, engines);
-  const run = (row: Row | undefined, event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+  const run = (row: Row | undefined, event: { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey?: boolean }) => {
     if (!row) return;
+    // Shift+Enter looks at an address in Little Melon (the footer's "Shift Little Melon"; macOS: ⇧⏎ or ⌘⌥⏎).
+    const little = !!event.shiftKey || (event.ctrlKey && event.altKey);
+    if (little && (row.key.startsWith("engine:") || row.key === "go")) {
+      const url = row.key === "go" ? resolveInput(query, props.search) : engineURL(engine!, query);
+      if (/^https?:/i.test(url)) {
+        props.peek(url);
+        props.close();
+        return;
+      }
+    }
     if (row.key.startsWith("engine:")) {
       const url = engineURL(engine!, query);
       props.openURL(url, event.altKey ? "split" : event.ctrlKey || event.metaKey ? "background" : "here");
