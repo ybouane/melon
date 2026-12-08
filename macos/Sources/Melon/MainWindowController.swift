@@ -128,6 +128,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         MediaController.shared.attach(browser)
         CloudMessages.shared.start()
         CloudSync.shared.attach(model: model, browser: browser)
+        // A self-build has no cloud, but the test hook (MELON_TEST_VAULT_CTL, never in an official build) still drives it.
+        if VaultTestHook.enabled, SyncExtras.shared.browser == nil, !browser.isPrivateWindow {
+            SyncExtras.shared.model = model
+            SyncExtras.shared.browser = browser
+            VaultTestHook.start()
+        }
         // Bookmarks from before they became pinned tabs move into a pinned folder, once the Spaces are known.
         model.$spaces.first { !$0.isEmpty }
             .sink { [weak self] spaces in
@@ -2185,6 +2191,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).
     private func handleContextAction(_ action: String, _ url: String) {
+        // DevTools' own windows are not pages to open: its front-end opens a `devtools://…/device_mode_emulation_frame.html`
+        // popup (the device-mode "toolbox") when it undocks, and that showed up as a blank Little Melon beside the window.
+        if ["open-tab", "open-bg-tab", "open-peek", "open-window", "opensplit"].contains(action),
+           URL(string: url)?.scheme?.lowercased() == "devtools" { return }
         switch action {
         case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u) } }
         case "open-bg-tab":
