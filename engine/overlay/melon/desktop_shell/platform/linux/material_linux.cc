@@ -27,6 +27,7 @@
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
 #include "melon/desktop_shell/platform/material.h"
@@ -155,6 +156,83 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
   // The window itself is translucent (an ARGB buffer): the UI's see-through areas show what is behind it, blurred where the
   // compositor blurs (KDE) and plain elsewhere.
   return true;
+}
+
+namespace {
+
+// Tokens of a GTK-style layout ("appmenu:minimize,maximize,close") that are window buttons.
+std::string Buttons(const std::string& list) {
+  std::string out;
+  for (const std::string& token : base::SplitString(list, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    if (token == "minimize" || token == "maximize" || token == "close") {
+      out += (out.empty() ? "" : ",") + token;
+    }
+  }
+  return out;
+}
+
+std::string FromGtkLayout(std::string layout) {
+  layout = std::string(base::TrimWhitespaceASCII(layout, base::TRIM_ALL));
+  if (layout.size() >= 2 && layout.front() == '\'' && layout.back() == '\'') {
+    layout = layout.substr(1, layout.size() - 2);
+  }
+  const size_t colon = layout.find(':');
+  if (colon == std::string::npos) {
+    return std::string();
+  }
+  return Buttons(layout.substr(0, colon)) + "|" + Buttons(layout.substr(colon + 1));
+}
+
+// KDE's kwinrc: ButtonsOnLeft / ButtonsOnRight as letters (I minimize, A maximize, X close).
+std::string FromKwinLetters(const std::string& rc, const std::string& key) {
+  const size_t at = rc.find(key + "=");
+  if (at == std::string::npos) {
+    return std::string();
+  }
+  const size_t end = rc.find('\n', at);
+  std::string out;
+  for (char c : rc.substr(at + key.size() + 1, end - at - key.size() - 1)) {
+    const char* name = c == 'I' ? "minimize" : c == 'A' ? "maximize" : c == 'X' ? "close" : nullptr;
+    if (name) {
+      out += (out.empty() ? "" : ",") + std::string(name);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string WindowButtonLayout() {
+  if (std::string forced = Env("MELON_BUTTONS"); !forced.empty()) {
+    return forced;
+  }
+  base::FilePath home;
+  base::PathService::Get(base::DIR_HOME, &home);
+  // GTK's own setting wins when someone wrote one, as it does for GTK programs.
+  std::string ini;
+  if (base::ReadFileToString(home.AppendASCII(".config").AppendASCII("gtk-3.0").AppendASCII("settings.ini"), &ini)) {
+    const size_t at = ini.find("gtk-decoration-layout");
+    if (at != std::string::npos) {
+      const size_t eq = ini.find('=', at);
+      const size_t end = ini.find('\n', at);
+      if (eq != std::string::npos && eq < end) {
+        std::string layout = FromGtkLayout(ini.substr(eq + 1, end - eq - 1));
+        if (!layout.empty()) {
+          return layout;
+        }
+      }
+    }
+  }
+  std::string rc;
+  if (OnKde() && base::ReadFileToString(home.AppendASCII(".config").AppendASCII("kwinrc"), &rc)) {
+    const std::string left = FromKwinLetters(rc, "ButtonsOnLeft");
+    const std::string right = FromKwinLetters(rc, "ButtonsOnRight");
+    if (!left.empty() || !right.empty()) {
+      return left + "|" + right;
+    }
+  }
+  std::string layout = FromGtkLayout(Run({"gsettings", "get", "org.gnome.desktop.wm.preferences", "button-layout"}));
+  return layout.empty() ? "|minimize,maximize,close" : layout;
 }
 
 std::string WallpaperIdentity() {

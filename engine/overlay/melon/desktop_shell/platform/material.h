@@ -34,6 +34,10 @@ std::string WallpaperDataUrl(int monitor_width, int monitor_height);
 // can't tell (the shell then reads the wallpaper once per monitor size). Blocking: call it off the UI thread.
 std::string WallpaperIdentity();
 
+// Linux: where the desktop puts the window's buttons, "left|right" with minimize, maximize and close in their order
+// (GNOME's button-layout / gtk-decoration-layout, KDE's ButtonsOnLeft/Right). Empty elsewhere. Blocking: call it off the UI thread.
+std::string WindowButtonLayout();
+
 // The app's icon on the window and the taskbar, where the system does not take it from the executable by itself.
 void ApplyWindowIcon(views::Widget* widget);
 

@@ -910,6 +910,19 @@ ShellView* ShellView::ForPage(content::WebContents* contents) {
 }
 
 void ShellView::Populate() {
+#if BUILDFLAG(IS_LINUX)
+  // Where this desktop puts the window's buttons: read once, off the UI thread (it asks gsettings).
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&WindowButtonLayout),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> view, std::string layout) {
+            if (view) {
+              view->button_layout_ = std::move(layout);
+              view->SendWindowState();
+            }
+          },
+          GetWeakPtr()));
+#endif
   // chrome.sidePanel.open() and a click on an extension that opens its panel: the frontmost window shows it.
   SetSidePanelOpener(base::BindRepeating([](Profile* profile, const std::string& id) {
     if (!ShellView::All().empty()) {
@@ -2717,11 +2730,29 @@ void ShellView::PlaceFrame(const std::string& id) {
   gfx::Rect rect = frame->second;
   auto docked = devtools_.find(id);
   if (docked != devtools_.end()) {
-    const int tools = rect.height() * 2 / 5;
-    docked->second.view->SetBoundsRect(
-        gfx::Rect(rect.x(), rect.bottom() - tools, rect.width(), tools));
-    docked->second.view->SetVisible(true);
-    rect.set_height(rect.height() - tools);
+    const std::string& side = docked->second.side;
+    if (side == "undocked") {
+      // In a window of its own: the page keeps all of its area.
+      docked->second.view->SetVisible(false);
+    } else {
+      // The front-end fills the whole area and keeps a clear place for the page, which it reports (the front-end's own
+      // splitter moves it); until it has, the page takes the part the front-end will most likely leave.
+      docked->second.view->SetBoundsRect(rect);
+      docked->second.view->SetVisible(true);
+      // Under the page, which covers the front-end's clear place.
+      if (auto at = GetIndexOf(page->second->view()); at && GetIndexOf(docked->second.view) > at) {
+        ReorderChildView(docked->second.view, *at);
+      }
+      gfx::Rect place = docked->second.dock->page_bounds();
+      if (place.IsEmpty()) {
+        const int tools = side == "bottom" ? rect.height() * 2 / 5 : std::min(rect.width() / 2, std::max(320, rect.width() / 3));
+        place = side == "bottom" ? gfx::Rect(0, 0, rect.width(), rect.height() - tools)
+                : side == "left" ? gfx::Rect(tools, 0, rect.width() - tools, rect.height())
+                                 : gfx::Rect(0, 0, rect.width() - tools, rect.height());
+      }
+      place.Intersect(gfx::Rect(rect.size()));
+      rect = place + rect.OffsetFromOrigin();
+    }
   }
   page->second->view()->SetBoundsRect(rect);
   page->second->view()->SetVisible(true);
@@ -2748,12 +2779,81 @@ void ShellView::ToggleDevTools(const std::string& id) {
               shell->PlaceFrame(id);
             }
           },
+          weak_factory_.GetWeakPtr(), id),
+      /*standalone=*/false,
+      base::BindRepeating(
+          [](base::WeakPtr<ShellView> shell, std::string id) {
+            if (shell) {
+              shell->ApplyDockSide(id);
+            }
+          },
           weak_factory_.GetWeakPtr(), id));
   if (!dock) {
     RemoveChildViewT(view);
     return;
   }
-  devtools_[id] = {std::move(dock), view};
+  devtools_[id] = {std::move(dock), view, "bottom", nullptr, nullptr};
+  ApplyDockSide(id);
+  PlaceFrame(id);
+}
+
+// The front-end sits where its dock buttons last put it: under or beside the page, or in a window of its own.
+void ShellView::ApplyDockSide(const std::string& id) {
+  auto docked = devtools_.find(id);
+  if (docked == devtools_.end()) {
+    return;
+  }
+  Docked& tools = docked->second;
+  const std::string side = tools.dock->side();
+  if (side == "undocked" && !tools.window) {
+    tools.window_delegate = std::make_unique<views::WidgetDelegate>();
+    views::WidgetDelegate* delegate = tools.window_delegate.get();
+    delegate->SetTitle(u"Developer Tools");
+    delegate->SetCanResize(true);
+    delegate->SetCanMaximize(true);
+    delegate->SetCanMinimize(true);
+    delegate->RegisterWindowClosingCallback(base::BindOnce(
+        [](base::WeakPtr<ShellView> shell, std::string id) {
+          if (!shell) {
+            return;
+          }
+          // The window's view goes with it: the front-end moves back to the (hidden) one in the layout first, and closing the
+          // window closes developer tools, as it does in Chrome.
+          auto it = shell->devtools_.find(id);
+          if (it == shell->devtools_.end() || it->second.side != "undocked") {
+            return;  // Docking it again closes the window; developer tools stay.
+          }
+          it->second.dock->MoveTo(it->second.view);
+          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+              FROM_HERE, base::BindOnce(
+                             [](base::WeakPtr<ShellView> shell, std::string id) {
+                               if (shell) {
+                                 shell->CloseDevTools(id);
+                                 shell->PlaceFrame(id);
+                               }
+                             },
+                             shell, id));
+        },
+        weak_factory_.GetWeakPtr(), id));
+    views::WebView* window_view = delegate->SetContentsView(std::make_unique<views::WebView>(profile_.get()));
+    tools.window = std::make_unique<views::Widget>();
+    views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET, views::Widget::InitParams::TYPE_WINDOW);
+    params.delegate = delegate;
+    params.name = "MelonDevTools";
+    params.bounds = gfx::Rect(0, 0, 1000, 700);
+    tools.window->Init(std::move(params));
+    tools.dock->MoveTo(window_view);
+    tools.window->CenterWindow(gfx::Size(1000, 700));
+    tools.window->Show();
+  } else if (side != "undocked" && tools.window) {
+    tools.side = side;
+    tools.dock->MoveTo(tools.view);
+    std::unique_ptr<views::Widget> window = std::move(tools.window);
+    window->CloseNow();
+    window.reset();
+    tools.window_delegate.reset();
+  }
+  tools.side = side;
   PlaceFrame(id);
 }
 
@@ -2763,7 +2863,14 @@ void ShellView::CloseDevTools(const std::string& id) {
     return;
   }
   views::WebView* view = docked->second.view;
-  devtools_.erase(docked);
+  std::unique_ptr<views::WidgetDelegate> delegate = std::move(docked->second.window_delegate);
+  std::unique_ptr<views::Widget> window = std::move(docked->second.window);
+  devtools_.erase(docked);  // The front-end leaves its view first,
+  if (window) {
+    window->CloseNow();  // then the window of its own goes.
+    window.reset();
+  }
+  delegate.reset();
   RemoveChildViewT(view);
 }
 
@@ -3020,6 +3127,13 @@ void ShellView::SendWindowState() {
                 .Set("height", height())
                 .Set("maximized", widget->IsMaximized())
                 .Set("fullscreen", widget->IsFullscreen())
+                .Set("tiled", tiled_)
+#if BUILDFLAG(IS_LINUX)
+                .Set("platform", "linux")
+#else
+                .Set("platform", "windows")
+#endif
+                .Set("buttons", button_layout_)
                 .Set("active", widget->IsActive())
                 .Set("x", bounds.x())
                 .Set("y", bounds.y())
@@ -3136,6 +3250,13 @@ void ShellView::SetGuideMode(bool guide) {
   widget->SetBounds(bounds);
   if (browser_maximized_) {
     widget->Maximize();
+  }
+}
+
+void ShellView::SetTiled(bool tiled) {
+  if (tiled_ != tiled) {
+    tiled_ = tiled;
+    SendWindowState();
   }
 }
 
@@ -3383,7 +3504,16 @@ class ShellDelegate : public views::WidgetDelegate {
               return CaptionOrClient(widget, p, view ? view->width() : 0);
             },
             base::Unretained(widget)),
-        gfx::Size(740, 500));
+        gfx::Size(740, 500),
+        base::BindRepeating(
+            [](views::Widget* widget, bool tiled) {
+              for (ShellView* v : ShellView::All()) {
+                if (v->GetWidget() == widget) {
+                  v->SetTiled(tiled);
+                }
+              }
+            },
+            base::Unretained(widget)));
 #else
     return std::make_unique<ShellFrameView>();
 #endif

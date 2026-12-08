@@ -30,6 +30,8 @@
 #include "melon/desktop_shell/platform/material.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
 #include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
@@ -90,6 +92,8 @@ class ShellView : public views::View,
   static ShellView* ForPage(content::WebContents* contents);
   // Every open window, the most recently active first.
   static const std::vector<ShellView*>& All();
+  // Linux: the compositor tiled or untiled the window.
+  void SetTiled(bool tiled);
   WindowRole role() const { return role_; }
   // Addresses from other apps or a second start of the program: opened as tabs, or in Little Melon (the UI decides).
   // `launch`: the addresses Melon was started with, which open as tabs (a Little Melon card would lose to the window
@@ -228,6 +232,8 @@ class ShellView : public views::View,
   void PlaceFrame(const std::string& id);
   void ToggleDevTools(const std::string& id);
   void CloseDevTools(const std::string& id);
+  // The front-end's dock buttons moved it: lay it out beside the page, or in a window of its own.
+  void ApplyDockSide(const std::string& id);
   void SetOverlay(const base::DictValue& command);
   void SendWindowState();
   // Where the window sits on its monitor, and the wallpaper there, for the UI to blur itself where the system can't.
@@ -276,6 +282,10 @@ class ShellView : public views::View,
   struct Docked {
     std::unique_ptr<DevToolsDock> dock;
     raw_ptr<views::WebView> view;
+    // "bottom", "right", "left", or "undocked": then the front-end is in `window` (its own view in `window_view`).
+    std::string side = "bottom";
+    std::unique_ptr<views::WidgetDelegate> window_delegate;  // outlives `window`
+    std::unique_ptr<views::Widget> window;
   };
   std::map<std::string, Docked> devtools_;
   std::map<std::string, gfx::Rect> frames_;
@@ -316,6 +326,9 @@ class ShellView : public views::View,
   std::unique_ptr<Capture> capture_;
   // The wallpaper is looked at again now and then, as people change it (Linux): the identity it was sent for.
   std::string wallpaper_identity_;
+  // Linux: where the desktop puts the window buttons (WindowButtonLayout), and whether the window is tiled.
+  std::string button_layout_;
+  bool tiled_ = false;
   gfx::Size backdrop_monitor_pixels_;
   base::RepeatingTimer wallpaper_timer_;
   void CheckWallpaper();

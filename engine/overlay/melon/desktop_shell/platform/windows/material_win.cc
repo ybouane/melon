@@ -196,6 +196,10 @@ bool SystemBlurAvailable() {
   return true;
 }
 
+std::string WindowButtonLayout() {
+  return std::string();
+}
+
 bool TransparencyEnabled() {
   DWORD transparency = 1;
   base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", KEY_READ);
