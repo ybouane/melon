@@ -1,0 +1,22 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Melon
+GenericName=Web Browser
+Comment=The browser built around your projects, on real Chromium
+Exec=/opt/melon/chrome %U
+Terminal=false
+Icon=melon
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=melon
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/opt/melon/chrome
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=/opt/melon/chrome --incognito

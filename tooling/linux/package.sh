@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Builds melon_<version>_<arch>.deb and a .tar.gz from the staged program (dev.sh / stage.sh first).
+#   tooling/linux/package.sh [stage dir]      -> engine/build/out/linux-package/
+# The program goes to /opt/melon, with the desktop entry, icons and the AppArmor profile that lets its sandbox run on
+# Ubuntu 23.10+; the postinst loads the profile. x64: MELON_LINUX_ARCH=x64 with a matching build.
+source "$(dirname "$0")/common.sh"
+STAGE="${1:-$OUT/stage/melon}/out/linux"
+[ -x "$STAGE/chrome" ] || die "no staged program at $STAGE (run dev.sh first)"
+VERSION="$("$REPO/tooling/melon-version.sh" | head -1 | tr -d ' \n')"; VERSION="${VERSION:-0.0.0}"
+DEB_ARCH=arm64; [ "$ARCH" = x64 ] && DEB_ARCH=amd64
+DEST="$REPO/engine/build/out/linux-package"; mkdir -p "$DEST"
+PKG="$REPO/packaging/linux"
+python3 -I - "$STAGE" "$PKG" "$DEST" "$VERSION" "$DEB_ARCH" <<'PY'
+import io, os, sys, tarfile, gzip, time
+stage, pkg, dest, version, arch = sys.argv[1:6]
+now = int(time.time())
+
+def addfile(t, name, data=None, path=None, mode=0o644):
+    ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"; ti.mtime = now
+    if path is not None:
+        data = open(path, "rb").read()
+        if os.access(path, os.X_OK): mode = 0o755
+    ti.size = len(data); ti.mode = mode
+    t.addfile(ti, io.BytesIO(data))
+
+def adddir(t, name):
+    ti = tarfile.TarInfo(name); ti.type = tarfile.DIRTYPE; ti.mode = 0o755; ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"; ti.mtime = now
+    t.addfile(ti)
+
+def payload(t, prefix):
+    seen = set()
+    def dirs(p):
+        parts = p.strip("/").split("/")
+        for i in range(1, len(parts) + 1):
+            d = "/".join(parts[:i])
+            if d not in seen: seen.add(d); adddir(t, prefix + d)
+    dirs("opt/melon")
+    for root, ds, fs in os.walk(stage):
+        rel = os.path.relpath(root, stage)
+        for d in sorted(ds):
+            dirs("opt/melon/" + (d if rel == "." else rel + "/" + d))
+        for f in sorted(fs):
+            p = os.path.join(root, f); r = f if rel == "." else rel + "/" + f
+            if os.path.islink(p) or f in ('libVkICD_mock_icd.so', 'libVkLayer_khronos_validation.so'): continue
+            addfile(t, prefix + "opt/melon/" + r, path=p, mode=0o755 if os.access(p, os.X_OK) else 0o644)
+    for src, dst in [("melon.desktop", "usr/share/applications/melon.desktop"), ("apparmor-melon", "etc/apparmor.d/melon")]:
+        dirs(os.path.dirname(dst)); addfile(t, prefix + dst, path=os.path.join(pkg, src))
+    icon = os.path.join(stage, "shell_ui", "appicon.png")
+    if os.path.exists(icon):
+        dirs("usr/share/icons/hicolor/512x512/apps"); addfile(t, prefix + "usr/share/icons/hicolor/512x512/apps/melon.png", path=icon)
+    dirs("usr/bin"); ti = tarfile.TarInfo(prefix + "usr/bin/melon"); ti.type = tarfile.SYMTYPE; ti.linkname = "/opt/melon/chrome"; ti.uid = ti.gid = 0; ti.mtime = now; t.addfile(ti)
+
+# tar.gz (a folder named melon)
+with tarfile.open(os.path.join(dest, f"melon-{version}-linux-{arch}.tar.gz"), "w:gz") as t:
+    for root, ds, fs in os.walk(stage):
+        for f in sorted(fs):
+            p = os.path.join(root, f)
+            t.add(p, arcname="melon/" + os.path.relpath(p, stage), filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0), i)[2])
+
+# deb
+def targz(fill):
+    raw = io.BytesIO()
+    with gzip.GzipFile(fileobj=raw, mode="wb", mtime=now) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as t: fill(t)
+    return raw.getvalue()
+
+data = targz(lambda t: payload(t, "./"))
+size_kb = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(stage) for f in fs) // 1024
+control = f"""Package: melon
+Version: {version}
+Architecture: {arch}
+Maintainer: Melon <support@melon.surf>
+Installed-Size: {size_kb}
+Section: web
+Priority: optional
+Depends: libasound2t64 | libasound2, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libatk1.0-0t64 | libatk1.0-0, libcairo2, libcups2t64 | libcups2, libdbus-1-3, libdrm2, libgbm1, libglib2.0-0t64 | libglib2.0-0, libnspr4, libnss3, libpango-1.0-0, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, fonts-liberation
+Recommends: libsecret-tools, xdg-utils
+Description: Melon, the browser built around your projects
+ An Arc-style browser on real Chromium with Spaces, tools and agents.
+"""
+def ctl(t):
+    addfile(t, "./control", control.encode())
+    for n in ("postinst", "postrm"): addfile(t, "./" + n, path=os.path.join(pkg, n), mode=0o755)
+    addfile(t, "./conffiles", b"/etc/apparmor.d/melon\n")
+control_tar = targz(ctl)
+
+def ar(entries):
+    out = b"!<arch>\n"
+    for name, body in entries:
+        out += f"{name:<16}{now:<12}{0:<6}{0:<6}{'100644':<8}{len(body):<10}`\n".encode() + body + (b"\n" if len(body) % 2 else b"")
+    return out
+open(os.path.join(dest, f"melon_{version}_{arch}.deb"), "wb").write(ar([("debian-binary", b"2.0\n"), ("control.tar.gz", control_tar), ("data.tar.gz", data)]))
+PY
+ls -la "$DEST"

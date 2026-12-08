@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  command -v apparmor_parser >/dev/null 2>&1 && [ -f /etc/apparmor.d/melon ] && apparmor_parser -R /etc/apparmor.d/melon 2>/dev/null || true
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q /usr/share/applications || true
+fi
+exit 0

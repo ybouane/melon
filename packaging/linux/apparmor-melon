@@ -1,0 +1,11 @@
+# Ubuntu 23.10+ blocks unprivileged user namespaces, which Chromium's sandbox needs. This lets the installed program
+# have them (what Chrome's own package does for /opt/google/chrome). Installed by the package's postinst.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile melon /opt/melon/chrome flags=(unconfined) {
+  userns,
+
+  # Site-specific additions
+  include if exists <local/melon>
+}
