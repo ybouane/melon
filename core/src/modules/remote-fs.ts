@@ -235,6 +235,17 @@ export const remoteUpload = (host: string, root: string, path: string, base64: s
     timeoutMs: 300_000,
   });
 
+/// One piece of a big upload: appended (or, at offset 0, started afresh) to `<path>.melon-part`, and moved into place
+/// with the final piece. Not idempotent (a replayed append would double the piece), so it is never retried.
+export const remoteUploadPart = (host: string, root: string, path: string, base64: string, first: boolean, final: boolean): Promise<unknown> =>
+  sshExec(
+    host,
+    `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d ${first ? ">" : ">>"} ${q(path + ".melon-part")}` +
+      (final ? ` && mv -f -- ${q(path + ".melon-part")} ${q(path)}` : ""),
+    base64,
+    { idempotent: false, timeoutMs: 300_000 },
+  );
+
 /// Run `git <args>` in the remote repo root over SSH and return stdout.
 /// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
 /// the same convention the rest of remote-fs uses. `input` (if given) is piped to the command's stdin.

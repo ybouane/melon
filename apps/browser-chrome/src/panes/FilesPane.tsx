@@ -125,13 +125,45 @@ function runCommandFor(path: string): string | null {
   }
 }
 
-function readBase64(file: File): Promise<string> {
+function readBase64(file: Blob): Promise<string> {
   return new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => res(String(r.result).split(",")[1] ?? "");
-    r.onerror = () => rej(new Error(`Couldn't read ${file.name}`));
+    r.onerror = () => rej(new Error(`Couldn't read the file`));
     r.readAsDataURL(file);
   });
+}
+
+/** Bytes per piece of an upload: one request per file would break past the RPC body cap (a video fails as "Failed to fetch"). */
+const UPLOAD_CHUNK = 2 * 1024 * 1024;
+
+/** One file in pieces through `fs.uploadChunk`; a Core without it takes small files whole through `fs.upload`. */
+type UploadCall = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+async function uploadOne(
+  call: UploadCall,
+  spaceId: string,
+  path: string,
+  file: File,
+  onProgress: (sent: number) => void,
+): Promise<void> {
+  if (file.size === 0) {
+    await call("fs.upload", { spaceId, path, dataBase64: "" });
+    return;
+  }
+  for (let offset = 0; offset < file.size; offset += UPLOAD_CHUNK) {
+    const piece = file.slice(offset, offset + UPLOAD_CHUNK);
+    const dataBase64 = await readBase64(piece);
+    try {
+      await call("fs.uploadChunk", { spaceId, path, dataBase64, offset, final: offset + piece.size >= file.size });
+    } catch (e) {
+      if (offset === 0 && file.size <= UPLOAD_CHUNK && /unknown method|not found|unsupported/i.test(String((e as Error)?.message))) {
+        await call("fs.upload", { spaceId, path, dataBase64 });
+        return;
+      }
+      throw e;
+    }
+    onProgress(offset + piece.size);
+  }
 }
 
 /** Everything dropped from Finder, folders walked recursively, with paths relative to the drop target. */
@@ -232,7 +264,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [banner, setBanner] = useState<{ text: string; retry?: () => void } | null>(null);
   const [downloading, setDownloading] = useState<Set<string>>(new Set());
-  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [uploading, setUploading] = useState<{ done: number; total: number; sent?: number; size?: number } | null>(null);
   const [drop, setDrop] = useState<{ dir: string; external: boolean } | null>(null);
   const [plusAnchor, setPlusAnchor] = useState<HTMLElement | null>(null);
   const [sortAnchor, setSortAnchor] = useState<HTMLElement | null>(null);
@@ -873,7 +905,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       const failed: string[] = [];
       for (const [i, { file, rel }] of items.entries()) {
         try {
-          await client.call("fs.upload", { spaceId, path: joinPath(dest, rel), dataBase64: await readBase64(file) });
+          await uploadOne(client.call.bind(client) as UploadCall, spaceId, joinPath(dest, rel), file, (sent) =>
+            setUploading({ done: i, total: items.length, sent, size: file.size }),
+          );
         } catch (e) {
           failed.push(`${file.name}: ${errorText(e)}`);
         }
@@ -1996,6 +2030,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             <div className="mln-toast">
               <span className="fx-spin" />
               Uploading {Math.min(uploading.done + 1, uploading.total)} of {uploading.total}
+              {uploading.size && uploading.sent !== undefined ? ` · ${Math.round((uploading.sent / uploading.size) * 100)}%` : ""}
             </div>
           )}
         </div>

@@ -113,7 +113,8 @@ export class CloudSync {
   private keptAfterApply = new Map<string, string>();
   private unreadable = new Set<string>();
   private running = false;
-  private again = false;
+  /** The round in flight, for a caller that asked for one meanwhile to wait for it. */
+  private inflight: Promise<void> | null = null;
   private legacyMerged = false;
   private status_: { state: SyncStatusName; lastSyncedAt: number | null; message: string | null } = { state: "off", lastSyncedAt: null, message: null };
   private poll: NodeJS.Timeout | null = null;
@@ -357,10 +358,18 @@ export class CloudSync {
     this.load();
     if (!this.active) return;
     if (this.running) {
-      this.again = true;
-      return;
+      // A round already in flight may have started before what the caller changed: it waits for that one, then a
+      // round of its own (a plain "return" told "Sync now" and the vault setup it was done while it hadn't begun).
+      await this.inflight?.catch(() => undefined);
+      return this.syncNow();
     }
     this.running = true;
+    const done = this.round();
+    this.inflight = done;
+    return done;
+  }
+
+  private async round(): Promise<void> {
     try {
       this.setStatus("syncing");
       const gate = await this.vault.gate();
@@ -407,10 +416,6 @@ export class CloudSync {
       }
     } finally {
       this.running = false;
-      if (this.again) {
-        this.again = false;
-        this.syncSoon();
-      }
     }
   }
 

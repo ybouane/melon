@@ -19,6 +19,7 @@ import {
   remoteDelete,
   remoteCopy,
   remoteUpload,
+  remoteUploadPart,
   remoteStat,
 } from "./remote-fs.js";
 import { basename, dirname, join, relative } from "node:path";
@@ -49,7 +50,6 @@ function sweepArchives(now = Date.now()): void {
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
-  const sshUploads = new Map<string, Buffer[]>();
   const watchers = new Map<string, FSWatcher>();
   const roots = new Map<string, string>();
 
@@ -320,21 +320,13 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         await writeFile(abs, Buffer.from(dataBase64, "base64"));
       },
       // A big upload in pieces, so the sender can show how far along it is. Each piece lands at its byte offset (0
-      // starts the file afresh). An SSH Space's file is written once, when the final piece is in.
+      // starts the file afresh). An SSH Space's pieces are appended to a `.melon-part` file that moves into place with the final one.
       "fs.uploadChunk": async ({ spaceId, path, dataBase64, offset, final }) => {
         const space = await ctx.requireSpace(spaceId);
         const buf = Buffer.from(dataBase64, "base64");
         if (!Number.isInteger(offset) || offset < 0) throw new Error("offset must be a byte offset");
         if (space.folder?.ssh) {
-          const key = `${spaceId}\0${path}`;
-          const parts = offset === 0 ? [] : (sshUploads.get(key) ?? []);
-          parts.push(buf);
-          if (!final) {
-            sshUploads.set(key, parts);
-            return { bytes: offset + buf.length };
-          }
-          sshUploads.delete(key);
-          await remoteUpload(space.folder.ssh, space.folder.path ?? "~", path, Buffer.concat(parts).toString("base64"));
+          await remoteUploadPart(space.folder.ssh, space.folder.path ?? "~", path, dataBase64, offset === 0, !!final);
           return { bytes: offset + buf.length };
         }
         const abs = ctx.resolveInSpace(space, path);
