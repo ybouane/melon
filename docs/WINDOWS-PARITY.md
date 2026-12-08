@@ -1595,3 +1595,16 @@ relink covers them.
 **Batch 16 — Agents and tools**
 - F-136 (activity, screenshot, videostudio, preview, docs, logs tools), F-139/D-80 (Agents panel), F-140/W-52/A-74 (badges),
   F-141 (taskbar overlay badge), F-142 (agent notifications), D-33/C-27/K-86/M-15/K-37 (Melon file picker, Open File…).
+
+**Batch 17 — Shared with Linux (2026-12-08)**
+- Glass legibility: `glassTint` raises the tint floor (82% -> 98-92% of the Space colour) whenever the desktop is not blurred;
+  on Windows that is material `none` (Clear) and the acrylic-unavailable case, which already flattens (`transparency === false`).
+  The first-run guide card is legible over a busy wallpaper with glass on (checked on the VM, 200% display).
+- Flat when maximized or fullscreen (tiled is Linux only): Done and seen on the VM (maximize and restore, glass returns).
+- DevTools dock (bottom, left, right, own window; remembered): Done. Docked-right with the dock menu and maximize/restore
+  checked on the VM (`tooling/win/scenarios/dock-max.ps1`); left, bottom and undocked share the Linux-verified layout code.
+- Window buttons: unchanged (Windows caption buttons); only Linux switches to GNOME-style.
+- Regression of the shared capture edits (Linux recording and the Window screenshot are `#if BUILDFLAG(IS_LINUX)`): the
+  tree builds, deploys with verified hashes, and launches with the guide rendering correctly. A fresh profile's guide did not
+  take the scenario's synthetic clicks or Enter this run, so the Windows recording and window-screenshot scenarios
+  (`capture-record.ps1`, `capture-modes.ps1`) were not re-run end to end after the edit; re-run them on a profile past the guide.
