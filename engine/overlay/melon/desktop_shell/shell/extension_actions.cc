@@ -5,6 +5,21 @@
 
 #include "base/base64.h"
 #include "base/files/file_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/memory/weak_ptr.h"
+#include "base/functional/bind.h"
+#include "base/version_info/version_info.h"
+#include "chrome/browser/profiles/profile.h"
+#include "content/public/browser/storage_partition.h"
+#include "extensions/browser/crx_installer.h"
+#include "extensions/browser/install/crx_install_error.h"
+#include "extensions/common/permissions/permissions_data.h"
+#include "base/strings/escape.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/fetch_api.mojom.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/extensions/extension_action_dispatcher.h"
 #include "chrome/browser/extensions/extension_tab_util.h"
@@ -196,6 +211,86 @@ void RemoveExtension(Profile* profile, const std::string& id) {
     std::u16string error;
     registrar->UninstallExtension(id, extensions::UNINSTALL_REASON_USER_INITIATED, &error);
   }
+}
+
+void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCallback<void(std::string error)> done) {
+  if (!profile || id.empty()) {
+    std::move(done).Run("The extension couldn't be installed.");
+    return;
+  }
+  // The same on-demand request Chrome's installer makes; the update server answers a stale prodversion with an
+  // empty 204, so it is the real version.
+  const std::string x = "id=" + id + "&installsource=ondemand&uc";
+  const std::string url = "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=" +
+                          std::string(version_info::GetVersionNumber()) +
+                          "&acceptformat=crx2,crx3&x=" + base::EscapeQueryParamValue(x, true);
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = GURL(url);
+  request->method = "GET";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  net::NetworkTrafficAnnotationTag annotation = net::DefineNetworkTrafficAnnotation("melon_crx_download", R"(
+        semantics {
+          sender: "Melon Web Store"
+          description: "Downloads a Chrome extension package (.crx) the user chose to install."
+          trigger: "User installs an extension from the Web Store in Melon."
+          data: "The extension id."
+          destination: GOOGLE_OWNED_SERVICE
+        }
+        policy {
+          cookies_allowed: NO
+          setting: "No setting; triggered only by an explicit user install action."
+        })");
+  scoped_refptr<network::SharedURLLoaderFactory> factory =
+      profile->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  if (!factory) {
+    std::move(done).Run("The extension couldn't be downloaded.");
+    return;
+  }
+  std::unique_ptr<network::SimpleURLLoader> loader = network::SimpleURLLoader::Create(std::move(request), annotation);
+  loader->SetAllowHttpErrorResults(false);
+  network::SimpleURLLoader* raw = loader.get();
+  raw->DownloadToTempFile(
+      factory.get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader> owned, base::WeakPtr<Profile> profile, std::string id,
+             base::OnceCallback<void(std::string)> done, base::FilePath crx) {
+            if (crx.empty() || !profile) {
+              std::move(done).Run("Couldn't download the extension (network error " +
+                                  base::NumberToString(owned->NetError()) + ").");
+              return;
+            }
+            scoped_refptr<extensions::CrxInstaller> installer = extensions::CrxInstaller::CreateSilent(profile.get());
+            installer->set_allow_silent_install(true);
+            installer->set_grant_permissions(true);
+            installer->set_is_gallery_install(true);
+            installer->set_off_store_install_allow_reason(extensions::CrxInstaller::OffStoreInstallAllowedInTest);
+            installer->set_delete_source(true);
+            installer->set_expected_id(id);
+            installer->AddInstallerCallback(base::BindOnce(
+                [](base::OnceCallback<void(std::string)> done, const std::optional<extensions::CrxInstallError>& error) {
+                  std::move(done).Run(error ? base::UTF16ToUTF8(error->message()) : std::string());
+                },
+                std::move(done)));
+            installer->InstallCrx(crx);
+          },
+          std::move(loader), profile->GetWeakPtr(), id, std::move(done)));
+}
+
+base::DictValue ExtensionReview(Profile* profile, const std::string& id) {
+  base::DictValue out;
+  auto* registry = profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
+  const extensions::Extension* ext = registry ? registry->GetInstalledExtension(id) : nullptr;
+  if (!ext) {
+    return out;
+  }
+  out.Set("name", ext->name());
+  out.Set("icon", IconOf(*ext));
+  base::ListValue warnings;
+  for (const extensions::PermissionMessage& m : ext->permissions_data()->GetPermissionMessages()) {
+    warnings.Append(base::UTF16ToUTF8(m.message()));
+  }
+  out.Set("warnings", std::move(warnings));
+  return out;
 }
 
 }  // namespace melon

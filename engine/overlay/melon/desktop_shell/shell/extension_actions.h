@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "base/functional/callback.h"
 #include "base/values.h"
 #include "ui/gfx/geometry/rect.h"
 
@@ -37,6 +38,13 @@ GURL ExtensionOptionsPage(Profile* profile, const std::string& id);
 
 // Uninstalls an extension the person added (Remove in its menu).
 void RemoveExtension(Profile* profile, const std::string& id);
+
+// Downloads a Web Store extension's package and installs it (macOS fetchAndInstallCRXForId). `done` gets an error
+// message, empty when it installed.
+void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCallback<void(std::string error)> done);
+
+// What an installed extension may do (Chrome's install prompt, after the fact): {name, icon, warnings}.
+base::DictValue ExtensionReview(Profile* profile, const std::string& id);
 
 }  // namespace melon
 
