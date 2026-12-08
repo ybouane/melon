@@ -128,10 +128,8 @@ MelonStubBrowserWindow::MelonStubBrowserWindow() = default;
 
 void MelonStubBrowserWindow::SetHostBrowser(Browser* browser) {
   browser_ = browser;
-#if BUILDFLAG(IS_MAC)
   autofill_handler_ = std::make_unique<melon::MelonAutofillBubbleHandler>();
   if (browser) autofill_handler_->RegisterWith(browser->GetUnownedUserDataHost());
-#endif
 }
 
 MelonStubBrowserWindow::~MelonStubBrowserWindow() = default;
@@ -273,12 +271,7 @@ LocationBar* MelonStubBrowserWindow::GetLocationBar() const {
 
 autofill::AutofillBubbleHandler*
 MelonStubBrowserWindow::GetAutofillBubbleHandler() {
-#if BUILDFLAG(IS_MAC)
   return autofill_handler_.get();
-#else
-  // No card or address prompts yet on this platform.
-  return nullptr;
-#endif
 }
 
 content::KeyboardEventProcessingResult

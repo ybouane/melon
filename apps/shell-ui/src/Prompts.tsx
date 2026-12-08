@@ -1,0 +1,329 @@
+import type { AutofillDetails, Host } from "@melon/bridge";
+import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { Icon } from "./icons.js";
+import "./prompts.css";
+
+/**
+ * The questions the engine and the browser ask in a card or an alert, as macOS asks them:
+ *  - Chrome's autofill save offers (card, IBAN, address; Browser/AutofillPrompts.swift + PromptCard.swift),
+ *  - a page that never answers "Leave site?" (PageCloser.watch), unsaved changes in an editor tab (TabModel.requestCloseTab),
+ *  - Notifications turned off in the OS (PermissionPrompt.checkSystemNotifications),
+ *  - Install from ID / URL… and the installed extension's review (ExtensionsUI.installFromStore, WebExtensions.showNextReview).
+ */
+
+/** An NSAlert: a title, a message, and buttons in the order macOS lists them (the first is the default, drawn rightmost). */
+export const AlertDialog = forwardRef<
+  HTMLDivElement,
+  {
+    title: string;
+    message?: string;
+    icon?: string;
+    buttons: { label: string; destructive?: boolean; run(): void }[];
+    /** The field of an alert with an accessory text field (Install from ID / URL). */
+    field?: { value: string; placeholder: string; set(value: string): void };
+  }
+>(function AlertDialog({ title, message, icon, buttons, field }, ref) {
+  const last = buttons[buttons.length - 1];
+  return (
+    <form
+      ref={ref as Ref<HTMLFormElement>}
+      className="edit-pinned confirm alert panel-glass"
+      role="alertdialog"
+      aria-label={title}
+      onSubmit={(e) => {
+        e.preventDefault();
+        buttons[0]?.run();
+      }}
+      onKeyDown={(e) => e.key === "Escape" && last?.run()}
+    >
+      <div className="alert-head">
+        {icon && <img src={icon} width={44} height={44} alt="" />}
+        <div className="alert-text">
+          <h2>{title}</h2>
+          {message && <p className="alert-message">{message}</p>}
+        </div>
+      </div>
+      {field && (
+        <input value={field.value} placeholder={field.placeholder} aria-label={field.placeholder} spellCheck={false} autoFocus onChange={(e) => field.set(e.target.value)} />
+      )}
+      <div className="buttons reversed">
+        {buttons.map((b, i) => (
+          <button
+            key={b.label}
+            type={i === 0 ? "submit" : "button"}
+            className={i === 0 ? (b.destructive ? "default destructive" : "default") : undefined}
+            autoFocus={i === 0 && !field}
+            onClick={i === 0 ? undefined : b.run}
+          >
+            {b.label}
+          </button>
+        ))}
+      </div>
+    </form>
+  );
+});
+
+type Offer = { id: string; page: string; kind: string; details: AutofillDetails };
+
+/** PromptCard: Chrome's save offer as a glass card, with the fields it asked for. The answer goes back to Chrome. */
+export const AutofillCard = forwardRef<HTMLDivElement, { offer: Offer; style?: CSSProperties; respond(action: "accept" | "decline", values: Record<string, string>): void }>(
+  function AutofillCard({ offer, style, respond }, ref) {
+    const d = offer.details;
+    const [values, setValues] = useState<Record<string, string>>({ name: d.holder ?? "", month: "", year: "", nickname: "" });
+    const fields: { id: string; placeholder: string }[] = [];
+    let symbol: "location.fill" | "creditcard.fill" | "banknote.fill" = "location.fill";
+    let lines: string[];
+    if (offer.kind === "card-save") {
+      symbol = "creditcard.fill";
+      if (d.requestName) fields.push({ id: "name", placeholder: "Name on card" });
+      if (d.requestExpiry) fields.push({ id: "month", placeholder: "Expiry month (MM)" }, { id: "year", placeholder: "Expiry year (YYYY)" });
+      lines = [(d.summary ?? "") + (d.expiry ? ` · ${d.expiry}` : ""), d.body ?? ""];
+    } else if (offer.kind === "iban-save") {
+      symbol = "banknote.fill";
+      fields.push({ id: "nickname", placeholder: "Nickname (optional)" });
+      lines = [d.summary ?? "", d.body ?? ""];
+    } else if (offer.kind === "address-update") lines = [d.summary ?? "", d.footer ?? ""];
+    else lines = [d.body ?? "", d.summary ?? "", d.footer ?? ""];
+    const used = Object.fromEntries(fields.map((f) => [f.id, values[f.id] ?? ""]));
+    // PromptCard's own clock: two minutes, then the offer is declined.
+    const answered = useRef(false);
+    const answer = useCallback(
+      (action: "accept" | "decline") => {
+        if (answered.current) return;
+        answered.current = true;
+        respond(action, action === "accept" ? used : {});
+      },
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [respond, JSON.stringify(used)],
+    );
+    useEffect(() => {
+      const t = setTimeout(() => answer("decline"), 120_000);
+      return () => clearTimeout(t);
+    }, [answer]);
+    return (
+      <div ref={ref} className="prompt-card card-glass autofill" role="dialog" aria-label={d.title} tabIndex={-1} style={style} onKeyDown={(e) => e.key === "Escape" && answer("decline")}>
+        <div className="head">
+          <Icon name={symbol} size={15} weight="semibold" />
+          <span className="title">{d.title}</span>
+        </div>
+        {lines
+          .filter((l) => l)
+          .map((l, i) => (
+            <p key={i} className="sub wrap">
+              {l}
+            </p>
+          ))}
+        {fields.map((f, i) => (
+          <input
+            key={f.id}
+            value={values[f.id] ?? ""}
+            placeholder={f.placeholder}
+            aria-label={f.placeholder}
+            spellCheck={false}
+            autoFocus={i === 0}
+            onChange={(e) => setValues((v) => ({ ...v, [f.id]: e.target.value }))}
+            onKeyDown={(e) => e.key === "Enter" && answer("accept")}
+          />
+        ))}
+        <div className="buttons">
+          <button className="primary" autoFocus={fields.length === 0} onClick={() => answer("accept")}>
+            {d.ok || "Save"}
+          </button>
+          <button onClick={() => answer("decline")}>{d.cancel || "No thanks"}</button>
+        </div>
+      </div>
+    );
+  },
+);
+
+const hostOf = (origin: string) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin.replace(/^https?:\/\//, "");
+  }
+};
+
+/** An extension that was just installed (its name, what it can do) or the reason it couldn't be. */
+type Installed = { id?: string; name?: string; icon?: string; warnings?: string[]; error?: string };
+
+export interface Prompts {
+  /** A card or an alert is up and takes the overlay. */
+  active: boolean;
+  /** The card, to be placed in the window (the caller's overlay ref goes on it). */
+  render(ref: Ref<HTMLDivElement>, cardStyle: CSSProperties | undefined): ReactNode;
+  /** A site was just allowed notifications: say so if the OS shows none. */
+  checkNotifications(origin: string): void;
+  /** Install from ID / URL… */
+  askInstall(page: string): void;
+}
+
+export function usePrompts(
+  host: Host,
+  activePage: string | undefined,
+  /** An editor tab with unsaved changes was asked to close: `discard` is its id until the person answers. */
+  discard: { id: string; yes(): void; no(): void } | null,
+): Prompts {
+  const [offers, setOffers] = useState<Offer[]>([]);
+  const [hung, setHung] = useState<{ page: string; title: string }[]>([]);
+  const [notify, setNotify] = useState<string | null>(null);
+  const notifyFor = useRef("");
+  const [install, setInstall] = useState<{ page: string; text: string } | null>(null);
+  const [installed, setInstalled] = useState<Installed[]>([]);
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type === "autofill.prompt") setOffers((all) => [...all.filter((o) => o.id !== e.id), { id: e.id, page: e.page, kind: e.kind, details: e.details }]);
+        else if (e.type === "autofill.canceled") setOffers((all) => all.filter((o) => o.id !== e.id));
+        else if (e.type === "page.closeTimeout") setHung((all) => [...all.filter((h) => h.page !== e.page), { page: e.page, title: e.title }]);
+        else if (e.type === "page.closed") setHung((all) => all.filter((h) => h.page !== e.page));
+        else if (e.type === "os.notifications" && e.off && notifyFor.current) setNotify(notifyFor.current);
+        else if (e.type === "extension.installed") setInstalled((all) => [...all, e]);
+      }),
+    [host],
+  );
+  // The test hook (macOS --melon-test-autofill and friends): `--melon-test-prompts=<kind>` shows one by hand.
+  const [testDiscard, setTestDiscard] = useState(false);
+  useEffect(() => {
+    const launch = (e: Event) => {
+      const args = (e as CustomEvent<readonly string[]>).detail ?? [];
+      const at = args.findIndex((a) => a.startsWith("--melon-test-prompts"));
+      const kind = at < 0 ? undefined : args[at]!.includes("=") ? args[at]!.split("=")[1] : args[at + 1];
+      if (!kind) return;
+      const later = (fn: () => void) => setTimeout(fn, 3000);
+      const summary = { title: "", ok: "", cancel: "" };
+      if (kind === "card")
+        later(() => setOffers([{ id: "t", page: "*", kind: "card-save", details: { ...summary, title: "Save card?", body: "This card will be saved to this device.", summary: "Visa ····1111", expiry: "12/2030", requestName: true, requestExpiry: true, ok: "Save", cancel: "No thanks" } }]));
+      if (kind === "iban")
+        later(() => setOffers([{ id: "t", page: "*", kind: "iban-save", details: { title: "Save IBAN?", body: "You can use it to fill forms on this device.", summary: "DE89 3704 0044 0532 0130 00", ok: "Save", cancel: "No thanks" } }]));
+      if (kind === "address")
+        later(() => setOffers([{ id: "t", page: "*", kind: "address-save", details: { title: "Save address?", body: "This address will be saved to this device.", summary: "Jane Doe\n1 Main St\nSpringfield, IL 62701", footer: "You can manage addresses in Settings.", ok: "Save", cancel: "No thanks" } }]));
+      if (kind === "hung") later(() => setHung([{ page: "t", title: "Slow page" }]));
+      if (kind === "notify") later(() => setNotify("https://example.com"));
+      if (kind === "install") later(() => setInstall({ page: "t", text: "" }));
+      if (kind === "review") later(() => setInstalled([{ id: "t", name: "Test Extension", warnings: ["Read and change all your data on all websites", "Display notifications"] }]));
+      if (kind === "error") later(() => setInstalled([{ error: "Couldn't download the extension (network error -105)." }]));
+      if (kind === "discard") later(() => setTestDiscard(true));
+    };
+    window.addEventListener("melon:launch", launch);
+    return () => window.removeEventListener("melon:launch", launch);
+  }, []);
+  discard = discard ?? (testDiscard ? { id: "t", yes: () => setTestDiscard(false), no: () => setTestDiscard(false) } : null);
+  const offer = offers.find((o) => o.page === activePage || o.page === "*");
+  const answerHung = (action: "page.closeAnyway" | "page.closeWait" | "page.closeCancel") => {
+    const h = hung[0];
+    if (!h) return;
+    host.send({ type: action, page: h.page });
+    setHung((all) => all.filter((x) => x.page !== h.page));
+  };
+  const review = installed[0];
+  const done = () => setInstalled((all) => all.slice(1));
+  const active = !!(offer || hung.length || notify || install || review || discard);
+  return {
+    active,
+    checkNotifications(origin) {
+      notifyFor.current = origin;
+      host.send({ type: "os.notifications", action: "check" });
+    },
+    askInstall: (page) => setInstall({ page, text: "" }),
+    render(ref, style) {
+      // The most pressing question first: a page that holds the window shut, then what the person asked for.
+      if (hung.length)
+        return (
+          <AlertDialog
+            ref={ref}
+            title={`“${hung[0]!.title || "This page"}” isn’t responding`}
+            message="Melon is waiting for this page before it can close. You can close it anyway; changes on the page may be lost."
+            buttons={[
+              { label: "Close Anyway", run: () => answerHung("page.closeAnyway") },
+              { label: "Wait", run: () => answerHung("page.closeWait") },
+              { label: "Cancel", run: () => answerHung("page.closeCancel") },
+            ]}
+          />
+        );
+      if (discard)
+        return (
+          <AlertDialog
+            ref={ref}
+            title="Discard unsaved changes?"
+            message="This file has changes that haven't been saved. Closing will lose them."
+            buttons={[
+              { label: "Discard", run: discard.yes },
+              { label: "Cancel", run: discard.no },
+            ]}
+          />
+        );
+      if (install)
+        return (
+          <AlertDialog
+            ref={ref}
+            title="Install from Chrome Web Store"
+            message="Paste a Web Store URL or extension ID. Melon downloads the extension and installs it."
+            field={{ value: install.text, placeholder: "https://chromewebstore.google.com/detail/…  or  id", set: (text) => setInstall({ ...install, text }) }}
+            buttons={[
+              {
+                label: "Install",
+                run: () => {
+                  if (install.text.trim()) host.send({ type: "extension.install", page: install.page, input: install.text.trim() });
+                  setInstall(null);
+                },
+              },
+              { label: "Cancel", run: () => setInstall(null) },
+            ]}
+          />
+        );
+      if (review?.error)
+        return <AlertDialog ref={ref} title="Couldn't install extension" message={review.error} buttons={[{ label: "OK", run: done }]} />;
+      if (review)
+        return (
+          <AlertDialog
+            ref={ref}
+            title={`“${review.name || "An extension"}” was added to Melon`}
+            message={review.warnings?.length ? `It can:\n\n• ${review.warnings.join("\n• ")}` : "It doesn't ask for any special permissions."}
+            icon={review.icon || undefined}
+            buttons={[
+              { label: "Keep", run: done },
+              {
+                label: "Remove",
+                run: () => {
+                  if (review.id && activePage) host.send({ type: "extension.manage", page: activePage, id: review.id, action: "remove" });
+                  done();
+                },
+              },
+            ]}
+          />
+        );
+      if (notify)
+        return (
+          <AlertDialog
+            ref={ref}
+            title="Notifications are off for Melon"
+            message={`${hostOf(notify)} can send notifications now, but Windows won't show any from Melon until you turn them on in Settings ▸ System ▸ Notifications.`}
+            buttons={[
+              {
+                label: "Open Settings",
+                run: () => {
+                  host.send({ type: "os.notifications", action: "open" });
+                  setNotify(null);
+                },
+              },
+              { label: "Not Now", run: () => setNotify(null) },
+            ]}
+          />
+        );
+      if (offer)
+        return (
+          <AutofillCard
+            ref={ref}
+            offer={offer}
+            style={style}
+            respond={(action, values) => {
+              host.send({ type: "autofill.respond", id: offer.id, action, ...(Object.keys(values).length ? { values } : {}) });
+              setOffers((all) => all.filter((o) => o.id !== offer.id));
+            }}
+          />
+        );
+      return null;
+    },
+  };
+}

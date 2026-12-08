@@ -1,0 +1,59 @@
+/* The autofill save card and the NSAlert-style dialogs of Prompts.tsx. */
+
+/* PromptCard's lines wrap (up to 6) and its text fields are 300 wide, 12 pt. */
+.prompt-card.autofill {
+  width: 340px;
+}
+.prompt-card .sub.wrap {
+  white-space: pre-line;
+  text-overflow: clip;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.prompt-card .head .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-card input {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.prompt-card input:focus {
+  border-color: var(--accent, #7b6cf6);
+}
+
+/* NSAlert: an icon beside the title and the message, the first button the default, drawn rightmost. */
+.edit-pinned.alert {
+  width: 360px;
+}
+.edit-pinned.alert .alert-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.edit-pinned.alert .alert-head img {
+  border-radius: 10px;
+  flex: none;
+}
+.edit-pinned.alert .alert-message {
+  white-space: pre-line;
+  max-height: 220px;
+  overflow: auto;
+}
+.edit-pinned .buttons.reversed {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.edit-pinned.alert .buttons button {
+  padding: 0 14px;
+}

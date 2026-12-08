@@ -25,9 +25,7 @@
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "chrome/browser/ui/translate/partial_translate_bubble_model.h"
-#if BUILDFLAG(IS_MAC)
 #include "melon/embedder/melon_autofill_ui.h"
-#endif
 #include "components/web_modal/web_contents_modal_dialog_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
@@ -345,9 +343,7 @@ class MelonStubBrowserWindow : public BrowserWindow {
   // Non-owning; the Browser outlives its window, so this is valid for the window's whole lifetime.
   raw_ptr<Browser> browser_ = nullptr;
   // Declared after browser_: unregisters from the Browser's UnownedUserDataHost before anything else goes away.
-#if BUILDFLAG(IS_MAC)
   std::unique_ptr<melon::MelonAutofillBubbleHandler> autofill_handler_;
-#endif
   // One modal-dialog host per WebContents that has needed one (the dialog manager keeps the pointer, so
   // it must outlive the call). Tiny; lives for the host Browser's process-lifetime.
   std::map<content::WebContents*, std::unique_ptr<TabModalDialogHost>>

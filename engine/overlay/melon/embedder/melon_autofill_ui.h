@@ -18,6 +18,11 @@
 #include <optional>
 #include <string>
 
+#ifndef __OBJC__
+#include "base/functional/callback.h"
+#include "base/values.h"
+#endif
+
 #include "chrome/browser/ui/autofill/autofill_bubble_handler.h"
 #include "components/signin/public/base/signin_buildflags.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
@@ -35,6 +40,14 @@ extern void (^g_autofillPromptCanceled)(NSString* promptId);
 // Answer a prompt: action is "accept" or "decline"; `values` carries user-provided card details
 // (name / month / year) when the prompt asked for them.
 void RespondToAutofillPrompt(const std::string& prompt_id, NSString* action, NSDictionary* values);
+#else  // !__OBJC__ (Windows and Linux: the shell UI is a web page, so the prompt travels as a JSON-like dictionary)
+// `dispatch(contents, promptId, kind, details)` shows a prompt for the page in `contents`; `canceled(promptId)` withdraws
+// one the engine closed itself. Set once by the desktop shell.
+using AutofillPromptDispatch =
+    base::RepeatingCallback<void(content::WebContents*, const std::string&, const std::string&, base::DictValue)>;
+void SetAutofillPromptObserver(AutofillPromptDispatch dispatch, base::RepeatingCallback<void(const std::string&)> canceled);
+// Answer a prompt: action is "accept", "decline" or "closed"; `values` carries name / month / year / nickname.
+void RespondToAutofillPrompt(const std::string& prompt_id, const std::string& action, const base::DictValue& values);
 #endif  // __OBJC__
 
 class MelonAutofillBubbleHandler : public autofill::AutofillBubbleHandler {
