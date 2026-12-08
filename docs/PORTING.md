@@ -287,9 +287,10 @@ Linux-specific findings:
   with a locked keyring nothing loads. The delegate sets `--password-store=basic` unless one is given.
 - **HTTPS-First dialog crashes Mode B** (`TabDialogManager` CHECK, a tab-scoped dialog needs a Browser). The delegate
   disables `HttpsFirstDialogUi` (interstitial instead), on every platform.
-- **Sandbox:** Ubuntu 24.04 blocks unprivileged user namespaces; the program stops with "No usable sandbox". Dev runs
-  use `--no-sandbox`. A release needs an AppArmor profile like Chrome's .deb (`tooling/linux/apparmor.sh`, not run on
-  the VM: it needs sudo) or the setuid `chrome_sandbox`.
+- **Sandbox:** on by default. Ubuntu 23.10+ blocks unprivileged user namespaces, so the program needs an AppArmor
+  profile like Chrome's .deb: `tooling/linux/apparmor.sh` installs it for the dev copy on the VM (done), and the package
+  (`packaging/linux/apparmor-melon` + postinst) installs it for `/opt/melon/chrome`. `--no-sandbox` is opt-in
+  (`MELON_LINUX_NO_SANDBOX=1` for `run.sh`).
 - **Reaching the VM:** the Mac had no IPv4 route to it, but an IPv6 link-local address with the bridge scope works
   (`user@fe80::…%bridge101`); `common.sh` passes it as an ssh `HostName` option so rsync's host:path parsing is happy.
 - **Screenshots:** GNOME denies `org.gnome.Shell.Screenshot` and the portal prompts, so tests use the shell's own watcher
@@ -297,11 +298,18 @@ Linux-specific findings:
 - **Driving the UI:** `--remote-debugging-port` + `tooling/linux/tunnel.sh` + `drive.mjs` (CDP click/key/type/eval).
   Careful with coordinates: a click on the minimize button hides the window and frames stop.
 
+Packaging: `tooling/linux/package.sh` makes a `.deb` (`/opt/melon`, `melon.desktop`, icon, AppArmor profile, postinst) and a
+tarball from the staged program. App id / `WM_CLASS` is `melon` (matches `StartupWMClass`). The window icon is
+`shell_ui/appicon.png` (X11 reads it from the window; Wayland shells use the desktop file). The Core key lives in the
+Secret Service through `secret-tool` when installed (default data folder only), else in a 0600 file. `--melon-home` isolates
+the Core's data (`run.sh` passes `<profile>/melon`). The wallpaper is looked at again every 5 s while glass is on, so a
+changed wallpaper shows without a restart. Status of every Linux row: `docs/LINUX-PARITY.md`.
+
 Glass: KWin takes `_KDE_NET_WM_BLUR_BEHIND_REGION` (set on X11 under KDE). GNOME, and Wayland generally, have no
 blur-behind for clients, so `WallpaperBackdropRequested()` is true there and the UI blurs the wallpaper itself (read from
 gsettings `picture-uri[-dark]`, or Plasma's applet config; `MELON_WALLPAPER`/`MELON_BACKDROP` override). Wayland gives
 a window no position, so the wallpaper is aligned as if the window sat at the monitor origin.
 
-Not on Linux yet: screen/camera recording (Windows-only code), taskbar badge and notification-area icon, Secret
-Service for the Core key (a 0600 file is used), crash notice, window icon (taskbar uses the desktop file), packaging
-(.deb/AppImage), x64 builds, an Import step that finishes when Firefox is a snap (it stays on "Working").
+Not on Linux yet: screen/camera recording (Windows-only code), taskbar badge and notification-area icon, crash notice,
+x64 builds, an Import step that finishes when Firefox is a snap (it stays on "Working"), HiDPI and KDE checks (no such
+machine), cross-platform sync/remote smoke tests.

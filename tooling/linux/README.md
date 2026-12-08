@@ -32,7 +32,11 @@ UTM VM) only runs and tests. Mirrors `tooling/win`.
 | `build.sh [target]` | copies the overlay into the checkout, `gn gen` (args from `args.gn`), `autoninja`; default target `chrome` |
 | `stage.sh //chrome:chrome melon` | collects runtime files (+ Core, web tools, shell UI) into `out/linux-arm64/stage/melon` |
 | `deploy.sh <folder> melon` | rsync (by checksum) to `$MELON_LINUX_REMOTE/apps/melon` |
-| `run.sh melon chrome [args]` | runs in the VM's GNOME session, takes shell pictures, returns logs |
+| `run.sh melon chrome [args]` | runs in the VM's GNOME session (sandbox on; `MELON_LINUX_NO_SANDBOX=1` opts out), takes shell pictures, returns logs |
+| `start.sh` / `shot.sh` / `drive.mjs` / `tunnel.sh` | start for driving, picture (menus included), CDP driver (`key , 2` = Ctrl+,; `MELON_CDP_URL=window=private` picks a window) |
+| `apparmor.sh` | once: lets the dev copy use user namespaces (Ubuntu 23.10+) |
+| `package.sh` | `.deb` + tarball from the staged program (`packaging/linux/`) |
+| `scenarios/*.sh` | `onboard.sh`, `surfaces.sh` (every shared surface), `glass.sh` (wallpaper glass + refresh) |
 
 Results land in `engine/build/out/linux-run/<name>/<time>/`.
 
@@ -41,5 +45,6 @@ Results land in `engine/build/out/linux-run/<name>/<time>/`.
 - Screenshots: GNOME refuses `org.gnome.Shell.Screenshot` to ordinary programs, and the portal asks the person.
   `run.sh` therefore uses the shell's own test watcher: with `MELON_SHOT_DIR` set, writing a name into
   `$MELON_SHOT_DIR/request` saves the window's composited output as `<name>.png`. Nothing from the desktop is read.
-- Glass: see docs/PORTING.md (Linux).
+- Glass: see docs/PORTING.md (Linux). Parity statuses: docs/LINUX-PARITY.md.
+- Driving: the Core's data goes to `<profile folder>/melon` (`--melon-home`), never `~/.local/share/melon`. Native menus are painted into `shot.sh` pictures; they do not close with a CDP Escape (restart with `start.sh`).
 - Only arm64 is wired (the VM is Apple Silicon); `MELON_LINUX_ARCH=x64` needs the matching sysroot and args.
