@@ -253,6 +253,8 @@ class ShellView : public views::View,
   };
   std::map<std::string, Docked> devtools_;
   std::map<std::string, gfx::Rect> frames_;
+  // The frame list the UI sent last (SetFrames), so a page created after it is placed by it.
+  base::DictValue last_frames_;
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
   int next_adopted_ = 0;

@@ -959,6 +959,11 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   if (auto* helper = find_in_page::FindTabHelper::FromWebContents(contents)) {
     helper->AddObserver(this);
   }
+  // The UI sends the frame list when a tab is shown, and the page for it can be created after that list: place the page
+  // by the last list, or it stays hidden and zero-sized (under glass the window shows through where it should be).
+  if (!last_frames_.empty()) {
+    SetFrames(last_frames_);
+  }
 }
 
 void ShellView::OnFindResultAvailable(content::WebContents* contents) {
@@ -2468,6 +2473,9 @@ void ShellView::SetFrames(const base::DictValue& command) {
   const base::ListValue* frames = command.FindList("frames");
   if (!frames) {
     return;
+  }
+  if (&command != &last_frames_) {
+    last_frames_ = command.Clone();
   }
   std::set<std::string> shown;
   for (const base::Value& value : *frames) {
