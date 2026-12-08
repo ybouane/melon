@@ -178,17 +178,18 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
       line->AppendSwitchASCII("password-store", "basic");
     }
 #endif
-#if BUILDFLAG(IS_WIN)
-    // Without a redirection surface the system backdrop shows through the window's transparent pixels.
+    // Overlay scrollbars on every page and on the shell's own UI, like the Mac: a thin pill without arrows or a track.
+    // On Windows, without a redirection surface the system backdrop shows through the window's transparent pixels.
     const std::string features =
         line->GetSwitchValueASCII(switches::kEnableFeatures);
     line->RemoveSwitch(switches::kEnableFeatures);
+    std::string enabled = "OverlayScrollbar:mode/overlay";
+#if BUILDFLAG(IS_WIN)
+    enabled += ",RemoveRedirectionBitmap";
+#endif
     line->AppendSwitchASCII(
         switches::kEnableFeatures,
-        features.empty()
-            ? "RemoveRedirectionBitmap"
-            : base::StrCat({features, ",RemoveRedirectionBitmap"}));
-#endif
+        features.empty() ? enabled : base::StrCat({features, ",", enabled}));
   }
   return ChromeMainDelegate::BasicStartupComplete();
 }
