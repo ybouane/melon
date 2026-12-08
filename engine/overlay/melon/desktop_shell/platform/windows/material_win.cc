@@ -165,6 +165,13 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     return false;
   }
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
+  // For comparing the system materials on a machine: MELON_MATERIAL=mica|micaalt|acrylic|none wins over the setting.
+  if (std::optional<std::string> forced = base::Environment::Create()->GetVar("MELON_MATERIAL")) {
+    material = *forced == "mica"      ? Material::kMica
+               : *forced == "micaalt" ? Material::kMicaAlt
+               : *forced == "none"    ? Material::kNone
+                                      : Material::kAcrylic;
+  }
   RemoveBorder(hwnd);
   if (material == Material::kNone) {
     const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
