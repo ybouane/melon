@@ -3033,7 +3033,26 @@ void ShellView::SendWindowState() {
   }
 }
 
+// Where the system can tell that the wallpaper changed (WallpaperIdentity), send the new one.
+void ShellView::CheckWallpaper() {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT}, base::BindOnce(&WallpaperIdentity),
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> view, std::string identity) {
+            if (view && !identity.empty() && identity != view->wallpaper_identity_) {
+              view->wallpaper_identity_ = identity;
+              view->wallpaper_for_.clear();
+              view->SendBackdrop(view->backdrop_monitor_pixels_);
+            }
+          },
+          GetWeakPtr()));
+}
+
 void ShellView::SendBackdrop(const gfx::Size& monitor_pixels) {
+  backdrop_monitor_pixels_ = monitor_pixels;
+  if (!wallpaper_timer_.IsRunning()) {
+    wallpaper_timer_.Start(FROM_HERE, base::Seconds(5), this, &ShellView::CheckWallpaper);
+  }
   const std::string key = base::StringPrintf("%dx%d", monitor_pixels.width(), monitor_pixels.height());
   if (key == wallpaper_for_) {
     return;
@@ -3460,6 +3479,12 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
 #if !BUILDFLAG(IS_WIN)
   // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.
   params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+#endif
+#if BUILDFLAG(IS_LINUX)
+  // The name desktops match with melon.desktop (taskbar icon and grouping): Wayland's app id, X11's WM_CLASS.
+  params.wayland_app_id = "melon";
+  params.wm_class_name = "melon";
+  params.wm_class_class = "Melon";
 #endif
   window->widget->Init(std::move(params));
   window->widget->MakeCloseSynchronous(

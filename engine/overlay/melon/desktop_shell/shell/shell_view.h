@@ -311,6 +311,11 @@ class ShellView : public views::View,
   std::unique_ptr<views::MenuRunner> menu_runner_;
   // Screenshots and screen recordings (capture.* commands).
   std::unique_ptr<Capture> capture_;
+  // The wallpaper is looked at again now and then, as people change it (Linux): the identity it was sent for.
+  std::string wallpaper_identity_;
+  gfx::Size backdrop_monitor_pixels_;
+  base::RepeatingTimer wallpaper_timer_;
+  void CheckWallpaper();
   std::string wallpaper_for_;  // "<width>x<height>" of the monitor the wallpaper was read for
   base::WeakPtrFactory<ShellView> weak_factory_{this};
 };

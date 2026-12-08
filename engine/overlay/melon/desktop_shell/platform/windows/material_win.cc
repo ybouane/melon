@@ -243,6 +243,10 @@ std::string WallpaperDataUrl(int monitor_width, int monitor_height) {
   return "data:image/jpeg;base64," + base::Base64Encode(*jpeg);
 }
 
+std::string WallpaperIdentity() {
+  return std::string();
+}
+
 void ApplyWindowIcon(views::Widget* widget) {
   HWND hwnd = views::HWNDForNativeWindow(widget->GetNativeWindow());
   base::FilePath dir;

@@ -26,6 +26,10 @@ bool TransparencyEnabled();
 // files: call it off the UI thread.
 std::string WallpaperDataUrl(int monitor_width, int monitor_height);
 
+// A cheap token that changes when the desktop's wallpaper does (file + modification time); empty where the system
+// can't tell (the shell then reads the wallpaper once per monitor size). Blocking: call it off the UI thread.
+std::string WallpaperIdentity();
+
 // The app's icon on the window and the taskbar, where the system does not take it from the executable by itself.
 void ApplyWindowIcon(views::Widget* widget);
 

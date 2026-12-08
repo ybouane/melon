@@ -1,7 +1,10 @@
 // Glass on Linux. No portable blur-behind exists: KDE's KWin takes a window property on X11, GNOME and the rest offer
 // nothing. There the shell UI blurs the desktop wallpaper itself (docs/PORTING.md, Linux).
 #include <algorithm>
+#include <memory>
 #include <optional>
+#include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -10,6 +13,7 @@
 #include "base/strings/cstring_view.h"
 #include "base/environment.h"
 #include "base/files/file_path.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/memory/weak_ptr.h"
 #include "base/path_service.h"
@@ -25,7 +29,17 @@
 #include "build/build_config.h"
 #include "melon/desktop_shell/platform/material.h"
 #include "skia/ext/image_operations.h"
+#include "base/functional/callback.h"
+#include "base/barrier_closure.h"
+#include "base/containers/span.h"
+#include "base/no_destructor.h"
+#include "ui/gfx/geometry/point_conversions.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkImage.h"
+#include "ui/base/models/image_model.h"
+#include "ui/gfx/image/image_skia.h"
+#include "ui/views/widget/widget_delegate.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/gfx/codec/jpeg_codec.h"
@@ -136,6 +150,15 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
   return material != Material::kNone;
 }
 
+std::string WallpaperIdentity() {
+  const base::FilePath file = WallpaperFile();
+  base::File::Info info;
+  if (file.empty() || !base::GetFileInfo(file, &info)) {
+    return std::string();
+  }
+  return file.value() + "@" + std::to_string(info.last_modified.InMillisecondsSinceUnixEpoch());
+}
+
 bool WallpaperBackdropRequested() {
   return Env("MELON_BACKDROP") == "wallpaper" || (Env("MELON_BACKDROP") != "system" && !CompositorBlurs());
 }
@@ -187,8 +210,9 @@ std::string WallpaperDataUrl(int monitor_width, int monitor_height) {
 namespace {
 
 // A test aid, the Linux counterpart of the Mac's --melon-shot: while MELON_SHOT_DIR is set, a file named "request" in it
-// (its text the picture's name) makes the window's composited output land there as <name>.png. It is the window as Chrome
-// composes it, so a see-through area shows as transparent. Nothing from the desktop is read.
+// (its text the picture's name) makes the window's composited output land there as <name>.png, with the window's own
+// popups (menus, the extension popup) painted on at their places. It is the window as Chrome composes it, so a see-through
+// area shows as transparent. Nothing from the desktop is read. With several windows only the one that was active last answers.
 class ShotWatcher {
  public:
   explicit ShotWatcher(views::Widget* widget, base::FilePath dir) : widget_(widget->GetWeakPtr()), dir_(std::move(dir)) {
@@ -196,35 +220,113 @@ class ShotWatcher {
   }
 
  private:
-  void Poll() {
-    const base::FilePath request = dir_.AppendASCII("request");
-    std::string name;
-    if (!widget_ || !base::ReadFileToString(request, &name)) {
+  struct Shot {
+    SkBitmap main;
+    std::vector<std::pair<gfx::Point, SkBitmap>> popups;
+  };
+
+  static base::WeakPtr<views::Widget>& Active() {
+    static base::NoDestructor<base::WeakPtr<views::Widget>> active;
+    return *active;
+  }
+
+  static SkBitmap Copy(const SkBitmap& from) {
+    SkBitmap to;
+    if (to.tryAllocPixels(from.info())) {
+      from.readPixels(to.pixmap(), 0, 0);
+    }
+    return to;
+  }
+
+  // Asks one widget's compositor for its picture; `done` gets it (empty when the widget has none).
+  static void Request(views::Widget* widget, base::OnceCallback<void(SkBitmap)> done) {
+    ui::Compositor* compositor = widget->GetCompositor();
+    if (!compositor || !compositor->root_layer()) {
+      std::move(done).Run(SkBitmap());
       return;
     }
-    base::DeleteFile(request);
-    name = std::string(base::TrimWhitespaceASCII(name, base::TRIM_ALL));
-    ui::Compositor* compositor = widget_->GetCompositor();
-    if (name.empty() || !compositor || !compositor->root_layer()) {
-      return;
-    }
-    const base::FilePath out = dir_.AppendASCII(name + ".png");
     compositor->ScheduleFullRedraw();
     compositor->root_layer()->RequestCopyOfOutput(std::make_unique<viz::CopyOutputRequest>(
         viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
         base::BindOnce(
-            [](base::FilePath out, std::unique_ptr<viz::CopyOutputResult> result) {
+            [](base::OnceCallback<void(SkBitmap)> done, std::unique_ptr<viz::CopyOutputResult> result) {
               if (!result || result->IsEmpty()) {
+                std::move(done).Run(SkBitmap());
                 return;
               }
               auto scoped = result->ScopedAccessSkBitmap();
-              std::optional<std::vector<uint8_t>> png =
-                  gfx::PNGCodec::EncodeBGRASkBitmap(scoped.GetOutScopedBitmap(), /*discard_transparency=*/false);
-              if (png) {
-                base::WriteFile(out, *png);
-              }
+              std::move(done).Run(Copy(scoped.GetOutScopedBitmap()));
             },
-            out)));
+            std::move(done))));
+  }
+
+  void Poll() {
+    if (!widget_) {
+      return;
+    }
+    if (widget_->IsActive()) {
+      Active() = widget_;
+    }
+    if (Active() && Active().get() != widget_.get()) {
+      return;
+    }
+    const base::FilePath request = dir_.AppendASCII("request");
+    std::string name;
+    if (!base::ReadFileToString(request, &name)) {
+      return;
+    }
+    base::DeleteFile(request);
+    name = std::string(base::TrimWhitespaceASCII(name, base::TRIM_ALL));
+    if (name.empty()) {
+      return;
+    }
+    std::vector<views::Widget*> owned;
+    for (views::Widget* w : views::Widget::GetAllOwnedWidgets(widget_->GetNativeView())) {
+      if (w != widget_.get()) {
+        owned.push_back(w);
+      }
+    }
+    const gfx::Point origin = widget_->GetWindowBoundsInScreen().origin();
+    const float scale = widget_->GetCompositor() ? widget_->GetCompositor()->device_scale_factor() : 1.f;
+    auto shot = std::make_shared<Shot>();
+    const base::FilePath out = dir_.AppendASCII(name + ".png");
+    auto finish = base::BindOnce(
+        [](std::shared_ptr<Shot> shot, base::FilePath out) {
+          if (shot->main.drawsNothing()) {
+            return;
+          }
+          SkCanvas canvas(shot->main);
+          for (const auto& [at, bitmap] : shot->popups) {
+            if (!bitmap.drawsNothing()) {
+              canvas.drawImage(SkImages::RasterFromBitmap(bitmap), at.x(), at.y());
+            }
+          }
+          std::optional<std::vector<uint8_t>> png =
+              gfx::PNGCodec::EncodeBGRASkBitmap(shot->main, /*discard_transparency=*/false);
+          if (png) {
+            base::WriteFile(out, *png);
+          }
+        },
+        shot, out);
+    // One answer per picture: the window's, and each popup's.
+    auto barrier = base::BarrierClosure(1 + owned.size(), std::move(finish));
+    Request(widget_.get(), base::BindOnce(
+                               [](std::shared_ptr<Shot> shot, base::RepeatingClosure barrier, SkBitmap bitmap) {
+                                 shot->main = std::move(bitmap);
+                                 barrier.Run();
+                               },
+                               shot, barrier));
+    for (views::Widget* popup : owned) {
+      const gfx::Point at = popup->GetWindowBoundsInScreen().origin() - origin.OffsetFromOrigin();
+      Request(popup, base::BindOnce(
+                         [](std::shared_ptr<Shot> shot, gfx::Point at, base::RepeatingClosure barrier, SkBitmap bitmap) {
+                           if (!bitmap.drawsNothing()) {
+                             shot->popups.emplace_back(at, std::move(bitmap));
+                           }
+                           barrier.Run();
+                         },
+                         shot, gfx::ScaleToRoundedPoint(at, scale), barrier));
+    }
   }
 
   base::WeakPtr<views::Widget> widget_;
@@ -235,10 +337,25 @@ class ShotWatcher {
 }  // namespace
 
 void ApplyWindowIcon(views::Widget* widget) {
-  // Called once per window as it opens; also where the test-shot watcher starts.
-  const std::string dir = Env("MELON_SHOT_DIR");
-  if (!dir.empty()) {
-    new ShotWatcher(widget, base::FilePath(dir));
+  // The title-bar/taskbar icon where the window manager reads it from the window (X11 _NET_WM_ICON); Wayland shells take it
+  // from the desktop file named by the app id (packaging/linux/melon.desktop).
+  base::FilePath dir;
+  if (base::PathService::Get(base::DIR_ASSETS, &dir)) {
+    std::string bytes;
+    if (base::ReadFileToString(dir.AppendASCII("shell_ui").AppendASCII("appicon.png"), &bytes)) {
+      SkBitmap icon = gfx::PNGCodec::Decode(base::as_byte_span(bytes));
+      if (!icon.drawsNothing()) {
+        const gfx::ImageSkia image = gfx::ImageSkia::CreateFromBitmap(icon, 1.0f);
+        widget->widget_delegate()->SetIcon(ui::ImageModel::FromImageSkia(image));
+        widget->widget_delegate()->SetAppIcon(ui::ImageModel::FromImageSkia(image));
+        widget->UpdateWindowIcon();
+      }
+    }
+  }
+  // Also where the test-shot watcher starts.
+  const std::string shots = Env("MELON_SHOT_DIR");
+  if (!shots.empty()) {
+    new ShotWatcher(widget, base::FilePath(shots));
   }
 }
 
