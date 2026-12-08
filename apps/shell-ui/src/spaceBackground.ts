@@ -103,8 +103,15 @@ export function grainImage(): { url: string; size: string } {
   return { url: grainTile, size };
 }
 
+let desktopBlurred = true;
+/** Whether what shows through a Glass window is blurred (macOS, Windows acrylic, KWin, or the UI's own wallpaper blur). A
+ *  window that is only see-through (GNOME has no blur-behind) keeps a stronger tint, or text over a busy window is unreadable. */
+export function setDesktopBlurred(blurred: boolean) {
+  desktopBlurred = blurred;
+}
+
 /** How strongly the tint covers the glass: the inverse of see-through, never fully clear or fully opaque. */
-export const glassTint = (seeThrough: number) => 0.82 - 0.66 * seeThrough;
+export const glassTint = (seeThrough: number) => (desktopBlurred ? 0.82 - 0.66 * seeThrough : 0.94 - 0.5 * seeThrough);
 
 // ── Colors ────────────────────────────────────────────────────────────────────────────────────────────────────────
 

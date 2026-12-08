@@ -287,7 +287,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           setMaximized(event.maximized);
           setWindowState((was) =>
             was && was.x === event.x && was.y === event.y && was.monitorWidth === event.monitorWidth && was.monitorHeight === event.monitorHeight &&
-            was.monitorX === event.monitorX && was.monitorY === event.monitorY && was.backdrop === event.backdrop &&
+            was.monitorX === event.monitorX && was.monitorY === event.monitorY && was.backdrop === event.backdrop && was.blur === event.blur &&
             was.transparency === event.transparency
               ? was
               : event,

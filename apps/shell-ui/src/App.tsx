@@ -16,7 +16,7 @@ import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit } from "./spaceLocation.js";
 import { applyArc, type ArcSidebar } from "./arcImport.js";
 import { SpaceDeleteDialog } from "./SpaceDeleteDialog.js";
-import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
+import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, setDesktopBlurred, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
 import { CONNECTION_TIP } from "./RemotePill.js";
@@ -221,6 +221,7 @@ export function App({ host }: { host: Host }) {
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
   );
+  setDesktopBlurred(windowState?.blur !== false || windowState?.backdrop === "wallpaper");
   const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
   // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
   useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
