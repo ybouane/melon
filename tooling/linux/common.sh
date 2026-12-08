@@ -29,11 +29,14 @@ else
   SSH_OPTS=(-o ConnectTimeout=20 -o LogLevel=ERROR -o BatchMode=yes)
 fi
 
+# The address goes in as a HostName option under a placeholder name, so rsync's host:path parsing never sees an IPv6
+# literal.
+[ -n "${MELON_LINUX_HOST:-}" ] && { addr="${MELON_LINUX_HOST#*@}"; SSH_OPTS+=(-o "HostName=${addr//%/%%}"); }
+lin_target() { echo "${MELON_LINUX_HOST%%@*}@melon-linux"; }
 lin_ssh() {
   [ -n "${MELON_LINUX_HOST:-}" ] || die "set MELON_LINUX_HOST in tooling/linux/vm.env"
-  ssh "${SSH_OPTS[@]}" ${MELON_LINUX_KEY:+-i "$MELON_LINUX_KEY"} "$MELON_LINUX_HOST" "$@"
+  ssh "${SSH_OPTS[@]}" ${MELON_LINUX_KEY:+-i "$MELON_LINUX_KEY"} "$(lin_target)" "$@"
 }
-# rsync over the same ssh options (scp cannot take an IPv6 scope the same way).
 lin_rsync() {
   local e="ssh ${SSH_OPTS[*]} ${MELON_LINUX_KEY:+-i $MELON_LINUX_KEY}"
   rsync -e "$e" "$@"

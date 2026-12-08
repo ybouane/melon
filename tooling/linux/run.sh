@@ -34,7 +34,7 @@ REMOTE_SH
 cat "$RES/run.out"
 RDIR=$(sed -n 's/^run dir //p' "$RES/run.out" | tail -1)
 if [ -n "$RDIR" ]; then
-  lin_rsync -a "$MELON_LINUX_HOST:$RDIR/shots/" "$RES/" 2>/dev/null || true
-  lin_rsync -a "$MELON_LINUX_HOST:$RDIR/chrome.log" "$RES/" 2>/dev/null || true
+  lin_rsync -a "$(lin_target):$RDIR/shots/" "$RES/" 2>/dev/null || true
+  lin_rsync -a "$(lin_target):$RDIR/chrome.log" "$RES/" 2>/dev/null || true
 fi
 echo "results: $RES"
