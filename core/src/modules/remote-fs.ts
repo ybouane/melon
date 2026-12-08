@@ -134,7 +134,7 @@ export async function remoteStat(
       `if [ -d ${p} ]; then echo dir; else echo file; fi; ` +
       `if [ -w ${p} ]; then echo w; else echo r; fi; ` +
       `if [ -d ${p} ]; then echo; else wc -c < ${p} 2>/dev/null || echo; fi; ` +
-      `stat -c %Y ${p} 2>/dev/null || stat -f %m ${p} 2>/dev/null || echo; ` +
+      `stat -c %Y -- ${p} 2>/dev/null || stat -f %m -- ${p} 2>/dev/null || echo; ` +
       `else echo missing; fi`,
     undefined,
     { idempotent: true },
@@ -173,7 +173,7 @@ export const remoteReadBase64 = (host: string, root: string, path: string): Prom
 export const remoteReadRange = (host: string, root: string, path: string, offset: number, length: number): Promise<{ dataBase64: string; size: number }> =>
   sshExec(
     host,
-    `cd ${rootArg(root)} && wc -c < ${q(path)} | tr -d ' ' && tail -c +${offset + 1} ${q(path)} | head -c ${length} | base64`,
+    `cd ${rootArg(root)} && wc -c < ${q(path)} | tr -d ' ' && tail -c +${offset + 1} -- ${q(path)} | head -c ${length} | base64`,
     undefined,
     { idempotent: true },
   ).then((s) => {
