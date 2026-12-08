@@ -76,19 +76,6 @@ bool SystemBlurWorks() {
     if (key.Valid() && key.ReadValueDW(L"EnableTransparency", &transparency) == ERROR_SUCCESS && !transparency) {
       return false;
     }
-    // A virtual or basic display adapter has no GPU for DWM to blur with.
-    DISPLAY_DEVICEW device = {sizeof(device)};
-    for (DWORD i = 0; ::EnumDisplayDevicesW(nullptr, i, &device, 0); ++i) {
-      if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) {
-        continue;
-      }
-      const std::wstring name = base::ToLowerASCII(std::wstring(device.DeviceString));
-      for (const wchar_t* virtual_gpu : {L"virtio", L"qemu", L"basic", L"vmware", L"virtualbox", L"hyper-v", L"parallels", L"remote"}) {
-        if (name.find(virtual_gpu) != std::wstring::npos) {
-          return false;
-        }
-      }
-    }
     return true;
   }();
   return works;
