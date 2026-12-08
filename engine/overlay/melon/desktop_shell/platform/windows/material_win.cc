@@ -56,6 +56,29 @@ LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
   return result;
 }
 
+// The acrylic behind a window, asked for as the older "accent" (SetWindowCompositionAttribute). DWM's own acrylic system
+// backdrop (DWMSBT_TRANSIENTWINDOW) stays flat grey on some GPUs/drivers (the UTM VirtIO "Neptune" one) while this route blurs
+// there, and Windows Terminal's acrylic does too. `state` 0 clears it. The tint is the shell UI's, so it is nearly clear.
+void SetAccent(HWND hwnd, int state) {
+  struct AccentPolicy {
+    int state, flags, color, animation;
+  };
+  struct CompositionData {
+    int attribute;
+    void* data;
+    ULONG size;
+  };
+  using SetWindowCompositionAttributeFn = BOOL(WINAPI*)(HWND, CompositionData*);
+  static const auto set = reinterpret_cast<SetWindowCompositionAttributeFn>(
+      ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+  if (!set) {
+    return;
+  }
+  AccentPolicy policy = {state, 0, static_cast<int>(0x01000000), 0};  // ACCENT_ENABLE_ACRYLICBLURBEHIND, AABBGGRR
+  CompositionData data = {19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy)};
+  set(hwnd, &data);
+}
+
 // Windows 11 outlines a window whose frame is extended over the client area in a one-pixel border; the Space's own edge is the
 // window's edge.
 void RemoveBorder(HWND hwnd) {
@@ -164,6 +187,7 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none,
                             sizeof(none));
+    SetAccent(hwnd, 0);
     ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, /*glass=*/0);
     ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_SYSMENU);
     const MARGINS one = {0, 0, 1, 0};
@@ -177,8 +201,23 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
   ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, /*glass=*/1);
   ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_SYSMENU);
   ::DefWindowProcW(hwnd, WM_NCACTIVATE, ::GetForegroundWindow() == hwnd, -1);
-  const bool applied = SUCCEEDED(::DwmSetWindowAttribute(
-      hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
+  bool applied;
+  if (material == Material::kAcrylic) {
+    // MELON_ACRYLIC=system keeps DWM's own acrylic (for comparing).
+    std::optional<std::string> route = base::Environment::Create()->GetVar("MELON_ACRYLIC");
+    if (route && *route == "system") {
+      SetAccent(hwnd, 0);
+      applied = SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
+    } else {
+      const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
+      ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none, sizeof(none));
+      SetAccent(hwnd, 4);  // ACCENT_ENABLE_ACRYLICBLURBEHIND
+      applied = true;
+    }
+  } else {
+    SetAccent(hwnd, 0);
+    applied = SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
+  }
   // The whole client area is frame, so the backdrop shows wherever the shell draws nothing.
   const MARGINS all = {-1, -1, -1, -1};
   ::DwmExtendFrameIntoClientArea(hwnd, &all);
