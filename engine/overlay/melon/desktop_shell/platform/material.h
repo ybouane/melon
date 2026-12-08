@@ -15,6 +15,10 @@ enum class Material { kNone, kMica, kMicaAlt, kAcrylic };
 // False when this system cannot draw `material`: the shell then paints an opaque tint instead.
 bool ApplyWindowMaterial(views::Widget* widget, Material material);
 
+// Whether the system blurs what is behind the translucent window (acrylic, KWin). False: the window is see-through only, so
+// the UI keeps a stronger tint to stay readable.
+bool SystemBlurAvailable();
+
 // Whether the shell UI should blur the wallpaper itself instead of relying on the system's backdrop. Only when asked for
 // (MELON_BACKDROP=wallpaper): never decided by the GPU, and never because Windows transparency is off.
 bool WallpaperBackdropRequested();

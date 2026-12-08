@@ -1,5 +1,7 @@
-// Glass on Linux. No portable blur-behind exists: KDE's KWin takes a window property on X11, GNOME and the rest offer
-// nothing. There the shell UI blurs the desktop wallpaper itself (docs/PORTING.md, Linux).
+// Glass on Linux. The window is translucent (an ARGB surface), so the desktop and the windows behind show through the shell
+// UI's see-through areas, as on macOS and Windows. No portable blur-behind exists: KDE's KWin blurs when a window property asks
+// (X11), GNOME and the rest offer nothing, so there Glass is plain transparency with a stronger tint to stay readable. Blurring
+// the wallpaper in the UI is opt-in (MELON_BACKDROP=wallpaper) or the fallback of a desktop with no compositor (docs/PORTING.md).
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -135,19 +137,24 @@ base::FilePath WallpaperFile() {
 }  // namespace
 
 bool ApplyWindowMaterial(views::Widget* widget, Material material) {
-  if (!CompositorBlurs()) {
+  // Without a compositor a window cannot be see-through at all: the shell paints it opaque then.
+  if (!views::Widget::IsWindowCompositingSupported()) {
     return false;
   }
-  const auto xid = static_cast<x11::Window>(widget->GetNativeWindow()->GetHost()->GetAcceleratedWidget());
-  x11::Connection* connection = x11::Connection::Get();
-  const x11::Atom blur = connection->GetAtom("_KDE_NET_WM_BLUR_BEHIND_REGION");
-  if (material == Material::kNone) {
-    connection->DeleteProperty(xid, blur);
-  } else {
-    connection->SetArrayProperty(xid, blur, x11::Atom::CARDINAL, std::vector<uint32_t>());
+  if (CompositorBlurs()) {
+    const auto xid = static_cast<x11::Window>(widget->GetNativeWindow()->GetHost()->GetAcceleratedWidget());
+    x11::Connection* connection = x11::Connection::Get();
+    const x11::Atom blur = connection->GetAtom("_KDE_NET_WM_BLUR_BEHIND_REGION");
+    if (material == Material::kNone) {
+      connection->DeleteProperty(xid, blur);
+    } else {
+      connection->SetArrayProperty(xid, blur, x11::Atom::CARDINAL, std::vector<uint32_t>());
+    }
+    connection->Flush();
   }
-  connection->Flush();
-  return material != Material::kNone;
+  // The window itself is translucent (an ARGB buffer): the UI's see-through areas show what is behind it, blurred where the
+  // compositor blurs (KDE) and plain elsewhere.
+  return true;
 }
 
 std::string WallpaperIdentity() {
@@ -159,8 +166,14 @@ std::string WallpaperIdentity() {
   return file.value() + "@" + std::to_string(info.last_modified.InMillisecondsSinceUnixEpoch());
 }
 
+// Only asked for (MELON_BACKDROP=wallpaper), or when the window cannot be see-through at all: a translucent window shows the
+// real desktop, which beats a picture of the wallpaper.
 bool WallpaperBackdropRequested() {
-  return Env("MELON_BACKDROP") == "wallpaper" || (Env("MELON_BACKDROP") != "system" && !CompositorBlurs());
+  return Env("MELON_BACKDROP") == "wallpaper" || (Env("MELON_BACKDROP") != "system" && !views::Widget::IsWindowCompositingSupported());
+}
+
+bool SystemBlurAvailable() {
+  return CompositorBlurs();
 }
 
 bool TransparencyEnabled() {

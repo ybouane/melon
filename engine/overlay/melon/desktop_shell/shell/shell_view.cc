@@ -74,6 +74,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "melon/desktop_shell/shell/capture_camera.h"
 #include "melon/desktop_shell/platform/crash_watch.h"
+#include "melon/desktop_shell/platform/frame.h"
 #include "melon/desktop_shell/platform/taskbar.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
@@ -3027,6 +3028,7 @@ void ShellView::SendWindowState() {
                 .Set("monitorWidth", screen.bounds().width())
                 .Set("monitorHeight", screen.bounds().height())
                 .Set("backdrop", wallpaper ? "wallpaper" : "system")
+                .Set("blur", SystemBlurAvailable())
                 .Set("transparency", TransparencyEnabled()));
   if (wallpaper) {
     SendBackdrop(screen.GetSizeInPixel());
@@ -3072,22 +3074,25 @@ void ShellView::SendBackdrop(const gfx::Size& monitor_pixels) {
 
 namespace {
 
-// The window opened as the guide (a first start) has no browser bounds to go back to.
-bool InGuideBounds(const gfx::Rect& bounds) {
-  return bounds.width() == kGuideWidth && bounds.height() == kGuideHeight;
+// The window bounds whose client area is `client`: a frame with a shadow around it (Linux) is larger than what it shows.
+gfx::Rect WindowBoundsFor(const views::Widget* widget, const gfx::Rect& client) {
+  return widget && widget->non_client_view() ? widget->non_client_view()->GetWindowBoundsForClientBounds(client) : client;
 }
+
 
 }  // namespace
 
 // The guide's card on the display the window is on, centered in its work area.
-static gfx::Rect GuideBounds(const gfx::Rect& near) {
+static gfx::Rect GuideBounds(const gfx::Rect& near, const views::Widget* widget = nullptr) {
   const gfx::Rect area =
       display::Screen::Get()->GetDisplayMatching(near).work_area();
   gfx::Rect bounds(0, 0, std::min(kGuideWidth, area.width()),
                    std::min(kGuideHeight, area.height()));
   bounds.set_x(area.x() + (area.width() - bounds.width()) / 2);
   bounds.set_y(area.y() + (area.height() - bounds.height()) / 2);
-  return bounds;
+  gfx::Rect window = WindowBoundsFor(widget, bounds);
+  window.set_origin(bounds.origin());
+  return window;
 }
 
 void ShellView::SetGuideMode(bool guide) {
@@ -3097,7 +3102,7 @@ void ShellView::SetGuideMode(bool guide) {
   }
   views::WidgetDelegate* delegate = widget->widget_delegate();
   if (guide) {
-    if (!guide_ && !InGuideBounds(widget->GetRestoredBounds())) {
+    if (!guide_ && !opened_as_guide_) {
       browser_bounds_ = widget->GetRestoredBounds();
       browser_maximized_ = widget->IsMaximized();
     }
@@ -3107,20 +3112,21 @@ void ShellView::SetGuideMode(bool guide) {
     if (widget->IsMaximized()) {
       widget->Restore();
     }
-    widget->SetBounds(GuideBounds(widget->GetWindowBoundsInScreen()));
+    widget->SetBounds(GuideBounds(widget->GetWindowBoundsInScreen(), widget));
     return;
   }
   // A first start opens at the guide's size; with the guide already done (or skipped), it opens out too.
-  if (!guide_ && !InGuideBounds(widget->GetRestoredBounds())) {
+  if (!guide_ && !opened_as_guide_) {
     return;
   }
+  opened_as_guide_ = false;
   guide_ = false;
   delegate->SetCanResize(true);
   delegate->SetCanMaximize(true);
   const gfx::Rect area = display::Screen::Get()
                              ->GetDisplayMatching(widget->GetWindowBoundsInScreen())
                              .work_area();
-  gfx::Rect bounds = browser_bounds_.value_or(gfx::Rect(0, 0, 1200, 760));
+  gfx::Rect bounds = browser_bounds_.value_or(WindowBoundsFor(widget, gfx::Rect(0, 0, 1200, 760)));
   if (!browser_bounds_) {
     bounds.set_size(gfx::Size(std::min(bounds.width(), area.width()),
                               std::min(bounds.height(), area.height())));
@@ -3307,6 +3313,21 @@ void ShellView::OnWidgetDestroying(views::Widget* widget) {
 
 namespace {
 
+// Which part of the client area the shell's title strip takes: the strip drags the window, except under the UI's buttons.
+int CaptionOrClient(const views::Widget* widget, const gfx::Point& p, int width) {
+  const ShellView* view = nullptr;
+  for (const ShellView* v : ShellView::All()) {
+    if (v->GetWidget() == widget) {
+      view = v;
+    }
+  }
+  if (view && !view->no_drag().empty()) {
+    return p.y() < kTitleBar && !InNoDrag(view->no_drag(), p) ? HTCAPTION : HTCLIENT;
+  }
+  return p.y() < kTitleBar && p.x() >= kLeadingButtons && p.x() < width - kWindowButtons ? HTCAPTION : HTCLIENT;
+}
+
+#if !BUILDFLAG(IS_LINUX)
 // The whole window is client area. This only says where it can be dragged and resized.
 class ShellFrameView : public views::FrameView {
  public:
@@ -3333,23 +3354,10 @@ class ShellFrameView : public views::FrameView {
       if (top) return HTTOP;
       if (bottom) return HTBOTTOM;
     }
-    // The title strip drags the window, except under the UI's window buttons.
-    const ShellView* view = nullptr;
-    for (const ShellView* v : ShellView::All()) {
-      if (v->GetWidget() == GetWidget()) {
-        view = v;
-      }
-    }
-    if (view && !view->no_drag().empty()) {
-      const gfx::Point ui = p;
-      return ui.y() < kTitleBar && !InNoDrag(view->no_drag(), ui) ? HTCAPTION : HTCLIENT;
-    }
-    return p.y() < kTitleBar && p.x() >= kLeadingButtons &&
-                   p.x() < width() - kWindowButtons
-               ? HTCAPTION
-               : HTCLIENT;
+    return CaptionOrClient(GetWidget(), p, width());
   }
 };
+#endif
 
 class ShellDelegate : public views::WidgetDelegate {
  public:
@@ -3359,8 +3367,26 @@ class ShellDelegate : public views::WidgetDelegate {
     SetCanMinimize(true);
     SetTitle(u"Melon");
   }
-  std::unique_ptr<views::FrameView> CreateFrameView(views::Widget*) override {
+  std::unique_ptr<views::FrameView> CreateFrameView(views::Widget* widget) override {
+#if BUILDFLAG(IS_LINUX)
+    // Client-side decoration (shadow, rounded corners); the UI draws the title strip and the buttons.
+    return CreateClientDecoratedFrameView(
+        widget,
+        base::BindRepeating(
+            [](views::Widget* widget, const gfx::Point& p) {
+              const ShellView* view = nullptr;
+              for (const ShellView* v : ShellView::All()) {
+                if (v->GetWidget() == widget) {
+                  view = v;
+                }
+              }
+              return CaptionOrClient(widget, p, view ? view->width() : 0);
+            },
+            base::Unretained(widget)),
+        gfx::Size(740, 500));
+#else
     return std::make_unique<ShellFrameView>();
+#endif
   }
 };
 
@@ -3460,6 +3486,7 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
       views::Widget::InitParams::CLIENT_OWNS_WIDGET);
   params.delegate = window->delegate.get();
   bool maximized = false;
+  bool guide_start = false;
   if (near) {
     // Another window: the same size, a little down and to the right (macOS cascades by 28 points).
     params.bounds = *near + gfx::Vector2d(28, 28);
@@ -3470,6 +3497,7 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
   } else {
     // No saved window yet is a first start: open as the guide's card so no browser window shows behind it first.
     std::optional<gfx::Rect> saved = LoadWindowBounds(&maximized);
+    guide_start = !saved;
     params.bounds = saved ? *saved
                           : GuideBounds(display::Screen::Get()
                                             ->GetPrimaryDisplay()
@@ -3487,6 +3515,11 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
   params.wm_class_class = "Melon";
 #endif
   window->widget->Init(std::move(params));
+  if (guide_start) {
+    // The guide's card is the visible window: a frame with a shadow around it is larger.
+    window->widget->SetSize(WindowBoundsFor(window->widget.get(), gfx::Rect(kGuideWidth, kGuideHeight)).size());
+    view->set_opened_as_guide();
+  }
   window->widget->MakeCloseSynchronous(
       base::BindOnce(&ShellWindow::Close, base::Unretained(window)));
 

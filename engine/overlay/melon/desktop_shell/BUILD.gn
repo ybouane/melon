@@ -71,6 +71,7 @@ source_set("melon_desktop") {
     "../embedder/melon_url_loader_factory.h",
     "chrome/melon_desktop_delegate.cc",
     "chrome/melon_desktop_delegate.h",
+    "platform/frame.h",
     "platform/material.h",
     "platform/secret.h",
     "platform/crash_watch.h",
@@ -170,6 +171,7 @@ source_set("melon_desktop") {
     deps += [ "//third_party/libyuv" ]
   } else {
     sources += [
+      "platform/linux/frame_linux.cc",
       "platform/linux/material_linux.cc",
       "platform/linux/crash_watch_linux.cc",
       "platform/linux/secret_linux.cc",

@@ -352,6 +352,8 @@ export type Event =
       monitorHeight?: number;
       /** Who blurs the desktop behind a Glass window: the system, or the shell UI itself with the wallpaper (a virtual GPU can't). */
       backdrop?: "system" | "wallpaper";
+      /** Whether the system blurs what is behind the translucent window (acrylic, KWin). False: it is see-through only. */
+      blur?: boolean;
       /** Windows' "Transparency effects" setting: off means the UI draws its opaque Flat look (never a simulated blur). */
       transparency?: boolean;
     }

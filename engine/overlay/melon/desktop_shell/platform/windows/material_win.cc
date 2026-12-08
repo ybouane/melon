@@ -191,6 +191,11 @@ bool WallpaperBackdropRequested() {
   return requested;
 }
 
+// DWM's acrylic and mica blur what is behind the window (on a machine without a GPU that can, they look flat, never clear).
+bool SystemBlurAvailable() {
+  return true;
+}
+
 bool TransparencyEnabled() {
   DWORD transparency = 1;
   base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", KEY_READ);

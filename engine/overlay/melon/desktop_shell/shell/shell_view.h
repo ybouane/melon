@@ -80,6 +80,8 @@ class ShellView : public views::View,
 
   // Called once the view is in its window: a web view loaded before that never shows its page.
   void Populate();
+  // The window opened as the guide's card (a first start): it has no browser bounds to go back to.
+  void set_opened_as_guide() { opened_as_guide_ = true; }
 
   // The shell UI's WebUI, the only one commands are taken from.
   bool IsShellContents(content::WebContents* contents) const;
@@ -262,6 +264,7 @@ class ShellView : public views::View,
   std::unique_ptr<BrowserImport> import_;
   raw_ptr<content::WebUI> web_ui_ = nullptr;
   bool guide_ = false;
+  bool opened_as_guide_ = false;
   std::optional<gfx::Rect> browser_bounds_;
   bool browser_maximized_ = false;
   std::unique_ptr<content::WebContents> ui_contents_;
