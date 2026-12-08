@@ -215,8 +215,7 @@ void Destroy(PeekWindow* window) {
 // Quick Ask a window just around its card.
 class Peek : public views::View,
              public content::WebContentsObserver,
-             public views::WidgetObserver,
-             public ui::EventHandler {
+             public views::WidgetObserver {
   METADATA_HEADER(Peek, views::View)
 
  public:

@@ -208,7 +208,9 @@ class Notifier : public StatusIconObserver {
   }
   void Show(const std::string& title, const std::string& body, base::WeakPtr<ShellView> from);
   void OnStatusIconClicked() override { Raise(); }
+#if BUILDFLAG(IS_WIN)
   void OnBalloonClicked() override { Raise(); }
+#endif
 
  private:
   void Raise();

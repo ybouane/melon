@@ -3,6 +3,7 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/importer_list.h"
@@ -27,12 +28,16 @@ constexpr Item kItems[] = {
 
 const char* KindOf(user_data_importer::ImporterType type) {
   switch (type) {
+#if BUILDFLAG(IS_WIN)
     case user_data_importer::TYPE_EDGE:
       return "edge";
+#endif
     case user_data_importer::TYPE_FIREFOX:
       return "firefox";
+#if BUILDFLAG(IS_WIN)
     case user_data_importer::TYPE_IE:
       return "ie";
+#endif
     case user_data_importer::TYPE_BOOKMARKS_FILE:
       return "file";
     default:
