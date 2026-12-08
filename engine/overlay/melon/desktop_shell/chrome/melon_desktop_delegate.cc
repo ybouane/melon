@@ -1,5 +1,6 @@
 #include "melon/desktop_shell/chrome/melon_desktop_delegate.h"
 
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -17,7 +18,10 @@
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_switches.h"
+#include "components/keep_alive_registry/keep_alive_registry.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
+#include "base/logging.h"
+#include "base/time/time.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -88,6 +92,15 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
     StopCore();
     profile_keep_alive_.reset();
     keep_alive_.reset();
+    // What still holds the program open (it should end now); written once so a window that closes without the program
+    // ending can be diagnosed from the log.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce([] {
+          std::ostringstream state;
+          state << *KeepAliveRegistry::GetInstance();
+          LOG(INFO) << "[Melon] after the last window: " << state.str() << "";
+        }),
+        base::Seconds(3));
   }
 
   raw_ptr<Profile> profile_ = nullptr;
@@ -160,14 +173,19 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     line->AppendSwitchASCII("profile-directory", "Default");
     // HTTPS-First's "this site doesn't support HTTPS" is a tab-scoped dialog, which needs a Browser window to host it
     // (CHECK in TabDialogManager::CreateTabScopedDialog): the full-page interstitial is used instead.
+    // Contextual Tasks (Chrome's Gemini side panel) builds a controller per window whose teardown reads a destroyed
+    // observer: closing the last window crashed on Linux (SEGV in ~ContextualTasksCloseButtonController).
     {
+      constexpr char kMelonDisabledFeatures[] =
+          "HttpsFirstDialogUi,ContextualTasks,ContextualTasksSidePanel,ContextualTasksRearchitecture,"
+          "ContextualTasksSidePanelRearchitecture";
       const std::string disabled =
           line->GetSwitchValueASCII(switches::kDisableFeatures);
       line->RemoveSwitch(switches::kDisableFeatures);
       line->AppendSwitchASCII(
           switches::kDisableFeatures,
-          disabled.empty() ? "HttpsFirstDialogUi"
-                           : base::StrCat({disabled, ",HttpsFirstDialogUi"}));
+          disabled.empty() ? kMelonDisabledFeatures
+                           : base::StrCat({disabled, ",", kMelonDisabledFeatures}));
     }
 #if BUILDFLAG(IS_LINUX)
     // Chrome asks the desktop's keyring (Secret Service / KWallet) for the key that encrypts cookies and saved
