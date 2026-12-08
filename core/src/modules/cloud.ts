@@ -14,6 +14,7 @@ import { CloudTelemetry } from "../cloud/telemetry.js";
 import { readFeedConfig } from "../appupdate/updater.js";
 import { arch, release } from "node:os";
 import { VaultFailure, type VaultIdentity } from "../cloud/vault.js";
+import { accountAccessKey, accountAccessSeed, notesKey } from "../secure/vault.js";
 import { RecoveryWordsError } from "../cloud/bip39.js";
 import { loadOrCreateDevice } from "../remote/device.js";
 import type { CoreModule, Handlers } from "./module.js";
@@ -121,6 +122,45 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.removeDevice": (p: P) => on(async () => (await service.removeDevice(str(p.id, "id")), { devices: await service.devices() })),
     "cloud.deleteAccount": (p: P) => on(async () => (await service.deleteAccount(typeof p.confirm === "string" ? p.confirm : undefined), service.status())),
     "cloud.approveDevice": (p: P) => on(async () => (await service.account.approveDevice(str(p.userCode, "userCode")), {})),
+
+    /**
+     * What a shell without its own cloud code (Windows, Linux) hands back in `remote.cloudSession`: this Core holds the
+     * session and the keyring, so the shell only asks (the Mac does the same from Swift). `serverIds`: the servers
+     * (`ms2_…`) the account-access keys are derived for. `{signedIn:false}` when signed out or the service is off.
+     */
+    "cloud.sessionMaterial": (p: P) =>
+      on(async () => {
+        const cfg = service.client.config;
+        if (!cfg || !service.account.session) return { signedIn: false };
+        const token = await service.account.accessToken(false);
+        const k = service.vault.keyring;
+        const out: Record<string, unknown> = {
+          signedIn: true,
+          url: cfg.baseUrl,
+          accessToken: token,
+          version: cfg.build?.version ?? "",
+          ...(cfg.build ? { buildKey: cfg.build.key } : {}),
+          deviceId: service.account.session.deviceId,
+        };
+        if (k) {
+          out.discoveryKey = k.discoveryKey;
+          const nk: Record<string, string> = {};
+          for (const e of Object.keys(k.keys)) {
+            const key = notesKey(k, Number(e));
+            if (key) nk[e] = key.toString("base64url");
+          }
+          out.notesKeys = nk;
+          const ids = Array.isArray(p?.serverIds) ? (p.serverIds as unknown[]).filter((x): x is string => typeof x === "string" && x.startsWith("ms2_")) : [];
+          const keys: Record<string, string> = {};
+          for (const id of ids) {
+            const ak = accountAccessKey(k, id);
+            const raw = k.keys[String(k.epoch)];
+            if (ak && raw) keys[id] = accountAccessSeed(Buffer.from(raw, "base64url"), id).toString("base64url");
+          }
+          if (Object.keys(keys).length) out.accountAccess = { epoch: k.epoch, keys };
+        }
+        return out;
+      }),
 
     // ── vault ──
     "cloud.vault.state": () => service.vaultState(),

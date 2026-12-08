@@ -136,6 +136,9 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
         listening: !!r.server,
         direct: r.directServer ? { port: r.directServer.port, addresses: r.directAddresses() } : null,
         portMapping: r.portMapper.status,
+        // Windows Firewall blocks inbound connections to a program until the person allows it (its own prompt, once, with
+        // administrator consent): Melon never edits firewall rules itself (docs/WINDOWS-DIRECT-ACCESS.md).
+        ...(process.platform === "win32" && r.directServer ? { firewall: { platform: "windows", program: process.execPath, port: r.directServer.port } } : {}),
         ...(repair ? { repair } : {}),
       };
     },

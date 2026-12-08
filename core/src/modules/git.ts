@@ -21,6 +21,7 @@ import type {
   GitWorktree,
   Space,
 } from "@melon/types";
+import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
@@ -32,6 +33,8 @@ export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string 
     throw new Error(`invalid ${what}`);
 }
 
+export const GIT_MISSING = "Git isn't installed on this computer";
+
 /** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
 function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
   if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
@@ -39,7 +42,11 @@ function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
   if (!root) return Promise.reject(new Error(`space ${space.id} has no folder (browse space)`));
   return new Promise((resolve, reject) => {
     const p = execFile("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(new Error(stderr?.toString().trim() || (err as Error).message));
+      if (err) {
+        // No git program on this computer (a fresh Windows machine): say so, not `spawn git ENOENT`.
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") reject(new RpcError("not_found", GIT_MISSING, { reason: "git_missing" }));
+        else reject(new Error(stderr?.toString().trim() || (err as Error).message));
+      }
       else resolve(stdout.toString());
     });
     if (input != null) p.stdin?.end(input);

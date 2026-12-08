@@ -462,7 +462,9 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
         ? "no-folder"
         : isNotRepo(statusError)
           ? "not-repo"
-          : "failed"
+          : /Git isn't installed/.test(statusError)
+            ? "no-git"
+            : "failed"
       : null;
   if (blocked)
     return (
@@ -472,6 +474,15 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
             icon="folder"
             title="This Space has no folder"
             hint="Git works on the folder a Space is bound to."
+          />
+        )}
+        {blocked === "no-git" && (
+          <EmptyState
+            icon="warning"
+            title="Git isn't installed on this computer"
+            hint="Install Git, then check again."
+            action="Check again"
+            onAction={refresh}
           />
         )}
         {blocked === "not-repo" && (
