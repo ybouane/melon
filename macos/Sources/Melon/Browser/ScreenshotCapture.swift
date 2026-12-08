@@ -217,7 +217,22 @@ final class ScreenshotCapture: NSObject {
         // Prefer the DevTools-protocol capture (renders the whole scrollable page off-screen, so
         // sticky/fixed elements appear exactly once — no scroll-and-stitch artifacts). Fall back to the
         // scroll-and-stitch path only if the engine method is unavailable or returns nothing.
-        if let engine = EngineBridge.shared.engine, engine.captureFullPagePNG != nil {
+        guard let engine = EngineBridge.shared.engine, engine.captureFullPagePNG != nil else {
+            captureFullPageStitch(host: host, view: view, browser: browser)
+            return
+        }
+        // The compositor cannot allocate a surface taller than the GPU's max texture (16384 device px):
+        // asking for one loses the GPU context (it restarts, the page flashes) and returns nothing. So a
+        // page taller than that is captured by scroll-and-stitch instead.
+        let scale = view.window?.backingScaleFactor ?? 2
+        Task { @MainActor [weak self] in
+            let m = Self.json(await self?.eval(host, "({sh:Math.max(document.body.scrollHeight,document.documentElement.scrollHeight)})"))
+            let sh = (m?["sh"] as? Double) ?? (m?["sh"] as? Int).map(Double.init) ?? 0
+            guard let self else { return }
+            if sh * Double(scale) > 15_000 {
+                self.captureFullPageStitch(host: host, view: view, browser: browser)
+                return
+            }
             engine.captureFullPagePNG!(forView: view) { [weak self] data in
                 DispatchQueue.main.async {
                     if let data, !data.isEmpty {
@@ -227,9 +242,7 @@ final class ScreenshotCapture: NSObject {
                     }
                 }
             }
-            return
         }
-        captureFullPageStitch(host: host, view: view, browser: browser)
     }
 
     private func captureFullPageStitch(host: WebTabHosting, view: NSView, browser: BrowserModel) {
@@ -246,7 +259,12 @@ final class ScreenshotCapture: NSObject {
             let originalScrollY = (m["sy"] as? Double) ?? 0
             let steps = max(1, Int(ceil(sh / ih)))
             var tiles: [(y: Double, img: NSImage)] = []
+            // Fixed/sticky bars belong at the top only: after the first tile they are hidden, so a header does
+            // not repeat down the whole page. Restored below.
+            let hideFixedJS = "(()=>{const a=[];for(const e of document.querySelectorAll('*')){const p=getComputedStyle(e).position;if(p==='fixed'||p==='sticky'){a.push([e,e.style.getPropertyValue('visibility'),e.style.getPropertyPriority('visibility')]);e.style.setProperty('visibility','hidden','important')}}window.__melonHidden=a;return {n:a.length}})()"
+            let restoreFixedJS = "(()=>{for(const [e,v,pr] of (window.__melonHidden||[])){v?e.style.setProperty('visibility',v,pr):e.style.removeProperty('visibility')}window.__melonHidden=null;return {ok:1}})()"
             for i in 0..<steps {
+                if i == 1 { _ = await eval(host, hideFixedJS) }
                 let res = await eval(host, "window.scrollTo(0,\(Double(i) * ih)); window.scrollY")
                 let y = Double(res ?? "") ?? Double(i) * ih
                 try? await Task.sleep(nanoseconds: 160_000_000)   // let the compositor paint the new scroll
@@ -254,6 +272,7 @@ final class ScreenshotCapture: NSObject {
                     tiles.append((y, img))
                 }
             }
+            if steps > 1 { _ = await eval(host, restoreFixedJS) }
             _ = await eval(host, "window.scrollTo(0,\(originalScrollY)); 0")
             stitch(tiles: tiles, viewportCSSHeight: ih, totalCSSHeight: sh, view: view, browser: browser)
         }
