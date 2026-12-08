@@ -127,7 +127,8 @@ More constraints learned:
 tests it. Scripts and details: `tooling/win/README.md`. It needs, once, a toolchain zip (Visual
 Studio 2026, Windows SDK 10.0.28000, Debugging Tools), which can be assembled on the Mac itself.
 
-**Linux** builds need a Linux host (Chromium's supported one is x86-64); not set up yet.
+**Linux** (arm64) is cross-compiled on the Mac too, with the same pinned Chromium; see the Linux section below and
+`tooling/linux/README.md`.
 
 ## Core audit
 
@@ -266,3 +267,41 @@ Not done yet: Linux shell, signed installer and exe icon check,
 official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
 The x64 chrome target builds (`out/win-x64`) and starts and shows the shell on the ARM VM under emulation (checked once; the
 first launch of freshly copied files takes minutes). x64 needs its own `core.sh` run and `build.sh chrome` to pick up the current shell UI.
+
+## Linux (arm64, 2026-12-08)
+
+Cross-built on the Mac (`tooling/linux`: setup, prepare, build, stage, deploy, run, dev, start, shot, drive) and run
+on an Ubuntu 24.04 aarch64 UTM VM (GNOME 46, Wayland). Chromium does not support this host/target pair, but it needs
+nothing special: the hooks fetch the Debian bullseye arm64 sysroot, Chromium's clang already carries the
+`aarch64-unknown-linux-gnu` runtimes, Rust builds its std from source, and the host tools build natively for macOS
+(one patch, `tooling/linux/patches/0000`, lets the macOS SDK config load under `target_os=linux`). A full
+`chrome` build is about 50,000 steps, roughly 1.5 hours on a 20-core Mac Studio (component build, no symbols).
+
+What runs: the shell (`melon_desktop` linked into `chrome`, one `0001` patch for `chrome_main.cc`), the shell UI, web
+pages, the Core (Node 22 + `node-pty`, packaged by `tooling/linux/core.sh`) with Terminal, Files, Editor, Git, Agent,
+Notes, Tasks and Search tabs, first-run guide, command bar, window controls.
+
+Linux-specific findings:
+
+- **Keyring stalls every request.** Chrome asks Secret Service/KWallet for the cookie key and the network stack waits;
+  with a locked keyring nothing loads. The delegate sets `--password-store=basic` unless one is given.
+- **HTTPS-First dialog crashes Mode B** (`TabDialogManager` CHECK, a tab-scoped dialog needs a Browser). The delegate
+  disables `HttpsFirstDialogUi` (interstitial instead), on every platform.
+- **Sandbox:** Ubuntu 24.04 blocks unprivileged user namespaces; the program stops with "No usable sandbox". Dev runs
+  use `--no-sandbox`. A release needs an AppArmor profile like Chrome's .deb (`tooling/linux/apparmor.sh`, not run on
+  the VM: it needs sudo) or the setuid `chrome_sandbox`.
+- **Reaching the VM:** the Mac had no IPv4 route to it, but an IPv6 link-local address with the bridge scope works
+  (`user@fe80::…%bridge101`); `common.sh` passes it as an ssh `HostName` option so rsync's host:path parsing is happy.
+- **Screenshots:** GNOME denies `org.gnome.Shell.Screenshot` and the portal prompts, so tests use the shell's own watcher
+  (`MELON_SHOT_DIR`, `tooling/linux/shot.sh`): the window's composited output, without native menus or the desktop.
+- **Driving the UI:** `--remote-debugging-port` + `tooling/linux/tunnel.sh` + `drive.mjs` (CDP click/key/type/eval).
+  Careful with coordinates: a click on the minimize button hides the window and frames stop.
+
+Glass: KWin takes `_KDE_NET_WM_BLUR_BEHIND_REGION` (set on X11 under KDE). GNOME, and Wayland generally, have no
+blur-behind for clients, so `WallpaperBackdropRequested()` is true there and the UI blurs the wallpaper itself (read from
+gsettings `picture-uri[-dark]`, or Plasma's applet config; `MELON_WALLPAPER`/`MELON_BACKDROP` override). Wayland gives
+a window no position, so the wallpaper is aligned as if the window sat at the monitor origin.
+
+Not on Linux yet: screen/camera recording (Windows-only code), taskbar badge and notification-area icon, Secret
+Service for the Core key (a 0600 file is used), crash notice, window icon (taskbar uses the desktop file), packaging
+(.deb/AppImage), x64 builds, an Import step that finishes when Firefox is a snap (it stays on "Working").

@@ -20,6 +20,9 @@ if (cmd === "eval") {
 } else if (cmd === "click") {
   const [x, y] = args.map(Number);
   await mouse("mouseMoved", x, y, { button: "none", clickCount: 0 }); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y);
+} else if (cmd === "rclick") {
+  const [x, y] = args.map(Number);
+  await mouse("mouseMoved", x, y, { button: "none", clickCount: 0 }); await mouse("mousePressed", x, y, { button: "right" }); await mouse("mouseReleased", x, y, { button: "right" });
 } else if (cmd === "key") {
   const k = args[0]; const mods = Number(args[1] || 0);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, modifiers: mods, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : ({ Enter: 13, Escape: 27, Tab: 9 })[k] ?? 0 });
