@@ -115,9 +115,10 @@ type StopMode = "keepCopies" | "removeEverywhere" | "detachHere";
 /** A click outside the editor: a short horizontal nudge that says "Save or Cancel" (SpaceEditor.swift:234-244). */
 export function nudgeEditor(card: HTMLElement | null) {
   if (!card || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  // The Mac's steps, 45 ms apart: −8, 7, −5, 4, −2, 0.
+  // The Mac's steps, 45 ms apart: −8, 7, −5, 4, −2, 0. `transform`, not `translate`: the card is centered with `translate`,
+  // and a keyframe that sets it too would replace the centering for the length of the shake.
   card.animate(
-    [0, -8, 7, -5, 4, -2, 0].map((dx) => ({ translate: `${dx}px 0` })),
+    [0, -8, 7, -5, 4, -2, 0].map((dx) => ({ transform: `translateX(${dx}px)` })),
     { duration: 270, easing: "steps(6, jump-none)" },
   );
 }

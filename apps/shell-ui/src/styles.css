@@ -242,8 +242,9 @@ kbd {
   background: rgb(255 255 255 / 14%);
 }
 
+/* No top margin: a primary button sits in a row of buttons (every dialog's), and a margin there pushes it below its
+   neighbours. */
 .primary {
-  margin-top: 10px;
   padding: 8px 14px;
   background: var(--accent);
   color: white;
