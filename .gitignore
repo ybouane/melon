@@ -79,3 +79,4 @@ assets/promo/
 
 # Windows cross-build: this machine's test-machine settings
 tooling/win/vm.env
+tooling/linux/vm.env
