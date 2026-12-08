@@ -12,7 +12,10 @@ final class UpdaterTests: XCTestCase {
     func testVersionParsing() {
         XCTAssertNotNil(MelonVersion("156.0.8078.47"))
         XCTAssertNotNil(MelonVersion("156.0.8078.47-c"))
-        for bad in ["0.1.0", "156.0.8078.47-", "156.0.8078.47-A", "156.0.8078.47-abcd", "156.0.8078.x", "156.0.8078.47.1"] {
+        // The per-product format: a bare MAJOR.MINOR.PATCH, and the Chromium version in front of it.
+        XCTAssertNotNil(MelonVersion("0.1.0"))
+        XCTAssertNotNil(MelonVersion("158.0.8127.36-0.9.48"))
+        for bad in ["0.1", "158.0.8127.36-0.9", "156.0.8078.47-", "156.0.8078.47-A", "156.0.8078.47-abcd", "156.0.8078.x", "156.0.8078.47.1"] {
             XCTAssertNil(MelonVersion(bad), bad)
         }
     }
