@@ -202,6 +202,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const camHasAudio = !!cam?.hasAudio;
   const [voiceOn, setVoiceOn] = useState(true);
   const withVoice = camHasAudio && voiceOn;
+  // The recording's own audio is the system's sound (Record ▸ System audio): on by default, muted or turned down here.
+  const sysHasAudio = !!clip?.hasAudio;
+  const [sysOn, setSysOn] = useState(true);
+  const [sysLevel, setSysLevel] = useState(100);
+  const withSystem = sysHasAudio && sysOn && sysLevel > 0;
+  // With the voice-over too the two are summed: the system sound sits lower so the mix doesn't clip.
+  const sysGain = (sysLevel / 100) * (withVoice ? 0.7 : 1);
 
   // Export: null when idle, else live progress. `cancelRef` stops the running export and discards it.
   const [progress, setProgress] = useState<ExportProgress | null>(null);
@@ -431,7 +438,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         fps,
         background,
         range,
-        rec: { url: clipUrl!, duration, alpha: stacked },
+        rec: { url: clipUrl!, duration, alpha: stacked, sound: withSystem, level: sysGain },
         rect: { x: g.imgX * k, y: g.imgY * k, w: sw * k, h: sh * k },
         radius: g.clip ? g.radius * k : 0,
         camera:
@@ -450,7 +457,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         canvases: parts,
       });
     },
-    [fps, clipUrl, duration, stacked, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice],
+    [fps, clipUrl, duration, stacked, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
   );
 
   // ── Live preview ──────────────────────────────────────────────────────────────────────────────────────
@@ -585,7 +592,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     const p = previewRef.current;
     if (p?.dom.playing) void p.dom.seek(Math.max(0, p.dom.currentFrame));
-  }, [withVoice]);
+  }, [withVoice, withSystem, sysGain]);
 
   // The annotation being drawn (and, until the overlay layer has it, the one just committed) over the player.
   const pendingAnn = annotations.length > shownAnnotations.length ? annotations[annotations.length - 1]! : null;
@@ -701,6 +708,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       fps,
       cameraShown,
       voice: !!cam && withVoice,
+      soundChanged: sysHasAudio && (!sysOn || sysLevel !== 100),
       annotations: annotations.length,
     });
 
@@ -714,7 +722,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       return;
     }
     const useVf = vfExport !== false;
-    const fallback = useVf ? null : pickMime(withVoice);
+    const fallback = useVf ? null : pickMime(withVoice || withSystem);
     const filename = `Melon Recording ${stamp}.${fallback?.ext ?? "mp4"}`;
     stopPlayback();
     const ac = new AbortController();
@@ -895,6 +903,27 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             ownCorners={mediaRadius > 0}
             outputLabel={ready ? `${out.w} × ${out.h}` : undefined}
           />
+          {sysHasAudio && (
+            <Section title="Audio">
+              <div className="sx-stack">
+                <Row label="System audio">
+                  <Segmented<"on" | "off">
+                    options={[
+                      { value: "on", label: "On" },
+                      { value: "off", label: "Muted" },
+                    ]}
+                    value={sysOn ? "on" : "off"}
+                    onChange={(v) => setSysOn(v === "on")}
+                  />
+                </Row>
+                {sysOn && (
+                  <Row label="Level" value={`${sysLevel}%`}>
+                    <Slider value={sysLevel} min={0} max={100} onChange={setSysLevel} />
+                  </Row>
+                )}
+              </div>
+            </Section>
+          )}
           {camId && (
             <Section title="Camera">
               <div className="sx-stack">

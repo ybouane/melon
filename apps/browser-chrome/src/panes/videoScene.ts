@@ -82,7 +82,8 @@ export interface SceneInput {
   background: string;
   /** The recording's source range in seconds (the trim; the preview uses the whole clip). */
   range: [number, number];
-  rec: { url: string; duration: number; alpha: boolean };
+  /** `sound`: the recording's own audio (the system's sound, when it was recorded) is mixed in, at `level` (0…1). */
+  rec: { url: string; duration: number; alpha: boolean; sound?: boolean; level?: number };
   /** The recording's placement and corner radius in project pixels. */
   rect: Rect;
   radius: number;
@@ -170,7 +171,7 @@ export function buildScene(i: SceneInput): VideoJSON {
     ring: false,
     hold: true,
     visible: true,
-    audio: false,
+    audio: !!i.rec.sound,
   };
   children.push({
     id: "rec",
@@ -184,9 +185,12 @@ export function buildScene(i: SceneInput): VideoJSON {
       source: i.rec.url,
       melon: rec,
     },
-    // The screen recording's own sound never goes in (the voice is the camera's microphone).
-    properties: { fit: "cover", mute: true },
-    animations: [],
+    // The recording's own sound is the system audio (the voice is the camera's microphone): in the mix only when asked,
+    // at its level (a constant gain, set at the clip's start).
+    properties: { fit: "cover", mute: !i.rec.sound },
+    animations: i.rec.sound && (i.rec.level ?? 1) !== 1
+      ? [{ property: "volume", keyframes: [{ time: i.range[0], value: Math.max(0, Math.min(1, i.rec.level ?? 1)) }] }]
+      : [],
   });
 
   const cam = i.camera;
@@ -256,6 +260,8 @@ export interface InstantSaveState {
   fps: number;
   cameraShown: boolean;
   voice: boolean;
+  /** The recording carries system audio that is muted or turned down (the original file has it as recorded). */
+  soundChanged?: boolean;
   annotations: number;
 }
 
@@ -269,6 +275,7 @@ export function canInstantSave(s: InstantSaveState): boolean {
     !s.clip.alpha &&
     !s.cameraShown &&
     !s.voice &&
+    !s.soundChanged &&
     s.annotations === 0 &&
     s.out.w === s.clip.w &&
     s.out.h === s.clip.h &&

@@ -50,6 +50,15 @@ describe("scene", () => {
     });
     expect(buildScene(base({ range: [2.5, 7] })).duration).toBe(4.5);
   });
+  it("mixes the recording's own system audio in at its level, only when asked", () => {
+    const on = kids(base({ range: [2, 7], rec: { url: "/clip/r", duration: 10, alpha: false, sound: true, level: 0.5 } }))[1]!;
+    expect(on.properties.mute).toBe(false);
+    expect(spec(on)).toMatchObject({ audio: true });
+    expect(on.animations).toEqual([{ property: "volume", keyframes: [{ time: 2, value: 0.5 }] }]);
+    const full = kids(base({ rec: { url: "/clip/r", duration: 10, alpha: false, sound: true, level: 1 } }))[1]!;
+    expect(full.animations).toEqual([]);
+    expect(spec(kids(base())[1]!)).toMatchObject({ audio: false });
+  });
   it("adds the glass layer under a stacked-alpha recording", () => {
     const k = kids(base({ rec: { url: "/clip/r", duration: 10, alpha: true }, canvases: { bg: "b", glass: "g" } }));
     expect(k.map((l) => l.id)).toEqual(["bg", "glass", "rec"]);
@@ -148,6 +157,7 @@ describe("instant save", () => {
     expect(canInstantSave(s({ trim: [0, 11] }))).toBe(false);
     expect(canInstantSave(s({ cameraShown: true }))).toBe(false);
     expect(canInstantSave(s({ voice: true }))).toBe(false);
+    expect(canInstantSave(s({ soundChanged: true }))).toBe(false);
     expect(canInstantSave(s({ annotations: 1 }))).toBe(false);
     expect(canInstantSave(s({ out: { w: 1280, h: 720 } }))).toBe(false);
     expect(canInstantSave(s({ clip: { w: 2560, h: 1440, duration: 12, alpha: true } }))).toBe(false);
