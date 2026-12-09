@@ -34,6 +34,14 @@ interface PairingRequest {
   spaces?: string[];
   expiresAt: number;
 }
+/** Another of the account's devices asking to be let into the encrypted sync (Settings ▸ Account & Sync lists it too). */
+interface VaultRequest {
+  deviceId: string;
+  name: string;
+  platform?: string;
+  words?: string | string[];
+  expiresAt?: number;
+}
 interface McpPairing {
   pairingId: string;
   label: string;
@@ -96,6 +104,7 @@ export interface RemoteAsks {
   password?: PasswordRequest;
   pairings: PairingRequest[];
   mcp: McpPairing[];
+  vault: VaultRequest[];
   /** Something to show. */
   any: boolean;
   answerPassword(id: string, password: string | null): void;
@@ -109,6 +118,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
   const [passwords, setPasswords] = useState<PasswordRequest[]>([]);
   const [pairings, setPairings] = useState<PairingRequest[]>([]);
   const [mcp, setMcp] = useState<McpPairing[]>([]);
+  const [vault, setVault] = useState<VaultRequest[]>([]);
   const [deferred, setDeferred] = useState<Set<string>>(new Set());
   const [, setTick] = useState(0);
 
@@ -151,6 +161,14 @@ export function useRemoteAsks(host: Host): RemoteAsks {
           break;
       }
     });
+    // A device waiting to join the account's encrypted sync is found in the Core's cloud status (no event carries it).
+    const vaultLoad = () =>
+      void callCore<{ vault?: { requests?: VaultRequest[] } | null }>(host, "cloud.status" as never, {}, 6000).then(
+        (st) => alive && setVault(st?.vault?.requests ?? []),
+        () => undefined,
+      );
+    vaultLoad();
+    const vaultTimer = setInterval(vaultLoad, 5000);
     // Expired requests leave by themselves.
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     // A request made before this window's event stream was up (the Core connects remote Spaces as it starts) is never
@@ -161,15 +179,17 @@ export function useRemoteAsks(host: Host): RemoteAsks {
       stop();
       clearInterval(t);
       clearInterval(again);
+      clearInterval(vaultTimer);
     };
   }, [host]);
 
   const now = Date.now();
   const shownPairings = pairings.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.requestId));
   const shownMcp = mcp.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.pairingId));
+  const shownVault = vault.filter((r) => (!r.expiresAt || r.expiresAt - now > 1000) && !deferred.has(r.deviceId));
   const password = passwords[0];
-  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0;
-  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}`;
+  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0 || shownVault.length > 0;
+  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}|${shownVault.map((r) => r.deviceId).join()}`;
   const shown = useRef(key);
   useEffect(() => {
     if (shown.current === key) return;
@@ -180,6 +200,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
     password,
     pairings: shownPairings,
     mcp: shownMcp,
+    vault: shownVault,
     any,
     answerPassword: (id, pw) => {
       setPasswords((l) => l.filter((x) => x.requestId !== id));
@@ -189,6 +210,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
     done: (id) => {
       setPairings((l) => l.filter((x) => x.requestId !== id));
       setMcp((l) => l.filter((x) => x.pairingId !== id));
+      setVault((l) => l.filter((x) => x.deviceId !== id));
     },
   };
 }
@@ -273,6 +295,21 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
             asks.done(r.requestId);
           }}
           close={() => asks.later(r.requestId)}
+        />
+      ))}
+      {asks.vault.map((r) => (
+        <VaultCard
+          key={r.deviceId}
+          request={r}
+          approve={async () => {
+            await call("cloud.vault.approve", { deviceId: r.deviceId });
+            asks.done(r.deviceId);
+          }}
+          decline={async () => {
+            await call("cloud.vault.decline", { deviceId: r.deviceId });
+            asks.done(r.deviceId);
+          }}
+          close={() => asks.later(r.deviceId)}
         />
       ))}
       {asks.mcp.map((r) => (
@@ -390,6 +427,28 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
           </div>
         )}
         {r.spaces && r.spaces.length > 0 && <small className="ac-note">{r.spaces.length === 1 ? "Limited to 1 Space." : `Limited to ${r.spaces.length} Spaces.`}</small>}
+      </div>
+    </ApprovalCard>
+  );
+}
+
+function VaultCard({ request: r, approve, decline, close }: { request: VaultRequest; approve(): Promise<void>; decline(): Promise<void>; close(): void }) {
+  const words = Array.isArray(r.words) ? r.words.join(" ") : String(r.words ?? "");
+  return (
+    <ApprovalCard
+      glyph={deviceGlyph(r.platform)}
+      title={`${r.name} wants to sync`}
+      subtitle={`${platformName(r.platform)} · signed in to your Melon account`}
+      approveTitle="Approve"
+      approve={approve}
+      decline={decline}
+      close={close}
+    >
+      <div className="ac-body">
+        <div className="ac-words">
+          <b>{words}</b>
+          <small>Approve only if {r.name} shows these same words. Approving lets it read your synced Spaces and tabs.</small>
+        </div>
       </div>
     </ApprovalCard>
   );

@@ -470,7 +470,7 @@ export function Account({
               Sync Now
             </SoftButton>
           </div>
-          <Row icon="arrow.triangle.2.circlepath" title="Sync Spaces, tabs, history, extensions and passwords">
+          <Row icon="arrow.triangle.2.circlepath" title="Sync Spaces, folders and tabs">
             <Toggle
               on={enabled}
               label="Sync"
