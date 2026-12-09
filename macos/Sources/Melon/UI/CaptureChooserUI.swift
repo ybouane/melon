@@ -70,6 +70,7 @@ struct RecordChooserView: View {
     /// The card's height changed (the camera row shows or hides): the panel refits.
     var onResize: () -> Void = {}
     @State private var camera = CameraRecorder.enabled
+    @State private var systemAudio = ScreenRecorder.recordsSystemAudio
     @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
     @State private var micId = CameraRecorder.micId == CameraRecorder.noMic
         ? CameraRecorder.noMic : (CameraRecorder.chosenMicrophone()?.uniqueID ?? CameraRecorder.noMic)
@@ -93,6 +94,18 @@ struct RecordChooserView: View {
                 CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
                 CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
             }
+            HStack {
+                // The sound the computer plays, recorded in the file (muted or turned down afterwards in the editor).
+                Toggle(isOn: $systemAudio) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "speaker.wave.2").font(.system(size: 11))
+                        Text("Record system audio").font(.system(size: 12))
+                    }.foregroundStyle(Theme.text)
+                }
+                .toggleStyle(.switch).controlSize(.mini)
+                Spacer()
+            }
+            .onChange(of: systemAudio) { ScreenRecorder.recordsSystemAudio = $0 }
             HStack {
                 // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
                 Toggle(isOn: $camera) {

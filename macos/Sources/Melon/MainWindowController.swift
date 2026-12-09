@@ -1311,6 +1311,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                                                       spaceId: self.browser.currentSpaceId, over: window)
             }
         }
+        // Dev: --melon-test-record <tab|window|display> <seconds> [audio] records that scope (with the system's audio) for that long
+        // and opens the Video Studio on it, as Record ▸ Stop does.
+        if let scopeName = Self.argValue("--melon-test-record"), #available(macOS 13.0, *) {
+            let args = CommandLine.arguments
+            let at = args.firstIndex(of: "--melon-test-record")! + 1
+            let seconds = at + 1 < args.count ? Double(args[at + 1]) ?? 6 : 6
+            ScreenRecorder.recordsSystemAudio = args.contains("audio")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self, let tab = self.browser.activeTabId else { return }
+                let scope: ScreenRecorder.Scope = scopeName == "window" ? .window : scopeName == "display" ? .display : .tab
+                RecordingController.shared.start(scope: scope, tabId: tab, browser: self.browser)
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { Task { await RecordingController.shared.stopAndSave() } }
+            }
+        }
         // Dev: --melon-test-term-timing <folder> opens a terminal in a Space on that folder and logs how long each step
         // took: the page starting after the tab was made, its font, the shell asked for, created, and its first output.
         if let folder = Self.argValue("--melon-test-term-timing") {

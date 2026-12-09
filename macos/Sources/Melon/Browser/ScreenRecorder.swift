@@ -29,7 +29,20 @@ final class ScreenRecorder: NSObject, ObservableObject {
 
     enum Scope { case tab, window, display }
 
+    /// "Record system audio" in the chooser: the sound the computer plays goes into the recording too (ScreenCaptureKit's
+    /// audio, on the screen's own clock, so it stays in step with the picture; the camera's microphone is its own clip).
+    static var recordsSystemAudio: Bool {
+        get { UserDefaults.standard.bool(forKey: "melon.record.systemAudio") }
+        set { UserDefaults.standard.set(newValue, forKey: "melon.record.systemAudio") }
+    }
+    /// Whether the last recording carries system audio.
+    private(set) var hasSystemAudio = false
+
     private var stream: SCStream?
+    /// A tab or window recording takes the sound of Melon, not of the other applications (pages play from helper processes,
+    /// which a window's own stream doesn't carry): a second stream of the display, writing audio alone.
+    private var audioStream: SCStream?
+    private var appAudio = false
     private var output: StreamOutput?
     private var sink: RecordingSink?
     private var outputURL: URL?
@@ -37,6 +50,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
     /// on a timer).
     private(set) var startDate: Date?
     private let sampleQueue = DispatchQueue(label: "surf.melon.screenrecorder.samples")
+    private let audioQueue = DispatchQueue(label: "surf.melon.screenrecorder.audio")
     /// Strong-held: SCStreamConfiguration.backgroundColor is `unowned(unsafe)`, so the CGColor must be
     /// retained for the stream's lifetime or it dangles.
     private let captureBackground = CGColor(srgbRed: 0x10 / 255, green: 0x10 / 255, blue: 0x12 / 255, alpha: 1)
@@ -154,7 +168,9 @@ final class ScreenRecorder: NSObject, ObservableObject {
         config.height = max(h, 2)
 
         let url = Self.makeOutputURL()
-        let sink = try RecordingSink(url: url, width: config.width, height: config.height, fps: fps, layout: .plain)
+        let sink = try RecordingSink(url: url, width: config.width, height: config.height, fps: fps, layout: .plain,
+                                     audio: config.capturesAudio)
+        appAudio = scope != .display
         try await run(filter: filter, config: config, sink: sink, url: url)
     }
 
@@ -183,9 +199,10 @@ final class ScreenRecorder: NSObject, ObservableObject {
         config.height = h
 
         let url = Self.makeOutputURL()
-        let sink = try RecordingSink(url: url, width: w, height: h, fps: fps, layout: .stackedAlpha)
+        let sink = try RecordingSink(url: url, width: w, height: h, fps: fps, layout: .stackedAlpha, audio: config.capturesAudio)
         await backdrop.engage()
         self.backdrop = backdrop
+        appAudio = true
         do {
             try await run(filter: SCContentFilter(desktopIndependentWindow: scWindow), config: config, sink: sink, url: url)
         } catch {
@@ -203,6 +220,13 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private static func baseConfig(fps: Int) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.showsCursor = true
+        if recordsSystemAudio {
+            // Stereo 48 kHz. Melon's own sound is in it (a video playing in the recorded tab is what is wanted).
+            config.capturesAudio = true
+            config.sampleRate = 48_000
+            config.channelCount = 2
+            config.excludesCurrentProcessAudio = false
+        }
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
         config.queueDepth = 3
         return config
@@ -211,8 +235,15 @@ final class ScreenRecorder: NSObject, ObservableObject {
     /// Start the stream into `sink`, then the HUD.
     private func run(filter: SCContentFilter, config: SCStreamConfiguration, sink: RecordingSink, url: URL) async throws {
         let out = StreamOutput(sink: sink)
+        let wantsAudio = config.capturesAudio
+        // A tab / window: its own stream carries no sound (see `audioStream`).
+        if appAudio { config.capturesAudio = false }
         let stream = SCStream(filter: filter, configuration: config, delegate: out)
         try stream.addStreamOutput(out, type: .screen, sampleHandlerQueue: sampleQueue)
+        if config.capturesAudio {
+            try stream.addStreamOutput(out, type: .audio, sampleHandlerQueue: audioQueue)
+        }
+        hasSystemAudio = wantsAudio
 
         self.sink = sink
         self.output = out
@@ -220,8 +251,12 @@ final class ScreenRecorder: NSObject, ObservableObject {
         self.outputURL = url
 
         do {
+            // The sound's stream takes a second or two to come up: first, so it is there when the picture starts (what it
+            // hears before the first frame is dropped).
+            if wantsAudio && appAudio { await startAppAudio(out) }
             try await stream.startCapture()
         } catch {
+            if let a = audioStream { try? await a.stopCapture(); audioStream = nil }
             self.sink = nil; self.output = nil; self.stream = nil; self.outputURL = nil
             _ = await sink.finish()
             try? FileManager.default.removeItem(at: url)
@@ -231,6 +266,33 @@ final class ScreenRecorder: NSObject, ObservableObject {
         isRecording = true
         startDate = Date()
         RecordingHUD.shared.show()
+    }
+
+    /// The audio-only stream for a tab or window: the display's sound without the other applications' (Melon's pages play from
+    /// helper processes that ScreenCaptureKit does not list as applications, so "Melon only" can't be asked for; everything
+    /// listed that is not Melon is left out instead). Without it (no permission…) the recording goes on without sound.
+    private func startAppAudio(_ out: StreamOutput) async {
+        do {
+            let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            let others = all.applications.filter { !$0.bundleIdentifier.hasPrefix("surf.melon.browser") }
+            guard let display = all.displays.first else { hasSystemAudio = false; return }
+            let config = SCStreamConfiguration()
+            config.capturesAudio = true
+            config.sampleRate = 48_000
+            config.channelCount = 2
+            config.excludesCurrentProcessAudio = false
+            // The picture is not used: the smallest, slowest one.
+            config.width = 2; config.height = 2
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 2)
+            let s = SCStream(filter: SCContentFilter(display: display, excludingApplications: others, exceptingWindows: []),
+                             configuration: config, delegate: nil)
+            try s.addStreamOutput(out, type: .audio, sampleHandlerQueue: audioQueue)
+            try await s.startCapture()
+            audioStream = s
+        } catch {
+            NSLog("%@", "[Melon] recorder: no system audio: \(error.localizedDescription)")
+            hasSystemAudio = false
+        }
     }
 
     /// `RRGGBBAA` of a color in sRGB.
@@ -251,6 +313,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
         startDate = nil
         RecordingHUD.shared.hide()
 
+        if let audioStream { try? await audioStream.stopCapture() }
+        audioStream = nil
         if let stream { try? await stream.stopCapture() }
         backdrop?.restore()
         backdrop = nil
@@ -289,8 +353,11 @@ final class ScreenRecorder: NSObject, ObservableObject {
         let sink: RecordingSink
         init(sink: RecordingSink) { self.sink = sink }
         func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-            guard type == .screen else { return }
-            sink.append(sampleBuffer)
+            switch type {
+            case .screen: sink.append(sampleBuffer)
+            case .audio: sink.appendAudio(sampleBuffer)
+            default: break
+            }
         }
         func stream(_ stream: SCStream, didStopWithError error: Error) {
             // macOS ended the capture (the window left the screen, permission was revoked…): keep what was recorded
@@ -328,7 +395,12 @@ final class RecordingSink: @unchecked Sendable {
         return CIContext(options: opts)
     }()
 
-    init(url: URL, width: Int, height: Int, fps: Int, layout: Layout) throws {
+    /// System audio (AAC), when recorded: written on the screen's clock; frames before the first picture are left out.
+    private let audioInput: AVAssetWriterInput?
+    private let audioLock = NSLock()
+    private var audioFrames = 0
+
+    init(url: URL, width: Int, height: Int, fps: Int, layout: Layout, audio: Bool = false) throws {
         self.layout = layout
         self.width = width
         self.height = height
@@ -366,6 +438,15 @@ final class RecordingSink: @unchecked Sendable {
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw ScreenRecorder.RecorderError.writerSetup }
         writer.add(input)
+        if audio {
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 192_000,
+            ])
+            a.expectsMediaDataInRealTime = true
+            if writer.canAdd(a) { writer.add(a); audioInput = a } else { audioInput = nil }
+        } else {
+            audioInput = nil
+        }
         let format = layout == .stackedAlpha ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
@@ -391,9 +472,11 @@ final class RecordingSink: @unchecked Sendable {
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         if !sessionStarted {
+            audioLock.lock()
             writer.startSession(atSourceTime: pts)
             sessionStarted = true
             firstTime = pts   // ScreenCaptureKit stamps frames on the host clock
+            audioLock.unlock()
         }
         guard input.isReadyForMoreMediaData else { dropped += 1; return }
         switch layout {
@@ -407,6 +490,16 @@ final class RecordingSink: @unchecked Sendable {
             }
             if adaptor.append(out, withPresentationTime: pts) { frames += 1 } else { dropped += 1 }
         }
+    }
+
+    /// Append a piece of the system's sound. Called on the audio queue; the picture's first frame sets the file's start.
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard let audioInput, CMSampleBufferDataIsReady(sampleBuffer), CMSampleBufferGetNumSamples(sampleBuffer) > 0 else { return }
+        audioLock.lock(); defer { audioLock.unlock() }
+        guard writer.status == .writing, sessionStarted, let first = firstTime else { return }
+        guard CMTimeCompare(CMSampleBufferGetPresentationTimeStamp(sampleBuffer), first) >= 0,
+              audioInput.isReadyForMoreMediaData else { return }
+        if audioInput.append(sampleBuffer) { audioFrames += 1 }
     }
 
     /// Pack `src` (BGRA, premultiplied alpha) into `dst` (W×2H): color over black on top, alpha as grey below. No color
@@ -454,6 +547,7 @@ final class RecordingSink: @unchecked Sendable {
             return false
         }
         input.markAsFinished()
+        audioLock.lock(); audioInput?.markAsFinished(); audioLock.unlock()
         await writer.finishWriting()
         if writer.status != .completed { failure = writer.error?.localizedDescription ?? "the encoder stopped" }
         return writer.status == .completed
