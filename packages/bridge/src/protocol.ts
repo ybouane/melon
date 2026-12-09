@@ -157,7 +157,7 @@ export type Command =
   | { type: "extension.manage"; page: PageId; id: string; action: "options" | "remove" }
   | { type: "extension.sidepanel"; page: PageId; id: string }
   /** The pages on screen, all of them: a page not listed is hidden. */
-  | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number })[] }
+  | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number; /** `#rrggbb`: fills the page's place until it has painted. */ color?: string })[] }
   /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
   /** Lifts the UI over the pages; `rect` gets the frosted glass unless `blur` is false; the UI takes the keyboard unless
    * `focus` is false (a hover-revealed sidebar); `passthrough` leaves the mouse with the pages too (the hovered-link pill;

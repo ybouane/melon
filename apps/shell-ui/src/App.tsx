@@ -17,7 +17,7 @@ import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit } from "./spaceLocation.js";
 import { applyArc, type ArcSidebar } from "./arcImport.js";
 import { SpaceDeleteDialog } from "./SpaceDeleteDialog.js";
-import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, panelTint, parseBackground, setDesktopBlurred, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
+import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, pageBackdropColor, panelTint, parseBackground, setDesktopBlurred, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
 import { CONNECTION_TIP } from "./RemotePill.js";
@@ -364,6 +364,9 @@ const PAGE_RADIUS = settings.pageCorners;
     const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
     return right - left - 16 < 322;
   };
+  const pageBackdrop = `#${pageBackdropColor(accentRGB(preview ? preview.accent : space?.accent), background.tone === "light")
+    .map((c) => Math.round(c * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
   const frames = JSON.stringify(
     layout.panes.map(({ tab, ...box }) => ({
       page: tab,
@@ -371,6 +374,8 @@ const PAGE_RADIUS = settings.pageCorners;
       y: split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y,
       height: split && box.y > area.y ? box.height - HEADER - HEADER_GAP : box.height,
       radius: flatTab ? 0 : PAGE_RADIUS,
+      // What fills the page's place until it has painted (a restored tab still loading): the window's colour, never a hole.
+      color: pageBackdrop,
     })),
   );
   // A start tab that goes somewhere gets its page now, which is placed by this frame list again.

@@ -161,6 +161,12 @@ export function frameColor(accent: RGB, light: boolean): RGB {
   return blend([0x12 / 255, 0x12 / 255, 0x14 / 255], accent, 0.66);
 }
 
+/** What fills a page's place until it has painted: the page card's own tone (near-black, or paper) with a touch of the Space's colour, so
+ *  the wait is quiet and in the Space's tone, never a hole to the desktop. */
+export function pageBackdropColor(accent: RGB, light: boolean): RGB {
+  return light ? frameColor(accent, true) : blend([0x12 / 255, 0x12 / 255, 0x14 / 255], accent, 0.16);
+}
+
 /** InWindowPanel.glassTint's colour: the raised surface with 35 % of the Space colour, mixed like AppKit (Generic RGB). */
 export const panelTint = (accent: RGB, light: boolean): RGB =>
   blend(light ? [0xfb / 255, 0xfa / 255, 0xf8 / 255] : [0x23 / 255, 0x23 / 255, 0x27 / 255], accent, 0.35);

@@ -1036,6 +1036,10 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   auto* view = AddChildView(
       std::make_unique<views::WebView>(contents->GetBrowserContext()));
   view->SetVisible(false);
+  // Painted under the page's own layer: until the page has a first frame (a tab restored and still loading, a page created just
+  // before it is shown) the window's colour fills its place, never a hole through to the desktop (SetFrames gives the colour).
+  view->SetPaintToLayer();
+  view->layer()->SetFillsBoundsOpaquely(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
   if (side_panel_) {
     ReorderChildView(side_panel_, children().size());
@@ -2922,6 +2926,13 @@ void ShellView::SetFrames(const base::DictValue& command) {
     if (String(*frame, "page") != fullscreen_page_) {
       page->view()->holder()->SetNativeViewCornerRadii(
           gfx::RoundedCornersF(frame->FindInt("radius").value_or(0)));
+    }
+    // The colour that fills the page's place until it paints (`#rrggbb`, the Space's window colour), with the page's corners.
+    const std::string color = String(*frame, "color");
+    uint32_t rgb = 0;
+    if (color.size() == 7 && color[0] == '#' && base::HexStringToUInt(color.substr(1), &rgb)) {
+      const int radius = String(*frame, "page") != fullscreen_page_ ? frame->FindInt("radius").value_or(0) : 0;
+      page->view()->SetBackground(views::CreateRoundedRectBackground(SkColorSetRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), radius));
     }
     page->view()->SetVisible(true);
   }
