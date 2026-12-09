@@ -766,6 +766,13 @@ export function Sidebar(props: Props) {
     for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition)) a.cancel();
     if (!reduceMotion()) el.animate([{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 180, easing: "ease-in-out" });
   }, [props.floating]);
+  // The slide-out above holds its end (fill: forwards) while the sidebar sits hidden; once it is docked again that held frame must go,
+  // or the sidebar comes back off-screen and empty.
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el || props.hidden || props.floating) return;
+    for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition) && a.effect?.getTiming().fill === "forwards") a.cancel();
+  }, [props.hidden, props.floating]);
   const shownSpace = useRef(tabs.space);
   const ghost = useRef<{ node: HTMLElement; forward: boolean; scroll: number } | null>(null);
   if (shownSpace.current !== tabs.space) {
