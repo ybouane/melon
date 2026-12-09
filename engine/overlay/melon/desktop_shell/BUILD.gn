@@ -90,9 +90,9 @@ source_set("melon_desktop") {
     "shell/extension_actions.cc",
     "shell/extension_actions.h",
     "shell/downloads.h",
-    "shell/host_browser.cc",
     "shell/hang_watchdog.cc",
     "shell/hang_watchdog.h",
+    "shell/host_browser.cc",
     "shell/import_browsers.cc",
     "shell/import_browsers.h",
     "shell/content_blocker.cc",
@@ -111,10 +111,10 @@ source_set("melon_desktop") {
     "shell/devtools_dock.h",
     "shell/shell_ui.cc",
     "shell/shell_view.cc",
-    "shell/shell_view.h",
-  ]
     "shell/sync_data.cc",
     "shell/sync_data.h",
+    "shell/shell_view.h",
+  ]
   data = [ "$root_out_dir/shell_ui/" ]
   deps = [
     "//base",
@@ -185,9 +185,9 @@ source_set("melon_desktop") {
     ]
     deps += [
       "//components/viz/common",
+      "//dbus",
       "//ui/gfx/x",
       "//ui/ozone",
     ]
-      "//dbus",
   }
 }

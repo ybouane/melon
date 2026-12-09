@@ -100,8 +100,8 @@
 #include "melon/desktop_shell/shell/little_melon.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
-#include "melon/desktop_shell/shell/settings_prefs.h"
 #include "melon/desktop_shell/shell/sync_data.h"
+#include "melon/desktop_shell/shell/settings_prefs.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_settings_brand.h"
@@ -246,15 +246,15 @@ Badge& CurrentBadge() {
   static base::NoDestructor<Badge> badge;
   return *badge;
 }
-
-std::string String(const base::DictValue& d, const char* key) {
-  const std::string* value = d.FindString(key);
-  return value ? *value : std::string();
-}
 // The taskbar progress last asked for, for a window opened later.
 double& CurrentProgress() {
   static double fraction = kProgressNone;
   return fraction;
+}
+
+std::string String(const base::DictValue& d, const char* key) {
+  const std::string* value = d.FindString(key);
+  return value ? *value : std::string();
 }
 
 base::DictValue EventOf(const char* type) {
@@ -1839,24 +1839,6 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     if (badge.color != SK_ColorTRANSPARENT) {
       SetTaskbarBadge(GetWidget(), badge.color, badge.text, badge.spinner, badge.label);
     }
-    static bool opened_from_command_line = false;
-    if (role_ == WindowRole::kPrimary && !opened_from_command_line) {
-      opened_from_command_line = true;
-      base::FilePath cwd;
-      base::GetCurrentDirectory(&cwd);
-      // The addresses Melon was started with; a --melon-* flag's value ("--melon-open <url>") is the flag's.
-      std::vector<std::string> urls;
-      for (size_t i = 0; i < raw.size(); i++) {
-        if (raw[i].starts_with("-")) {
-          continue;
-        }
-        if (i > 0 && raw[i - 1].starts_with("--melon-") && raw[i - 1].find('=') == std::string::npos) {
-          continue;
-        }
-        const GURL url = url_formatter::FixupRelativeFile(cwd, base::FilePath::FromUTF8Unsafe(raw[i]));
-        if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
-          urls.push_back(url.spec());
-        }
     if (CurrentProgress() != kProgressNone) {
       SetTaskbarProgress(GetWidget(), CurrentProgress());
     }
@@ -1883,9 +1865,31 @@ void ShellView::HandleCommand(const base::DictValue& command) {
             base::Seconds(8));
       }
     }
+    static bool opened_from_command_line = false;
+    if (role_ == WindowRole::kPrimary && !opened_from_command_line) {
+      opened_from_command_line = true;
+      base::FilePath cwd;
+      base::GetCurrentDirectory(&cwd);
+      // The addresses Melon was started with; a --melon-* flag's value ("--melon-open <url>") is the flag's.
+      std::vector<std::string> urls;
+      for (size_t i = 0; i < raw.size(); i++) {
+        if (raw[i].starts_with("-")) {
+          continue;
+        }
+        if (i > 0 && raw[i - 1].starts_with("--melon-") && raw[i - 1].find('=') == std::string::npos) {
+          continue;
+        }
+        const GURL url = url_formatter::FixupRelativeFile(cwd, base::FilePath::FromUTF8Unsafe(raw[i]));
+        if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
+          urls.push_back(url.spec());
+        }
       }
       OpenFromOutside(urls, true);
       OpenAppFromCommandLine(weak_factory_.GetWeakPtr(), line);
+      // The launcher's "New Private Window" starts the program when it is not running: the first window is the ordinary one.
+      if (line.HasSwitch("melon-new-private-window") || line.HasSwitch("incognito")) {
+        NewWindow(true);
+      }
     }
   }
   const std::string type = String(command, "type");
@@ -1903,10 +1907,6 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                          d->FindBool("shift").value_or(false), d->FindBool("alt").value_or(false),
                          priority == "website" ? 1 : priority == "both" ? 2 : 0,
                          d->FindBool("notInTerminal").value_or(false)});
-      }
-      // The launcher's "New Private Window" starts the program when it is not running: the first window is the ordinary one.
-      if (line.HasSwitch("melon-new-private-window") || line.HasSwitch("incognito")) {
-        NewWindow(true);
       }
     }
   } else if (type == "history.recent" || type == "history.clear") {
@@ -1943,62 +1943,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
             },
             weak_factory_.GetWeakPtr(), String(command, "profile")),
         &history_tracker_);
-  } else if (type == "app.editSshConfig") {
-    // ~/.ssh/config, where Melon finds SSH hosts, in a text editor; made first (owner-only folder, a commented example)
-    // when there's none (macOS SshConfigFile.open).
-    base::ThreadPool::PostTask(
-        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-        base::BindOnce([] {
-          base::FilePath home;
-          if (!base::PathService::Get(base::DIR_HOME, &home)) {
-            return;
-          }
-          const base::FilePath config = home.AppendASCII(".ssh").AppendASCII("config");
-          base::CreateDirectory(config.DirName());
-          if (!base::PathExists(config)) {
-            base::WriteFile(config,
-                            "# Each Host here shows up in Melon when you set up a remote Space. For example:\n"
-                            "#\n"
-                            "# Host my-server\n"
-                            "#   HostName 203.0.113.10\n"
-                            "#   User me\n"
-                            "#   Port 22\n"
-                            "#   IdentityFile ~/.ssh/id_ed25519\n\n");
-          }
-#if BUILDFLAG(IS_WIN)
-          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("notepad.exe")));
-#else
-          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("xdg-open")));
-#endif
-          editor.AppendArgPath(config);
-          base::LaunchProcess(editor, base::LaunchOptions());
-        }));
-  } else if (type == "app.revealLogs") {
-    // Explorer with the log selected (macOS Diagnostics.revealLogs).
-    const base::FilePath log = CoreLogFile();
-    if (base::PathExists(log)) {
-      platform_util::ShowItemInFolder(profile_, log);
-    } else {
-      platform_util::OpenItem(profile_, log.DirName(), platform_util::OPEN_FOLDER, base::DoNothing());
-    }
-  } else if (type == "content.blocking") {
-    std::vector<std::string> hosts;
-    if (const base::ListValue* list = command.FindList("exceptions")) {
-      for (const base::Value& v : *list) {
-        if (v.is_string()) hosts.push_back(v.GetString());
-      }
-    }
-    SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts));
-  } else if (type == "safeBrowsing.local") {
-    // Melon's list on or off; Google's stays off (no key in this build).
-    SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true), false, std::string());
-  } else if (type == "extensions.importDefault") {
-    // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
-    // extension of the Default not yet in the target is loaded from its folder there.
-    const std::string target_id = String(command, "profile");
   } else if (base::StartsWith(type, "sync.")) {
-    // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Nothing of a
-    // private window is read or written, and it never answers (so nothing looks "read").
+    // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Never in a
+    // private window.
+    // Nothing of a private window is read or written, and it never answers (so nothing looks "read").
     const bool allowed = role_ != WindowRole::kPrivate;
     const std::string profile_id = String(command, "profile");
     Profile* target = allowed ? SyncProfile(profile_, profile_id) : nullptr;
@@ -2054,6 +2002,59 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                                 weak_factory_.GetWeakPtr(), target->GetWeakPtr(), profile_id, id));
       }
     }
+  } else if (type == "app.editSshConfig") {
+    // ~/.ssh/config, where Melon finds SSH hosts, in a text editor; made first (owner-only folder, a commented example)
+    // when there's none (macOS SshConfigFile.open).
+    base::ThreadPool::PostTask(
+        FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+        base::BindOnce([] {
+          base::FilePath home;
+          if (!base::PathService::Get(base::DIR_HOME, &home)) {
+            return;
+          }
+          const base::FilePath config = home.AppendASCII(".ssh").AppendASCII("config");
+          base::CreateDirectory(config.DirName());
+          if (!base::PathExists(config)) {
+            base::WriteFile(config,
+                            "# Each Host here shows up in Melon when you set up a remote Space. For example:\n"
+                            "#\n"
+                            "# Host my-server\n"
+                            "#   HostName 203.0.113.10\n"
+                            "#   User me\n"
+                            "#   Port 22\n"
+                            "#   IdentityFile ~/.ssh/id_ed25519\n\n");
+          }
+#if BUILDFLAG(IS_WIN)
+          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("notepad.exe")));
+#else
+          base::CommandLine editor(base::FilePath(FILE_PATH_LITERAL("xdg-open")));
+#endif
+          editor.AppendArgPath(config);
+          base::LaunchProcess(editor, base::LaunchOptions());
+        }));
+  } else if (type == "app.revealLogs") {
+    // Explorer with the log selected (macOS Diagnostics.revealLogs).
+    const base::FilePath log = CoreLogFile();
+    if (base::PathExists(log)) {
+      platform_util::ShowItemInFolder(profile_, log);
+    } else {
+      platform_util::OpenItem(profile_, log.DirName(), platform_util::OPEN_FOLDER, base::DoNothing());
+    }
+  } else if (type == "content.blocking") {
+    std::vector<std::string> hosts;
+    if (const base::ListValue* list = command.FindList("exceptions")) {
+      for (const base::Value& v : *list) {
+        if (v.is_string()) hosts.push_back(v.GetString());
+      }
+    }
+    SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts));
+  } else if (type == "safeBrowsing.local") {
+    // Melon's list on or off; Google's stays off (no key in this build).
+    SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true), false, std::string());
+  } else if (type == "extensions.importDefault") {
+    // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
+    // extension of the Default not yet in the target is loaded from its folder there.
+    const std::string target_id = String(command, "profile");
     if (!target_id.empty() && target_id != "default" && role_ != WindowRole::kPrivate) {
       std::string name = "melon-";
       for (char c : target_id) {
@@ -2256,6 +2257,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
           base::BindRepeating(&ShellView::SendEvent, weak_factory_.GetWeakPtr()));
     }
     import_->List();
+  } else if (type == "import.write") {
+    // What the Core read from Chrome, Edge, Brave...: written with Chrome's own profile writer.
+    const base::DictValue* data = command.FindDict("data");
+    HostBrowser* host = HostFor(String(command, "profile"));
+    if (import_ && data && host && host->browser()) {
+      import_->Write(host->browser()->GetProfile(), *data);
+    }
   } else if (type == "import.run") {
     const base::ListValue* items = command.FindList("items");
     HostBrowser* host = HostFor(String(command, "profile"));
@@ -2310,13 +2318,6 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     const std::string name = String(command, "material");
     const Material material = name == "mica"       ? Material::kMica
                               : name == "mica-alt" ? Material::kMicaAlt
-  } else if (type == "import.write") {
-    // What the Core read from Chrome, Edge, Brave...: written with Chrome's own profile writer.
-    const base::DictValue* data = command.FindDict("data");
-    HostBrowser* host = HostFor(String(command, "profile"));
-    if (import_ && data && host && host->browser()) {
-      import_->Write(host->browser()->GetProfile(), *data);
-    }
                               : name == "none"     ? Material::kNone
                                                    : Material::kAcrylic;
     ApplyWindowMaterial(widget, material);
@@ -2388,6 +2389,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     for (ShellView* view : ShellView::All()) {
       SetTaskbarBadge(view->GetWidget(), badge.color, badge.text, badge.spinner, badge.label);
     }
+  } else if (type == "app.progress") {
+    // A download running (Chrome's own app-icon progress); the first ordinary window shows it, as the badge does.
+    const double fraction = command.FindDouble("fraction").value_or(kProgressNone);
+    for (ShellView* view : ShellView::All()) {
+      SetTaskbarProgress(view->GetWidget(), fraction);
+    }
+    CurrentProgress() = fraction;
   } else if (type == "app.notify") {
     // A Windows notification from Melon's notification-area icon (Chrome's StatusTray); clicking it brings this
     // window forward.
@@ -2407,13 +2415,6 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       const GURL url(String(command, "url"));
       if (url.SchemeIsHTTPOrHTTPS()) {
         const base::DictValue* ask = command.FindDict("ask");
-  } else if (type == "app.progress") {
-    // A download running (Chrome's own app-icon progress); the first ordinary window shows it, as the badge does.
-    const double fraction = command.FindDouble("fraction").value_or(kProgressNone);
-    for (ShellView* view : ShellView::All()) {
-      SetTaskbarProgress(view->GetWidget(), fraction);
-    }
-    CurrentProgress() = fraction;
         PeekAt(String(command, "page"), url, std::string(), ask ? String(*ask, "question") : std::string(),
                ask ? String(*ask, "provider") : std::string());
       }
@@ -3447,25 +3448,6 @@ void ShellView::OpenFromOutside(const std::vector<std::string>& urls, bool launc
   SendEvent(EventOf("app.open").Set("urls", std::move(list)).Set("launch", launch));
 }
 
-void ShellView::CloseNow() {
-  close_confirmed_ = true;
-  if (GetWidget()) {
-    GetWidget()->Close();
-  }
-}
-
-bool ShellView::ConfirmClose(base::OnceClosure close) {
-  if (close_confirmed_) {
-    return true;
-  }
-  AskPagesToClose(base::BindOnce(
-      [](base::WeakPtr<ShellView> self, base::OnceClosure close, bool ok) {
-        if (self && ok) {
-          self->close_confirmed_ = true;
-          base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(close));
-        }
-      },
-      weak_factory_.GetWeakPtr(), std::move(close)));
 void ShellView::UIUnresponsive(base::RepeatingClosure restarter) {
   LOG(ERROR) << "[Melon] the shell UI is not responding (" << ui_hangs_ + 1 << ")";
   if (++ui_hangs_ == 1) {
@@ -3503,6 +3485,25 @@ void ShellView::NewWindow(bool is_private) {
   OpenShellWindow(profile_->GetOriginalProfile(), is_private ? WindowRole::kPrivate : WindowRole::kSecondary, GURL(), this);
 }
 
+void ShellView::CloseNow() {
+  close_confirmed_ = true;
+  if (GetWidget()) {
+    GetWidget()->Close();
+  }
+}
+
+bool ShellView::ConfirmClose(base::OnceClosure close) {
+  if (close_confirmed_) {
+    return true;
+  }
+  AskPagesToClose(base::BindOnce(
+      [](base::WeakPtr<ShellView> self, base::OnceClosure close, bool ok) {
+        if (self && ok) {
+          self->close_confirmed_ = true;
+          base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(close));
+        }
+      },
+      weak_factory_.GetWeakPtr(), std::move(close)));
   return false;
 }
 
@@ -3994,14 +3995,6 @@ void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd) 
   }
   view->OpenFromOutside(URLsFromCommandLine(line, cwd));
   OpenAppFromCommandLine(view->GetWeakPtr(), line);
-  views::Widget* widget = view->GetWidget();
-  if (widget->IsMinimized()) {
-    widget->Restore();
-  }
-  widget->Activate();
-}
-
-}  // namespace melon
   // The Jump List's and the launcher's actions on a running program.
   if (line.HasSwitch("melon-new-private-window") || line.HasSwitch("incognito")) {
     view->NewWindow(true);
@@ -4011,3 +4004,11 @@ void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd) 
     view->NewWindow(false);
     return;
   }
+  views::Widget* widget = view->GetWidget();
+  if (widget->IsMinimized()) {
+    widget->Restore();
+  }
+  widget->Activate();
+}
+
+}  // namespace melon
