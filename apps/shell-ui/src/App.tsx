@@ -97,7 +97,11 @@ const HEADER_HEIGHT = 34;
 // Between a lower pane's header and its page: the header row hugs the page, as on macOS.
 const HEADER_GAP = 0;
 // The window's own buttons at the title strip's right end, which a top pane's header stops before.
-const WINDOW_BUTTONS = 3 * 46 + 8;
+/** Set to true to turn a maximized window flat (opaque) on Windows too, as it still is on Linux. */
+const FLAT_WHEN_MAXIMIZED_WINDOWS = false;
+/** The same for Linux: glass stays when maximized (owner decision, for now); tiled and fullscreen windows stay flat. */
+const FLAT_WHEN_MAXIMIZED_LINUX = false;
+const WINDOW_BUTTONS = 3 * 36 + 8;
 const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
@@ -218,9 +222,18 @@ export function App({ host }: { host: Host }) {
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
   // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
   // A maximized, fullscreen or tiled window has no desktop around it to see through: it is opaque (the Space's Flat tone, as
-  // macOS's Noise look) and glass comes back when it is restored.
+  // macOS's Noise look) and glass comes back when it is restored. Windows keeps its glass when maximized for now.
   const reducedTransparency =
-    useReducedTransparency() || windowState?.transparency === false || maximized || !!windowState?.fullscreen || !!windowState?.tiled;
+    useReducedTransparency() ||
+    windowState?.transparency === false ||
+    (maximized &&
+      (windowState?.platform === "windows"
+        ? FLAT_WHEN_MAXIMIZED_WINDOWS
+        : windowState?.platform === "linux"
+          ? FLAT_WHEN_MAXIMIZED_LINUX
+          : true)) ||
+    !!windowState?.fullscreen ||
+    !!windowState?.tiled;
   const background = effectiveBackground(
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
@@ -347,7 +360,7 @@ const PAGE_RADIUS = settings.pageCorners;
   /** A pane header narrower than 322 folds its navigation into the controls popover (ContentTopBar.swift:47-76). */
   const paneIsNarrow = (p: { x: number; y: number; width: number }) => {
     const top = p.y <= area.y;
-    const left = top && collapsed && p.x < 56 ? 56 : p.x;
+    const left = top && collapsed && p.x < 64 ? 64 : p.x;
     const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
     return right - left - 16 < 322;
   };
@@ -732,6 +745,10 @@ const PAGE_RADIUS = settings.pageCorners;
   });
   // Back / Forward's history list on the pane headers' buttons too (right-click or a long press).
   const paneHistory = useHistoryMenu(menus.ctx.backForwardMenu);
+  const openMenu = (e: React.MouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    void menus.openMainMenu({ clientX: r.left, clientY: r.bottom + 4 });
+  };
 
   useEffect(() => setQuitHud(menus.holding), [menus.holding]);
   // A private window opens on the command bar; so does New Blank Window, with the sidebar hidden (macOS).
@@ -809,10 +826,7 @@ const PAGE_RADIUS = settings.pageCorners;
           className="toggle menu-button"
           aria-label="Menu"
           title={`Menu (Alt+F)`}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            void menus.openMainMenu({ clientX: r.left, clientY: r.bottom + 4 });
-          }}
+          onClick={openMenu}
         >
           <Icon name="line.3.horizontal" />
         </button>
@@ -834,6 +848,17 @@ const PAGE_RADIUS = settings.pageCorners;
           addressBar={settings.addressBar}
           hidden={collapsed && !peek}
           floating={collapsed && peek}
+          floatButtons={
+            // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
+            <>
+              <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
+                <Icon name="line.3.horizontal" />
+              </button>
+              <button className="toggle own" aria-label="Show sidebar" onClick={() => setCollapsed(false)}>
+                <Icon name="sidebar.left" />
+              </button>
+            </>
+          }
           unfloat={() => setPeek(false)}
           tabs={tabs}
           spaces={spaces}
@@ -933,7 +958,7 @@ const PAGE_RADIUS = settings.pageCorners;
           // As on macOS, the top row's headers take the title strip (the toolbar goes away in a split); the others
           // sit just above their page.
           const top = p.y <= area.y;
-          const left = top && collapsed && p.x < 56 ? 56 : p.x;
+          const left = top && collapsed && p.x < 64 ? 64 : p.x;
           const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
           const narrow = paneIsNarrow(p);
           return (

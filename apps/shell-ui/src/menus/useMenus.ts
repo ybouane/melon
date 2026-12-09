@@ -208,7 +208,7 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
       if (at) anchor.current = at;
       else {
         // From the keyboard: under the burger button, as a click would open it.
-        const r = document.querySelector(".menu-button")?.getBoundingClientRect();
+        const r = document.querySelector(".titlebar .menu-button")?.getBoundingClientRect();
         if (r && r.width) anchor.current = { clientX: r.left, clientY: r.bottom + 4 };
       }
       const [history, apps] = await Promise.all([recentHistory(), webApps()]);

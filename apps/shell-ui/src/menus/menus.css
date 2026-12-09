@@ -12,9 +12,6 @@
 .shell.collapsed .toggle:not(.menu-button) {
   left: 40px;
 }
-.shell.collapsed .titlebar {
-  padding-left: 84px;
-}
 
 /* "Hold Ctrl+Shift+Q to Quit" (macOS QuitConfirm's HUD). */
 /* macOS QuitConfirm: a glass HUD in the middle, 20 pt semibold, 64 high, 28 either side, corners of 14. It is lifted

@@ -1,6 +1,6 @@
 import type { DownloadState, PageState } from "@melon/bridge";
 import { isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
 import { Favicon, Icon } from "./icons.js";
@@ -28,6 +28,8 @@ interface Props {
   hidden?: boolean;
   /** Hidden, but floating in over the page while the pointer is on it (MainWindowController.swift:2342-2398). */
   floating?: boolean;
+  /** The floating sidebar's own menu and hide-sidebar buttons (the window's stay where they are, hidden under it). */
+  floatButtons?: ReactNode;
   unfloat?(): void;
   tabs: TabsState;
   spaces: readonly Space[];
@@ -930,7 +932,11 @@ export function Sidebar(props: Props) {
     newFolder: ({ tab, parent } = {}) => newFolder(tab, parent),
   };
 
-  const targetSlot = props.addressBar === "sidebar" ? inner : props.slot;
+  // Hidden or floating, the toolbar belongs to the window's top strip whatever the address setting (the Mac's pane header shows
+  // itself then); a floating sidebar with the address in the sidebar keeps its own copy, as a second SidebarView does there.
+  const collapsedNow = !!props.hidden || !!props.floating;
+  const targetSlot = props.addressBar === "sidebar" && !collapsedNow ? inner : props.slot;
+  const ownToolbar = props.addressBar === "sidebar" && !!props.floating ? inner : null;
   const favColumns = favorites.length <= 4 ? Math.max(1, favorites.length) : [5, 6, 9].includes(favorites.length) ? 3 : 4;
   const favRows = Math.ceil(favorites.length / favColumns);
   const dropTabs = (e: React.DragEvent) => (dragged ? movingIds() : [e.dataTransfer.getData(TAB_TYPE)].filter(Boolean));
@@ -954,7 +960,9 @@ export function Sidebar(props: Props) {
       }}
     >
       {props.addressBar === "sidebar" && <div className="side-toolbar" ref={setInner} />}
+      {props.floating && props.floatButtons}
       {targetSlot && createPortal(<Toolbar {...props} />, targetSlot)}
+      {ownToolbar && createPortal(<Toolbar {...props} />, ownToolbar)}
 
       {/* Everything that belongs to a Space slides together as the background cross-fades. */}
       <div className="sb-stage">

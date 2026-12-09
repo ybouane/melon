@@ -1128,6 +1128,9 @@
   /* The Space's own surface, as behind the docked sidebar; only the right corners round. */
   background: var(--surface);
   border-radius: 0 12px 12px 0;
+  /* blurWithinWindow: what is under a translucent Space surface (the toolbar left in place) is blurred, never legible. */
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
   box-shadow:
     inset -0.5px 0 0 rgb(255 255 255 / 12%),
     6px 0 18px rgb(0 0 0 / 45%);
@@ -1137,13 +1140,27 @@
     inset -0.5px 0 0 rgb(0 0 0 / 8%),
     6px 0 18px rgb(0 0 0 / 18%);
 }
-.shell.collapsed.peek .toggle.menu-button {
-  left: calc(248px - 68px);
-  z-index: 41;
+/* The window's own buttons stay exactly where they are while the sidebar floats in (they are hidden under it, as the Mac hides its
+   Show Sidebar button, MainWindowController.swift:2355); the floating sidebar brings its own pair, which slide in with it. */
+.shell.collapsed.peek .titlebar .toggle {
+  visibility: hidden;
 }
-.shell.collapsed.peek .toggle:not(.menu-button) {
-  left: calc(248px - 36px);
-  z-index: 41;
+/* The window's back / forward / reload stay in place too, under the floating sidebar's surface; they only stop showing through
+   a translucent one once it has slid over them. */
+.shell.collapsed.peek .titlebar .controls {
+  visibility: hidden;
+  transition: visibility 0s linear 0.18s;
+}
+.shell.collapsed.peek .sidebar .toggle.own {
+  position: absolute;
+  left: auto;
+  top: 11px;
+  right: 6px;
+  z-index: 2;
+}
+.shell.collapsed.peek .sidebar .toggle.own.menu-button {
+  left: auto;
+  right: 38px;
 }
 
 /* Camera / microphone / screen in use (SidebarView.swift:2525-2531): 9pt red in a 16pt box, also under the pointer. */
