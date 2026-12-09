@@ -11,7 +11,13 @@
 }
 /* Space icons are emoji, drawn at the Mac's point sizes. The system emoji fonts here (Noto Color Emoji, Segoe UI Emoji) draw their
    glyphs wider than Apple Color Emoji does at the same size (a watermelon at 21.3 px: 21.5 pt on the Mac, 23.5 px with Noto), so
-   the icons looked larger. These faces are the same fonts scaled to the Mac's glyph width; a face whose font is missing is skipped. */
+   the icons looked larger (Segoe UI Emoji's watermelon is about as wide as the Mac's but 20.7 px high against 17). These faces are the same fonts scaled to the Mac's glyph width; a face whose font is missing is skipped. */
+@font-face {
+  font-family: "Melon Emoji Win";
+  src: local("Segoe UI Emoji");
+  size-adjust: 93%;
+  unicode-range: U+00A9, U+00AE, U+203C-3299, U+1F000-1FAFF, U+FE0F, U+200D;
+}
 @font-face {
   font-family: "Melon Emoji Linux";
   src: local("Noto Color Emoji");
