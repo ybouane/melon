@@ -1,16 +1,18 @@
 import type { Host } from "@melon/bridge";
 import { fromSaved, leaves, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
 import type { Space } from "./spaces.js";
 import { applyIncoming, legacyFields, locationOf } from "./spaceLocation.js";
+import { SyncExtras } from "./syncExtras.js";
 import { toolFor, toolURL, type ToolKind } from "./tools.js";
 
 interface Change {
   collection: string;
   id: string;
   data: Record<string, unknown> | null;
+  previous?: Record<string, unknown>;
   hlc: string;
 }
 
@@ -196,7 +198,23 @@ export function useCloudSync(
   latest.current = { tabs, spaces };
   const busy = useRef(false);
 
-  const push = () => callCore(host, "cloud.snapshot", snapshotOf(latest.current.tabs, latest.current.spaces), 10_000).catch(() => undefined);
+  // History, extensions, passwords and this computer in the device directory (syncExtras.ts).
+  const pushRef = useRef<() => unknown>(() => undefined);
+  const extras = useMemo(() => new SyncExtras(host, () => void pushRef.current()), [host]);
+  const push = () =>
+    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces), ...extras.snapshot(latest.current.spaces) }, 10_000).catch(() => undefined);
+  pushRef.current = push;
+  useEffect(() => {
+    if (!on) return;
+    extras.start();
+    extras.refresh(latest.current.spaces, true);
+    const timer = setInterval(() => extras.refresh(latest.current.spaces), 5000);
+    return () => {
+      clearInterval(timer);
+      extras.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, extras]);
 
   // A change in what we have is sent about a second later.
   useEffect(() => {
@@ -262,6 +280,12 @@ export function useCloudSync(
           const node = c.data!.tree ? fromSaved(c.data!.tree as SavedPane, live) : undefined;
           return node && "children" in node ? [node] : [];
         });
+        // The extras go to the profiles of the Spaces this computer has (those just made from this batch included).
+        const profiles: Pick<Space, "id" | "profileId" | "sync">[] = [...latest.current.spaces, ...up("spaces").filter((c) => !known.has(c.id as never)).map((c) => ({ id: c.id, profileId: c.id }))];
+        extras.apply(
+          changes.filter((c) => c.collection === "history" || c.collection === "extensions" || c.collection === "passwords"),
+          profiles as Space[],
+        );
         dispatch({
           type: "remote",
           tabs: [...remoteTabs, ...toolTabs].filter((t) => t.space),

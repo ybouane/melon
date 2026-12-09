@@ -45,7 +45,8 @@ export interface SpaceInput {
   accent: string;
   folder: string;
   /** A server (a Melon environment) the folder is on; absent: this computer. */
-  server?: { environmentId: string; ssh?: string };
+  /** `deviceId`: the folder is on another of the account's devices, served by that device's own Melon Server. */
+  server?: { environmentId: string; ssh?: string; deviceId?: string; deviceName?: string };
   /** Its own isolated profile (the editor's "Own profile"); `profileId` names another one. */
   ownProfile: boolean;
   /** A profile to use: the Default profile's id or a named one's. Absent with `ownProfile` false: the Default. */

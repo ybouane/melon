@@ -131,7 +131,14 @@ export function applyIncoming(s: Space | undefined, spaceId: string, record: Rec
  * The location an edit on this device sets (CloudSync.setLocation): a folder on this PC, a server over SSH, or none. The
  * account's device id names who changed it; undefined while signed out (nothing is published then).
  */
-export async function locationForEdit(host: Host, s: Space | undefined, spaceId: string, folder: FolderBinding | null | undefined): Promise<SpaceLocation | undefined> {
+export async function locationForEdit(
+  host: Host,
+  s: Space | undefined,
+  spaceId: string,
+  folder: FolderBinding | null | undefined,
+  /** The account's device the folder was chosen on (its Melon Server's id, its name): the Space moves there. */
+  device?: { id: string; name?: string; serverId: string },
+): Promise<SpaceLocation | undefined> {
   const status = await callCore<{ signedIn?: boolean; deviceId?: string | null }>(host, "cloud.status", {}, 4000).catch(() => undefined);
   const me = status?.signedIn ? status.deviceId ?? undefined : undefined;
   if (!me || s?.sync?.enabled === false) return undefined;
@@ -148,6 +155,8 @@ export async function locationForEdit(host: Host, s: Space | undefined, spaceId:
       ...base,
     };
   }
+  if (device && folder.environmentId === device.serverId)
+    return { kind: "device", deviceId: device.id, serverId: device.serverId, folderPath: folder.path || "~", serverSpaceId: spaceId, ...(device.name ? { serverName: device.name } : {}), ...base };
   // A Melon Server reached through account access is where the Space already is: its location doesn't change.
   if (folder.environmentId) return undefined;
   const info = await callCore<{ serverId?: string; environmentId?: string; hostname?: string }>(host, "remote.info", {}, 4000).catch(() => undefined);

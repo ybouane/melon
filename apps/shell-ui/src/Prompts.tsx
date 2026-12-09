@@ -149,7 +149,7 @@ const hostOf = (origin: string) => {
 };
 
 /** An extension that was just installed (its name, what it can do) or the reason it couldn't be. */
-type Installed = { id?: string; name?: string; icon?: string; warnings?: string[]; error?: string };
+type Installed = { id?: string; profile?: string; name?: string; icon?: string; warnings?: string[]; error?: string };
 
 export interface Prompts {
   /** A card or an alert is up and takes the overlay. */
@@ -290,7 +290,9 @@ export function usePrompts(
               {
                 label: "Remove",
                 run: () => {
-                  if (review.id && activePage) host.send({ type: "extension.manage", page: activePage, id: review.id, action: "remove" });
+                  // One another device had, installed into its own profile: removed from that profile, not the active page's.
+                  if (review.id && review.profile) host.send({ type: "sync.extension.remove", profile: review.profile, id: review.id });
+                  else if (review.id && activePage) host.send({ type: "extension.manage", page: activePage, id: review.id, action: "remove" });
                   done();
                 },
               },

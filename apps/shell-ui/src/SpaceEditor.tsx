@@ -85,12 +85,21 @@ const same = (a?: string | null, b?: string | null) => !!a && !!b && a.replace("
 
 // MARK: - Location
 
+/** One of the account's computers running Melon, from the synced device directory (Core `cloud.sync.directory`). */
+interface AccountDevice {
+  deviceId: string;
+  name: string;
+  serverId: string;
+  home?: string;
+  platform?: string;
+}
+
 /** Where the Space runs, as edited: nowhere in particular, a folder on this computer, or a folder on a remote server. */
 type Location =
   | { kind: "none" }
   | { kind: "local"; path: string }
   /** `environmentId` is empty for an older SSH-only Space (a host, no Melon Server). */
-  | { kind: "server"; environmentId: string; path: string; ssh?: string; name?: string };
+  | { kind: "server"; environmentId: string; path: string; ssh?: string; name?: string; deviceId?: string };
 
 function locationOf(space?: Space): Location {
   const f = space?.folder;
@@ -146,7 +155,9 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [newProfile, setNewProfile] = useState(false);
   const iconFile = useRef<HTMLInputElement>(null);
   const [servers, setServers] = useState<readonly Environment[]>([]);
-  const [sub, setSub] = useState<"local" | "remote" | null>(null);
+  const [sub, setSub] = useState<"local" | "remote" | { device: AccountDevice } | null>(null);
+  // The account's other devices running Melon (the synced device directory), for "Folder on <device>…".
+  const [devices, setDevices] = useState<AccountDevice[]>([]);
   // The test harness's way into the location dialogs (tooling/win/scenarios/remote.ps1).
   useEffect(() => {
     (globalThis as { __melonSpaceLocation?: unknown }).__melonSpaceLocation = setSub;
@@ -161,6 +172,12 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [accountOverride, setAccountOverride] = useState<boolean | undefined>(space?.sync?.accountAccess);
   const { status } = useCloudStatus(host, 5000);
   const signedIn = !!status?.signedIn;
+  useEffect(() => {
+    if (!signedIn) return;
+    void callCore<{ devices: AccountDevice[] }>(host, "cloud.sync.directory", {}, 5000)
+      .then((r) => setDevices((r.devices ?? []).filter((d) => d.deviceId !== status?.deviceId)))
+      .catch(() => undefined);
+  }, [host, signedIn, status?.deviceId]);
 
   const accentHex = hsbToHex(color);
   const nameField = useRef<HTMLInputElement>(null);
@@ -260,7 +277,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       accent2: hex2,
       background: backgroundString(bg),
       folder: location.kind === "none" ? "" : location.path,
-      server: location.kind === "server" ? { environmentId: location.environmentId, ssh: location.ssh } : undefined,
+      server: location.kind === "server" ? { environmentId: location.environmentId, ssh: location.ssh, ...(location.deviceId ? { deviceId: location.deviceId, deviceName: location.name } : {}) } : undefined,
       ownProfile: profileId === "__own__",
       profileId: profileId === "__own__" ? undefined : profileId === "" ? (space ? defaultProfileId : undefined) : profileId,
       importExtensions: importExt && profileIsScoped,
@@ -478,6 +495,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 menuAt(e.currentTarget, [
                   { label: "Folder on This PC…", run: () => setSub("local") },
                   { label: "Remote Server (SSH)…", run: () => setSub("remote") },
+                  ...(space && devices.length ? [null, ...devices.map((d) => ({ label: `Folder on ${d.name}…`, run: () => setSub({ device: d }) }))] : []),
                   ...(location.kind !== "none" ? [null, { label: "Remove Location", run: () => setLocation({ kind: "none" }) }] : []),
                 ])
               }
@@ -613,6 +631,19 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           recents={localRecents}
           done={(path) => {
             setLocation({ kind: "local", path });
+            setSub(null);
+          }}
+          cancel={() => setSub(null)}
+        />
+      )}
+      {sub && typeof sub === "object" && (
+        <LocalFolderDialog
+          device={sub.device.name}
+          initial={location.kind === "server" && location.deviceId === sub.device.deviceId ? location.path : (sub.device.home ?? "")}
+          recents={[]}
+          done={(path) => {
+            const d = sub.device;
+            setLocation({ kind: "server", environmentId: d.serverId, path, name: d.name, deviceId: d.deviceId });
             setSub(null);
           }}
           cancel={() => setSub(null)}
@@ -932,13 +963,13 @@ function DialogFrame(p: { title: string; subtitle: string; glyph: LineName; heig
   );
 }
 
-function LocalFolderDialog({ initial, recents, done, cancel }: { initial: string; recents: string[]; done(path: string): void; cancel(): void }) {
+function LocalFolderDialog({ initial, recents, done, cancel, device }: { initial: string; recents: string[]; done(path: string): void; cancel(): void; device?: string }) {
   const [path, setPath] = useState(initial);
   const p = path.trim();
   return (
     <DialogFrame
-      title="Project Folder"
-      subtitle="Terminals, agents and files in this Space open in this folder on this PC."
+      title={device ? `Folder on ${device}` : "Project Folder"}
+      subtitle={device ? `The Space moves there: terminals, agents and files open in this folder on ${device}, which has to be on and running Melon.` : "Terminals, agents and files in this Space open in this folder on this PC."}
       glyph="folder"
       height={470}
       cancel={cancel}
@@ -959,7 +990,7 @@ function LocalFolderDialog({ initial, recents, done, cancel }: { initial: string
         <h6>Folder</h6>
         <label className="se-input mono">
           <Line name="folder" size={13} />
-          <input autoFocus value={path} placeholder="C:\Users\you\Projects\app" spellCheck={false} onChange={(e) => setPath(e.target.value)} />
+          <input autoFocus value={path} placeholder={device ? "The folder's full path on that computer" : "C:\\Users\\you\\Projects\\app"} spellCheck={false} onChange={(e) => setPath(e.target.value)} />
         </label>
       </div>
       {recents.length > 0 && (

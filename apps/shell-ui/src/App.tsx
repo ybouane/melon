@@ -1554,8 +1554,11 @@ const PAGE_RADIUS = settings.pageCorners;
                 const done = bar.id
                   ? (async () => {
                       const patch = patchOf(input);
+                      const target = input.server?.deviceId ? { id: input.server.deviceId, name: input.server.deviceName, serverId: input.server.environmentId } : undefined;
+                      // On another device's server the Space is a copy there: this device reaches it by its id.
+                      if (target && patch.folder) patch.folder = { ...patch.folder, remoteSpaceId: bar.id! };
                       // A location chosen here is the newest for every device of the account (spaceLocation.ts).
-                      const location = patch.folder !== undefined ? await locationForEdit(host, editing, bar.id!, patch.folder) : undefined;
+                      const location = patch.folder !== undefined ? await locationForEdit(host, editing, bar.id!, patch.folder, target) : undefined;
                       await update(bar.id!, location ? { ...patch, location } : patch);
                       importInto(input.ownProfile ? bar.id! : (input.profileId ?? editing?.profileId));
                     })()
