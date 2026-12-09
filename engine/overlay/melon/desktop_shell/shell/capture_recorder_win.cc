@@ -331,11 +331,13 @@ class ScreenRecorder::Worker {
   }
 
   void OpenAudio() {
-    if (!(app_audio_ && OpenProcessLoopback())) {
-      if (!OpenDeviceLoopback()) {
-        return;
-      }
+    const bool process = app_audio_ && OpenProcessLoopback();
+    if (!process && !OpenDeviceLoopback()) {
+      LOG(WARNING) << "[Melon] recording: no sound (nothing to record from)";
+      return;
     }
+    LOG(INFO) << "[Melon] recording: system audio from the " << (process ? "program's" : "output's") << " loopback, " << rate_
+              << " Hz, " << channels_ << " ch, " << bits_per_sample_ << " bit" << (float_ ? " float" : "");
     ComPtr<IMFMediaType> out;
     MFCreateMediaType(&out);
     out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
@@ -364,6 +366,7 @@ class ScreenRecorder::Worker {
       return;
     }
     audio_ok_ = true;
+    LOG(INFO) << "[Melon] recording: the sound has its AAC stream";
   }
 
   void StartAudio() {
@@ -621,11 +624,15 @@ class ScreenRecorder::Worker {
   // A ring that opens and thins where the mouse was pressed (the Mac recorder's click highlight), for 0.45 s.
   void DrawClickRing(POINT origin) {
     POINT at = {};
-    const bool down = ((::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
+    // Held now, or pressed and let go since the last frame (a quick click is shorter than a frame at 17 to 30 fps).
+    const SHORT left = ::GetAsyncKeyState(VK_LBUTTON), right = ::GetAsyncKeyState(VK_RBUTTON);
+    const bool down = ((left | right) & 0x8000) != 0;
+    const bool tapped = ((left | right) & 1) != 0;
     const base::TimeTicks now = base::TimeTicks::Now();
-    if (down && !was_down_ && ::GetCursorPos(&at)) {
+    if ((tapped || (down && !was_down_)) && ::GetCursorPos(&at)) {
       click_at_ = at;
       click_time_ = now;
+      VLOG(1) << "[Melon] recording: click at " << at.x << "," << at.y;
     }
     was_down_ = down;
     if (click_time_.is_null()) {

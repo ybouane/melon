@@ -526,6 +526,7 @@ void Capture::StartRecording(const std::string& scope,
     return;
   }
   record_audio_ = system_audio;
+  LOG(INFO) << "[Melon] recording: " << scope << (system_audio ? " with system audio" : "");
 #if BUILDFLAG(IS_WIN)
   views::Widget* widget = shell_->GetWidget();
   if (!widget) {
