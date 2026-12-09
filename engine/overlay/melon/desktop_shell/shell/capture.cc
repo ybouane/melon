@@ -893,6 +893,7 @@ void Capture::OnRecordingStopped() {
                            return;
                          }
                          const std::string cam = IdOf(reply);
+                         LOG(INFO) << "[Melon] recording: camera clip " << (cam.empty() ? "none" : cam);
                          if (!cam.empty()) {
                            query += "&cam=" + cam + "&camOffset=" + base::StringPrintf("%.3f", self->saved_offset_);
                            if (!self->saved_place_.empty()) {
@@ -921,5 +922,3 @@ void Capture::ShowError(const std::string& message) {
 }
 
 }  // namespace melon
-          LOG(INFO) << "[Melon] recording: camera file " << (path.empty() ? std::string("none (nothing was recorded)") : path.AsUTF8Unsafe());
-                         LOG(INFO) << "[Melon] recording: camera clip " << (cam.empty() ? "none" : cam);

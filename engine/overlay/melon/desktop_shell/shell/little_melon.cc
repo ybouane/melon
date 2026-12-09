@@ -450,21 +450,18 @@ class Peek : public views::View,
     gfx::RectF hairline(s);
     hairline.Inset(0.5f);
     canvas->DrawRoundRect(hairline, radius - 0.5f, flags);
-    if (ask()) {
-      const gfx::ImageSkia spark = gfx::CreateVectorIcon(kTaskSparkIcon, 14, colors_.muted);
-      canvas->DrawImageInt(spark, s.x() + 12, s.y() + (kAskHeader - 14) / 2);
     if (choosing_) {
       PaintChooser(canvas);
     }
+    if (ask()) {
+      const gfx::ImageSkia spark = gfx::CreateVectorIcon(kTaskSparkIcon, 14, colors_.muted);
+      canvas->DrawImageInt(spark, s.x() + 12, s.y() + (kAskHeader - 14) / 2);
     }
   }
 
   // Little Melon: a click on the dim (outside the card and its buttons) closes it. Quick Ask: the header moves the card,
   // its edges resize it.
   bool OnMousePressed(const ui::MouseEvent& event) override {
-    if (!ask()) {
-      if (!Surface().Contains(event.location())) {
-        Dismiss();
     if (choosing_) {
       const int row = ChooserRowAt(event.location());
       if (row >= 0) {
@@ -474,6 +471,9 @@ class Peek : public views::View,
       }
       return true;
     }
+    if (!ask()) {
+      if (!Surface().Contains(event.location())) {
+        Dismiss();
       }
       return true;
     }
@@ -517,15 +517,15 @@ class Peek : public views::View,
     placing_ = false;
     return true;
   }
-  void OnMouseReleased(const ui::MouseEvent&) override {
-    if (moving_ || drag_edges_ != 0) {
-      Remember();
   void OnMouseMoved(const ui::MouseEvent& event) override {
     if (choosing_ && ChooserRowAt(event.location()) != chooser_row_ && ChooserRowAt(event.location()) >= 0) {
       chooser_row_ = ChooserRowAt(event.location());
       SchedulePaint();
     }
   }
+  void OnMouseReleased(const ui::MouseEvent&) override {
+    if (moving_ || drag_edges_ != 0) {
+      Remember();
     }
     moving_ = false;
     drag_edges_ = 0;
@@ -588,12 +588,12 @@ class Peek : public views::View,
   }
 
   bool HandleKey(ui::KeyboardCode key, int mods) {
-    const Key action = KeyFor(key, mods);
-    if (action == Key::kNone) {
-      return false;
     if (choosing_) {
       return ChooserKey(key, mods);
     }
+    const Key action = KeyFor(key, mods);
+    if (action == Key::kNone) {
+      return false;
     }
     DoKey(action);
     return true;
@@ -605,15 +605,15 @@ class Peek : public views::View,
     }
     switch (action) {
       case Key::kChooseSpace:
-        options_.choose_space.Run(url_);
-        break;
-      case Key::kClose:
 #if BUILDFLAG(IS_LINUX)
         if (!options_.spaces.empty() && options_.open_in_space) {
           StartChooser();
           break;
         }
 #endif
+        options_.choose_space.Run(url_);
+        break;
+      case Key::kClose:
         Dismiss();
         break;
       case Key::kTab:
@@ -688,9 +688,6 @@ class Peek : public views::View,
 
   bool ask() const { return !options_.provider.empty(); }
 
-  // The window goes (and this view with it) once the current call has returned.
-  void DestroySoon(base::TimeDelta delay) {
-    if (destroy_posted_ || !window_) {
   // Ctrl+Shift+O on Linux: "Open in Space" as a list in the card itself (the page steps aside while it shows). Up/Down and
   // Return, the digits 1-9 and a click choose; Esc or a click beside the list goes back to the page.
   static constexpr int kChooserRow = 34;
@@ -801,6 +798,9 @@ class Peek : public views::View,
   bool choosing_ = false;
   int chooser_row_ = 0;
 
+  // The window goes (and this view with it) once the current call has returned.
+  void DestroySoon(base::TimeDelta delay) {
+    if (destroy_posted_ || !window_) {
       return;
     }
     destroy_posted_ = true;
