@@ -2,6 +2,7 @@ import type { AutofillDetails, Host } from "@melon/bridge";
 import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { Icon } from "./icons.js";
 import "./prompts.css";
+import { onLinux } from "./os";
 
 /**
  * The questions the engine and the browser ask in a card or an alert, as macOS asks them:
@@ -301,7 +302,7 @@ export function usePrompts(
           <AlertDialog
             ref={ref}
             title="Notifications are off for Melon"
-            message={`${hostOf(notify)} can send notifications now, but Windows won't show any from Melon until you turn them on in Settings ▸ System ▸ Notifications.`}
+            message={`${hostOf(notify)} can send notifications now, but ${onLinux ? "your desktop" : "Windows"} won't show any from Melon until you turn them on in ${onLinux ? "its notification settings" : "Settings ▸ System ▸ Notifications"}.`}
             buttons={[
               {
                 label: "Open Settings",

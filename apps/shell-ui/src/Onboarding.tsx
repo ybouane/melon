@@ -4,6 +4,7 @@ import { AccountSignInForm, useCloudStatus, type CloudStatus } from "./Account.j
 import { Icon, type IconName } from "./icons.js";
 import { ImportPanel, useImport, type ImportModel } from "./ImportPanel.js";
 import { track, useTelemetry, type TelemetryState } from "./telemetry.js";
+import { onLinux } from "./os";
 
 /**
  * The first-run guide, as on macOS (Onboarding.swift): a 920×640 light glass card in melon.surf's look — Instrument
@@ -237,8 +238,7 @@ function Terms({ agreed, setAgreed, open }: { agreed: boolean; setAgreed(v: bool
     <div className="ob-step">
       <Title title="Before we begin" subtitle="Melon is free and open source. A few things to know about your data." />
       <div className="ob-card ob-points rise" style={{ animationDelay: "120ms" }}>
-        {point("internaldrive.fill", "Your browsing stays here", "History, tabs, passwords and cookies are kept on this device, encrypted for your Windows account.")}
-        {point("arrow.triangle.2.circlepath", "Sync only if you sign in", "Signing in keeps Spaces and tabs in sync across your devices. You can use Melon without an account.")}
+        {point("internaldrive.fill", "Your browsing stays here", `History, tabs, passwords and cookies are kept on this device, encrypted for your ${onLinux ? "user account" : "Windows account"}.`)}
         {point("hand.raised.fill", "You choose what's shared", "Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on.")}
       </div>
       <div className="ob-agree rise" style={{ animationDelay: "200ms" }}>

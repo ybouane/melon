@@ -6,6 +6,7 @@ import { askURL, isQuestion } from "./settings.js";
 import { track } from "./telemetry.js";
 import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 import { IS_PRIVATE } from "./windowRole.js";
+import { onLinux } from "./os";
 
 /** Where a row leads, as Arc shows it: no scheme, no "www.", no trailing slash (CommandBar.Row.shownURL). */
 const shortURL = (raw: string) => {
@@ -41,7 +42,7 @@ const COMMANDS: { kind: ToolKind; title: string; icon: IconName }[] = [
   { kind: "terminal", title: "New Terminal", icon: "terminal" },
   { kind: "agents", title: "New Agent", icon: "sparkles" },
   { kind: "git", title: "Source Control (Git)", icon: "arrow.triangle.branch" },
-  { kind: "files", title: "File Explorer", icon: "folder.fill" },
+  { kind: "files", title: onLinux ? "Files" : "File Explorer", icon: "folder.fill" },
   { kind: "notes", title: "Notes", icon: "note.text" },
   { kind: "tasks", title: "Tasks", icon: "checklist" },
   { kind: "search", title: "Find File…", icon: "folder" },

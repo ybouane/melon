@@ -2,6 +2,7 @@ import type { DownloadState } from "@melon/bridge";
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
+import { FILE_MANAGER } from "./os";
 
 type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry";
 
@@ -323,7 +324,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
       {/* Older downloads aren't listed: they're in the Downloads folder. */}
       {items.filter((d) => d.state !== "cancelled").length > shown.length && (
         <button className="show-all" onClick={() => act("", "folder")}>
-          Show All in File Explorer
+          Show All in {FILE_MANAGER}
         </button>
       )}
     </div>

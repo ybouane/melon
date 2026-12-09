@@ -14,6 +14,7 @@ import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
 import { autoSendCrashes, track } from "./telemetry.js";
 import "./diagnostics.css";
+import { onLinux } from "./os";
 
 // MARK: - Core status
 
@@ -602,7 +603,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
                 </span>
                 <div>
                   <b>{isDefault ? "Melon is your default browser" : "Make Melon your default browser"}</b>
-                  <small>{isDefault ? "Links from Mail, Messages and other apps open in Melon." : "Links from Mail, Messages and other apps open in another browser now. Windows asks you to confirm."}</small>
+                  <small>{isDefault ? "Links from Mail, Messages and other apps open in Melon." : `Links from Mail, Messages and other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
                 </div>
                 {!isDefault && (
                   <button

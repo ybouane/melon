@@ -1,6 +1,7 @@
 import type { MenuEntry } from "../menu.js";
 import { keysFor } from "../shortcuts.js";
 import { canRun, runCommand, type CommandContext } from "./commands.js";
+import { onLinux } from "../os";
 
 /**
  * macOS's menu bar (AppDelegate.installMenu, macos/Sources/Melon/AppDelegate.swift:198-341, with
@@ -185,7 +186,7 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
           { label: "Request a Feature…", run: () => state.reportProblem?.("feature") },
         ]
       : []),
-    { label: "Show Logs in Explorer", disabled: !state.showLogs, run: state.showLogs },
+    { label: `Show Logs in ${onLinux ? "File Manager" : "Explorer"}`, disabled: !state.showLogs, run: state.showLogs },
   ];
 
   return [

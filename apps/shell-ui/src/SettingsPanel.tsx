@@ -29,6 +29,7 @@ import {
   type LineName,
 } from "./settingsKit.js";
 import "./settings.css";
+import { onLinux, OS } from "./os";
 
 /** The panes, in the macOS order, with its icon tiles and their colours (SettingsDialog.Pane). */
 const PANES = [
@@ -153,7 +154,7 @@ const ARCHIVE = [12, 24, 168, 720, 0].map((h) => ({
 const ASK_OPTIONS: { id: AskProvider; title: string }[] = [...ASK_PROVIDERS.map((p) => ({ id: p, title: p })), { id: "Off", title: "Off (always search)" }];
 
 /** What Windows doesn't have yet, said the same way on every greyed-out row. */
-const NOT_YET = "Not available on Windows yet.";
+const NOT_YET = `Not available on ${OS} yet.`;
 
 /**
  * Chromium's own preferences (Memory Saver, search suggestions, and the Privacy switches this build has: Safe Browsing,
@@ -287,7 +288,7 @@ function DefaultBrowser({ host }: { host: Host }) {
           icon="link"
           iconColor={isDefault ? "#6FD3A8" : undefined}
           title={isDefault ? "Melon is your default browser" : "Make Melon the default browser"}
-          detail={isDefault ? "Links from Mail, Teams and other apps open in Melon." : "Links from other apps open in another browser now. Windows asks you to confirm."}
+          detail={isDefault ? "Links from Mail, Teams and other apps open in Melon." : `Links from other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}
         >
           {isDefault ? (
             <span className="sd-ok">
@@ -891,7 +892,7 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
       <Section title="Logs">
         <Card>
           <Row icon="folder" title="Melon's logs" detail="Kept on this device.">
-            <SoftButton onClick={() => host.send({ type: "app.revealLogs" })}>Show in Explorer</SoftButton>
+            <SoftButton onClick={() => host.send({ type: "app.revealLogs" })}>Show in {onLinux ? "File Manager" : "Explorer"}</SoftButton>
           </Row>
         </Card>
       </Section>
@@ -949,37 +950,40 @@ const ALLOWED = "#6FD3A8";
 const PERMISSIONS: { section: string; footer: string; items: { icon: LineName; title: string; detail: string; status: string; color?: string }[] }[] = [
   {
     section: "Recommended",
-    footer: "macOS needs Full Disk Access for Melon to reach every folder without a prompt. Windows has no such switch.",
+    footer: `macOS needs Full Disk Access for Melon to reach every folder without a prompt. ${OS} has no such switch.`,
     items: [
       {
         icon: "internaldrive",
         title: "Full Disk Access",
-        detail: "Every folder on this computer, with no prompt: Desktop, Documents, Downloads, OneDrive and drives.",
+        detail: `Every folder on this computer, with no prompt: Desktop, Documents, Downloads, ${onLinux ? "" : "OneDrive "}and drives.`,
         status: "Not needed",
       },
     ],
   },
   {
     section: "Files and folders",
-    footer:
-      "If Windows Security's Controlled folder access is on, it can still stop Melon from changing files in protected folders: allow Melon there (Virus & threat protection ▸ Ransomware protection).",
+    footer: onLinux
+      ? "A sandboxed install (Flatpak or Snap) can still limit which folders Melon reaches: allow them in its permissions."
+      : "If Windows Security's Controlled folder access is on, it can still stop Melon from changing files in protected folders: allow Melon there (Virus & threat protection ▸ Ransomware protection).",
     items: [
       { icon: "menubar.dock.rectangle", title: "Desktop", detail: "Files on the Desktop.", status: "Allowed", color: ALLOWED },
       { icon: "doc", title: "Documents", detail: "The Documents folder.", status: "Allowed", color: ALLOWED },
       { icon: "arrow.down.circle", title: "Downloads", detail: "The Downloads folder.", status: "Allowed", color: ALLOWED },
-      { icon: "icloud", title: "OneDrive", detail: "Files in OneDrive.", status: "Allowed", color: ALLOWED },
+      ...(onLinux ? [] : [{ icon: "icloud" as LineName, title: "OneDrive", detail: "Files in OneDrive.", status: "Allowed", color: ALLOWED }]),
       { icon: "externaldrive", title: "External drives", detail: "USB drives, SD cards and disk images.", status: "Allowed", color: ALLOWED },
       { icon: "externaldrive.connected.to.line.below", title: "Network drives", detail: "Shared folders mapped from other computers.", status: "Allowed", color: ALLOWED },
     ],
   },
   {
     section: "Other permissions",
-    footer: "Windows asks once, through Windows Defender Firewall, when a command first listens for connections from other devices.",
+    footer: onLinux
+      ? "Linux asks nothing here; a firewall (ufw, firewalld) can still stop other devices from connecting to a command that listens."
+      : "Windows asks once, through Windows Defender Firewall, when a command first listens for connections from other devices.",
     items: [
-      { icon: "applescript", title: "Control other apps", detail: "Scripts and agents that drive other apps (PowerShell, COM automation).", status: "Allowed", color: ALLOWED },
+      { icon: "applescript", title: "Control other apps", detail: `Scripts and agents that drive other apps ${onLinux ? "(shell scripts, D-Bus)" : "(PowerShell, COM automation)"}.`, status: "Allowed", color: ALLOWED },
       { icon: "network", title: "Local network", detail: "Commands that reach other devices on your network, such as a dev server or a printer.", status: "Allowed", color: ALLOWED },
       { icon: "rectangle.dashed.badge.record", title: "Screen recording", detail: "Agents and commands that take screenshots.", status: "Allowed", color: ALLOWED },
-      { icon: "accessibility", title: "Accessibility", detail: "Tools that click and type for you (UI automation), except in apps running as administrator.", status: "Allowed", color: ALLOWED },
+      { icon: "accessibility", title: "Accessibility", detail: `Tools that click and type for you (UI automation), except in apps running as ${onLinux ? "root" : "administrator"}.`, status: "Allowed", color: ALLOWED },
     ],
   },
 ];
@@ -990,7 +994,7 @@ function RemoteAccessPane() {
       <div className="sd-lead-row">
         <p className="sd-lead">
           When your other devices use this computer — its terminals, agents and files — macOS would ask on the Mac the first time they open Downloads, Documents, a
-          drive or another app. Windows doesn't ask: Melon runs as you, so they can open what you can. There is nothing to grant here.
+          drive or another app. {OS} doesn't ask: Melon runs as you, so they can open what you can. There is nothing to grant here.
         </p>
         <SoftButton prominent disabled>
           Grant all
@@ -1128,7 +1132,7 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
 
 function AdvancedPane({ open }: Props) {
   return (
-    <Section title="Chromium" footer="These open the full Chromium settings.">
+    <Section title="Chromium" footer="These open the full Chromium settings. The sections Melon owns are hidden there, so settings never disagree about who's in charge.">
       <Card>
         <PageRow icon="gearshape.2" title="Advanced settings" open={() => open("chrome://settings")} />
         <PageRow icon="puzzlepiece.extension" title="Extensions" open={() => open("chrome://extensions")} />
