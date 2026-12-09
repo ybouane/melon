@@ -9,11 +9,13 @@
 #include <string>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/rect.h"
 
@@ -70,6 +72,9 @@ class Capture {
   void RecordScreen(bool with_camera);
   void GlassFrame();
   void OnGlassFrame(std::unique_ptr<viz::CopyOutputResult> result);
+  // Windows: a tab recording reads the page's own frames (not the screen where it was), a copy of its surface 30 times a second.
+  void TabFrame();
+  void OnTabFrame(const content::CopyFromSurfaceResult& result);
   void StopRecording();
   // The camera bubble's place in what was recorded, as the editor takes it ("x,y,size"), or "".
   std::string CameraPlace() const;
@@ -81,7 +86,7 @@ class Capture {
   // The Space and theme of the tab the capture started from, for the studio tool (its page context).
   std::string context_;
   std::string record_page_;
-  // Linux: the page being recorded (a tab recording shows it).
+  // The page being recorded (a tab recording shows it).
   base::WeakPtr<content::WebContents> record_tab_;
   std::string record_scope_;
   // What is recorded, in screen pixels (a window's, where it was when it started).
@@ -93,6 +98,11 @@ class Capture {
   bool glass_pending_ = false;
   base::TimeTicks glass_asked_;
   SkBitmap glass_frame_;
+  // A tab being recorded keeps rendering while it is behind another tab or the window is hidden (released when it stops).
+  base::ScopedClosureRunner tab_hold_;
+  base::RepeatingTimer tab_timer_;
+  bool tab_pending_ = false;
+  SkBitmap tab_frame_;
   std::unique_ptr<CameraBubble> camera_;
   // What stopping gave: the screen's file (or why not), the camera's, its offset and place.
   base::FilePath saved_path_;

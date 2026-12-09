@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -15,6 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
@@ -55,6 +57,15 @@ class ScreenRecorder {
                     const base::FilePath& path,
                     base::OnceCallback<void(std::string error)> started);
   void PushFrame(const SkBitmap& frame);
+#if BUILDFLAG(IS_WIN)
+  // Windows: a tab's own frames (of `size` pixels) are handed in (PushTabFrame), so a tab is recorded wherever its page is on
+  // screen and whichever tab is in front. `pointer_origin` is the page's top-left on screen while it is in front: the pointer
+  // is drawn then.
+  void StartFrames(const gfx::Size& size,
+                   const base::FilePath& path,
+                   base::OnceCallback<void(std::string error)> started);
+  void PushTabFrame(const SkBitmap& frame, std::optional<gfx::Point> pointer_origin);
+#endif
 #if BUILDFLAG(IS_LINUX)
   // Linux: records through Chrome's own capture (a small page of the app asks for the stream and MediaRecorder writes it,
   // WebM): `scope` "tab" the page of `tab` (nothing to ask), "window" this window, "display" the screen (Wayland: the

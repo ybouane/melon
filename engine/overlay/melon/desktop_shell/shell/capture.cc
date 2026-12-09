@@ -1,6 +1,7 @@
 #include "melon/desktop_shell/shell/capture.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -71,8 +72,8 @@ namespace {
 // The isolated world the element picker runs in (the page's own scripts can't see it).
 constexpr int kPickWorld = content::ISOLATED_WORLD_ID_CONTENT_END + 2;
 
-std::string EncodePNG(const SkBitmap& bitmap) {
-  std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/true);
+std::string EncodePNG(const SkBitmap& bitmap, bool keep_alpha = false) {
+  std::optional<std::vector<uint8_t>> png = gfx::PNGCodec::EncodeBGRASkBitmap(bitmap, /*discard_transparency=*/!keep_alpha);
   return png ? std::string(png->begin(), png->end()) : std::string();
 }
 
@@ -237,10 +238,44 @@ int CornerRadiusOf(HWND hwnd) {
   return static_cast<int>(8.0 * ::GetDpiForWindow(hwnd) / 96 + 0.5);
 }
 
+// Cuts the window's rounded corners out of a grab of its frame: what the screen shows outside them (the desktop behind the
+// window) is not the window, so those pixels become transparent, anti-aliased on the arc, as the Mac's window capture has them.
+void CutCorners(SkBitmap& bitmap, int radius) {
+  const int w = bitmap.width();
+  const int h = bitmap.height();
+  if (radius <= 0 || w < 2 * radius || h < 2 * radius) {
+    return;
+  }
+  for (int dy = 0; dy < radius; ++dy) {
+    for (int dx = 0; dx < radius; ++dx) {
+      // The pixel's centre against the circle that is centred `radius` in from the corner.
+      const float ox = radius - (dx + 0.5f);
+      const float oy = radius - (dy + 0.5f);
+      const float distance = std::sqrt(ox * ox + oy * oy);
+      const float coverage = std::clamp(radius - distance + 0.5f, 0.0f, 1.0f);
+      if (coverage >= 1.0f) {
+        continue;
+      }
+      const int xs[2] = {dx, w - 1 - dx};
+      const int ys[2] = {dy, h - 1 - dy};
+      for (int y : ys) {
+        for (int x : xs) {
+          uint32_t* pixel = bitmap.getAddr32(x, y);
+          const uint32_t a = static_cast<uint32_t>(coverage * 255.0f + 0.5f);
+          const uint32_t b = ((*pixel & 0xFF) * a + 127) / 255;
+          const uint32_t g = (((*pixel >> 8) & 0xFF) * a + 127) / 255;
+          const uint32_t r = (((*pixel >> 16) & 0xFF) * a + 127) / 255;
+          *pixel = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+      }
+    }
+  }
+}
+
 // What the screen shows in `rect` (pixels), as it looks: the glass shows what is behind the window, as on the Mac.
 SkBitmap GrabScreen(const gfx::Rect& rect) {
   SkBitmap bitmap;
-  if (rect.IsEmpty() || !bitmap.tryAllocN32Pixels(rect.width(), rect.height(), /*isOpaque=*/true)) {
+  if (rect.IsEmpty() || !bitmap.tryAllocN32Pixels(rect.width(), rect.height(), /*isOpaque=*/false)) {
     return SkBitmap();
   }
   HDC screen = ::GetDC(nullptr);
@@ -413,10 +448,15 @@ void Capture::CaptureWindow(const std::string& page) {
     return;
   }
   HWND hwnd = views::HWNDForWidget(widget);
-  std::string png = EncodePNG(GrabScreen(FrameOf(hwnd)));
+  SkBitmap grab = GrabScreen(FrameOf(hwnd));
+  const int radius = CornerRadiusOf(hwnd);
+  if (!grab.isNull()) {
+    CutCorners(grab, radius);
+  }
+  std::string png = EncodePNG(grab, /*keep_alpha=*/true);
   if (!png.empty()) {
     // The editor keeps the window's round corners (what is outside them on screen is not the window).
-    OpenShot(page, "window", std::move(png), CornerRadiusOf(hwnd));
+    OpenShot(page, "window", std::move(png), radius);
   }
 #elif BUILDFLAG(IS_LINUX)
   // The window as the compositor composes it (Wayland lets a program read nothing of the desktop): its client area with its
@@ -504,6 +544,7 @@ void Capture::StartRecording(const std::string& scope,
     record_rect_ = display::win::GetScreenWin()->DIPToScreenRect(hwnd, view->GetBoundsInScreen());
   }
   record_page_ = page;
+  record_tab_ = contents->GetWeakPtr();
   // A test run can see the error a failed start shows (MELON_TEST_RECORD_FAIL=<why>).
   if (std::optional<std::string> why = base::Environment::Create()->GetVar("MELON_TEST_RECORD_FAIL")) {
     ShowError("Couldn't start recording (" + *why + ").");
@@ -584,6 +625,8 @@ void Capture::RecordScreen(bool with_camera) {
         }
         LOG(ERROR) << "[Melon] recording: couldn't start: " << error;
         self->glass_timer_.Stop();
+        self->tab_timer_.Stop();
+        self->tab_hold_.RunAndReset();
         self->hud_.reset();
         self->recorder_.reset();
         self->camera_.reset();
@@ -591,7 +634,18 @@ void Capture::RecordScreen(bool with_camera) {
         self->ShowError("Couldn't start recording (" + error + ").");
       },
       weak_factory_.GetWeakPtr());
-  if (glass) {
+  if (record_scope_ == "tab" && record_tab_) {
+    // The tab's own frames, so the recording follows the page when the window moves or resizes and keeps to this tab when
+    // another is in front (it is told to keep rendering meanwhile).
+    tab_hold_ = record_tab_->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/false,
+                                                    /*is_activity=*/false);
+    record_tint_.clear();
+    tab_pending_ = false;
+    tab_frame_.reset();
+    recorder_->StartFrames(record_rect_.size(), ScreenRecorder::NewPath(), std::move(started));
+    tab_timer_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps,
+                     base::BindRepeating(&Capture::TabFrame, base::Unretained(this)));
+  } else if (glass) {
     recorder_->StartStacked(hwnd, widget->GetCompositor()->size(), ScreenRecorder::NewPath(), std::move(started));
     glass_pending_ = false;
     glass_timer_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps,
@@ -630,6 +684,53 @@ void Capture::RecordScreen(bool with_camera) {
             self->ShowError("Couldn't start recording (" + error + ").");
           },
           weak_factory_.GetWeakPtr()));
+#endif
+}
+
+void Capture::TabFrame() {
+#if BUILDFLAG(IS_WIN)
+  content::WebContents* tab = record_tab_.get();
+  content::RenderWidgetHostView* view = tab ? tab->GetRenderWidgetHostView() : nullptr;
+  if (!recorder_ || !view || tab_pending_) {
+    return;
+  }
+  if (!view->IsSurfaceAvailableForCopy()) {
+    // Nothing new to read (the page has no surface just now): the last frame is shown again, so the video keeps its time.
+    if (!tab_frame_.drawsNothing()) {
+      recorder_->PushTabFrame(tab_frame_, std::nullopt);
+    }
+    return;
+  }
+  tab_pending_ = true;
+  view->CopyFromSurface(gfx::Rect(), gfx::Size(), base::Seconds(1),
+                        base::BindOnce(&Capture::OnTabFrame, weak_factory_.GetWeakPtr()));
+#endif
+}
+
+void Capture::OnTabFrame(const content::CopyFromSurfaceResult& result) {
+#if BUILDFLAG(IS_WIN)
+  tab_pending_ = false;
+  content::WebContents* tab = record_tab_.get();
+  views::Widget* widget = shell_->GetWidget();
+  if (!recorder_ || !tab || !widget) {
+    return;
+  }
+  if (!result.has_value()) {
+    if (!tab_frame_.drawsNothing()) {
+      recorder_->PushTabFrame(tab_frame_, std::nullopt);
+    }
+    return;
+  }
+  tab_frame_ = result->bitmap;
+  // The pointer is drawn only while this tab is the one in front, over where its page is on screen now.
+  std::optional<gfx::Point> pointer;
+  if (tab->GetVisibility() == content::Visibility::VISIBLE && !widget->IsMinimized()) {
+    if (content::RenderWidgetHostView* view = tab->GetRenderWidgetHostView()) {
+      record_rect_ = display::win::GetScreenWin()->DIPToScreenRect(views::HWNDForWidget(widget), view->GetViewBounds());
+      pointer = record_rect_.origin();
+    }
+  }
+  recorder_->PushTabFrame(tab_frame_, pointer);
 #endif
 }
 
@@ -704,6 +805,10 @@ void Capture::StopRecording() {
   }
   glass_timer_.Stop();
   glass_frame_.reset();
+  tab_timer_.Stop();
+  tab_frame_.reset();
+  tab_pending_ = false;
+  tab_hold_.RunAndReset();
   hud_.reset();
   std::unique_ptr<ScreenRecorder> recorder = std::move(recorder_);
   SendRecording(false);
@@ -731,6 +836,7 @@ void Capture::StopRecording() {
     }
     camera_->Stop(base::BindOnce(
         [](base::WeakPtr<Capture> self, base::RepeatingClosure both, base::FilePath path) {
+          LOG(INFO) << "[Melon] recording: camera file " << (path.empty() ? std::string("none (nothing was recorded)") : path.AsUTF8Unsafe());
           if (self) {
             self->saved_camera_ = path;
             base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(self->camera_));

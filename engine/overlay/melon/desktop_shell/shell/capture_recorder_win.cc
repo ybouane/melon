@@ -126,6 +126,58 @@ class ScreenRecorder::Worker {
     Write(stacked_.data(), 2 * out_h_);
   }
 
+  // Frames handed in of one tab's page, written as they are (a tab's own frames: they follow the page wherever the window goes
+  // and whichever tab is in front). `size` is the page's, in pixels.
+  std::string StartFrames(const gfx::Size& size, const base::FilePath& path) {
+    src_w_ = size.width() & ~1;
+    src_h_ = size.height() & ~1;
+    if (src_w_ < 16 || src_h_ < 16) {
+      return "nothing to record";
+    }
+    const double fit = std::min({1.0, double(kMaxWidth) / src_w_, double(kMaxHeight) / src_h_});
+    out_w_ = static_cast<int>(src_w_ * fit) & ~1;
+    out_h_ = static_cast<int>(src_h_ * fit) & ~1;
+    std::string error = Begin(path, out_h_);
+    if (!error.empty()) {
+      return error;
+    }
+    // The frame is scaled into this bitmap, where the pointer is drawn on it as on the screen's frames.
+    memory_ = ::CreateCompatibleDC(nullptr);
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = src_w_;
+    info.bmiHeader.biHeight = -src_h_;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    bitmap_ = ::CreateDIBSection(memory_, &info, DIB_RGB_COLORS, &bits_, nullptr, 0);
+    if (!bitmap_ || !bits_) {
+      return "The page can't be read";
+    }
+    old_bitmap_ = ::SelectObject(memory_, bitmap_);
+    if (out_w_ != src_w_ || out_h_ != src_h_) {
+      scaled_.resize(static_cast<size_t>(4) * out_w_ * out_h_);
+    }
+    nv12_.resize(static_cast<size_t>(out_w_) * out_h_ * 3 / 2);
+    Started();
+    return std::string();
+  }
+
+  // One page frame; `pointer` is where the page's top-left is on screen while the page is in front (the pointer is drawn
+  // then, over it), nothing while it is behind another.
+  void PushPlain(const SkBitmap& frame, bool has_pointer, int origin_x, int origin_y) {
+    if (!writing_ || !bits_ || frame.drawsNothing() || frame.colorType() != kN32_SkColorType) {
+      return;
+    }
+    libyuv::ARGBScale(static_cast<const uint8_t*>(frame.getPixels()), static_cast<int>(frame.rowBytes()), frame.width(),
+                      frame.height(), static_cast<uint8_t*>(bits_), src_w_ * 4, src_w_, src_h_,
+                      libyuv::kFilterBilinear);
+    if (has_pointer) {
+      DrawPointer(POINT{origin_x, origin_y});
+    }
+    Emit();
+  }
+
   base::Time start_time() const { return start_wall_; }
 
  private:
@@ -207,6 +259,11 @@ class ScreenRecorder::Worker {
     }
     ::BitBlt(memory_, 0, 0, src_w_, src_h_, screen_, origin.x, origin.y, SRCCOPY);
     DrawPointer(origin);
+    Emit();
+  }
+
+  // Writes what is in the bitmap (src_w_ × src_h_), scaled to the file's size.
+  void Emit() {
     // GDI leaves the alpha byte undefined; the encoder ignores it.
     const uint8_t* argb = static_cast<const uint8_t*>(bits_);
     if (!scaled_.empty()) {
@@ -494,6 +551,30 @@ void ScreenRecorder::StartStacked(gfx::AcceleratedWidget window,
             },
             window, size, path),
         path, std::move(started));
+}
+
+void ScreenRecorder::StartFrames(const gfx::Size& size,
+                                 const base::FilePath& path,
+                                 base::OnceCallback<void(std::string error)> started) {
+  Begin(base::BindOnce(
+            [](gfx::Size size, base::FilePath path, Worker* worker, scoped_refptr<base::SequencedTaskRunner>,
+               std::shared_ptr<std::atomic<bool>>) {
+              std::string error = worker->StartFrames(size, path);
+              return std::make_pair(error, worker->start_time());
+            },
+            size, path),
+        path, std::move(started));
+}
+
+void ScreenRecorder::PushTabFrame(const SkBitmap& frame, std::optional<gfx::Point> pointer_origin) {
+  if (worker_ && !stop_->load()) {
+    runner_->PostTask(FROM_HERE, base::BindOnce(
+                                     [](Worker* worker, SkBitmap frame, std::optional<gfx::Point> origin) {
+                                       worker->PushPlain(frame, origin.has_value(), origin ? origin->x() : 0,
+                                                         origin ? origin->y() : 0);
+                                     },
+                                     worker_.get(), frame, pointer_origin));
+  }
 }
 
 void ScreenRecorder::Begin(
