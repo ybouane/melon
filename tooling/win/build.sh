@@ -43,6 +43,7 @@ if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   rsync -a --checksum "$REPO/apps/shell-ui/dist/" "$OUT/shell_ui/"
   cp "$ICON" "$OUT/shell_ui/melon.ico"
 fi
+"$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.
 for patch in "$WIN_TOOLS"/patches/*.patch; do

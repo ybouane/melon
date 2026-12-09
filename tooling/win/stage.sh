@@ -28,25 +28,12 @@ if [ "$LABEL" = //chrome:chrome ]; then
   CORE="$REPO/dist/win-runtime-$ARCH/core"
   [ ! -d "$CORE" ] || rsync -a --delete "$CORE/" "$BIN/core/"
   "$REPO/tooling/melon-version.sh" > "$BIN/version.txt"
-  # Melon Cloud (as tooling/build-app.sh for the Mac): an official build (MELON_OFFICIAL=1) must carry the cloud's
-  # origin, its message-signing key and this version's build key, written to cloud.json beside the program for the
-  # Core. A self-build carries none, and its cloud features are off. The values only come from the environment.
-  rm -f "$BIN/cloud.json"
-  if [ "${MELON_OFFICIAL:-0}" = "1" ] && [ "${MELON_WIN_SELF_BUILD:-0}" != "1" ]; then
-    [ -n "${MELON_CLOUD_URL:-}" ] || die "official build: set MELON_CLOUD_URL (https://…), or MELON_WIN_SELF_BUILD=1"
-    [[ "$MELON_CLOUD_URL" =~ ^https://[^/]+/?$ ]] || die "official build: MELON_CLOUD_URL must be an https origin (got $MELON_CLOUD_URL)"
-    [ -n "${MELON_CLOUD_PUBKEY:-}" ] || die "official build: set MELON_CLOUD_PUBKEY"
-    [ "$(printf '%s' "$MELON_CLOUD_PUBKEY" | base64 -d 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
-      || [ "$(printf '%s' "$MELON_CLOUD_PUBKEY" | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
-      || die "official build: MELON_CLOUD_PUBKEY must be a base64 raw 32-byte Ed25519 key"
-    [ -n "${MELON_CLOUD_BUILD_KEY:-}" ] || die "official build: set MELON_CLOUD_BUILD_KEY"
-    [ "${#MELON_CLOUD_BUILD_KEY}" -ge 32 ] || die "official build: MELON_CLOUD_BUILD_KEY is too short"
-    MELON_CLOUD_URL="${MELON_CLOUD_URL%/}" python3 -I -c 'import json, os; e = os.environ
-print(json.dumps({"url": e["MELON_CLOUD_URL"], "publicKey": e["MELON_CLOUD_PUBKEY"], "buildKey": e["MELON_CLOUD_BUILD_KEY"]}))' \
-      > "$BIN/cloud.json"
-    echo "==> official build: Melon Cloud at ${MELON_CLOUD_URL%/}" >&2
-  elif [ -n "${MELON_CLOUD_URL:-}${MELON_CLOUD_PUBKEY:-}${MELON_CLOUD_BUILD_KEY:-}" ]; then
-    echo "==> self-build: ignoring MELON_CLOUD_* (set MELON_OFFICIAL=1 for an official build)" >&2
+  # Official builds (MELON_OFFICIAL=1) carry the cloud's configuration beside the program (tooling/cloud-json.sh).
+  "$REPO/tooling/cloud-json.sh" "$BIN"
+  # The self-updater's feed is that cloud (the Mac's updater does the same); a self-build has none, so its updates stay off.
+  rm -f "$BIN/update.json"
+  if [ -f "$BIN/cloud.json" ]; then
+    python3 -I -c 'import json, sys; print(json.dumps({"feed": json.load(open(sys.argv[1]))["url"]}))' "$BIN/cloud.json" > "$BIN/update.json"
   fi
   [ ! -f "$REPO/apps/browser-chrome/dist/index.html" ] || rsync -a --delete "$REPO/apps/browser-chrome/dist/" "$BIN/webapp/"
 fi

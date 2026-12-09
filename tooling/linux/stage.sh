@@ -23,6 +23,8 @@ if [ "$LABEL" = //chrome:chrome ]; then
   CORE="$REPO/dist/linux-runtime-$ARCH/core"
   [ ! -d "$CORE" ] || rsync -a --delete "$CORE/" "$BIN/core/"
   "$REPO/tooling/melon-version.sh" > "$BIN/version.txt"
+  # Official builds (MELON_OFFICIAL=1) carry the cloud's configuration beside the program (tooling/cloud-json.sh).
+  "$REPO/tooling/cloud-json.sh" "$BIN"
   [ ! -f "$REPO/apps/browser-chrome/dist/index.html" ] || rsync -a --delete "$REPO/apps/browser-chrome/dist/" "$BIN/webapp/"
   # Unneeded weight on the VM: debug info, unit-test data.
   find "$BIN" -name '*.dwp' -delete 2>/dev/null || true

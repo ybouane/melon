@@ -28,6 +28,7 @@ if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   mkdir -p "$OUT/shell_ui"
   rsync -a --checksum "$REPO/apps/shell-ui/dist/" "$OUT/shell_ui/"
 fi
+"$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
 cd "$SRC"
 for patch in "$LIN_TOOLS"/patches/*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
