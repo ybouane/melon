@@ -110,6 +110,8 @@ source_set("melon_desktop") {
     "shell/shell_view.cc",
     "shell/shell_view.h",
   ]
+    "shell/sync_data.cc",
+    "shell/sync_data.h",
   data = [ "$root_out_dir/shell_ui/" ]
   deps = [
     "//base",

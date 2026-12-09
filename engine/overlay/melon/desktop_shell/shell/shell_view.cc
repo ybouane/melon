@@ -100,6 +100,7 @@
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
+#include "melon/desktop_shell/shell/sync_data.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_settings_brand.h"
@@ -1942,6 +1943,60 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
     // extension of the Default not yet in the target is loaded from its folder there.
     const std::string target_id = String(command, "profile");
+  } else if (base::StartsWith(type, "sync.")) {
+    // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Never in a
+    // private window.
+    const std::string profile_id = String(command, "profile");
+    Profile* target = role_ == WindowRole::kPrivate ? nullptr : SyncProfile(profile_, profile_id);
+    const base::ListValue* items = command.FindList("items");
+    const base::ListValue none;
+    auto answer = [](base::WeakPtr<ShellView> self, const char* event, std::string profile, base::ListValue list) {
+      if (self) {
+        self->SendEvent(EventOf(event).Set("profile", profile).Set("items", std::move(list)));
+      }
+    };
+    if (type == "sync.history.export") {
+      ExportHistory(target, std::clamp(command.FindInt("max").value_or(500), 1, 1000),
+                    std::clamp(command.FindInt("days").value_or(30), 1, 365), &history_tracker_,
+                    base::BindOnce(answer, weak_factory_.GetWeakPtr(), "sync.history", profile_id));
+    } else if (type == "sync.history.import") {
+      ImportHistory(target, items ? *items : none);
+    } else if (type == "sync.passwords.export") {
+      ExportPasswords(target, base::BindOnce(answer, weak_factory_.GetWeakPtr(), "sync.passwords", profile_id));
+    } else if (type == "sync.passwords.import") {
+      ImportPasswords(target, items ? *items : none);
+    } else if (type == "sync.passwords.remove") {
+      RemovePasswords(target, items ? *items : none);
+    } else if (type == "sync.extensions.list") {
+      answer(weak_factory_.GetWeakPtr(), "sync.extensions", profile_id, ListSyncableExtensions(target));
+    } else if (type == "sync.extension.remove") {
+      if (target) {
+        RemoveExtension(target, String(command, "id"));
+      }
+    } else if (type == "sync.extension.install") {
+      // Another device has this extension: install it from the Web Store; the person reviews it (Keep / Remove).
+      const std::string id = String(command, "id");
+      if (target && !id.empty()) {
+        InstallFromWebStore(target, id,
+                            base::BindOnce(
+                                [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string profile_id,
+                                   std::string id, std::string error) {
+                                  if (!self || !profile) {
+                                    return;
+                                  }
+                                  base::DictValue event = EventOf("extension.installed");
+                                  if (!error.empty()) {
+                                    event.Set("error", error);
+                                  } else {
+                                    event.Set("id", id);
+                                    event.Set("profile", profile_id);
+                                    event.Merge(ExtensionReview(profile.get(), id));
+                                  }
+                                  self->SendEvent(std::move(event));
+                                },
+                                weak_factory_.GetWeakPtr(), target->GetWeakPtr(), profile_id, id));
+      }
+    }
     if (!target_id.empty() && target_id != "default" && role_ != WindowRole::kPrivate) {
       std::string name = "melon-";
       for (char c : target_id) {
