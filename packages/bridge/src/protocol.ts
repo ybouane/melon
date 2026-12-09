@@ -57,6 +57,11 @@ export type Command =
    * carrying "!" (needsYou, or failed and not running), or `count` (1…99) when given. `label` is its accessible text.
    */
   | { type: "app.badge"; attention: "none" | "done" | "failed" | "needsYou"; running: boolean; count?: number; label: string }
+  /**
+   * Downloads running, on the taskbar button (Windows ITaskbarList3 progress) and the launcher entry (Linux Unity
+   * LauncherEntry): `fraction` 0…1 for the bytes received over the bytes expected, -1 to clear, -2 when no size is known.
+   */
+  | { type: "app.progress"; fraction: number }
   /** Start the Core again after it gave up (the sidebar's Retry). */
   | { type: "core.retry" }
   /** Little Melon for an address with no page behind it (a link from another app), in a Space's profile. */
@@ -141,6 +146,14 @@ export type Command =
   | { type: "safeBrowsing.local"; enabled: boolean }
   /** Fills a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)). */
   | { type: "extensions.importDefault"; profile: string }
+  /** Account sync reads of a Space's profile (answered by `sync.history`, `sync.passwords`, `sync.extensions`) and writes. */
+  | { type: "sync.history.export"; profile: string; max?: number; days?: number }
+  | { type: "sync.history.import"; profile: string; items: readonly SyncVisit[] }
+  | { type: "sync.passwords.export"; profile: string }
+  | { type: "sync.passwords.import" | "sync.passwords.remove"; profile: string; items: readonly SyncLogin[] }
+  | { type: "sync.extensions.list"; profile: string }
+  /** Installs a Web Store extension into a profile (answered by `extension.installed` with the review) or removes it. */
+  | { type: "sync.extension.install" | "sync.extension.remove"; profile: string; id: string }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
   /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
@@ -245,6 +258,21 @@ export interface PageState {
 }
 
 /** A row of a page's Back or Forward list. */
+/** One visited page for the account sync (`date`: epoch seconds). */
+export interface SyncVisit {
+  url: string;
+  title: string;
+  date: number;
+  visits?: number;
+}
+/** One saved login (or a "never save" entry) for the account sync. */
+export interface SyncLogin {
+  origin: string;
+  username: string;
+  password: string;
+  blocked: boolean;
+}
+
 export interface HistoryEntry {
   offset: number;
   url: string;
@@ -307,7 +335,10 @@ export type Event =
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
   /** An extension installed (what it can do, for the Keep / Remove review), or `error`. */
-  | { type: "extension.installed"; id?: string; name?: string; icon?: string; warnings?: string[]; error?: string }
+  | { type: "extension.installed"; id?: string; profile?: string; name?: string; icon?: string; warnings?: string[]; error?: string }
+  | { type: "sync.history"; profile: string; items: readonly SyncVisit[] }
+  | { type: "sync.passwords"; profile: string; items: readonly SyncLogin[] }
+  | { type: "sync.extensions"; profile: string; items: readonly { id: string; name: string }[] }
   /** A page asked "Leave site?" on close and has not answered for four seconds. */
   | { type: "page.closeTimeout"; page: PageId; title: string }
   | { type: "page.dirty"; page: PageId; dirty: boolean }
