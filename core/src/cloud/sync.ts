@@ -14,12 +14,13 @@ import type { CloudAccount } from "./account.js";
 import type { CloudClient } from "./client.js";
 import { CloudError } from "./errors.js";
 import { hlcDevice, observe, tick } from "./hlc.js";
-import { isSyncCollection, type RemoteChange, type RecordData, type SyncCollection, type SyncHost, type SyncSnapshot, SYNC_COLLECTIONS } from "./host.js";
+import { EXTRA_COLLECTIONS, isExtraCollection, isSyncCollection, type ExtraCollection, type RemoteChange, type RecordData, type SyncCollection, type SyncHost, type SyncSnapshot, SYNC_COLLECTIONS } from "./host.js";
+import { DEVICE_KEY_PREFIX, HISTORY_MAX, historyCutoff, historyToWrite, profileOfRecord, recordIdFor, storedForm } from "./extras.js";
 import type { CloudStore } from "./store.js";
 import type { CloudVault } from "./vault.js";
 import { logWarn } from "../log.js";
 import { canon } from "../secure/session.js";
-import { isSealed, openRecord, sealRecord, type Keyring } from "../secure/vault.js";
+import { isSealed, openRecord, sealRecord, type Keyring, type SealedRecord } from "../secure/vault.js";
 
 interface Rec {
   data: string | null;
@@ -102,6 +103,14 @@ export class CloudSync {
   private current = new Map<string, string>();
   private snapshotCollections = new Set<string>();
   private excluded = new Set<string>();
+  /** Profiles whose Spaces are all switched off for sync: their passwords and extensions neither leave nor arrive. */
+  private excludedProfiles = new Set<string>();
+  /** The extras (history, extensions, passwords, device directory) as the host last handed them over, by natural key. */
+  private extraNatural = new Map<ExtraCollection, Map<string, RecordData>>();
+  /** Extras records this device has had this run: only those can be sent as deleted. */
+  private seen = new Set<string>();
+  /** The extras records as they looked at the last scan (a password's full text: never written to disk). */
+  private extraFull = new Map<string, string>();
   private haveSnapshot = false;
   /** Remote changes were taken in since the host's last snapshot: that snapshot predates them, so it isn't diffed (it would
    *  read what the host hasn't applied yet as deleted) until the host sends a new one. */
@@ -228,6 +237,8 @@ export class CloudSync {
     this.lastLocal.clear();
     this.keptAfterApply.clear();
     this.unreadable.clear();
+    this.seen.clear();
+    this.extraFull.clear();
     this.legacyMerged = false;
   }
 
@@ -273,6 +284,23 @@ export class CloudSync {
     const excluded = new Set((snap.excludedSpaces ?? []).filter((x) => typeof x === "string"));
     const cur = new Map<string, string>();
     const cols = new Set<string>();
+    this.excludedProfiles = new Set((snap.excludedProfiles ?? []).filter((x) => typeof x === "string"));
+    this.extraNatural = new Map();
+    for (const col of EXTRA_COLLECTIONS) {
+      const m = snap[col];
+      if (!m || typeof m !== "object") continue;
+      const natural = new Map<string, RecordData>();
+      for (const [nk, data] of Object.entries(m)) {
+        if (!nk || nk.length > 2048 || !data || typeof data !== "object" || Array.isArray(data)) continue;
+        if (canon(data).length > MAX_DATA) {
+          logWarn("cloud", `${col} record is too large to sync; skipped`);
+          continue;
+        }
+        natural.set(nk, data as RecordData);
+      }
+      this.extraNatural.set(col, natural);
+      cols.add(col);
+    }
     for (const col of SYNC_COLLECTIONS) {
       const m = snap[col];
       if (!m || typeof m !== "object") continue;
@@ -310,10 +338,23 @@ export class CloudSync {
     const syncing = (col: string) => this.snapshotCollections.has(col) && (!server || server.has(col));
     const clock = this.state;
     let changed = false;
-    for (const [key, data] of this.current) {
-      if (!syncing(split(key)[0])) continue;
+    const keyring = this.keyring;
+    const extras = this.extraRecords(keyring, syncing);
+    const current = new Map(this.current);
+    for (const [key, text] of extras) current.set(key, text);
+    this.extraFull = extras;
+    const sealedNow = (key: string, data: string): string => {
+      // A password is sealed right away: its plaintext never sits in the outbox (or the base) on disk.
+      const [col, id] = split(key);
+      return col === "passwords" ? canon(sealRecord(keyring!, col, id, JSON.parse(data))) : data;
+    };
+    for (const [key, data] of current) {
+      const col = split(key)[0];
+      if (!syncing(col)) continue;
       this.lastLocal.set(key, data);
-      if (this.state.base[key]?.data === data) {
+      if (isExtraCollection(col)) this.seen.add(key);
+      const stored = storedForm(keyring, col, data);
+      if (this.state.base[key]?.data === stored) {
         this.keptAfterApply.delete(key);
         continue;
       }
@@ -322,23 +363,37 @@ export class CloudSync {
         if (kept === data) continue; // nothing changed here since the other device's change
         this.keptAfterApply.delete(key);
       }
-      const rec = { data, hlc: tick(clock, this.me) };
-      this.state.base[key] = rec;
-      this.state.outbox[key] = { ...rec };
+      const hlc = tick(clock, this.me);
+      this.state.base[key] = { data: stored, hlc };
+      this.state.outbox[key] = { data: sealedNow(key, data), hlc };
       changed = true;
     }
+    // Recent history older than the window leaves the agreed state quietly (never as a deletion).
+    const cutoff = historyCutoff();
     for (const [key, rec] of Object.entries(this.state.base)) {
-      if (rec.data === null || this.current.has(key)) continue;
+      if (!key.startsWith("history/") || rec.data === null || this.state.outbox[key]) continue;
+      if (Number(parse(rec.data)?.date ?? 0) < cutoff) {
+        delete this.state.base[key];
+        changed = true;
+      }
+    }
+    for (const [key, rec] of Object.entries(this.state.base)) {
+      if (rec.data === null || current.has(key)) continue;
       const [col] = split(key);
       if (!syncing(col) || !isSyncCollection(col)) continue;
       // A change from another device the host hasn't applied yet isn't something it deleted.
       if (this.state.pending?.[key]) continue;
+      // History is never sent as deleted (devices keep different recent visits). An extension or password is only deleted
+      // by a device that had it: one still arriving, or on a profile that isn't loaded, isn't a removal.
+      if (col === "history") continue;
+      if ((col === "extensions" || col === "passwords") && !this.seen.has(key)) continue;
       // Another device's tool tabs and split layouts never become tabs here: missing from this device is how they always
-      // look, not a deletion. Only their own device removes them.
-      if ((col === "tooltabs" || col === "splits") && hlcDevice(rec.hlc) !== this.me) continue;
+      // look, not a deletion. Only their own device removes them. The same goes for the device directory.
+      if ((col === "tooltabs" || col === "splits" || col === "prefs") && hlcDevice(rec.hlc) !== this.me) continue;
       // A Space switched off for sync leaves quietly: its copies elsewhere are the person's call.
+      const profile = profileOfRecord(col, parse(rec.data));
       const sid = spaceOf(col, split(key)[1], parse(rec.data) ?? {});
-      if (this.excluded.has(sid)) {
+      if (this.excluded.has(sid) || (profile !== undefined && this.excludedProfiles.has(profile))) {
         delete this.state.base[key];
         delete this.state.outbox[key];
         changed = true;
@@ -351,6 +406,48 @@ export class CloudSync {
     }
     if (changed) this.save();
     return changed;
+  }
+
+  /** The extras as records (`<collection>/<opaque id>` → canonical text); none without the keyring or for a collection the service doesn't list. */
+  private extraRecords(keyring: Keyring | null, syncing: (col: string) => boolean): Map<string, string> {
+    const out = new Map<string, string>();
+    if (!keyring) return out;
+    for (const [col, natural] of this.extraNatural) {
+      if (!syncing(col)) continue;
+      let list = [...natural];
+      if (col === "history") {
+        const cutoff = historyCutoff();
+        list = list.filter(([, d]) => Number(d.date ?? 0) >= cutoff).sort((a, b) => Number(b[1].date ?? 0) - Number(a[1].date ?? 0)).slice(0, HISTORY_MAX);
+      }
+      for (const [nk, data] of list) {
+        if (col === "prefs" && !nk.startsWith(DEVICE_KEY_PREFIX)) continue;
+        const profile = profileOfRecord(col, data);
+        if (profile !== undefined && this.excludedProfiles.has(profile)) continue;
+        const id = recordIdFor(keyring, col, nk);
+        const key = `${col}/${id}`;
+        let rec: RecordData | null = data;
+        if (col === "history") {
+          rec = historyToWrite(data, parse(this.state.base[key]?.data));
+          if (!rec) continue;
+        }
+        out.set(key, canon(rec));
+      }
+    }
+    return out;
+  }
+
+  /** The device directory (`prefs` records written by this account's devices running Melon), for "a folder on <device>". */
+  directory(): { key: string; deviceId: string; name: string; serverId: string; home?: string; platform?: string }[] {
+    this.load();
+    const out: { key: string; deviceId: string; name: string; serverId: string; home?: string; platform?: string }[] = [];
+    for (const [key, rec] of Object.entries(this.state.base)) {
+      if (!key.startsWith("prefs/") || rec.data === null) continue;
+      const d = parse(rec.data);
+      if (!d || typeof d.key !== "string" || !d.key.startsWith(DEVICE_KEY_PREFIX) || typeof d.deviceId !== "string" || d.key !== DEVICE_KEY_PREFIX + d.deviceId) continue;
+      if (typeof d.serverId !== "string" || !d.serverId.startsWith("ms2_")) continue;
+      out.push({ key: d.key, deviceId: d.deviceId, name: typeof d.name === "string" && d.name ? d.name : "Computer", serverId: d.serverId, ...(typeof d.home === "string" ? { home: d.home } : {}), ...(typeof d.platform === "string" ? { platform: d.platform } : {}) });
+    }
+    return out;
   }
 
   // ── a sync round ──
@@ -437,7 +534,8 @@ export class CloudSync {
       const ops = batch.map(([key, rec]) => {
         const [collection, id] = split(key);
         const plain = parse(rec.data);
-        return { collection, id, hlc: rec.hlc, data: plain ? sealRecord(keyring, collection, id, plain) : null };
+        // A password was sealed when it was queued (its plaintext is never kept in the outbox).
+        return { collection, id, hlc: rec.hlc, data: plain ? (collection === "passwords" && isSealed(plain) ? plain : sealRecord(keyring, collection, id, plain)) : null };
       });
       const r = await this.client.json<{ results?: { collection?: string; id?: string; accepted?: boolean; current?: Record<string, unknown> }[] }>("POST", "/v1/sync/push", { auth: true, body: { ops } });
       const incoming: Record<string, unknown>[] = [];
@@ -525,7 +623,7 @@ export class CloudSync {
       }
       const plain = isSealed(r.data) ? openRecord(keyring, r.collection, r.id, r.data) : null;
       if (plain && typeof plain === "object") {
-        out.push({ ...r, data: plain });
+        out.push({ ...r, data: plain, ...(r.collection === "passwords" ? { sealed: r.data } : {}) });
         epochs[key] = (r.data as { e: number }).e;
       } else if (!this.unreadable.has(key)) {
         this.unreadable.add(key);
@@ -549,9 +647,13 @@ export class CloudSync {
         delete epochs[key];
         continue;
       }
-      const r = { data: rec.data, hlc: tick(this.state, this.me) };
-      this.state.base[key] = r;
-      this.state.outbox[key] = { ...r };
+      // A password isn't kept readable on disk: it is re-sealed from the host's copy, when it has one.
+      const isPw = key.startsWith("passwords/");
+      const full = isPw ? this.extraFull.get(key) : undefined;
+      if (isPw && !full) continue;
+      const hlc = tick(this.state, this.me);
+      this.state.base[key] = { data: rec.data, hlc };
+      this.state.outbox[key] = { data: full ? canon(sealRecord(k, "passwords", split(key)[1], JSON.parse(full))) : rec.data, hlc };
       n++;
     }
     if (n) this.save();
@@ -593,16 +695,27 @@ export class CloudSync {
       const data = r.data && typeof r.data === "object" ? (r.data as RecordData) : null;
       const sid = spaceOf(col, id, data ?? parse(b?.data) ?? {});
       if (this.excluded.has(sid)) continue; // a Space this device doesn't sync takes nothing in
+      if (isExtraCollection(col)) {
+        // A cleared or trimmed history stays here; a legacy `{v:1, box}` password (pre-vault) isn't read; a profile whose
+        // Spaces don't sync takes nothing in; history older than the window isn't worth keeping.
+        if (col === "history" && (!data || typeof data.url !== "string" || Number(data.date ?? 0) < historyCutoff())) continue;
+        if (col === "passwords" && data && (typeof data.box === "string" || typeof data.origin !== "string")) continue;
+        const profile = profileOfRecord(col, data ?? parse(b?.data));
+        if (profile !== undefined && this.excludedProfiles.has(profile)) continue;
+        if (col === "prefs" && data && (typeof data.key !== "string" || !data.key.startsWith(DEVICE_KEY_PREFIX))) continue;
+      }
       const o = this.state.outbox[key];
       if (o && o.hlc >= hlc) continue;
       if (r.deviceId === me && b?.hlc === hlc) continue;
       const text = data ? canon(data) : null;
-      this.state.base[key] = { data: text, hlc };
+      // A password is kept on disk without its password: the base holds its digest, the pending change the sealed record.
+      this.state.base[key] = { data: storedForm(this.keyring, col, text), hlc };
       delete this.state.outbox[key];
       const mine = this.lastLocal.get(key);
       if (mine !== undefined) this.keptAfterApply.set(key, mine);
       if (text === null) this.lastLocal.delete(key);
-      pending[key] = { data: text, hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
+      const sealed = col === "passwords" && text !== null && isSealed(r.sealed) ? (r.sealed as SealedRecord) : null;
+      pending[key] = { data: sealed ? canon(sealed) : text, hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
       any = true;
     }
     if (any) {
@@ -615,11 +728,21 @@ export class CloudSync {
   /** Everything the host hasn't acknowledged, parents first for upserts and children first for deletions. */
   pendingChanges(): RemoteChange[] {
     this.load();
-    const order = (c: string) => SYNC_COLLECTIONS.indexOf(c as SyncCollection);
-    const list: RemoteChange[] = Object.entries(this.state.pending ?? {}).map(([key, p]) => {
+    const all: readonly string[] = [...SYNC_COLLECTIONS, ...EXTRA_COLLECTIONS];
+    const order = (c: string) => all.indexOf(c);
+    const keyring = this.keyring;
+    const list: RemoteChange[] = [];
+    for (const [key, p] of Object.entries(this.state.pending ?? {})) {
       const [collection, id] = split(key);
-      return { collection: collection as SyncCollection, id, data: parse(p.data), hlc: p.hlc, deviceId: p.deviceId };
-    });
+      let data = parse(p.data);
+      // A password waits sealed (opened here, in memory only); one that can't be opened yet stays pending.
+      if (collection === "passwords" && data && isSealed(data)) {
+        const plain = keyring ? openRecord(keyring, collection, id, data) : null;
+        if (!plain || typeof plain !== "object") continue;
+        data = plain as RecordData;
+      }
+      list.push({ collection: collection as SyncCollection | ExtraCollection, id, data, hlc: p.hlc, deviceId: p.deviceId });
+    }
     const up = list.filter((c) => c.data !== null).sort((a, b) => order(a.collection) - order(b.collection));
     const del = list.filter((c) => c.data === null).sort((a, b) => order(b.collection) - order(a.collection));
     return [...up, ...del];

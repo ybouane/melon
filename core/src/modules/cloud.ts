@@ -182,6 +182,8 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.snapshot": (p: P) => on(() => service.sync.setSnapshot(p as unknown as SyncSnapshot)),
     "cloud.sync.snapshot": (p: P) => on(() => service.sync.setSnapshot(p as unknown as SyncSnapshot)),
     "cloud.sync.status": () => service.sync.getStatus(),
+    /** The account's device directory (the `prefs` records): "a folder on another of my devices". */
+    "cloud.sync.directory": () => ({ devices: service.sync.directory() }),
     "cloud.sync.pause": (p: P) => on(() => (service.sync.setPaused(p.paused !== false), service.sync.getStatus())),
     "cloud.sync.now": () => on(async () => (await service.sync.syncNow(), service.sync.getStatus())),
     /** Remote changes the shell hasn't acknowledged (read after a restart; also re-sent as `cloud.remote` events). */

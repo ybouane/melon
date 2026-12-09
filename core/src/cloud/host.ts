@@ -10,7 +10,17 @@
 /** The collections this engine syncs (melon-cloud PROTOCOL §4). */
 export const SYNC_COLLECTIONS = ["spaces", "folders", "tabs", "tooltabs", "splits"] as const;
 export type SyncCollection = (typeof SYNC_COLLECTIONS)[number];
-export const isSyncCollection = (c: string): c is SyncCollection => (SYNC_COLLECTIONS as readonly string[]).includes(c);
+/**
+ * The collections beyond the browser model (macOS Cloud/SyncExtras.swift): recent history, each profile's extensions,
+ * saved passwords, and `prefs` (the account's device directory, docs/REMOTE-PROTOCOL.md §7.1). Their record ids are keyed
+ * hashes of a natural key (`opaqueId`), so the host hands them over keyed by that natural key and the Core derives the id;
+ * the natural key also travels inside the encrypted data.
+ */
+export const EXTRA_COLLECTIONS = ["history", "extensions", "passwords", "prefs"] as const;
+export type ExtraCollection = (typeof EXTRA_COLLECTIONS)[number];
+export const isExtraCollection = (c: string): c is ExtraCollection => (EXTRA_COLLECTIONS as readonly string[]).includes(c);
+export const isSyncCollection = (c: string): c is SyncCollection | ExtraCollection =>
+  (SYNC_COLLECTIONS as readonly string[]).includes(c) || isExtraCollection(c);
 
 /**
  * Record shapes (the data of one record; the Core treats them as opaque JSON objects ≤ 48 KB, keys are the host's):
@@ -36,16 +46,27 @@ export interface SyncSnapshot {
   tooltabs?: Record<string, RecordData>;
   splits?: Record<string, RecordData>;
   /**
+   * The extras, keyed by NATURAL key (`<url>`; `<profileId>:<extensionId>`; `<profileId>\n<origin>\n<username>`;
+   * `melon.device/<deviceId>`). Left out (`undefined`) while the host hasn't read them yet. History is never deleted by a
+   * snapshot; an extension or password missing from it is a deletion only if this device had it earlier in the run.
+   */
+  history?: Record<string, RecordData>;
+  extensions?: Record<string, RecordData>;
+  passwords?: Record<string, RecordData>;
+  prefs?: Record<string, RecordData>;
+  /**
    * `false` while the host isn't ready (Spaces not loaded yet): the snapshot is ignored, so nothing is read as "everything
    * was deleted". A snapshot with no Spaces is ignored too unless `ready: true` is given.
    */
   ready?: boolean;
   /** Spaces the host doesn't sync (opted out): their records are never pushed, never taken in, and leave quietly without tombstones. */
   excludedSpaces?: string[];
+  /** Profiles every Space of which is opted out: their passwords and extensions neither leave nor arrive, and leave quietly. */
+  excludedProfiles?: string[];
 }
 
 export interface RemoteChange {
-  collection: SyncCollection;
+  collection: SyncCollection | ExtraCollection;
   id: string;
   /** The record's new data, or null when it was deleted on another device. */
   data: RecordData | null;
