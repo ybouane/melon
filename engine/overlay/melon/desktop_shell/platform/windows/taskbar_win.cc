@@ -4,7 +4,11 @@
 
 #include <objbase.h>
 
+#include <algorithm>
+#include <string>
+
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 
 #include <wrl/client.h>
@@ -14,6 +18,9 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/path_service.h"
 #include "base/win/scoped_gdi_object.h"
 #include "skia/ext/font_utils.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -76,7 +83,104 @@ void SetOverlay(HWND hwnd, SkColor color, std::string text, bool spinner, std::s
   taskbar->SetOverlayIcon(hwnd, icon.get(), base::UTF8ToWide(label).c_str());
 }
 
+scoped_refptr<base::SingleThreadTaskRunner> ComRunner() {
+  static base::NoDestructor<scoped_refptr<base::SingleThreadTaskRunner>> runner(
+      base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE}));
+  return *runner;
+}
+
+void SetProgress(HWND hwnd, double fraction) {
+  Microsoft::WRL::ComPtr<ITaskbarList3> taskbar;
+  if (FAILED(::CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&taskbar))) ||
+      FAILED(taskbar->HrInit())) {
+    return;
+  }
+  if (fraction == kProgressNone) {
+    taskbar->SetProgressState(hwnd, TBPF_NOPROGRESS);
+  } else if (fraction == kProgressIndeterminate) {
+    taskbar->SetProgressState(hwnd, TBPF_INDETERMINATE);
+  } else {
+    taskbar->SetProgressState(hwnd, TBPF_NORMAL);
+    taskbar->SetProgressValue(hwnd, static_cast<ULONGLONG>(std::clamp(fraction, 0.0, 1.0) * 1000), 1000);
+  }
+}
+
+// One Jump List task: a link that starts this program with `args`, titled `title`.
+Microsoft::WRL::ComPtr<IShellLinkW> TaskLink(const std::wstring& exe, const wchar_t* args, const wchar_t* title) {
+  Microsoft::WRL::ComPtr<IShellLinkW> link;
+  if (FAILED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) {
+    return nullptr;
+  }
+  link->SetPath(exe.c_str());
+  link->SetArguments(args);
+  link->SetIconLocation(exe.c_str(), 0);
+  Microsoft::WRL::ComPtr<IPropertyStore> store;
+  if (FAILED(link.As(&store))) {
+    return nullptr;
+  }
+  // PKEY_Title, spelled out so no extra library is needed.
+  const PROPERTYKEY key = {{0xF29F85E0, 0x4FF9, 0x1068, {0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3, 0xD9}}, 2};
+  PROPVARIANT value;
+  ::PropVariantInit(&value);
+  value.vt = VT_LPWSTR;
+  value.pwszVal = const_cast<wchar_t*>(title);
+  store->SetValue(key, value);
+  store->Commit();
+  return link;
+}
+
+void BuildJumpList(std::wstring exe) {
+  Microsoft::WRL::ComPtr<ICustomDestinationList> list;
+  if (FAILED(::CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list)))) {
+    return;
+  }
+  // The list belongs to the id the taskbar button was given (Chrome sets it at startup).
+  PWSTR id = nullptr;
+  if (SUCCEEDED(::GetCurrentProcessExplicitAppUserModelID(&id)) && id) {
+    list->SetAppID(id);
+    ::CoTaskMemFree(id);
+  }
+  UINT slots = 0;
+  Microsoft::WRL::ComPtr<IObjectArray> removed;
+  if (FAILED(list->BeginList(&slots, IID_PPV_ARGS(&removed)))) {
+    return;
+  }
+  Microsoft::WRL::ComPtr<IObjectCollection> tasks;
+  if (FAILED(::CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tasks)))) {
+    list->AbortList();
+    return;
+  }
+  // The Mac's Dock menu has none of these; they are the Windows way of offering File > New Window.
+  if (auto link = TaskLink(exe, L"--melon-new-window", L"New Window")) {
+    tasks->AddObject(link.Get());
+  }
+  if (auto link = TaskLink(exe, L"--melon-new-private-window", L"New Private Window")) {
+    tasks->AddObject(link.Get());
+  }
+  Microsoft::WRL::ComPtr<IObjectArray> array;
+  if (FAILED(tasks.As(&array)) || FAILED(list->AddUserTasks(array.Get()))) {
+    list->AbortList();
+    return;
+  }
+  list->CommitList();
+}
+
 }  // namespace
+
+void RegisterTaskbarActions() {
+  base::FilePath exe;
+  if (!base::PathService::Get(base::FILE_EXE, &exe)) {
+    return;
+  }
+  ComRunner()->PostTask(FROM_HERE, base::BindOnce(&BuildJumpList, exe.value()));
+}
+
+void SetTaskbarProgress(views::Widget* widget, double fraction) {
+  HWND hwnd = widget ? views::HWNDForWidget(widget) : nullptr;
+  if (hwnd) {
+    ComRunner()->PostTask(FROM_HERE, base::BindOnce(&SetProgress, hwnd, fraction));
+  }
+}
 
 void SetTaskbarBadge(views::Widget* widget,
                      SkColor color,
@@ -90,9 +194,7 @@ void SetTaskbarBadge(views::Widget* widget,
   if (!hwnd) {
     return;
   }
-  static base::NoDestructor<scoped_refptr<base::SingleThreadTaskRunner>> runner(
-      base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE}));
-  (*runner)->PostTask(FROM_HERE, base::BindOnce(&SetOverlay, hwnd, color, text, spinner, label));
+  ComRunner()->PostTask(FROM_HERE, base::BindOnce(&SetOverlay, hwnd, color, text, spinner, label));
 }
 
 gfx::ImageSkia AppIcon() {

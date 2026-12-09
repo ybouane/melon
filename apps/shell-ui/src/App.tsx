@@ -432,6 +432,21 @@ const PAGE_RADIUS = settings.pageCorners;
       arrivalTimer.current = setTimeout(() => setArrival(undefined), 220);
     }, after);
   }, []);
+  // The taskbar button's progress bar (Windows) and the launcher entry's (Linux): every download running, as Chrome shows it.
+  const sentProgress = useRef(-1);
+  useEffect(() => {
+    if (WINDOW_ROLE !== "primary") return;
+    const active = downloads.filter((d) => d.state === "active");
+    let fraction = -1;
+    if (active.length) {
+      const sized = active.filter((d) => d.total > 0);
+      const total = sized.reduce((a, d) => a + d.total, 0);
+      fraction = sized.length === active.length && total > 0 ? Math.round((Math.min(total, sized.reduce((a, d) => a + d.received, 0)) / total) * 100) / 100 : -2;
+    }
+    if (fraction === sentProgress.current) return;
+    sentProgress.current = fraction;
+    host.send({ type: "app.progress", fraction });
+  }, [downloads, host]);
   useEffect(() => {
     const seen = (seenDownloads.current ??= new Set(downloads.map((d) => d.id)));
     const fresh = downloads.find((d) => !seen.has(d.id));

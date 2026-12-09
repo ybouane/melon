@@ -99,6 +99,19 @@ export function useCrashNotice(host: Host) {
   useEffect(() => {
     (globalThis as { __melonCrash?: unknown }).__melonCrash = setCrash;
     return host.listen((e) => {
+      // The UI thread stood still (the native hang watchdog; Diagnostics.swift `hung`): one that was long enough to matter is
+      // sent on its own when sending is on, with where it stood. Shorter ones are only noted in the log.
+      if (e.type === "app.hang") {
+        if (e.seconds < 2) return;
+        const top = e.frames.find((f) => !/^(libc|libpthread|ld-linux|ntdll|kernel32|kernelbase|win32u|user32)/i.test(f)) ?? e.frames[0] ?? "";
+        const message = `Main thread hung ${e.seconds.toFixed(1)} s${top ? ` in ${top}` : ""}`;
+        void autoSendCrashes(host).then(
+          (auto) =>
+            auto &&
+            callCore(host, "cloud.feedback", { locale: navigator.language, kind: "error", source: "auto", title: `Melon: ${message}`, errors: [{ kind: "hang", message, stack: e.frames.map((f, i) => `${i}  ${f}`).join("\n"), process: "Melon", t: Date.now(), count: 1 }] }, 60_000).catch(() => undefined),
+        );
+        return;
+      }
       if (e.type !== "app.crashed") return;
       const crash = { id: e.id, process: e.process, message: e.message };
       // Settings ▸ Privacy ▸ Send crash and error reports automatically: sent without asking (Diagnostics.swift).

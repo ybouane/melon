@@ -36,6 +36,7 @@
 #include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "net/http/http_response_headers.h"
@@ -282,6 +283,61 @@ void LaunchSupervised() {
           PipeName(), ui));
 }
 
+// A Core that is running but stuck (a blocked event loop answers nothing, and the sidebar would wait for it forever) is ended
+// so the supervisor starts it again, the way a crashed one is. Every few seconds one cheap request goes in; no answer in half
+// a minute is a stall.
+struct Health {
+  base::RepeatingTimer timer;
+  bool pending = false;
+  int generation = 0;
+  base::TimeTicks since;
+};
+Health& CoreHealth() {
+  static base::NoDestructor<Health> health;
+  return *health;
+}
+
+void EndStuckCore() {
+  const base::ProcessId pid = CorePid().load();
+  LOG(ERROR) << "[Melon] the Core has not answered for " << (base::TimeTicks::Now() - CoreHealth().since).InSeconds()
+             << " s; restarting it";
+  CoreHealth().pending = false;
+  CoreHealth().generation++;
+  if (pid != base::kNullProcessId) {
+    base::Process core = base::Process::Open(pid);
+    if (core.IsValid()) {
+      // The thread waiting for it sees it end and the supervisor starts it again.
+      core.Terminate(1, /*wait=*/false);
+    }
+  }
+}
+
+void CheckCoreHealth() {
+  Health& health = CoreHealth();
+  const std::string* state = Core().status.FindString("state");
+  if (Core().stopping || !Core().running || !state || *state != "ready") {
+    health.pending = false;
+    return;
+  }
+  if (health.pending) {
+    if (base::TimeTicks::Now() - health.since > base::Seconds(30)) {
+      EndStuckCore();
+    }
+    return;
+  }
+  health.pending = true;
+  health.since = base::TimeTicks::Now();
+  const int generation = ++health.generation;
+  CallCore("core.ping", base::DictValue(), base::BindOnce(
+                                                [](int generation, std::optional<base::DictValue>) {
+                                                  // Any answer, even an error, is a Core that is awake.
+                                                  if (generation == CoreHealth().generation) {
+                                                    CoreHealth().pending = false;
+                                                  }
+                                                },
+                                                generation));
+}
+
 }  // namespace
 
 void StartCore() {
@@ -305,6 +361,7 @@ void StartCore() {
   base::Environment::Create()->SetVar("MELON_BLOCKLIST_FILE", BlocklistFile("hosts.txt").AsUTF8Unsafe());
 #endif
   LaunchSupervised();
+  CoreHealth().timer.Start(FROM_HERE, base::Seconds(5), base::BindRepeating(&CheckCoreHealth));
 }
 
 void SetCoreStatusListener(CoreStatusCallback on_status) {

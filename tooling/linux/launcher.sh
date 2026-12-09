@@ -38,11 +38,11 @@ Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
 Name=New Window
-Exec=\$APP \$P
+Exec=\$APP \$P --melon-new-window
 
 [Desktop Action new-private-window]
 Name=New Private Window
-Exec=\$APP \$P --incognito
+Exec=\$APP \$P --melon-new-private-window
 DESK
 chmod 644 ~/.local/share/applications/melon.desktop
 desktop-file-validate ~/.local/share/applications/melon.desktop 2>&1 || true

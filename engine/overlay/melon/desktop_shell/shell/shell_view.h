@@ -99,6 +99,12 @@ class ShellView : public views::View,
   // `launch`: the addresses Melon was started with, which open as tabs (a Little Melon card would lose to the window
   // coming up behind it).
   void OpenFromOutside(const std::vector<std::string>& urls, bool launch = false);
+  // A new window beside this one (File > New Window / New Private Window): the taskbar's Jump List and the launcher's actions.
+  void NewWindow(bool is_private);
+  // The shell UI's own renderer stopped answering input (Chrome's hang monitor): it is given one more period, then ended and
+  // the UI loaded again (its state lives in the Core and the profile), the way the Mac's UI would be restarted.
+  void UIUnresponsive(base::RepeatingClosure restarter);
+  void UIResponsive();
   // Asks the window's pages whether they may close (beforeunload), one at a time; `done` gets true once all agreed.
   void AskPagesToClose(base::OnceCallback<void(bool)> done);
   // True when the window may close now; otherwise its pages are asked, and `close` runs once they all agreed.
@@ -253,6 +259,7 @@ class ShellView : public views::View,
   base::RepeatingTimer closing_timer_;
   std::string asking_page_;
   bool close_confirmed_ = false;
+  int ui_hangs_ = 0;
   // Pages asked "Leave site?" by a tab close that haven't answered: how long each has been quiet (in half seconds,
   // a showing dialog resets it), so the UI can offer "Close Anyway" as macOS's PageCloser does.
   struct Closing {

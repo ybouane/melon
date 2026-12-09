@@ -76,6 +76,7 @@
 #include "melon/desktop_shell/platform/crash_watch.h"
 #include "melon/desktop_shell/platform/frame.h"
 #include "melon/desktop_shell/platform/taskbar.h"
+#include "melon/desktop_shell/shell/hang_watchdog.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
@@ -107,6 +108,10 @@
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/threading/platform_thread.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/common/result_codes.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "base/task/sequenced_task_runner.h"
@@ -245,6 +250,11 @@ Badge& CurrentBadge() {
 std::string String(const base::DictValue& d, const char* key) {
   const std::string* value = d.FindString(key);
   return value ? *value : std::string();
+}
+// The taskbar progress last asked for, for a window opened later.
+double& CurrentProgress() {
+  static double fraction = kProgressNone;
+  return fraction;
 }
 
 base::DictValue EventOf(const char* type) {
@@ -449,6 +459,19 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
                                   const url::Origin&,
                                   blink::mojom::MediaStreamType) override {
     return true;
+  }
+  // The UI's renderer ignores input: see ShellView::UIUnresponsive.
+  void RendererUnresponsive(content::WebContents* source,
+                            content::RenderWidgetHost*,
+                            base::RepeatingClosure restarter) override {
+    if (ShellView* view = ShellView::ForShellContents(source)) {
+      view->UIUnresponsive(std::move(restarter));
+    }
+  }
+  void RendererResponsive(content::WebContents* source, content::RenderWidgetHost*) override {
+    if (ShellView* view = ShellView::ForShellContents(source)) {
+      view->UIResponsive();
+    }
   }
   // Extension keyboard commands work while the UI has the keyboard too (macOS's local key monitor sees every key).
   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(content::WebContents* source,
@@ -1834,6 +1857,32 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
           urls.push_back(url.spec());
         }
+    if (CurrentProgress() != kProgressNone) {
+      SetTaskbarProgress(GetWidget(), CurrentProgress());
+    }
+    if (role_ == WindowRole::kPrimary) {
+      RegisterTaskbarActions();
+      // The Mac's HangWatchdog: a UI thread that stood still for a while is recorded with where it stood (Diagnostics sends it).
+      StartHangWatchdog(base::BindRepeating([](double seconds, std::vector<std::string> frames) {
+        LOG(WARNING) << "[Melon] the UI thread did not answer for " << seconds << " s";
+        base::ListValue lines;
+        for (std::string& frame : frames) {
+          lines.Append(std::move(frame));
+        }
+        for (ShellView* view : ShellView::All()) {
+          view->SendEvent(EventOf("app.hang").Set("seconds", seconds).Set("frames", lines.Clone()));
+          break;
+        }
+      }));
+      // --melon-test-hang=<seconds>: blocks the UI thread a few seconds after the window is up, to see a hang reported.
+      if (line.HasSwitch("melon-test-hang")) {
+        double seconds = 3;
+        base::StringToDouble(line.GetSwitchValueASCII("melon-test-hang"), &seconds);
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+            FROM_HERE, base::BindOnce([](double seconds) { base::PlatformThread::Sleep(base::Seconds(seconds)); }, seconds),
+            base::Seconds(8));
+      }
+    }
       }
       OpenFromOutside(urls, true);
       OpenAppFromCommandLine(weak_factory_.GetWeakPtr(), line);
@@ -1854,6 +1903,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                          d->FindBool("shift").value_or(false), d->FindBool("alt").value_or(false),
                          priority == "website" ? 1 : priority == "both" ? 2 : 0,
                          d->FindBool("notInTerminal").value_or(false)});
+      }
+      // The launcher's "New Private Window" starts the program when it is not running: the first window is the ordinary one.
+      if (line.HasSwitch("melon-new-private-window") || line.HasSwitch("incognito")) {
+        NewWindow(true);
       }
     }
   } else if (type == "history.recent" || type == "history.clear") {
@@ -2354,6 +2407,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       const GURL url(String(command, "url"));
       if (url.SchemeIsHTTPOrHTTPS()) {
         const base::DictValue* ask = command.FindDict("ask");
+  } else if (type == "app.progress") {
+    // A download running (Chrome's own app-icon progress); the first ordinary window shows it, as the badge does.
+    const double fraction = command.FindDouble("fraction").value_or(kProgressNone);
+    for (ShellView* view : ShellView::All()) {
+      SetTaskbarProgress(view->GetWidget(), fraction);
+    }
+    CurrentProgress() = fraction;
         PeekAt(String(command, "page"), url, std::string(), ask ? String(*ask, "question") : std::string(),
                ask ? String(*ask, "provider") : std::string());
       }
@@ -3406,6 +3466,43 @@ bool ShellView::ConfirmClose(base::OnceClosure close) {
         }
       },
       weak_factory_.GetWeakPtr(), std::move(close)));
+void ShellView::UIUnresponsive(base::RepeatingClosure restarter) {
+  LOG(ERROR) << "[Melon] the shell UI is not responding (" << ui_hangs_ + 1 << ")";
+  if (++ui_hangs_ == 1) {
+    // Maybe only busy: wait one more period before ending it.
+    restarter.Run();
+    return;
+  }
+  ui_hangs_ = 0;
+  if (!ui_contents_) {
+    return;
+  }
+  const GURL url = ui_contents_->GetLastCommittedURL();
+  if (content::RenderFrameHost* frame = ui_contents_->GetPrimaryMainFrame(); frame && frame->GetProcess()) {
+    frame->GetProcess()->Shutdown(content::RESULT_CODE_HUNG);
+  }
+  LOG(ERROR) << "[Melon] the shell UI was ended; loading it again";
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<ShellView> self, GURL url) {
+            if (self && self->ui_contents_) {
+              self->ui_contents_->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
+                                                          std::string());
+            }
+          },
+          weak_factory_.GetWeakPtr(), url),
+      base::Milliseconds(300));
+}
+
+void ShellView::UIResponsive() {
+  ui_hangs_ = 0;
+}
+
+void ShellView::NewWindow(bool is_private) {
+  OpenShellWindow(profile_->GetOriginalProfile(), is_private ? WindowRole::kPrivate : WindowRole::kSecondary, GURL(), this);
+}
+
   return false;
 }
 
@@ -3905,3 +4002,12 @@ void OpenFromOtherApp(const base::CommandLine& line, const base::FilePath& cwd) 
 }
 
 }  // namespace melon
+  // The Jump List's and the launcher's actions on a running program.
+  if (line.HasSwitch("melon-new-private-window") || line.HasSwitch("incognito")) {
+    view->NewWindow(true);
+    return;
+  }
+  if (line.HasSwitch("melon-new-window")) {
+    view->NewWindow(false);
+    return;
+  }

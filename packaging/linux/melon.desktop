@@ -15,8 +15,8 @@ Actions=new-window;new-private-window;
 
 [Desktop Action new-window]
 Name=New Window
-Exec=/opt/melon/chrome
+Exec=/opt/melon/chrome --melon-new-window
 
 [Desktop Action new-private-window]
 Name=New Private Window
-Exec=/opt/melon/chrome --incognito
+Exec=/opt/melon/chrome --melon-new-private-window
