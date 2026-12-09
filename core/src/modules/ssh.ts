@@ -15,9 +15,9 @@
  * - listDir: folders on the host, for choosing a Space's remote project folder.
  */
 import { spawn } from "node:child_process";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { SshCheckResult, SshHost, SshResolved } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -88,15 +88,34 @@ function run(cmd: string, args: string[], o: { input?: string; env?: NodeJS.Proc
 async function hostKeys(host: string): Promise<{ type: string; fingerprint: string }[]> {
   const r = await resolveHost(host);
   if (!r || !/^[A-Za-z0-9_.:[\]-]+$/.test(r.hostName)) return [];
+  const parse = (out: string) =>
+    out
+      .split("\n")
+      // "256 SHA256:abc… host (ED25519)"
+      .map((l) => /^\d+\s+(\S+)\s+.*\((\w+)\)\s*$/.exec(l.trim()))
+      .filter((m): m is RegExpExecArray => !!m)
+      .map((m) => ({ type: m[2]!, fingerprint: m[1]! }));
   const scan = await run("ssh-keyscan", ["-T", "6", "-p", String(r.port), "--", r.hostName], { timeoutMs: 10_000 });
-  if (!scan.stdout.trim()) return [];
-  const fp = await run("ssh-keygen", ["-l", "-f", "-"], { input: scan.stdout });
-  // "256 SHA256:abc… host (ED25519)"
-  return fp.stdout
-    .split("\n")
-    .map((l) => /^\d+\s+(\S+)\s+.*\((\w+)\)\s*$/.exec(l.trim()))
-    .filter((m): m is RegExpExecArray => !!m)
-    .map((m) => ({ type: m[2]!, fingerprint: m[1]! }));
+  if (scan.stdout.trim()) {
+    const fp = await run("ssh-keygen", ["-l", "-f", "-"], { input: scan.stdout });
+    const keys = parse(fp.stdout);
+    if (keys.length) return keys;
+  }
+  // ssh-keyscan can't negotiate with newer servers (Windows' OpenSSH lacks their hybrid key exchange) and doesn't follow a
+  // ProxyJump: let ssh itself learn the key into a scratch known_hosts file, which it writes once the key exchange is done.
+  const dir = await mkdtemp(join(tmpdir(), "melon-hostkey-"));
+  try {
+    const file = join(dir, "known_hosts");
+    await run(
+      sshBin(),
+      ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${file}`, "-o", "GlobalKnownHostsFile=none", "-o", "PreferredAuthentications=none", "--", host, "exit"],
+      { timeoutMs: 15_000 },
+    );
+    const fp = await run("ssh-keygen", ["-l", "-f", file]);
+    return parse(fp.stdout);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 /** Copy this Mac's public key to the host (making one first if there's none), answering ssh's password prompt from `password`. */
