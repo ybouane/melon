@@ -212,6 +212,12 @@ void Destroy(PeekWindow* window) {
     g_open = nullptr;
   }
   window->view = nullptr;
+  // CloseNow, not just the widget's destructor: that one closes the window later, once its hiding animation has finished, and a
+  // peek that was handed over (Expand, Ctrl+O) is mid-fade then, so the animation's end never came and the window stayed up,
+  // see-through and over the browser, taking every click.
+  if (window->widget) {
+    window->widget->CloseNow();
+  }
   window->widget.reset();
   delete window;
 }
