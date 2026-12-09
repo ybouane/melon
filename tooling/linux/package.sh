@@ -8,7 +8,10 @@ STAGE="${1:-$OUT/stage/melon}/out/linux"
 [ -x "$STAGE/chrome" ] || die "no staged program at $STAGE (run dev.sh first)"
 VERSION="$("$REPO/tooling/melon-version.sh" | head -1 | tr -d ' \n')"; VERSION="${VERSION:-0.0.0}"
 DEB_ARCH=arm64; [ "$ARCH" = x64 ] && DEB_ARCH=amd64
-DEST="$REPO/engine/build/out/linux-package"; mkdir -p "$DEST"
+# MELON_PACKAGE_OUT: where the .deb and tarball go (default engine/build/out/linux-package). An official build
+# (MELON_OFFICIAL=1) must have been staged with the cloud's configuration (tooling/cloud-json.sh), or it is refused.
+[ "${MELON_OFFICIAL:-0}" != "1" ] || [ -f "$STAGE/cloud.json" ] || [ "${MELON_SELF_BUILD:-0}" = "1" ] || die "official package: the staged program has no cloud.json"
+DEST="${MELON_PACKAGE_OUT:-$REPO/engine/build/out/linux-package}"; mkdir -p "$DEST"
 PKG="$REPO/packaging/linux"
 python3 -I - "$STAGE" "$PKG" "$DEST" "$VERSION" "$DEB_ARCH" <<'PY'
 import io, os, sys, tarfile, gzip, time

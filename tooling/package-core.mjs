@@ -150,6 +150,9 @@ else {
   // Windows can't count on unpacking symlinks: a flat node_modules there.
   const linker = os === "windows" ? ["--config.node-linker=hoisted"] : [];
   run("pnpm", ["--filter", "@melon/core", ...linker, "deploy", "--prod", join(stage, "app")], { cwd: root });
+  // Leftovers of earlier packaging runs that sit in core/dist (and so were deployed with it) are no part of the runtime.
+  const deployedDist = join(stage, "app", "dist");
+  if (existsSync(deployedDist)) for (const f of readdirSync(deployedDist)) if (f.startsWith(".pack-")) rmSync(join(deployedDist, f), { recursive: true, force: true });
   // CORE_VERSION is read from the deployed package.json: stamp the release version there.
   const appPkg = join(stage, "app", "package.json");
   writeFileSync(appPkg, JSON.stringify({ ...JSON.parse(readFileSync(appPkg, "utf8")), version }, null, 2));
