@@ -14,11 +14,34 @@ Add-Type -Name N -Namespace Drive -MemberDefinition @'
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(System.IntPtr h);
 public struct RECT { public int Left, Top, Right, Bottom; }
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, System.IntPtr l);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[DllImport("user32.dll")] static extern bool IsWindowVisible(System.IntPtr h);
+// The biggest visible top-level window of the process (a program with a HUD, a console or a bubble has several).
+public static System.IntPtr BiggestWindow(uint pid) {
+  System.IntPtr best = System.IntPtr.Zero; long area = 0;
+  EnumWindows((h, l) => {
+    uint owner; GetWindowThreadProcessId(h, out owner);
+    RECT r;
+    if (owner == pid && IsWindowVisible(h) && GetWindowRect(h, out r)) {
+      long a = (long)(r.Right - r.Left) * (r.Bottom - r.Top);
+      if (a > area) { area = a; best = h; }
+    }
+    return true;
+  }, System.IntPtr.Zero);
+  return best;
+}
 '@
 [void][Drive.N]::SetProcessDPIAware()
 
 function Note($text) { "$text" | Out-File -Append -Encoding utf8 "$run/scenario.log" }
-function Handle { $p.Refresh(); $p.MainWindowHandle }
+# The program's window: not the HUD, a console that came with the launch or a bubble, which Windows may call the main window.
+function Handle {
+  $p.Refresh()
+  $h = [Drive.N]::BiggestWindow([uint32]$p.Id)
+  if ($h -ne [IntPtr]::Zero) { $h } else { $p.MainWindowHandle }
+}
 function Rect { $r = New-Object Drive.N+RECT; [void][Drive.N]::GetWindowRect((Handle), [ref]$r); $r }
 function State($label) {
   $r = Rect
@@ -60,6 +83,9 @@ function Clear-Overlays {
     ForEach-Object { [void][Drive.N]::ShowWindow($_.MainWindowHandle, 6) }
   Get-Process Taskmgr -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } |
     ForEach-Object { Note "minimize taskmgr: $([Drive.N]::ShowWindow($_.MainWindowHandle, 6))" }
+  # The console the launch gives the program (titled with its path, "Select ..." once something is clicked in it) sits over the window.
+  Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.MainWindowTitle -like '*chrome.exe' -or $_.MainWindowTitle -like 'Select *') } |
+    ForEach-Object { [void][Drive.N]::ShowWindow($_.MainWindowHandle, 6) }
   Start-Sleep -Milliseconds 600
 }
 
