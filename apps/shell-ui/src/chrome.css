@@ -10,6 +10,21 @@
  * (shell_view.cc SetOverlay), and backdrop-filter blurs the shell's own sidebar and frame.
  */
 
+/* Muted and faint text on Windows and Linux: translucent ink instead of the Mac's fixed greys (design/tokens.json keeps those
+   for macOS, whose Theme.swift values are unchanged). A grey hex looks washed out on a tinted or glass surface; the same ink
+   at a lower alpha takes the surface's hue and stays legible on it. Under Increase Contrast the tokens' own values stand. */
+@media (prefers-contrast: no-preference) {
+  :root {
+    --m-color-text-muted: rgb(255 255 255 / 70%);
+    --m-color-text-faint: rgb(255 255 255 / 48%);
+  }
+  .shell.light,
+  [data-m-tone="light"] {
+    --m-color-text-muted: rgb(0 0 0 / 62%);
+    --m-color-text-faint: rgb(0 0 0 / 44%);
+  }
+}
+
 /* ── Shared ink and glass ──────────────────────────────────────────────────────────────────────────────────────── */
 
 .shell {
@@ -1000,7 +1015,7 @@
   gap: 8px;
   padding: 12px 14px 9px;
 }
-.dl-pop header > div {
+.dl-pop header > div:first-child {
   flex: 1;
   min-width: 0;
 }
@@ -1019,6 +1034,8 @@
 }
 .dl-pop header .glass-buttons {
   display: flex;
+  align-items: center;
+  flex: none;
   gap: 6px;
 }
 /* GlassPillStyle: small interactive-glass capsules, muted ink that brightens on hover. */
