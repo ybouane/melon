@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { Updater, releaseMessage } from "../src/appupdate/updater.js";
+import { Updater, releaseMessage, packageManagerHint, shellJob, APPLY_SCRIPT_SH } from "../src/appupdate/updater.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const der = publicKey.export({ type: "spki", format: "der" });
@@ -30,6 +30,7 @@ let base = "";
 const zip = zipOf("158.0.1.1-0.9.50");
 const sha = createHash("sha256").update(zip).digest("hex");
 let release: Record<string, unknown> | null = null;
+let tarball: Buffer = Buffer.alloc(0);
 const signed = (over: Record<string, unknown> = {}) => {
   const r = { version: "158.0.1.1-0.9.50", url: `${base}/Melon.zip`, size: zip.length, sha256: sha, ...over };
   return { ...r, sig: edSign(null, Buffer.from(releaseMessage(r as never, "windows", "arm64")), privateKey).toString("base64url") };
@@ -41,6 +42,7 @@ before(async () => {
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ update: release }));
     } else if (req.url === "/Melon.zip") res.end(zip);
+    else if (req.url === "/Melon.tgz") res.end(tarball);
     else res.writeHead(404).end();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -55,7 +57,7 @@ function install(version = "158.0.1.1-0.9.48") {
   writeFileSync(join(app, "chrome.exe"), "old");
   writeFileSync(join(app, "version.txt"), version);
   const launched: string[] = [];
-  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", launch: (_s, job) => launched.push(job) });
+  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "windows", launch: (_s, job) => launched.push(job) });
   return { app, root, updater, launched };
 }
 
@@ -114,4 +116,70 @@ test("with auto-download off the release is only offered", async () => {
   assert.equal(updater.state.phase, "idle");
   assert.equal(updater.state.release?.version, "158.0.1.1-0.9.50");
   assert.equal(launched.length, 0);
+});
+
+// ── Linux: a tar.gz of a folder with the program `chrome`, swapped by a shell script ──
+const tarOf = (version: string) => {
+  const dir = join(work, `lin-${version}`);
+  mkdirSync(join(dir, "melon"), { recursive: true });
+  writeFileSync(join(dir, "melon", "chrome"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(dir, "melon", "version.txt"), version);
+  const file = join(work, `${version}.tar.gz`);
+  execFileSync("tar", ["-czf", file, "-C", dir, "melon"]);
+  return readFileSync(file);
+};
+
+test("Linux: a newer signed tarball is unpacked beside the program and the swap script armed with the browser's arguments", async () => {
+  const tar = tarOf("158.0.1.1-0.9.50");
+  const r = { version: "158.0.1.1-0.9.50", url: `${base}/Melon.tgz`, size: tar.length, sha256: createHash("sha256").update(tar).digest("hex") };
+  release = { ...r, sig: edSign(null, Buffer.from(releaseMessage(r, "linux", "arm64")), privateKey).toString("base64url") };
+  tarball = tar;
+  const root = mkdtempSync(join(work, "lin-install-"));
+  const app = join(root, "melon");
+  mkdirSync(app);
+  writeFileSync(join(app, "chrome"), "old");
+  writeFileSync(join(app, "version.txt"), "158.0.1.1-0.9.48");
+  const launched: string[][] = [];
+  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "linux", parentPid: process.pid, packageHint: () => undefined, launch: (s, j) => launched.push([s, j]) });
+  await updater.check();
+  assert.equal(updater.state.phase, "ready");
+  assert.ok(existsSync(join(root, ".Melon-update-158.0.1.1-0.9.50", "chrome")));
+  assert.equal(readFileSync(join(root, ".Melon-update-158.0.1.1-0.9.50", "version.txt"), "utf8"), "158.0.1.1-0.9.50");
+  assert.match(launched[0]![0], /apply-update\.sh$/);
+  const job = readFileSync(launched[0]![1], "utf8");
+  assert.match(job, /^APP='[^']*melon'$/m);
+  assert.match(job, /^STAGE='[^']*\.Melon-update-158\.0\.1\.1-0\.9\.50'$/m);
+  assert.match(job, /^ARGS=\(/m);
+});
+
+test("Linux: an install owned by a package manager is only told about, never downloaded", async () => {
+  release = signed();
+  const root = mkdtempSync(join(work, "lin-pkg-"));
+  const app = join(root, "melon");
+  mkdirSync(app);
+  writeFileSync(join(app, "chrome"), "old");
+  writeFileSync(join(app, "version.txt"), "158.0.1.1-0.9.48");
+  const launched: string[] = [];
+  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "linux", packageHint: () => "Update with apt.", launch: (_s, j) => launched.push(j) });
+  assert.equal(updater.state.managed, "Update with apt.");
+  await updater.check();
+  assert.equal(updater.state.phase, "idle");
+  assert.equal(updater.state.release?.version, "158.0.1.1-0.9.50");
+  assert.equal(launched.length, 0);
+  await assert.rejects(updater.download(updater.state.release as never), /apt/);
+});
+
+test("Linux: dpkg ownership of /opt/melon/chrome is what marks a package install", () => {
+  const owned = ((cmd: string) => ({ status: 0, stdout: "melon: /opt/melon/chrome\n", cmd })) as never;
+  const other = ((cmd: string) => ({ status: 1, stdout: "", cmd })) as never;
+  if (process.platform === "win32") return;
+  assert.match(packageManagerHint("/opt/melon", owned) ?? "", /apt/);
+  assert.equal(packageManagerHint("/opt/melon", other), undefined);
+  assert.equal(packageManagerHint("/home/me/melon", owned), undefined);
+});
+
+test("Linux: the helper's job file quotes every value for the shell", () => {
+  const out = shellJob({ APP: "/home/it's me/melon" }, ["--user-data-dir=/a b", "it's"]);
+  assert.equal(out, "APP='/home/it'\\''s me/melon'\nARGS=('--user-data-dir=/a b' 'it'\\''s')\n");
+  assert.match(APPLY_SCRIPT_SH, /mv "\$STAGE" "\$APP"/);
 });

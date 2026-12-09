@@ -11,6 +11,8 @@ export interface UpdateStatus {
   checkedAt?: number;
   error?: string;
   reason?: string;
+  /** Linux package installs: how to update (the package manager owns the files). */
+  managed?: string;
   autoDownload: boolean;
 }
 

@@ -1,10 +1,12 @@
 /**
- * Melon's own updates on Windows (the Mac app has its own, in Swift). Same trust model: the feed only says what exists;
+ * Melon's own updates on Windows and Linux (the Mac app has its own, in Swift). Same trust model: the feed only says what exists;
  * a release installs only if its Ed25519 signature over `melon|<version>|windows|<arch>|<sha256>` verifies against the
  * pinned release key and the download matches that sha256 and size. The new program is unpacked beside the running one
- * and swapped in by a helper after Melon quits (or on "Restart to Update").
+ * and swapped in by a helper after Melon quits (or on "Restart to Update"): a PowerShell script started through the Task
+ * Scheduler on Windows, a shell script started in its own session on Linux. A Linux install made by a package (the .deb)
+ * is left to its package manager: the feed is still read, to say a newer Melon exists, but nothing is downloaded.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -41,11 +43,13 @@ export interface UpdateStatus {
   error?: string;
   /** Why updates are off (no feed, no key, a folder Melon cannot write to). */
   reason?: string;
+  /** Linux package installs: what to run to update, since the package manager owns the files. The feed is only read. */
+  managed?: string;
   autoDownload: boolean;
 }
 
 export interface UpdaterOptions {
-  /** The folder the program runs from (chrome.exe, version.txt). */
+  /** The folder the program runs from (chrome.exe or chrome, version.txt). */
   appDir: string;
   /** Where settings live (auto-download choice). */
   home: string;
@@ -57,12 +61,28 @@ export interface UpdaterOptions {
   /** The process whose exit lets the swap happen. */
   parentPid?: number;
   fetchImpl?: typeof fetch;
+  /** What a package manager install says about updating itself; replaced in tests. */
+  packageHint?: (appDir: string) => string | undefined;
   /** Starts the swap helper; replaced in tests. */
   launch?: (script: string, job: string) => void;
   onChange?: (s: UpdateStatus) => void;
 }
 
 const okUrl = (u: string) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u);
+
+const isWindows = () => process.platform === "win32";
+/** The program's file name in a release: chrome.exe, or chrome on Linux. */
+const exeFor = (os: string) => (os === "windows" ? "chrome.exe" : "chrome");
+
+/** For a program a package manager put there (dpkg), the line that says how it updates; otherwise undefined. */
+export function packageManagerHint(appDir: string, run: typeof spawnSync = spawnSync): string | undefined {
+  if (isWindows() || !/^\/(opt|usr)\//.test(appDir)) return undefined;
+  const r = run("dpkg-query", ["-S", join(appDir, "chrome")], { encoding: "utf8" });
+  if (r.status === 0 && /^melon[:,]/.test(String(r.stdout))) {
+    return "Melon was installed with your package manager, so it updates there: sudo apt update && sudo apt install --only-upgrade melon.";
+  }
+  return undefined;
+}
 
 export const releaseMessage = (r: Pick<Release, "version" | "sha256">, os: string, arch: string) =>
   `melon|${r.version}|${os}|${arch}|${r.sha256.toLowerCase()}`;
@@ -84,11 +104,11 @@ export function readCurrentVersion(appDir: string): string {
   }
 }
 
-/** The folder with chrome.exe in an unpacked update: the stage itself, or its single top-level folder. */
-export function programRoot(stage: string): string | null {
-  if (existsSync(join(stage, "chrome.exe"))) return stage;
+/** The folder with the program (chrome.exe, or chrome on Linux) in an unpacked update: the stage itself, or its single top-level folder. */
+export function programRoot(stage: string, exe = "chrome.exe"): string | null {
+  if (existsSync(join(stage, exe))) return stage;
   const dirs = readdirSync(stage, { withFileTypes: true }).filter((d) => d.isDirectory());
-  for (const d of dirs) if (existsSync(join(stage, d.name, "chrome.exe"))) return join(stage, d.name);
+  for (const d of dirs) if (existsSync(join(stage, d.name, exe))) return join(stage, d.name);
   return null;
 }
 
@@ -105,7 +125,7 @@ export class Updater {
       ...opts,
       feed: (opts.feed ?? cfg.feed)?.replace(/\/+$/, ""),
       channel: opts.channel ?? cfg.channel ?? "stable",
-      os: opts.os ?? "windows",
+      os: opts.os ?? (isWindows() ? "windows" : "linux"),
       arch: opts.arch ?? (process.arch === "arm64" ? "arm64" : "x64"),
       pubkey: opts.pubkey ?? RELEASE_PUBKEY,
       fetchImpl: opts.fetchImpl ?? fetch,
@@ -113,8 +133,10 @@ export class Updater {
     this.settingsFile = join(opts.home, "update-settings.json");
     const current = readCurrentVersion(opts.appDir);
     const reason = this.unavailable(current);
+    const managed = reason ? undefined : (opts.packageHint ?? packageManagerHint)(opts.appDir);
     this.status = {
       phase: reason ? "unavailable" : "idle",
+      managed,
       current,
       channel: this.o.channel!,
       reason: reason ?? undefined,
@@ -169,7 +191,7 @@ export class Updater {
   async fetchLatest(): Promise<Release | null> {
     const q = new URLSearchParams({ version: this.status.current, os: this.o.os, arch: this.o.arch, channel: this.o.channel! });
     const res = await this.o.fetchImpl(`${this.o.feed}/v1/updates/melon?${q}`, {
-      headers: { accept: "application/json", "user-agent": `Melon/${this.status.current} (Windows)` },
+      headers: { accept: "application/json", "user-agent": `Melon/${this.status.current} (${this.o.os === "windows" ? "Windows" : "Linux"})` },
       signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error(`The update check failed (HTTP ${res.status}).`);
@@ -188,7 +210,8 @@ export class Updater {
       this.set({ phase: "checking", error: undefined });
       const release = await this.fetchLatest();
       this.set({ phase: "idle", release: release ?? undefined, checkedAt: Date.now() });
-      if (release && this.status.autoDownload) await this.download(release);
+      // A package manager owns the files: Melon only says a newer one exists.
+      if (release && this.status.autoDownload && !this.status.managed) await this.download(release);
     } catch (e) {
       this.set({ phase: "error", error: (e as Error).message });
     } finally {
@@ -199,13 +222,15 @@ export class Updater {
 
   /** Downloads, verifies and unpacks `release` beside the program. */
   async download(r: Release): Promise<void> {
+    if (this.status.managed) throw new Error(this.status.managed);
     if (!okUrl(r.url)) throw new Error("The update link isn't secure.");
     if (!r.sig || !verifyMessage(this.o.pubkey, releaseMessage(r, this.o.os, this.o.arch), r.sig)) {
       throw new Error(`Melon ${r.version} isn't signed with Melon's release key, so it wasn't downloaded.`);
     }
     const parent = dirname(this.o.appDir);
     const stage = join(parent, `.Melon-update-${r.version}`);
-    const zip = `${stage}.zip`;
+    const zip = `${stage}.pkg`;
+    const exe = exeFor(this.o.os);
     try {
       mkdirSync(parent, { recursive: true });
       writeFileSync(join(parent, ".melon-write-test"), "");
@@ -233,7 +258,7 @@ export class Updater {
       rmSync(stage, { recursive: true, force: true });
       mkdirSync(stage, { recursive: true });
       await exec("tar", ["-xf", zip, "-C", stage], { windowsHide: true });
-      const root = programRoot(stage);
+      const root = programRoot(stage, exe);
       if (!root) throw new Error(`The download isn't Melon ${r.version}.`);
       if (readCurrentVersion(root) !== r.version) throw new Error(`The download isn't Melon ${r.version}.`);
       // Whatever sits in the stage's top folder is what runs after the swap.
@@ -258,15 +283,32 @@ export class Updater {
 
   /** Starts the helper that waits for Melon to quit and then swaps the folders; `restart` also reopens Melon. */
   private armSwap(stage: string, restart: boolean): void {
-    const script = join(this.o.home, "apply-update.ps1");
     mkdirSync(this.o.home, { recursive: true });
-    writeFileSync(script, APPLY_SCRIPT);
     this.swapFlag = join(this.o.home, "update-restart.flag");
     rmSync(this.swapFlag, { force: true });
     if (restart) writeFileSync(this.swapFlag, "1");
-    const job = join(this.o.home, "update-job.json");
-    writeFileSync(job, JSON.stringify({ parent: this.o.parentPid ?? process.ppid, app: this.o.appDir, stage, flag: this.swapFlag, version: this.status.release?.version ?? "" }));
-    (this.o.launch ?? launchDetached)(script, job);
+    const parent = this.o.parentPid ?? process.ppid;
+    const version = this.status.release?.version ?? "";
+    if (this.o.os === "windows") {
+      const script = join(this.o.home, "apply-update.ps1");
+      writeFileSync(script, APPLY_SCRIPT);
+      const job = join(this.o.home, "update-job.json");
+      writeFileSync(job, JSON.stringify({ parent, app: this.o.appDir, stage, flag: this.swapFlag, version }));
+      (this.o.launch ?? launchDetached)(script, job);
+      return;
+    }
+    const script = join(this.o.home, "apply-update.sh");
+    writeFileSync(script, APPLY_SCRIPT_SH, { mode: 0o755 });
+    const job = join(this.o.home, "update-job.sh");
+    // The browser's own command line, so a restart opens it the way it was opened (its profile and Core folders included).
+    let argv: string[] = [];
+    try {
+      argv = readFileSync(`/proc/${parent}/cmdline`, "utf8").split("\0").filter(Boolean).slice(1);
+    } catch {
+      /* not readable: it reopens with no arguments */
+    }
+    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version }, argv));
+    (this.o.launch ?? launchDetachedLinux)(script, job);
   }
 
   /** The update is staged; it is installed when Melon quits. `restart` makes the helper open Melon again after. */
@@ -298,6 +340,56 @@ function launchDetached(script: string, job: string): void {
   };
   if (sh(["/Create", "/TN", task, "/TR", run, "/SC", "ONCE", "/ST", "00:00", "/F"])) sh(["/Run", "/TN", task]);
 }
+
+const quote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+
+/** The job file the Linux helper sources: its values and the browser's arguments, quoted for the shell. */
+export function shellJob(vars: Record<string, string>, args: string[]): string {
+  return Object.entries(vars).map(([k, v]) => `${k}=${quote(v)}\n`).join("") + `ARGS=(${args.map(quote).join(" ")})\n`;
+}
+
+/**
+ * Melon's Core ends with the program, and so would a helper left in its process group. The helper gets a session of its own
+ * (setsid) and the browser's environment without the variables the shell sets for its Core.
+ */
+function launchDetachedLinux(script: string, job: string): void {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^MELON_(SOCK|EXIT_WITH_PARENT|APP_DIR|LOG_FILE|BLOCKLIST_FILE|ADBLOCK_FILE|CLOUD_.*|SHOT_DIR)$/.test(k)) delete env[k];
+  const child = spawn("setsid", ["bash", script, job], { detached: true, stdio: "ignore", env });
+  child.on("error", (e) => appendFileSync(join(dirname(script), "update-launch.log"), `setsid: ${e.message}\n`));
+  child.unref();
+}
+
+/** Waits for the program to be gone (its main process and everything running from its folder), swaps the staged folder in keeping the old one until the new one is in place, reopens Melon if asked. */
+export const APPLY_SCRIPT_SH = `#!/bin/bash
+. "$1"
+LOG="$(dirname "$FLAG")/update.log"
+note() { echo "$(date -Is) $*" >> "$LOG"; }
+note "waiting for $PARENT"
+while true; do
+  alive=0
+  [ -d "/proc/$PARENT" ] && alive=1
+  if [ $alive = 0 ]; then
+    for p in /proc/[0-9]*; do
+      exe=$(readlink "$p/exe" 2>/dev/null) || continue
+      case "$exe" in "$APP"/*) alive=1; break ;; esac
+    done
+  fi
+  [ $alive = 0 ] && break
+  sleep 1
+done
+[ -x "$STAGE/chrome" ] || { note "staged update is gone"; exit 1; }
+OLD="$APP.old"
+rm -rf "$OLD"
+mv "$APP" "$OLD" || { note "could not move the program aside"; exit 1; }
+if ! mv "$STAGE" "$APP"; then mv "$OLD" "$APP"; note "could not move the update in"; exit 1; fi
+note "installed $VERSION"
+rm -rf "$OLD"
+if [ -f "$FLAG" ]; then
+  rm -f "$FLAG"
+  cd "$(dirname "$APP")" && nohup "$APP/chrome" "\${ARGS[@]}" >/dev/null 2>&1 </dev/null &
+fi
+`;
 
 /** Waits for the running program to be gone, swaps the staged folder in (keeping the old one until the new one is in place), reopens Melon if asked. */
 export const APPLY_SCRIPT = `param([string]$Job)

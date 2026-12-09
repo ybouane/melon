@@ -15,6 +15,8 @@ export const appUpdateModule = (ctx: CoreContext): CoreModule => {
     return updater;
   };
   const handlers = {
+    /** The shell's health check: any answer means the Core's event loop is running (a stuck Core is restarted). */
+    "core.ping": () => ({ ok: true, at: Date.now() }),
     "appupdate.status": () => updater?.state ?? { phase: "unavailable", current: "", channel: "stable", reason: "Updates are not available here.", autoDownload: true },
     "appupdate.check": () => need().check(),
     "appupdate.autoDownload": ({ on }: { on: boolean }) => need().setAutoDownload(on),

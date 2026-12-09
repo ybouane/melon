@@ -1088,10 +1088,10 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
       break;
     default:
       line = status.release
-        ? `Melon ${v} is available.`
+        ? `Melon ${v} is available.${status.managed ? ` ${status.managed}` : ""}`
         : status.checkedAt
           ? `Melon is up to date. Checked ${ago(status.checkedAt)}.`
-          : "Melon checks for updates automatically.";
+          : status.managed ?? "Melon checks for updates automatically.";
   }
   let action: ReactNode = null;
   if (status.phase === "ready")
@@ -1107,7 +1107,7 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
         <i style={{ width: `${Math.round((status.progress ?? 0) * 100)}%` }} />
       </span>
     );
-  else if (status.phase === "idle" && status.release) action = <SoftButton onClick={() => void update.download()}>Download</SoftButton>;
+  else if (status.phase === "idle" && status.release && !status.managed) action = <SoftButton onClick={() => void update.download()}>Download</SoftButton>;
   else if (status.phase !== "unavailable") action = <SoftButton onClick={() => void update.check()}>Check Now</SoftButton>;
   return (
     <Card>
@@ -1119,7 +1119,7 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
         {action}
       </div>
       {status.release?.notes && status.phase !== "unavailable" && <p className="sd-notes">{status.release.notes}</p>}
-      {status.phase !== "unavailable" && (
+      {status.phase !== "unavailable" && !status.managed && (
         <Row icon="arrow.down.circle" title="Download updates automatically">
           <Toggle label="Download updates automatically" on={status.autoDownload} set={(on) => void update.setAuto(on)} />
         </Row>
