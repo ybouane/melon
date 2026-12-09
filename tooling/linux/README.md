@@ -49,3 +49,13 @@ Results land in `engine/build/out/linux-run/<name>/<time>/`.
 - Glass: see docs/PORTING.md (Linux). Parity statuses: docs/LINUX-PARITY.md.
 - Driving: the Core's data goes to `<profile folder>/melon` (`--melon-home`), never `~/.local/share/melon`. Native menus are painted into `shot.sh` pictures; they do not close with a CDP Escape (restart with `start.sh`).
 - Only arm64 is wired (the VM is Apple Silicon); `MELON_LINUX_ARCH=x64` needs the matching sysroot and args.
+
+## Official build
+
+`MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: the watermelon mark (program icon, shell
+`appicon.png`, chrome:// product logos; `tooling/desktop-brand.sh`) and Melon Cloud's configuration written to `cloud.json`
+beside the program (`tooling/cloud-json.sh`). `MELON_CLOUD_URL`, `MELON_CLOUD_PUBKEY` and `MELON_CLOUD_BUILD_KEY` come from
+the environment only, and the version must be `<chromium>-<MAJOR.MINOR.PATCH>` (`tooling/melon-version.sh`). Without
+`MELON_OFFICIAL=1` it is a self-build: titanium icon, no `cloud.json`, cloud features off. `package.sh` makes
+a `.deb` and a tarball (`MELON_PACKAGE_OUT` chooses the folder) and refuses an official build that was staged without `cloud.json`.
+Linux has no self-updater (the Updates card stays hidden); a package updates through the package manager. `stage.sh <label> <name>` keeps a second copy next to a self-build, so both can be deployed side by side (`deploy.sh <folder> <name>`; `launcher.sh` takes `MELON_LINUX_APP=<name>`).

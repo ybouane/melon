@@ -95,3 +95,13 @@ zip, which it already knows how to download and verify.
 Run `tooling/win/prepare.sh` once after `setup.sh`: it applies ungoogled-chromium's patches and domain substitution and
 Melon's cross-platform patches, the same changes the macOS engine builds with. `build.sh` adds the Windows-only ones in
 `patches/`. `args.gn` carries ungoogled-chromium's GN flags.
+
+## Official build
+
+`MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: the watermelon mark (program icon, shell
+`appicon.png`, chrome:// product logos; `tooling/desktop-brand.sh`) and Melon Cloud's configuration written to `cloud.json`
+beside the program (`tooling/cloud-json.sh`), and `update.json` (the self-updater's feed, the same origin). `MELON_CLOUD_URL`, `MELON_CLOUD_PUBKEY` and `MELON_CLOUD_BUILD_KEY` come from
+the environment only, and the version must be `<chromium>-<MAJOR.MINOR.PATCH>` (`tooling/melon-version.sh`). Without
+`MELON_OFFICIAL=1` it is a self-build: titanium icon, no `cloud.json`, cloud features off. `package.sh` makes
+a zip with `install.ps1` (`MELON_PACKAGE_OUT` chooses the folder) and refuses an official build that was staged without `cloud.json`.
+The zip is not code-signed. `stage.sh <label> <name>` keeps a second copy next to a self-build, so both can be deployed side by side (`deploy.sh <folder> <name>`).

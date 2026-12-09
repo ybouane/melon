@@ -263,8 +263,8 @@ What the Windows shell does today, all verified on a Windows 11 ARM64 machine wi
   Still different: context menus are native Windows menus (macOS draws its own glass menus), there is no Cast/record/screenshot
   quick action yet, and Aurora/Glass use CSS approximations of the macOS drawings.
 
-Not done yet: Linux shell, signed installer and exe icon check,
-official-build wiring (release feed, `update.json`, `MELON_CLOUD_*` build key, Space sharing, prefs/history/password sync).
+Not done yet: a signed installer (the zip is unsigned) and Space sharing / prefs / history / password sync. Official builds
+(`MELON_OFFICIAL=1`, see the "Official build" notes in `tooling/win/README.md`) carry the cloud configuration and update feed.
 The x64 chrome target builds (`out/win-x64`) and starts and shows the shell on the ARM VM under emulation (checked once; the
 first launch of freshly copied files takes minutes). x64 needs its own `core.sh` run and `build.sh chrome` to pick up the current shell UI.
 
