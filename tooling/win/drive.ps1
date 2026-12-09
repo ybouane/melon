@@ -62,3 +62,24 @@ function Clear-Overlays {
     ForEach-Object { Note "minimize taskmgr: $([Drive.N]::ShowWindow($_.MainWindowHandle, 6))" }
   Start-Sleep -Milliseconds 600
 }
+
+# Page-side JavaScript in the shell UI (needs --remote-debugging-port=9333) and a way past the first-run guide on a fresh profile.
+function Eval([string]$js, [int]$at = 0) {
+  $t = @((Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object { $_.url -like "chrome://melon-shell*" -and $_.type -eq "page" })[$at]
+  $ws = New-Object System.Net.WebSockets.ClientWebSocket
+  $ws.ConnectAsync([Uri]$t.webSocketDebuggerUrl, [Threading.CancellationToken]::None).Wait()
+  $msg = @{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true; awaitPromise = $true } } | ConvertTo-Json -Depth 5 -Compress
+  $bytes = [Text.Encoding]::UTF8.GetBytes($msg)
+  $ws.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).Wait()
+  $buf = New-Object byte[] 262144; $out = ""
+  do { $r = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), [Threading.CancellationToken]::None); $r.Wait(); $out += [Text.Encoding]::UTF8.GetString($buf, 0, $r.Result.Count) } while (-not $r.Result.EndOfMessage)
+  $ws.Dispose()
+  return (($out | ConvertFrom-Json).result.result.value)
+}
+function Skip-Guide {
+  # The shell UI may still be starting (a first launch after a deploy takes a while): retry for a minute.
+  foreach ($i in 1..30) {
+    try { [void](Eval "(() => { localStorage.setItem('melon.onboarded', '1'); setTimeout(() => location.reload(), 50); return 'ok'; })()"); break } catch { Start-Sleep -Seconds 2 }
+  }
+  Start-Sleep -Seconds 6
+}
