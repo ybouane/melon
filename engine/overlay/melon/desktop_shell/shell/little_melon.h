@@ -52,6 +52,9 @@ bool HandleLittleMelonKey(int key, int modifiers);
 // Closes what is open (animated), if anything; false when nothing was.
 bool CloseLittleMelon();
 
+// The open peek's window (null when none): a menu raised while it is open belongs to it, or it would open beneath it.
+views::Widget* LittleMelonWidget();
+
 }  // namespace melon
 
 #endif  // MELON_DESKTOP_SHELL_SHELL_LITTLE_MELON_H_

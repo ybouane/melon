@@ -14,6 +14,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "cc/paint/paint_flags.h"
@@ -50,6 +51,7 @@
 #include "ui/views/controls/throbber.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/window/client_view.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "ui/views/widget/widget_observer.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -58,6 +60,7 @@
 namespace melon {
 
 namespace {
+
 
 // LittleArc.swift: the rail beside the card, the card's title bar, the frame's and the page's corners.
 constexpr int kRailWidth = 54;
@@ -283,7 +286,7 @@ class Peek : public views::View,
       parent_->RemoveObserver(this);
     }
     if (key_target_) {
-      key_target_->RemovePreTargetHandler(this);
+      key_target_->RemovePreTargetHandler(&key_tap_);
     }
     if (web_view_) {
       web_view_->SetWebContents(nullptr);
@@ -313,8 +316,10 @@ class Peek : public views::View,
     views::Widget* widget = window->widget.get();
     widget->Init(std::move(params));
     parent_->AddObserver(this);
+    widget->AddObserver(this);
+    opened_at_ = base::TimeTicks::Now();
     key_target_ = widget->GetNativeWindow();
-    key_target_->AddPreTargetHandler(this);
+    key_target_->AddPreTargetHandler(&key_tap_);
     g_open = window;
     if (gfx::Animation::ShouldRenderRichAnimation()) {
       // LittleArc.swift: fades in over 0.18 s while settling from 96.5 % over 0.22 s; QuickAsk.swift: fades in over
@@ -448,7 +453,6 @@ class Peek : public views::View,
   bool OnMousePressed(const ui::MouseEvent& event) override {
     if (!ask()) {
       if (!Surface().Contains(event.location())) {
-        LOG(ERROR) << "[Melon] Little Melon: a click outside the card";
         Dismiss();
       }
       return true;
@@ -522,7 +526,7 @@ class Peek : public views::View,
   }
 
   // ui::EventHandler: the peek's keys, taken before the page sees them (LittleArc.installKeys, PeekEscape).
-  void OnKeyEvent(ui::KeyEvent* event) override {
+  void TakeKey(ui::KeyEvent* event) {
     if (event->type() != ui::EventType::kKeyPressed) {
       return;
     }
@@ -534,24 +538,58 @@ class Peek : public views::View,
   // Ctrl+W closes, Ctrl+O keeps it as a tab, Ctrl+Shift+O asks which Space, Ctrl+Shift+C copies the link. Esc is the
   // page's first: it closes the peek only when the page lets it go (ShellView::OnUnhandledPageKey), so a page that uses
   // it (a menu, a dialog, full screen) keeps it (LittleArc.handleUnhandledPageKey).
-  bool HandleKey(ui::KeyboardCode key, int mods) {
+  bool dismissing() const { return dismissing_; }
+
+  // The action a peek key stands for, or none.
+  enum class Key { kNone, kChooseSpace, kClose, kTab, kCopy };
+  Key KeyFor(ui::KeyboardCode key, int mods) const {
     if (dismissing_ || ask()) {
-      return false;
+      return Key::kNone;
     }
     if (key == ui::VKEY_O && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)) {
-      if (options_.choose_space) {
-        options_.choose_space.Run(url_);
-      }
-    } else if (key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
-      Dismiss();
-    } else if (key == ui::VKEY_O && mods == ui::EF_CONTROL_DOWN) {
-      Handoff(PeekHandoff::kTab);
-    } else if (key == ui::VKEY_C && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN) && copy_ && copy_->GetVisible()) {
-      Copy();
-    } else {
+      return options_.choose_space ? Key::kChooseSpace : Key::kNone;
+    }
+    if (key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
+      return Key::kClose;
+    }
+    if (key == ui::VKEY_O && mods == ui::EF_CONTROL_DOWN) {
+      return Key::kTab;
+    }
+    if (key == ui::VKEY_C && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN) && copy_ && copy_->GetVisible()) {
+      return Key::kCopy;
+    }
+    return Key::kNone;
+  }
+
+  bool HandleKey(ui::KeyboardCode key, int mods) {
+    const Key action = KeyFor(key, mods);
+    if (action == Key::kNone) {
       return false;
     }
+    DoKey(action);
     return true;
+  }
+
+  void DoKey(Key action) {
+    if (dismissing_ || ask()) {
+      return;
+    }
+    switch (action) {
+      case Key::kChooseSpace:
+        options_.choose_space.Run(url_);
+        break;
+      case Key::kClose:
+        Dismiss();
+        break;
+      case Key::kTab:
+        Handoff(PeekHandoff::kTab);
+        break;
+      case Key::kCopy:
+        Copy();
+        break;
+      case Key::kNone:
+        break;
+    }
   }
 
   // views::WidgetObserver (the parent window): the peek follows it, and goes when it goes.
@@ -564,13 +602,21 @@ class Peek : public views::View,
     }
   }
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
-    // Choosing the window behind (from the taskbar, Alt+Tab) closes Little Melon, as on the Mac.
-    if (widget == parent_ && active && !ask()) {
+    if (widget != parent_) {
+      return;
+    }
+    // Choosing the window behind (from the taskbar, Alt+Tab) closes Little Melon, as on the Mac. Not in the first moments:
+    // on Wayland the compositor hands the parent its focus back as the peek maps, which is not a choice.
+    if (active && !ask() && base::TimeTicks::Now() - opened_at_ > base::Milliseconds(800)) {
       LOG(ERROR) << "[Melon] Little Melon: the window behind was chosen";
       Dismiss();
     }
   }
   void OnWidgetDestroying(views::Widget* widget) override {
+    if (widget != parent_) {
+      widget->RemoveObserver(this);
+      return;
+    }
     if (widget == parent_) {
       parent_->RemoveObserver(this);
       parent_ = nullptr;
@@ -614,7 +660,7 @@ class Peek : public views::View,
     }
     destroy_posted_ = true;
     if (key_target_) {
-      key_target_->RemovePreTargetHandler(this);
+      key_target_->RemovePreTargetHandler(&key_tap_);
       key_target_ = nullptr;
     }
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&Destroy, window_.get()),
@@ -668,8 +714,15 @@ class Peek : public views::View,
     return gfx::Rect((all.width() - w) / 2, (all.height() - h) / 2, w, h);
   }
 
+  // The window's own area, without the client-side frame's shadow band (Linux): on Wayland the compositor aligns the peek's
+  // top-left with the parent's visible window, so a peek as large as the frame with its shadow would overhang it.
+  gfx::Rect ParentArea() const {
+    views::View* client = parent_->client_view();
+    return client ? client->GetBoundsInScreen() : parent_->GetClientAreaBoundsInScreen();
+  }
+
   gfx::Rect WindowBounds() const {
-    const gfx::Rect area = parent_->GetClientAreaBoundsInScreen();
+    const gfx::Rect area = ParentArea();
     if (!ask()) {
       return area;
     }
@@ -691,7 +744,7 @@ class Peek : public views::View,
     }
     gfx::Rect card = GetWidget()->GetWindowBoundsInScreen();
     card.Inset(kAskPad);
-    const gfx::Rect area = parent_->GetClientAreaBoundsInScreen();
+    const gfx::Rect area = ParentArea();
     Placement() = {card.size(), area.right() - card.right(), area.bottom() - card.bottom()};
   }
 
@@ -791,6 +844,17 @@ class Peek : public views::View,
   }
 
   raw_ptr<PeekWindow> window_ = nullptr;
+  // Takes the keys before the page does. A separate handler: the view is itself an event handler, and registered as the window's
+  // pre-target handler it would see every mouse press before its buttons did (and read a press on a button as one on the dim).
+  class KeyTap : public ui::EventHandler {
+   public:
+    explicit KeyTap(Peek* peek) : peek_(peek) {}
+    void OnKeyEvent(ui::KeyEvent* event) override { peek_->TakeKey(event); }
+
+   private:
+    raw_ptr<Peek> peek_;
+  };
+  KeyTap key_tap_{this};
   raw_ptr<aura::Window> key_target_ = nullptr;
   bool destroy_posted_ = false;
   raw_ptr<views::Widget> parent_;
@@ -808,6 +872,7 @@ class Peek : public views::View,
   base::RepeatingTimer style_timer_;
   base::OneShotTimer copied_timer_;
   bool dismissing_ = false;
+  base::TimeTicks opened_at_;
   bool moving_ = false;
   bool placing_ = false;
   int drag_edges_ = 0;
@@ -842,6 +907,10 @@ void ShowLittleMelon(views::Widget* parent,
 
 bool HandleLittleMelonKey(int key, int modifiers) {
   return g_open && g_open->view && g_open->view->HandleKey(static_cast<ui::KeyboardCode>(key), modifiers);
+}
+
+views::Widget* LittleMelonWidget() {
+  return g_open && g_open->widget && g_open->view && !g_open->view->dismissing() ? g_open->widget.get() : nullptr;
 }
 
 bool CloseLittleMelon() {

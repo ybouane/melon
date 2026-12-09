@@ -453,6 +453,16 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(content::WebContents* source,
                                                                 const input::NativeWebKeyboardEvent& event) override {
     ShellView* view = ShellView::ForShellContents(source);
+    // Little Melon's keys also work while the UI has the keyboard: on Wayland the compositor gives the window behind the
+    // peek its focus back as the peek opens, so its own key handler never hears them.
+    if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown && !(event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat)) {
+      const int mods = event.GetModifiers();
+      if (HandleLittleMelonKey(event.windows_key_code, (mods & blink::WebInputEvent::kControlKey ? ui::EF_CONTROL_DOWN : 0) |
+                                                           (mods & blink::WebInputEvent::kShiftKey ? ui::EF_SHIFT_DOWN : 0) |
+                                                           (mods & blink::WebInputEvent::kAltKey ? ui::EF_ALT_DOWN : 0))) {
+        return content::KeyboardEventProcessingResult::HANDLED;
+      }
+    }
     return view && view->HandleExtensionKey(source, event) ? content::KeyboardEventProcessingResult::HANDLED
                                                            : content::KeyboardEventProcessingResult::NOT_HANDLED;
   }
@@ -1196,7 +1206,9 @@ void ShellView::RunMenu(const base::ListValue& items,
   menu_model_ = std::move(model);
   menu_runner_ = std::make_unique<views::MenuRunner>(
       menu_model_.get(), views::MenuRunner::CONTEXT_MENU, std::move(closed));
-  menu_runner_->RunMenuAt(GetWidget(), nullptr, gfx::Rect(at, gfx::Size()),
+  // While Little Melon is open its window is above this one, so a menu raised now opens from it.
+  views::Widget* peek = LittleMelonWidget();
+  menu_runner_->RunMenuAt(peek ? peek : GetWidget(), nullptr, gfx::Rect(at, gfx::Size()),
                           views::MenuAnchorPosition::kTopLeft,
                           ui::mojom::MenuSourceType::kMouse);
 }
@@ -1497,6 +1509,8 @@ void ShellView::AdoptPeek(content::WebContents* contents, const std::string& ope
     event.Set("split", true);
   }
   SendEvent(std::move(event));
+  // The page is already loaded and titled, so nothing would say so again: the tab shows its title, not its address.
+  SendEvent(EventOf("page.state").Set("page", id).Set("title", base::Value(contents->GetTitle())));
 }
 
 void ShellView::CheckPasswordPrompts() {
@@ -2544,6 +2558,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       }
       page->contents()->Focus();
     } else if (type == "page.focus") {
+      // The UI hands the keyboard back to the page now and then; with Little Melon open the peek has it (taking it would
+      // also make the compositor, on Wayland, stop sending the peek its keys and clicks).
+      if (LittleMelonWidget()) {
+        return;
+      }
       page->contents()->Focus();
       Activate(page->contents());
     }
