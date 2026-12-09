@@ -558,6 +558,10 @@
 .pane-header .pill .empty {
   color: var(--fr-faint);
 }
+/* A narrow pane: the prompt must not run under the magnifier (the text is centred, the icon is absolute). */
+.pane-header .pill:has(.lead) {
+  padding-left: 24px;
+}
 .pane-header .pill:not(:disabled):hover {
   background: var(--fr-field-hover);
 }
