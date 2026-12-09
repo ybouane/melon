@@ -26,6 +26,10 @@ def addfile(t, name, data=None, path=None, mode=0o644):
     ti.size = len(data); ti.mode = mode
     t.addfile(ti, io.BytesIO(data))
 
+def addlink(t, name, target):
+    ti = tarfile.TarInfo(name); ti.type = tarfile.SYMTYPE; ti.linkname = target; ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"; ti.mtime = now; ti.mode = 0o777
+    t.addfile(ti)
+
 def adddir(t, name):
     ti = tarfile.TarInfo(name); ti.type = tarfile.DIRTYPE; ti.mode = 0o755; ti.uid = ti.gid = 0; ti.uname = ti.gname = "root"; ti.mtime = now
     t.addfile(ti)
@@ -41,10 +45,14 @@ def payload(t, prefix):
     for root, ds, fs in os.walk(stage):
         rel = os.path.relpath(root, stage)
         for d in sorted(ds):
-            dirs("opt/melon/" + (d if rel == "." else rel + "/" + d))
+            r = d if rel == "." else rel + "/" + d
+            # A link to a folder (Core's node_modules is a pnpm tree of them) stays a link; os.walk does not follow it.
+            if os.path.islink(os.path.join(root, d)): addlink(t, prefix + "opt/melon/" + r, os.readlink(os.path.join(root, d)))
+            else: dirs("opt/melon/" + r)
         for f in sorted(fs):
             p = os.path.join(root, f); r = f if rel == "." else rel + "/" + f
-            if os.path.islink(p) or f in ('libVkICD_mock_icd.so', 'libVkLayer_khronos_validation.so'): continue
+            if f in ('libVkICD_mock_icd.so', 'libVkLayer_khronos_validation.so'): continue
+            if os.path.islink(p): addlink(t, prefix + "opt/melon/" + r, os.readlink(p)); continue
             addfile(t, prefix + "opt/melon/" + r, path=p, mode=0o755 if os.access(p, os.X_OK) else 0o644)
     for src, dst in [("melon.desktop", "usr/share/applications/melon.desktop"), ("apparmor-melon", "etc/apparmor.d/melon")]:
         dirs(os.path.dirname(dst)); addfile(t, prefix + dst, path=os.path.join(pkg, src))
@@ -56,9 +64,10 @@ def payload(t, prefix):
 # tar.gz (a folder named melon)
 with tarfile.open(os.path.join(dest, f"melon-{version}-linux-{arch}.tar.gz"), "w:gz") as t:
     for root, ds, fs in os.walk(stage):
-        for f in sorted(fs):
+        # Links to folders show up among the folders and are not followed: they go in as links.
+        for f in sorted(fs + [d for d in ds if os.path.islink(os.path.join(root, d))]):
             p = os.path.join(root, f)
-            t.add(p, arcname="melon/" + os.path.relpath(p, stage), filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0), i)[2])
+            t.add(p, arcname="melon/" + os.path.relpath(p, stage), recursive=False, filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0), i)[2])
 
 # deb
 def targz(fill):
