@@ -470,6 +470,8 @@ final class BrowserModel: ObservableObject {
     }
     var canReopenClosedTab: Bool { !closed.isEmpty }
     private var recordedURL: [UUID: String] = [:]
+    /// Which page changes in a tab are a link the user followed (the omnibar learns from those, lightly).
+    private var navClassifier = NavigationClassifier()
     /// Tabs whose page is loading again after sleeping: their row keeps its saved title and icon until the page has its own.
     private var waking: Set<UUID> = []
 
@@ -526,6 +528,7 @@ final class BrowserModel: ObservableObject {
     static let hostBrowserDependentWebUI = true
 
     private func navigate(_ host: WebTabHosting, to url: URL) {
+        navClassifier.shellNavigation(host.info.id)   // the page this loads isn't a link the user followed
         // Passwords live in Chrome's own manager now (one source of truth): `melon://passwords` is an alias.
         if url.scheme == "melon", url.host == "passwords", let pm = URL(string: "chrome://password-manager") {
             host.load(pm); return
@@ -1074,7 +1077,7 @@ final class BrowserModel: ObservableObject {
         A11y.announce("Closed tab \(tabs[idx].displayTitle)")
         tabs.remove(at: idx)
         hosts[id] = nil
-        recordedURL[id] = nil; waking.remove(id)
+        recordedURL[id] = nil; waking.remove(id); navClassifier.closed(id)
         tabThumbnails[id] = nil
         loadStarted[id] = nil
         mru.removeAll { $0 == id }
@@ -2364,6 +2367,12 @@ final class BrowserModel: ObservableObject {
         // and every write to `tabs` redraws the sidebar.
         if merged != tabs[idx] { tabs[idx] = merged }
         if toolFinishedLoading { pushToolTheme(to: info.id) }
+        // A link clicked in a page is a weak sign of where the user goes (never in a private tab; redirects, reloads,
+        // back/forward and restored sessions don't count).
+        if info.kind == .web, !info.incognito, !isPrivateWindow, !waking.contains(info.id),
+           let link = navClassifier.report(info.id, url: info.url, loading: info.isLoading) {
+            OmniIntentStore.shared.record(input: "", url: link, source: .link, space: merged.spaceId)
+        }
         if info.kind == .web, webFinishedLoading || urlChanged {
             PageTranslator.shared.pageChanged(info.id, in: self, finished: webFinishedLoading)
         }
@@ -2377,7 +2386,7 @@ final class BrowserModel: ObservableObject {
                 let prevURL = String(prev[..<sep]), prevTitle = String(prev[prev.index(after: sep)...])
                 if prevURL != info.url, prevTitle.isEmpty || prevTitle == "New Tab",
                    let e = history?.items.first(where: { $0.url == prevURL }), now - e.date < 10 {
-                    history?.remove(e)
+                    history?.remove(e, forgetIntent: false)
                 }
             }
             recordedURL[info.id] = key

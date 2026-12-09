@@ -140,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Telemetry.shared.flush()
+        OmniIntentStore.shared.flush()
         Diagnostics.shared.markCleanExit()
         core.stop()
         Updater.shared.installOnQuit()   // a staged update is swapped in once this process has exited

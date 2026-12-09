@@ -168,8 +168,13 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
-    func clear() { items = []; save() }
-    func remove(_ entry: LinkEntry) { items.removeAll { $0.id == entry.id }; save() }
+    /// Deleting history deletes what the omnibar learned from it too (OmniIntentStore).
+    func clear() { items = []; save(); OmniIntentStore.shared.clear() }
+    /// `forgetIntent: false` for housekeeping that isn't the user deleting a visit (a placeholder entry replaced by the real one).
+    func remove(_ entry: LinkEntry, forgetIntent: Bool = true) {
+        items.removeAll { $0.id == entry.id }; save()
+        if forgetIntent { OmniIntentStore.shared.forget(urls: [entry.url]) }
+    }
 
     /// Merge imported history (dedupe on URL: keep the newest visit time, the larger visit count and a
     /// non-empty title), newest first, within the store cap. Returns (added, merged into existing, dropped by cap).
