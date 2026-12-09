@@ -602,6 +602,7 @@ private struct FilesRow: View {
     var diff: String?
     var cwd: String?
     @State private var open = false
+    @Environment(\.openURL) private var openURL
     /// One diff line's height (DiffLines: 12pt monospaced caption plus 2pt padding), scaled with Dynamic Type.
     @ScaledMetric(relativeTo: .caption) private var lineHeight: CGFloat = 16.5
     private static let maxLines = 800
@@ -623,14 +624,23 @@ private struct FilesRow: View {
             .buttonStyle(.plain)
             if open {
                 ForEach(files, id: \.path) { f in
-                    HStack(spacing: 6) {
-                        Image(systemName: f.kind == "create" ? "doc.badge.plus" : f.kind == "delete" ? "trash" : "doc").foregroundStyle(.secondary)
-                        Text(AgentPresentation.shortPath(f.path, cwd: cwd)).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 4)
-                        Text("+\(f.add ?? 0)").foregroundStyle(.green)
-                        Text("−\(f.del ?? 0)").foregroundStyle(.red)
+                    // A changed file opens in Melon's file view, as on the desktop (a deleted one is gone).
+                    Button {
+                        if f.kind != "delete", let url = AgentFileLink.url(forPath: f.path) { openURL(url) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: f.kind == "create" ? "doc.badge.plus" : f.kind == "delete" ? "trash" : "doc").foregroundStyle(.secondary)
+                            Text(AgentPresentation.shortPath(f.path, cwd: cwd)).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle)
+                                .foregroundStyle(f.kind == "delete" ? Color.secondary : Color.accentColor)
+                            Spacer(minLength: 4)
+                            Text("+\(f.add ?? 0)").foregroundStyle(.green)
+                            Text("−\(f.del ?? 0)").foregroundStyle(.red)
+                        }
+                        .font(.caption.monospacedDigit())
+                        .contentShape(.rect)
                     }
-                    .font(.caption.monospacedDigit())
+                    .buttonStyle(.plain)
+                    .disabled(f.kind == "delete")
                 }
                 if let diff, !diff.isEmpty {
                     // Its own box: as tall as the diff up to 360pt, scrolling both ways inside and clipped, so a long

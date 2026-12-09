@@ -331,7 +331,7 @@ private struct AgentConversationView: View {
 
     struct OutputItem: Identifiable { var id: String }
     /// A file a link in the conversation names, opened here in Melon's file view.
-    struct FileLink: Identifiable { var id: String { path }; var path: String }
+    struct FileLink: Identifiable { var id: String { path }; var path: String; var fallbacks: [String] = [] }
     @State private var fileLink: FileLink?
 
     var body: some View {
@@ -348,12 +348,14 @@ private struct AgentConversationView: View {
             // working directory), not the Space's; web links open as before.
             .environment(\.openURL, OpenURLAction { url in
                 guard let target = AgentFileLink.target(url.absoluteString) else { return .systemAction }
-                fileLink = FileLink(path: AgentFileLink.resolve(target.path, cwd: model.thread?.cwd))
+                // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.
+                let resolved = AgentFileLink.resolve(target.path, cwd: model.thread?.cwd)
+                fileLink = FileLink(path: resolved, fallbacks: resolved == target.path ? [] : [target.path])
                 return .handled
             })
             .sheet(item: $fileLink) { f in
                 NavigationStack {
-                    FileEditorView(ctx: model.ctx, path: f.path)
+                    FileEditorView(ctx: model.ctx, path: f.path, fallbacks: f.fallbacks)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { fileLink = nil } } }
                 }
             }
