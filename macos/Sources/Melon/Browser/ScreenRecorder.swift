@@ -220,6 +220,8 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private static func baseConfig(fps: Int) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         config.showsCursor = true
+        // A ring where the mouse is clicked (macOS 15's own highlight), as the pointer is drawn.
+        if #available(macOS 15.0, *) { config.showMouseClicks = true }
         if recordsSystemAudio {
             // Stereo 48 kHz. Melon's own sound is in it (a video playing in the recorded tab is what is wanted).
             config.capturesAudio = true
