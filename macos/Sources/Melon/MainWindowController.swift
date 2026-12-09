@@ -3097,6 +3097,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
         }
 
+        // What the bar has learned about where this user goes (read as the bar opens, so results hold still while typing),
+        // and the way a chosen result teaches it — never from a private window.
+        let intentSpace = browser.currentSpaceId ?? model.activeSpaceId
+        omni.intent = OmniIntentStore.shared.snapshot(space: intentSpace)
+        if !isPrivate {
+            omni.recordIntent = { input, url, source in
+                OmniIntentStore.shared.record(input: input, url: url, source: source, space: intentSpace)
+            }
+        }
+
         // The search engine's suggestions, as you type. Never in a private window, and only while the setting is on.
         if !isPrivate, Prefs.shared.searchSuggestions {
             omni.suggest = { q in await SearchSuggestions.fetch(engine: Prefs.shared.searchEngine, query: q) }

@@ -29,6 +29,9 @@ struct CommandCandidate: Identifiable {
     var lastVisit: Double = 0
     /// Commands: other words it's found by ("files" → File Explorer, "git" → Source Control).
     var keywords: [String] = []
+    /// A page the ranking made up (a site's home page, or a learned destination with no history entry): the bar
+    /// gives it an action that opens its address.
+    var synthetic = false
     var run: () -> Void
 
     enum Kind: String { case tab, history, command, file, other }
@@ -61,6 +64,11 @@ final class OmniSearch: ObservableObject {
     var engineSearchURL: ((KeywordEngine, String) -> URL?)?
     /// Look up the search engine of sites Chrome hasn't got one for (OpenSearchDiscovery); off in private windows.
     var discoversEngines = false
+    /// What the bar has learned about where the user goes, as of when it opened (OmniIntentSnapshot): it doesn't change
+    /// while typing, so results hold still.
+    var intent: OmniIntentSnapshot?
+    /// Counts a navigation chosen in the bar (input typed, page, how). nil in a private window: nothing is learned there.
+    var recordIntent: ((String, String, IntentSource) -> Void)?
 
     /// The highlighted result leads to `pageURL` (a tab or a history page): when no engine searches that site yet,
     /// look for its OpenSearch description, so Tab can search it once found.
@@ -338,6 +346,11 @@ private struct BarRow: Identifiable {
     /// The action label on the right ("Switch to Tab", "Search Google" …).
     let hint: String
     var id: String { key }
+    /// The page it opens, for the rows the omnibar learns from (tabs, history pages, typed addresses).
+    var learnsURL: String? {
+        guard role == .tab || role == .history || role == .go, let u = candidate.url, u.hasPrefix("http") else { return nil }
+        return u
+    }
 }
 
 private struct CommandBarView: View {
@@ -361,7 +374,13 @@ private struct CommandBarView: View {
     @FocusState private var focused: Bool
     /// The last ranked rows and what they were ranked for (see `rows(for:)`). A class, so reading it never redraws.
     @State private var rowsMemo = RowsMemo()
-    final class RowsMemo { var key: String?; var rows: [BarRow] = [] }
+    final class RowsMemo {
+        var key: String?; var rows: [BarRow] = []
+        /// The row the last ranking led with, and the site it is on: the next ranking starts from it (stable while typing).
+        var top: OmniRow?; var topHost: String?
+    }
+    /// A completion the user took (Tab or →): what they had typed and what the field says now.
+    @State private var accepted: (typed: String, text: String)?
     @ObservedObject private var searchObserver: OmniSearch
 
     private let tabs: [CommandCandidate], history: [CommandCandidate], commands: [CommandCandidate]
@@ -410,7 +429,7 @@ private struct CommandBarView: View {
             }
             search?.query(text)
             DispatchQueue.main.async { focused = true }
-            let t = $text, s = $selKey, em = $engineMode
+            let t = $text, s = $selKey, em = $engineMode, acc = $accepted
             if CommandLine.arguments.contains("--melon-test-cmdbar") {   // the rows as ranked, once late results are in
                 let engines = search?.engines ?? []
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -437,6 +456,13 @@ private struct CommandBarView: View {
                     A11y.announce("Search \(engine.name)")
                     return nil
                 }
+                // → at the end of the text, or Tab, takes the inline completion (Chrome).
+                if em.wrappedValue == nil, plain, e.keyCode == 124 || (e.keyCode == 48 && !e.modifierFlags.contains(.shift)),
+                   e.keyCode == 48 || Self.caretAtEnd(), let done = self.completionText(t.wrappedValue, sel: s.wrappedValue) {
+                    acc.wrappedValue = (typed: t.wrappedValue, text: done)
+                    t.wrappedValue = done
+                    return nil
+                }
                 // Tab / ⇧Tab move the highlight through the suggestions, as in Chrome, and typing stays in the field:
                 // Return then opens the highlighted one. (Left to macOS, Tab moved focus onto a row, where Return did
                 // nothing.)
@@ -461,7 +487,9 @@ private struct CommandBarView: View {
                 guard e.keyCode == 36, !e.modifierFlags.intersection([.option, .command, .shift]).isEmpty else { return e }
                 let live = self.rows(for: t.wrappedValue)
                 guard !live.isEmpty else { return e }
-                self.onPick(live[Self.index(of: s.wrappedValue, in: live)].candidate.run)
+                let chosen = live[Self.index(of: s.wrappedValue, in: live)]
+                self.recordIntent(chosen, query: t.wrappedValue)
+                self.onPick(chosen.candidate.run)
                 return nil
             }
         }
@@ -470,6 +498,7 @@ private struct CommandBarView: View {
         .onChange(of: highlightedPage) { search?.siteHighlighted($0) }
         .onChange(of: text) { _ in
             selKey = nil
+            if let a = accepted, a.text != text { accepted = nil }
             // Typing a whole keyword and a space picks that engine, as in Chrome.
             if engineMode == nil, text.hasSuffix(" "), let e = search?.engines.first(where: {
                 $0.keyword.caseInsensitiveCompare(String(text.dropLast())) == .orderedSame }) {
@@ -524,6 +553,7 @@ private struct CommandBarView: View {
                           prompt: Text(engineMode == nil ? "Search or enter address…" : "Search…").foregroundColor(Theme.textMuted))
                     .textFieldStyle(.plain).font(.system(size: 20)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
+                    .overlay(alignment: .leading) { completionGhost }
                     .accessibilityLabel(engineMode.map { "Search \($0.name)" } ?? (mode == .newTab ? "Search or enter address" : "Edit address"))
                     .accessibilityHint(engineMode == nil
                         ? "Type, then use Up and Down to choose a suggestion and Return to open it. Tab searches a site you name. Escape closes."
@@ -570,6 +600,19 @@ private struct CommandBarView: View {
         .glassSurface(cornerRadius: 18, veil: 0.84)   // nearly opaque: the bar is read over any page, bright ones included
     }
 
+    /// The rest of the address the first row leads to, after what's typed, as Chrome completes inline. Tab or → takes it.
+    @ViewBuilder private var completionGhost: some View {
+        if let done = completionText(text, sel: selKey), done.count > text.count {
+            HStack(spacing: 0) {
+                Text(text).hidden()
+                Text(String(done.dropFirst(text.count)))
+                    .foregroundStyle(Theme.textFaint)
+            }
+            .font(.system(size: 20)).lineLimit(1).allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
     private struct Entry { let id: String; let header: String?; let index: Int? }
 
     /// Section headers only for the launcher view (no query): "Recent Tabs" and "Commands". While typing, the list is one
@@ -580,7 +623,7 @@ private struct CommandBarView: View {
         var last: BarRow.Role?
         for (i, r) in rows.enumerated() {
             if empty, r.role != last {
-                out.append(Entry(id: "h:\(i)", header: r.role == .tab ? "Recent Tabs" : "Commands", index: nil))
+                out.append(Entry(id: "h:\(i)", header: r.role == .tab ? "Recent Tabs" : r.role == .history ? "Go To" : "Commands", index: nil))
             }
             last = r.role
             out.append(Entry(id: r.key, header: nil, index: i))
@@ -665,11 +708,15 @@ private struct CommandBarView: View {
         let canAsk = onAsk != nil && Prefs.shared.askURL("q") != nil
         let ranked = OmniRanking.rank(.init(query: query, tabs: tabs, history: history, commands: commands,
                                             files: searchObserver.fileResults, suggestions: searchObserver.suggestions,
-                                            canAsk: canAsk))
+                                            canAsk: canAsk, intent: searchObserver.intent, incumbentHost: rowsMemo.topHost))
+        rowsMemo.top = ranked.first
+        if case .item(let c)? = ranked.first, let u = c.url, !OmniRanking.host(u).isEmpty { rowsMemo.topHost = OmniRanking.host(u) }
         let engine = Prefs.shared.searchEngine
         return ranked.map { r in
             switch r {
-            case .item(let c):
+            case .item(var c):
+                // A page the ranking made up (a home page, a learned destination) opens its address.
+                if c.synthetic, let u = c.url.flatMap(URL.init(string:)) { c.run = { onRun(u) } }
                 switch c.kind {
                 case .tab: return BarRow(key: r.key, role: .tab, candidate: c, hint: "Switch to Tab")
                 case .history: return BarRow(key: r.key, role: .history, candidate: c, hint: "Open")
@@ -701,7 +748,34 @@ private struct CommandBarView: View {
         guard !rows.isEmpty else { return }
         activate(rows[Self.index(of: selKey, in: rows)])
     }
-    private func activate(_ r: BarRow) { onPick(r.candidate.run) }
+    private func activate(_ r: BarRow) { recordIntent(r, query: text); onPick(r.candidate.run) }
+
+    /// Teaches the omnibar where the user went: a typed address, an accepted completion or a chosen result counts as a
+    /// strong signal for the page (and, with the typed words, for what those words mean).
+    private func recordIntent(_ r: BarRow, query: String) {
+        guard engineMode == nil, let record = searchObserver.recordIntent, let url = r.learnsURL else { return }
+        var input = query
+        var source: IntentSource = r.role == .go ? .typed : .selection
+        if let a = accepted, a.text == query { input = a.typed; source = .autocomplete }
+        else if r.role != .go, r.key == rows(for: query).first?.key,
+                OmniRanking.completion(for: query, top: rowsMemo.top) != nil { source = .autocomplete }
+        record(input, url, source)
+    }
+
+    /// The inline completion for the query, when the first row is what Return would run (the highlight hasn't moved).
+    private func completionText(_ query: String, sel: String?) -> String? {
+        guard engineMode == nil else { return nil }
+        let r = rows(for: query)
+        guard !r.isEmpty, Self.index(of: sel, in: r) == 0 else { return nil }
+        return OmniRanking.completion(for: query, top: rowsMemo.top)
+    }
+
+    /// The caret sits after the last character (a completion only extends from there).
+    private static func caretAtEnd() -> Bool {
+        guard let tv = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        let r = tv.selectedRange()
+        return r.length == 0 && r.location == (tv.string as NSString).length
+    }
 }
 
 /// The engine a tab-to-search query goes to, in the input row (Arc's chip).
