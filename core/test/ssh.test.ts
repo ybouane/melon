@@ -363,6 +363,16 @@ test("a second device pairs to the SAME environment and lands on the same server
     "fail back to preferred route",
   );
 
+  // Switching the route in use OFF moves the open session to another enabled route (it used to stay on the disabled one).
+  const activeId = () => (a.sup as unknown as { links: Map<string, { active?: { id: string } }> }).links.get(envId)?.active?.id;
+  await until(() => activeId() === "lan1", 15_000, "lan1 to be the route in use");
+  await a.sup.setRoutes(envId, [
+    { id: "lan1", kind: "direct", priority: 10, enabled: false, url: `ws://127.0.0.1:${inst.port}` },
+    { id: "lan2", kind: "direct", priority: 20, enabled: true, url: `ws://127.0.0.1:${inst.port}` },
+    { id: "ssh", kind: "ssh", priority: 30, enabled: true, sshHost: "fakehost" },
+  ]);
+  await until(() => activeId() === "lan2", 15_000, "the open session to leave the disabled route");
+
   // A route that reaches a DIFFERENT environment is refused (cryptographic identity check), never used.
   const other = await mkdtemp(join(tmpdir(), "melon-otherenv-"));
   const oc = await startOtherCore(other);
@@ -540,8 +550,15 @@ test("several Spaces on one server — the same folder or not — stay distinct:
   assert.deepEqual(await accessSpaces(), [s1.id, s3.id].sort());
   assert.ok((await listed(s1)).includes(t1.id), "One's terminal is untouched");
   assert.ok(Array.isArray(await a.router.dispatch("fs.tree", { spaceId: s1.id, dir: "." })));
+  // Killing a remote terminal tells this device's views it ended (the event used to be dropped with the forgotten id).
+  const exited = new Promise<{ id: string; spaceId: string }>((res) => {
+    a.ctx.bus.subscribe((event, payload) => {
+      if (event === "pty.exited" && (payload as { id: string }).id === t1.id) res(payload as { id: string; spaceId: string });
+    });
+  });
   await a.router.dispatch("pty.kill", { id: t1.id });
   await a.router.dispatch("pty.kill", { id: t2.id });
+  assert.equal((await Promise.race([exited, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("no pty.exited reached the client Core")), 10_000))])).spaceId, s1.id);
   await a.stop();
 });
 

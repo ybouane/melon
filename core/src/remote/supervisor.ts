@@ -1724,7 +1724,21 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       const t = this.terms.get(params.id);
       if (t) Object.assign(t, { cols: params.cols, rows: params.rows });
     }
-    if (method === "pty.kill" && params?.id) this.forgetTerm(params.id);
+    if (method === "pty.kill" && params?.id) {
+      // The server announces `pty.exited` (then closes the stream) a moment after the kill; forgetting the terminal here
+      // would drop that event, so the views never learned the shell ended. Keep it until the stream closes, with a
+      // fallback that says so itself when the server's announcement never comes.
+      const killed: string = params.id;
+      const t = this.terms.get(killed);
+      const timer = setTimeout(() => {
+        const left = this.terms.get(killed);
+        if (!left || left !== t) return;
+        const sp = left.spaceId ?? space?.id;
+        if (sp) this.ctx.bus.emit("pty.exited" as never, { spaceId: sp, id: killed, sid: left.sid, exitCode: -1 } as never);
+        this.forgetTerm(killed);
+      }, 5000);
+      timer.unref?.();
+    }
     // A view following a thread on the server is noted here too: after the link reconnects (a new session has no
     // subscriptions) it is told to resubscribe. Without this, a view of a remote conversation stopped getting its live
     // output at the first reconnect, until something else (sending a message) resubscribed it.

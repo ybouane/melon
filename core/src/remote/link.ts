@@ -866,7 +866,11 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (!cur || !live || live.closed || this.failingBack) return false;
     // A server that just appeared on this network is a better route too.
     if (cur.kind !== "direct" || cur.via !== "lan") await this.discoverLocal().catch(() => false);
-    const better = this.routes().filter((r) => r.priority < cur.priority && r.kind !== "ssh");
+    // The route in use was switched off (Settings ▸ Connections turned Direct off): leave it for any other enabled
+    // route that answers, not only a preferred one. The session stays up on it until another route is.
+    const all = this.routes();
+    const dropped = !all.some((r) => r.id === cur.id);
+    const better = all.filter((r) => (dropped ? r.id !== cur.id : r.priority < cur.priority) && r.kind !== "ssh");
     if (!better.length) return false;
     this.failingBack = true;
     try {
@@ -882,7 +886,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
           this.failbackFails = 0;
           this.client = next;
           this.active = r;
-          this.log("info", `returned to preferred route ${r.kind}`);
+          this.log("info", dropped ? `left the disabled ${cur.kind} route for ${r.kind}` : `returned to preferred route ${r.kind}`);
           live.close();
           if (cur.kind === "ssh") this.closeSshForward();
           this.emit("state", this.state);
