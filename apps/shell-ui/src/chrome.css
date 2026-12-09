@@ -623,7 +623,7 @@
   display: grid;
   gap: 10px;
   padding: 12px;
-  background: color-mix(in srgb, var(--accent) calc(var(--m-metric-permission-banner-tint) * 100%), transparent);
+  background: color-mix(in srgb, var(--m-color-accent-default) calc(var(--m-metric-permission-banner-tint) * 100%), transparent);
   border-bottom: 1px solid var(--m-color-separator);
 }
 .controls-pop .ask .what {
@@ -660,7 +660,8 @@
 .controls-pop .ask .answer button.allow,
 .controls-pop .ask .answer button.allow:not(:disabled):hover {
   color: #fff;
-  background: var(--accent);
+  /* Theme.accent(nil): the neutral slate, not the Space's colour, which can be too pale for white text (PermissionPrompt.swift:248). */
+  background: var(--m-color-accent-default);
 }
 .controls-pop .quick {
   display: grid;
@@ -1169,16 +1170,16 @@
   display: grid;
   place-items: center;
 }
-.dl-pop .file svg {
+.dl-pop .file > svg {
   width: 28px;
   height: 34px;
   overflow: visible;
 }
-.dl-pop li.active .file svg,
-.dl-pop li.paused .file svg {
+.dl-pop li.active .file > svg,
+.dl-pop li.paused .file > svg {
   opacity: 0.75;
 }
-.dl-pop li.gone .file svg {
+.dl-pop li.gone .file > svg {
   opacity: 0.45;
 }
 .dl-pop .file .sheet {
