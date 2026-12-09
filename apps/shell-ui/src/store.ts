@@ -199,6 +199,15 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     if (!OPEN_URL) dispatch({ type: "update", id, title: "New Tab" });
   }, [spaces, tabs.space, dispatch]);
 
+  // A deleted Space takes its tabs and folders with it (the dialog says "N tabs close"); left in the saved session they stay
+  // as tabs of a Space that no longer exists and the sync keeps them in the account, where a new device would restore them.
+  useEffect(() => {
+    if (WINDOW_ROLE !== "primary" || IS_PRIVATE || !spaces.length) return;
+    const known = new Set(spaces.map((s) => s.id));
+    for (const t of tabs.tabs) if (t.space && !known.has(t.space)) dispatch({ type: "close", id: t.id, force: true });
+    for (const f of tabs.folders) if (f.space && !known.has(f.space)) dispatch({ type: "folder.delete", id: f.id });
+  }, [spaces, tabs.tabs, tabs.folders, dispatch]);
+
   // A saved window may name a Space that is gone.
   useEffect(() => {
     if (spaces.length && !spaces.some((s) => s.id === tabs.space)) dispatch({ type: "space", space: spaces[0]!.id });
