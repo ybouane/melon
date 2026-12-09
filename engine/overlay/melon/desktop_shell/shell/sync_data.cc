@@ -1,6 +1,7 @@
 #include "melon/desktop_shell/shell/sync_data.h"
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "components/password_manager/core/browser/password_store/password_store_interface.h"
 #include "components/password_manager/core/browser/password_store/stored_credential.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_system.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest.h"
 #include "url/gurl.h"
@@ -215,13 +217,17 @@ void RemovePasswords(Profile* profile, const base::ListValue& items) {
   }
 }
 
-base::ListValue ListSyncableExtensions(Profile* profile) {
-  base::ListValue out;
+std::optional<base::ListValue> ListSyncableExtensions(Profile* profile) {
   auto* registry = profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
-  if (!registry) {
-    return out;
+  auto* system = profile ? extensions::ExtensionSystem::Get(profile) : nullptr;
+  // Until the profile has loaded its extensions an empty list means "not yet", never "all removed".
+  if (!registry || !system || !system->is_ready()) {
+    return std::nullopt;
   }
-  for (const auto& ext : registry->enabled_extensions()) {
+  base::ListValue out;
+  // Disabled ones count too: switching an extension off is not removing it.
+  for (const auto& ext : registry->GenerateInstalledExtensionsSet(extensions::ExtensionRegistry::ENABLED |
+                                                                 extensions::ExtensionRegistry::DISABLED)) {
     const auto location = ext->location();
     if (extensions::Manifest::IsComponentLocation(location) || extensions::Manifest::IsUnpackedLocation(location) ||
         !ext->is_extension() || ext->is_theme()) {

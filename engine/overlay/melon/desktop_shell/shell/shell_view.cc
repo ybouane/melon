@@ -1970,7 +1970,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     } else if (type == "sync.passwords.remove") {
       RemovePasswords(target, items ? *items : none);
     } else if (type == "sync.extensions.list") {
-      answer(weak_factory_.GetWeakPtr(), "sync.extensions", profile_id, ListSyncableExtensions(target));
+      if (std::optional<base::ListValue> list = ListSyncableExtensions(target)) {
+        answer(weak_factory_.GetWeakPtr(), "sync.extensions", profile_id, std::move(*list));
+      }
     } else if (type == "sync.extension.remove") {
       if (target) {
         RemoveExtension(target, String(command, "id"));

@@ -4,6 +4,7 @@
 #ifndef MELON_DESKTOP_SHELL_SHELL_SYNC_DATA_H_
 #define MELON_DESKTOP_SHELL_SHELL_SYNC_DATA_H_
 
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
@@ -28,8 +29,9 @@ void ExportPasswords(Profile* profile, base::OnceCallback<void(base::ListValue)>
 void ImportPasswords(Profile* profile, const base::ListValue& items);
 void RemovePasswords(Profile* profile, const base::ListValue& items);
 
-// [{id, name}]: the extensions of the profile that came from the Web Store (the ones another device can install by id).
-base::ListValue ListSyncableExtensions(Profile* profile);
+// [{id, name}]: the extensions of the profile that another device can install by id (not unpacked, not built in).
+// Nothing while the profile is still loading its extensions.
+std::optional<base::ListValue> ListSyncableExtensions(Profile* profile);
 
 }  // namespace melon
 
