@@ -8,10 +8,12 @@
 #include "base/containers/adapters.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "build/build_config.h"
 #include "base/memory/ptr_util.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -445,6 +447,9 @@ class Peek : public views::View,
     if (ask()) {
       const gfx::ImageSkia spark = gfx::CreateVectorIcon(kTaskSparkIcon, 14, colors_.muted);
       canvas->DrawImageInt(spark, s.x() + 12, s.y() + (kAskHeader - 14) / 2);
+    if (choosing_) {
+      PaintChooser(canvas);
+    }
     }
   }
 
@@ -454,6 +459,15 @@ class Peek : public views::View,
     if (!ask()) {
       if (!Surface().Contains(event.location())) {
         Dismiss();
+    if (choosing_) {
+      const int row = ChooserRowAt(event.location());
+      if (row >= 0) {
+        ChooserPick(row);
+      } else if (!ChooserBox().Contains(event.location())) {
+        EndChooser();
+      }
+      return true;
+    }
       }
       return true;
     }
@@ -500,6 +514,12 @@ class Peek : public views::View,
   void OnMouseReleased(const ui::MouseEvent&) override {
     if (moving_ || drag_edges_ != 0) {
       Remember();
+  void OnMouseMoved(const ui::MouseEvent& event) override {
+    if (choosing_ && ChooserRowAt(event.location()) != chooser_row_ && ChooserRowAt(event.location()) >= 0) {
+      chooser_row_ = ChooserRowAt(event.location());
+      SchedulePaint();
+    }
+  }
     }
     moving_ = false;
     drag_edges_ = 0;
@@ -565,6 +585,9 @@ class Peek : public views::View,
     const Key action = KeyFor(key, mods);
     if (action == Key::kNone) {
       return false;
+    if (choosing_) {
+      return ChooserKey(key, mods);
+    }
     }
     DoKey(action);
     return true;
@@ -579,6 +602,12 @@ class Peek : public views::View,
         options_.choose_space.Run(url_);
         break;
       case Key::kClose:
+#if BUILDFLAG(IS_LINUX)
+        if (!options_.spaces.empty() && options_.open_in_space) {
+          StartChooser();
+          break;
+        }
+#endif
         Dismiss();
         break;
       case Key::kTab:
@@ -656,6 +685,116 @@ class Peek : public views::View,
   // The window goes (and this view with it) once the current call has returned.
   void DestroySoon(base::TimeDelta delay) {
     if (destroy_posted_ || !window_) {
+  // Ctrl+Shift+O on Linux: "Open in Space" as a list in the card itself (the page steps aside while it shows). Up/Down and
+  // Return, the digits 1-9 and a click choose; Esc or a click beside the list goes back to the page.
+  static constexpr int kChooserRow = 34;
+  static constexpr int kChooserWidth = 280;
+  size_t ChooserCount() const {
+    const int fit = std::max(1, (Surface().height() - 120) / kChooserRow);
+    return std::min(options_.spaces.size(), static_cast<size_t>(fit));
+  }
+  gfx::Rect ChooserBox() const {
+    const gfx::Rect s = Surface();
+    const int h = kChooserRow * (static_cast<int>(ChooserCount()) + 1) + 16;
+    return gfx::Rect(s.x() + (s.width() - kChooserWidth) / 2, s.y() + std::max(kToolbar + 10, (s.height() - h) / 3), kChooserWidth, h);
+  }
+  gfx::Rect ChooserRowRect(int row) const {
+    const gfx::Rect box = ChooserBox();
+    return gfx::Rect(box.x() + 8, box.y() + 8 + kChooserRow * (row + 1), box.width() - 16, kChooserRow);
+  }
+  int ChooserRowAt(const gfx::Point& at) const {
+    for (int i = 0; i < static_cast<int>(ChooserCount()); ++i) {
+      if (ChooserRowRect(i).Contains(at)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+  void StartChooser() {
+    choosing_ = true;
+    chooser_row_ = 0;
+    web_view_->SetVisible(false);
+    RequestFocus();
+    SchedulePaint();
+  }
+  void EndChooser() {
+    choosing_ = false;
+    web_view_->SetVisible(true);
+    web_view_->RequestFocus();
+    contents_->Focus();
+    SchedulePaint();
+  }
+  void ChooserPick(int row) {
+    if (row < 0 || static_cast<size_t>(row) >= options_.spaces.size() || !options_.open_in_space) {
+      return;
+    }
+    const auto run = options_.open_in_space;
+    const std::string space = options_.spaces[row].first;
+    const GURL url = url_;
+    Dismiss();
+    run.Run(space, url);
+  }
+  bool ChooserKey(ui::KeyboardCode key, int mods) {
+    if (dismissing_) {
+      return false;
+    }
+    const int count = static_cast<int>(ChooserCount());
+    if (key == ui::VKEY_ESCAPE) {
+      EndChooser();
+    } else if (key == ui::VKEY_DOWN) {
+      chooser_row_ = (chooser_row_ + 1) % count;
+      SchedulePaint();
+    } else if (key == ui::VKEY_UP) {
+      chooser_row_ = (chooser_row_ + count - 1) % count;
+      SchedulePaint();
+    } else if (key == ui::VKEY_RETURN) {
+      ChooserPick(chooser_row_);
+    } else if (key >= ui::VKEY_1 && key <= ui::VKEY_9 && mods == 0) {
+      if (key - ui::VKEY_1 < count) {
+        ChooserPick(key - ui::VKEY_1);
+      }
+    } else if (key == ui::VKEY_O && mods == (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN)) {
+      EndChooser();
+    } else if (key == ui::VKEY_W && mods == ui::EF_CONTROL_DOWN) {
+      Dismiss();
+    }
+    return true;  // while it shows, the page gets no keys
+  }
+  void PaintChooser(gfx::Canvas* canvas) {
+    const gfx::Rect box = ChooserBox();
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(colors_.hover);
+    canvas->DrawRoundRect(box, 12, flags);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setColor(colors_.border);
+    canvas->DrawRoundRect(gfx::RectF(box), 12, flags);
+    const gfx::Rect head(box.x() + 16, box.y() + 8, box.width() - 32, kChooserRow);
+    canvas->DrawStringRectWithFlags(u"Open in Space", Font(12, gfx::Font::Weight::SEMIBOLD), colors_.muted, head,
+                                    gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+    for (int i = 0; i < static_cast<int>(ChooserCount()); ++i) {
+      const gfx::Rect row = ChooserRowRect(i);
+      if (i == chooser_row_) {
+        cc::PaintFlags fill;
+        fill.setAntiAlias(true);
+        fill.setColor(SkColorSetA(colors_.text, 0x26));
+        canvas->DrawRoundRect(row, 8, fill);
+      }
+      gfx::Rect label = row;
+      label.Inset(gfx::Insets::TLBR(0, 10, 0, 34));
+      canvas->DrawStringRectWithFlags(base::UTF8ToUTF16(options_.spaces[i].second), Font(13, gfx::Font::Weight::NORMAL),
+                                      colors_.text, label, gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+      if (i < 9) {
+        gfx::Rect num = row;
+        num.Inset(gfx::Insets::TLBR(0, 0, 0, 10));
+        canvas->DrawStringRectWithFlags(base::NumberToString16(i + 1), Font(12, gfx::Font::Weight::NORMAL), colors_.muted, num,
+                                        gfx::Canvas::TEXT_ALIGN_RIGHT | gfx::Canvas::NO_SUBPIXEL_RENDERING);
+      }
+    }
+  }
+  bool choosing_ = false;
+  int chooser_row_ = 0;
+
       return;
     }
     destroy_posted_ = true;

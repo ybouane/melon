@@ -8,6 +8,8 @@
 #define MELON_DESKTOP_SHELL_SHELL_LITTLE_MELON_H_
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/functional/callback.h"
 #include "url/gurl.h"
@@ -32,6 +34,10 @@ struct PeekOptions {
   std::string provider;
   // Ctrl+Shift+O: the shell's "Open in Space" menu for the page at this address (Little Melon only).
   base::RepeatingCallback<void(const GURL&)> choose_space;
+  // Linux: the same choice drawn inside the peek (a menu raised from a peek that has no pointer grab never maps under Wayland):
+  // the Spaces (id, name) and what to do with the chosen one.
+  std::vector<std::pair<std::string, std::string>> spaces;
+  base::RepeatingCallback<void(const std::string& space, const GURL&)> open_in_space;
 };
 
 // Where the page goes when the person keeps it. The page stays alive: the caller adopts it.

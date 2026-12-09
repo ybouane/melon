@@ -1433,6 +1433,14 @@ void ShellView::ShowPeek(Profile* profile,
                          const std::string& page) {
   PeekOptions with_menu = options;
   with_menu.choose_space = base::BindRepeating(&ShellView::ChoosePeekSpace, weak_factory_.GetWeakPtr());
+  with_menu.spaces = peek_spaces_;
+  with_menu.open_in_space = base::BindRepeating(
+      [](base::WeakPtr<ShellView> self, const std::string& space, const GURL& url) {
+        if (self) {
+          self->SendEvent(EventOf("peek.toSpace").Set("space", space).Set("url", url.spec()));
+        }
+      },
+      weak_factory_.GetWeakPtr());
   ShowLittleMelon(
       GetWidget(), contents, url, with_menu,
       base::BindOnce(
