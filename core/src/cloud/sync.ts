@@ -370,6 +370,9 @@ export class CloudSync {
       this.state.outbox[key] = { data: sealedNow(key, data), hlc };
       changed = true;
     }
+    // The guard against a change bouncing back only covers a copy the host still holds: once it's gone from the snapshot
+    // (the remote removal was applied), putting it back by hand is a new change.
+    for (const key of [...this.keptAfterApply.keys()]) if (!current.has(key) && syncing(split(key)[0])) this.keptAfterApply.delete(key);
     // Recent history older than the window leaves the agreed state quietly (never as a deletion).
     const cutoff = historyCutoff();
     for (const [key, rec] of Object.entries(this.state.base)) {

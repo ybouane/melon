@@ -226,6 +226,57 @@ test("history, extensions, passwords and the device directory sync between two d
   assert.ok(B.shell.extras.passwords[passwordNaturalKey("default", "https://never.example/", "")], "an opted-out profile leaves quietly");
 });
 
+test("an extension removed and then installed again on the same device syncs again", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const mail = `extras-again-${Date.now()}@example.com`;
+  const A = boot();
+  const B = boot();
+  for (const d of [A, B]) {
+    await d.svc.account.start(mail);
+    await d.svc.account.verify(cloud.codeFor(mail));
+  }
+  await A.svc.sync.syncNow();
+  A.svc.vault.prepareSetup();
+  await A.svc.vault.createVault(true);
+  await B.svc.sync.syncNow();
+  await until(async () => (A.svc.vault.recheck(), await A.svc.sync.syncNow(), A.svc.vault.requests.length > 0), "A to see B's request");
+  await A.svc.vault.approve(A.svc.vault.requests[0]!.deviceId);
+  await until(async () => (B.svc.vault.recheck(), await B.svc.sync.syncNow(), B.svc.vault.phase === "ready"), "B to get the key");
+  const key = "default:cccccccccccccccccccccccccccccccc";
+  const ext = { profileId: "default", extId: "cccccccccccccccccccccccccccccccc", name: "Ext C" };
+  A.shell.extras.extensions = { [key]: ext };
+  await round(A);
+  await until(async () => (await round(B), !!B.shell.extras.extensions[key]), "B to install it");
+  await round(B); // B has it in its own snapshot now (it is something this device had)
+  // B takes it out (the person removed it from the review card): a deletion A follows.
+  delete B.shell.extras.extensions[key];
+  await round(B);
+  await until(async () => (await round(A), !A.shell.extras.extensions[key]), "A to drop it");
+  // The person installs it again on B, and then on A: each device writes it anew over the old deletion.
+  B.shell.extras.extensions[key] = ext;
+  await round(B);
+  await round(A);
+  await round(B);
+  await until(async () => (await round(A), !!A.shell.extras.extensions[key]), "A to get it back");
+  await round(A);
+  // And a device that had it taken away, then put it back by hand, publishes it again.
+  delete A.shell.extras.extensions[key];
+  await round(A);
+  await until(async () => (await round(B), !B.shell.extras.extensions[key]), "B to follow the removal");
+  A.shell.extras.extensions[key] = ext;
+  await round(A);
+  await until(async () => (await round(B), !!B.shell.extras.extensions[key]), "B to get it back from A");
+  await round(B);
+  // A removal that arrives from the other device, then the person installs it again here: that is a new change to publish
+  // (the guard that stops a change bouncing back must not outlive the copy it was guarding).
+  delete A.shell.extras.extensions[key];
+  await round(A);
+  await until(async () => (await round(B), !B.shell.extras.extensions[key]), "B to follow A's removal");
+  B.shell.extras.extensions[key] = ext;
+  await round(B);
+  await until(async () => (await round(A), !!A.shell.extras.extensions[key]), "A to get B's new install");
+});
+
 /** MELON_WRITE_EXTRAS_VECTORS=1 writes the fixture from the vault vectors' keyring (the Swift tests then open it with the Mac code). */
 function writeVectors(file: string): void {
   const keyring = (JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "vault-vectors.json"), "utf8")) as { keyring: Keyring }).keyring;
