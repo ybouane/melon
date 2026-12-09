@@ -1296,6 +1296,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let kind = Self.argValue("--melon-open-tool") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.openTool(kind) }
         }
+        // Dev: --melon-test-recording <screen.mp4> [<camera.mp4> [<offset seconds> [<camAt x,y,size>]]] opens the Video Studio on those files
+        // as a finished recording (the camera as its own clip), through the same code a real recording ends with.
+        if let screen = Self.argValue("--melon-test-recording"), #available(macOS 13.0, *) {
+            let args = CommandLine.arguments
+            let at = args.firstIndex(of: "--melon-test-recording")! + 1
+            let camera = at + 1 < args.count && !args[at + 1].hasPrefix("--") ? URL(fileURLWithPath: args[at + 1]) : nil
+            let offset = at + 2 < args.count ? Double(args[at + 2]) ?? 0 : 0
+            let place = at + 3 < args.count && !args[at + 3].hasPrefix("--") ? args[at + 3] : nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+                guard let self, let window = self.window else { return }
+                RecordingController.shared.openStudio(screen: URL(fileURLWithPath: screen), camera: camera.map { ($0, offset, place) },
+                                                      radius: 0, fps: 30, alphaStacked: false, tint: nil,
+                                                      spaceId: self.browser.currentSpaceId, over: window)
+            }
+        }
         // Dev: --melon-test-term-timing <folder> opens a terminal in a Space on that folder and logs how long each step
         // took: the page starting after the tab was made, its font, the shell asked for, created, and its first output.
         if let folder = Self.argValue("--melon-test-term-timing") {

@@ -118,13 +118,17 @@ final class RecordingController {
             NSLog("[Melon] stopAndSave: missing browser/window — revealing file")
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
-        let spaceId = browser.currentSpaceId
         let radius = ScreenRecorder.shared.cornerRadiusPx
-        let fps = ScreenRecorder.shared.recordedFps
-        let alphaStacked = ScreenRecorder.shared.alphaStacked
-        let tint = ScreenRecorder.shared.tintHex
+        openStudio(screen: url, camera: camera.map { ($0.url, $0.offset, cameraPlace($0.bubble, in: parentWindow)) }, radius: radius,
+                   fps: ScreenRecorder.shared.recordedFps, alphaStacked: ScreenRecorder.shared.alphaStacked,
+                   tint: ScreenRecorder.shared.tintHex, spaceId: browser.currentSpaceId, over: parentWindow)
+    }
+
+    /// Hand a finished recording (and its camera clip, with how many seconds after the screen it began and where its
+    /// bubble was) to the Core and open the Video Studio on it. Also the dev hook `--melon-test-recording`.
+    func openStudio(screen url: URL, camera: (url: URL, offset: Double, place: String?)?, radius: Int, fps: Int,
+                    alphaStacked: Bool, tint: String?, spaceId: String?, over window: NSWindow) {
         NSLog("%@", "[Melon] stopAndSave: /clip \(url.lastPathComponent)")
-        let window = parentWindow
         // The Core serves the recording from its file (a long one is hundreds of MB: sending the bytes over the socket
         // never finished, so the editor never opened). Completion runs on the main thread.
         CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json", body: Self.pathBody(url)) { resp in
@@ -142,10 +146,9 @@ final class RecordingController {
                                                      spaceId: spaceId, over: window)
                 return
             }
-            let place = self.cameraPlace(camera.bubble, in: window)
             CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json", body: Self.pathBody(camera.url)) { cresp in
                 let camId = cresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
-                NSLog("%@", "[Melon] stopAndSave: camera clip=\(camId ?? "none") offset=\(camera.offset)")
+                NSLog("%@", "[Melon] stopAndSave: camera clip=\(camId ?? "none") offset=\(camera.offset) status=\(cresp.map { String($0.status) } ?? "no reply")")
                 // The camera without its background (the editor's Cutout style) is made now, in the background; the
                 // editor gets its address at once and loads it when it's there.
                 let cutout = camera.url.deletingPathExtension().appendingPathExtension("cutout.mp4")
@@ -153,7 +156,7 @@ final class RecordingController {
                                    body: Self.pathBody(cutout, pending: true)) { mresp in
                     let matteId = mresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
                     if matteId != nil { Task { _ = await CameraMatte.make(from: camera.url, to: cutout) } }
-                    ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, camPlace: place,
+                    ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, camPlace: camera.place,
                                                          camCutoutId: matteId, radius: radius, fps: fps,
                                                          alphaStacked: alphaStacked, tint: tint, spaceId: spaceId, over: window)
                 }
