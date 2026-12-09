@@ -77,7 +77,13 @@ enum OmniRanking {
         /// Quick Ask is offered (a provider is chosen and this window may ask).
         var canAsk = false
         var now: Double = Date().timeIntervalSince1970
+        /// What the bar has learned about where the user goes (OmniIntentSnapshot). nil ranks by history alone.
+        var intent: OmniIntentSnapshot? = nil
+        /// The site the previous ranking of this bar led with: it keeps the lead against a near-equal rival, so the
+        /// top result doesn't flip while typing.
+        var incumbentHost: String? = nil
     }
+    static let maxDestinationsEmpty = 4
 
     /// When each tab was last in use: when it was selected, or — when it stayed the active tab for a while — when the
     /// tab after it in the tab history took over (a tab you sat on all day is fresh when you just left it).
@@ -115,7 +121,20 @@ enum OmniRanking {
                     let ah = !(a.otherSpace || a.spaceName != nil), bh = !(b.otherSpace || b.spaceName != nil)
                     return ah != bh ? ah : a.mruRank! < b.mruRank!
                 }
-            return recent.prefix(maxRecentTabsEmpty).map(OmniRow.item) + input.commands.prefix(maxCommandsEmpty).map(OmniRow.item)
+            // The sites asked for most come first (a tab already on one stands in for it).
+            var lead: [OmniRow] = [], used = Set<UUID>()
+            if let snap = input.intent, !snap.isEmpty {
+                var seen = Set(input.tabs.filter(\.isActive).compactMap { $0.url.map(pageKey) })
+                for d in snap.destinations(limit: maxDestinationsEmpty * 3) where lead.count < maxDestinationsEmpty {
+                    let k = pageKey(d.url)
+                    guard seen.insert(k).inserted else { continue }
+                    if let t = tabs.first(where: { $0.url.map(pageKey) == k }) { lead.append(.item(t)); used.insert(t.id) }
+                    else if let h = input.history.first(where: { $0.url.map(pageKey) == k }) { lead.append(.item(h)) }
+                    else { lead.append(.item(OmniScoring.learnedCandidate(url: d.url))) }
+                }
+            }
+            return lead + recent.filter { !used.contains($0.id) }.prefix(maxRecentTabsEmpty).map(OmniRow.item)
+                + input.commands.prefix(maxCommandsEmpty).map(OmniRow.item)
         }
         let lc = q.lowercased()
         let pq = Query(lc)
@@ -135,17 +154,36 @@ enum OmniRanking {
             return (t, Double(s * 100) + fresh(t) * 60)
         }.sorted { $0.1 > $1.1 }.map(\.0)
         // Pages and the tabs that aren't fresh, in one list: such a tab counts as one strength below a page.
-        let pageHits = history.compactMap { h -> (CommandCandidate, Int)? in
-            let s = strength(pq, title: h.title, url: h.url)
-            guard s > 0 else { return nil }
-            return (h, s * 100 + frecency(h, now: input.now))
-        } + tabs.filter { !freshIds.contains($0.id) }.compactMap { t -> (CommandCandidate, Int)? in
-            let s = strength(pq, title: t.title, url: t.url)
-            guard s > 0 else { return nil }
-            let recency = t.mruRank.map { $0 < recentTabWindow ? (recentTabWindow - $0) * 2 : 0 } ?? 0
-            return (t, (s - 1) * 100 + recency)
+        var scoredPages: [OmniScoring.Scored] = []
+        var ctx: OmniScoring.Context?
+        let rankedPages: [CommandCandidate]
+        if let snap = input.intent {
+            let c = OmniScoring.Context(query: q, snapshot: snap, candidates: history.map { ($0.url ?? "", $0.title) })
+            ctx = c
+            scoredPages = scorePages(c, history: history, freshPages: freshPages, now: input.now)
+            var all = scoredPages
+            for t in tabs where !freshIds.contains(t.id) {
+                let s = strength(pq, title: t.title, url: t.url)
+                guard s > 0 else { continue }
+                let recency = t.mruRank.map { $0 < recentTabWindow ? Double(recentTabWindow - $0) / Double(recentTabWindow) : 0 } ?? 0
+                if let sc = OmniScoring.score(t, strength: s - 1, general: recency, in: c, allowUnmatched: true) { all.append(sc) }
+            }
+            all.sort(by: OmniScoring.order)
+            if c.singleWord, lc.count <= 3 { all = OmniScoring.diversified(all, slots: maxHistory + maxStaleTabs, perHost: 2) }
+            rankedPages = all.map(\.candidate)
+        } else {
+            let pageHits = history.compactMap { h -> (CommandCandidate, Int)? in
+                let s = strength(pq, title: h.title, url: h.url)
+                guard s > 0 else { return nil }
+                return (h, s * 100 + frecency(h, now: input.now))
+            } + tabs.filter { !freshIds.contains($0.id) }.compactMap { t -> (CommandCandidate, Int)? in
+                let s = strength(pq, title: t.title, url: t.url)
+                guard s > 0 else { return nil }
+                let recency = t.mruRank.map { $0 < recentTabWindow ? (recentTabWindow - $0) * 2 : 0 } ?? 0
+                return (t, (s - 1) * 100 + recency)
+            }
+            rankedPages = pageHits.sorted { $0.1 > $1.1 }.map(\.0)
         }
-        let rankedPages = pageHits.sorted { $0.1 > $1.1 }.map(\.0)
         // A command matches by its name or one of its keywords, best first.
         let commandHits = input.commands
             .map { c in (c, ([c.title] + c.keywords).map { strength(pq, title: $0, url: nil) }.max() ?? 0) }
@@ -160,7 +198,9 @@ enum OmniRanking {
             top = .go(q)
         } else if asks {
             top = .ask(q)
-        } else if let site = siteHit(lc, tabs: freshTabs, freshness: fresh, history: history, now: input.now) {
+        } else if let site = (ctx.flatMap { intentHit(lc, $0, scored: scoredPages, freshTabs: freshTabs, freshness: fresh,
+                                                      incumbentHost: input.incumbentHost, now: input.now) })
+                    ?? siteHit(lc, tabs: freshTabs, freshness: fresh, history: history, now: input.now) {
             top = .item(site)
         } else if q.count >= 3, let t = freshTabs.filter({ $0.title.lowercased().hasPrefix(lc) })
                     .max(by: { (fresh($0), -($0.mruRank ?? .max)) < (fresh($1), -($1.mruRank ?? .max)) }) {
@@ -171,6 +211,9 @@ enum OmniRanking {
             top = .search(q, suggested: false)
         }
         keys.insert(top.key)
+        // Equivalent addresses (http/https, "www.", a trailing slash) are one page: the best placed one is listed.
+        var seenPages = Set<String>()
+        if case .item(let c) = top, c.kind == .history, let u = c.url { seenPages.insert(pageKey(u)) }
 
         var rows: [OmniRow] = [top]
         @discardableResult func add(_ r: OmniRow) -> Bool { if keys.insert(r.key).inserted { rows.append(r); return true }; return false }
@@ -187,7 +230,8 @@ enum OmniRanking {
                     if add(.item(p)) { stale += 1; n += 1 }
                 } else {
                     guard n - stale < maxHistory else { continue }
-                    if add(.item(p)) { n += 1 }
+                    if p.kind == .history, let u = p.url, seenPages.contains(pageKey(u)) { continue }
+                    if add(.item(p)) { n += 1; if p.kind == .history, let u = p.url { seenPages.insert(pageKey(u)) } }
                 }
             }
         }
@@ -208,6 +252,90 @@ enum OmniRanking {
         for c in commandHits.prefix(maxCommands) { add(.item(c)) }
         for f in input.files.prefix(maxFiles) { add(.item(f)) }
         return rows
+    }
+
+    /// Every page the query could mean, scored: the history pages, a home page for each site known only from deeper
+    /// pages or from what was typed, and the destinations the query has been learned to mean. Best first, one per page.
+    static func scorePages(_ ctx: OmniScoring.Context, history: [CommandCandidate], freshPages: Set<String>,
+                           now: Double) -> [OmniScoring.Scored] {
+        var out: [OmniScoring.Scored] = []
+        var have = Set<String>()
+        var hostGeneral: [String: Double] = [:], hostVisits: [String: Int] = [:], hostLast: [String: Double] = [:]
+        for h in history {
+            guard let u = h.url else { continue }
+            let host = host(u), g = Double(frecency(h, now: now)) / 100
+            have.insert(pageKey(u))
+            guard !host.isEmpty else { continue }
+            hostGeneral[host] = max(hostGeneral[host] ?? 0, g)
+            hostVisits[host, default: 0] += h.visits
+            hostLast[host] = max(hostLast[host] ?? 0, h.lastVisit)
+            if let sc = OmniScoring.score(h, strength: strength(ctx.pq, title: h.title, url: u), general: g, in: ctx) { out.append(sc) }
+        }
+        // A site's home page, when only its deeper pages (or only the typing) are known.
+        for host in Set(hostGeneral.keys).union(ctx.snapshot.domain.keys).sorted() where !host.isEmpty {
+            let root = "https://\(host)/", k = pageKey(root)
+            guard !have.contains(k), !freshPages.contains(k) else { continue }
+            let c = OmniScoring.rootCandidate(host: host, lastVisit: hostLast[host] ?? 0, visits: hostVisits[host] ?? 1)
+            let st = strength(ctx.pq, title: host, url: root)
+            if let sc = OmniScoring.score(c, strength: st, general: (hostGeneral[host] ?? 0) * 0.8, in: ctx) {
+                out.append(sc); have.insert(k)
+            }
+        }
+        // What the text has been learned to mean, even when nothing about it matches the text.
+        for (k, _) in ctx.association.sorted(by: { $0.key < $1.key }) where !have.contains(k) && !freshPages.contains(k) {
+            guard let url = ctx.snapshot.address[k] else { continue }
+            let c = OmniScoring.learnedCandidate(url: url)
+            if let sc = OmniScoring.score(c, strength: strength(ctx.pq, title: c.title, url: url), general: 0, in: ctx) {
+                out.append(sc); have.insert(k)
+            }
+        }
+        out.sort(by: OmniScoring.order)
+        var seen = Set<String>()
+        return out.filter { seen.insert($0.key).inserted }
+    }
+
+    /// The top hit from the learned scores: a site the query names (one word that starts its host) or a destination
+    /// the text has been learned to mean. A fresh tab on that site stands in for it (Switch to Tab). The previous top
+    /// site keeps the lead against a near-equal rival.
+    static func intentHit(_ lc: String, _ ctx: OmniScoring.Context, scored: [OmniScoring.Scored], freshTabs: [CommandCandidate],
+                          freshness: (CommandCandidate) -> Double, incumbentHost: String?, now: Double) -> CommandCandidate? {
+        let cfg = ctx.snapshot.config
+        let siteQuery = ctx.singleWord && !lc.contains(".")
+        let eligible = scored.filter { ($0.strength == 4 && siteQuery) || (ctx.association[$0.key] ?? 0) >= cfg.associationLead }
+        guard var best = eligible.min(by: OmniScoring.order) else { return nil }
+        if let inc = incumbentHost, best.host != inc,
+           let cur = eligible.filter({ $0.host == inc }).min(by: OmniScoring.order), best.total - cur.total < cfg.incumbentMargin {
+            best = cur
+        }
+        func site(_ t: CommandCandidate) -> Bool { !(t.url ?? "").hasPrefix("melon:") }
+        let byFresh = { (a: CommandCandidate, b: CommandCandidate) in
+            (freshness(a), -(a.mruRank ?? .max)) < (freshness(b), -(b.mruRank ?? .max)) }
+        // A tab on the winning site is where to go.
+        if let t = freshTabs.filter({ site($0) && host($0.url) == best.host }).max(by: byFresh) { return t }
+        // A fresh tab on another site the query starts, about as good a match, used lately.
+        if siteQuery, let t = freshTabs.filter({ site($0) && host($0.url).hasPrefix(lc) }).max(by: byFresh), freshness(t) >= 0.5,
+           let sc = OmniScoring.score(t, strength: 4, general: 0, in: ctx), sc.total + 0.1 * freshness(t) >= best.total {
+            return t
+        }
+        return best.candidate
+    }
+
+    /// The text the bar completes the query to, inline: the address of the top row, when that row is a page whose
+    /// host (or host and path) the query starts. The same row Return runs, so completion, Return and the first
+    /// result always agree. nil when there is nothing to complete (several words, a search, a query-string address).
+    static func completion(for query: String, top: OmniRow?) -> String? {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, !typed.contains(where: { $0.isWhitespace }), case .item(let c)? = top,
+              c.kind == .tab || c.kind == .history, let raw = c.url,
+              let comps = URLComponents(string: raw), ["http", "https"].contains(comps.scheme ?? ""), let h0 = comps.host,
+              (comps.query ?? "").isEmpty, comps.fragment == nil else { return nil }
+        let h = h0.lowercased().hasPrefix("www.") ? String(h0.lowercased().dropFirst(4)) : h0.lowercased()
+        var full = h + comps.path
+        if full.hasSuffix("/") { full.removeLast() }
+        let lc = typed.lowercased()
+        guard full.count > lc.count, full.lowercased().hasPrefix(lc) else { return nil }
+        // Keep what was typed as typed; the rest is the address's.
+        return typed + full.dropFirst(typed.count)
     }
 
     private static func same(_ s: String) -> String { words(s.lowercased()).joined(separator: " ") }
