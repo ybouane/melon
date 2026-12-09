@@ -491,3 +491,104 @@ private final class Counter: @unchecked Sendable {
         #expect(elapsed < 5)
     }
 }
+
+// MARK: - Uploads, streaming reads, suggestions
+
+/// A Core that assembles `fs.uploadChunk` pieces (or takes `fs.upload` whole when it has no chunks).
+private final class FakeUploads: RemoteSession, @unchecked Sendable {
+    let environmentId = UUID().uuidString
+    var chunks: Bool
+    private let lock = NSLock()
+    private(set) var files: [String: Data] = [:]
+    private var parts: [String: Data] = [:]
+    private(set) var methods: [String] = []
+
+    init(chunks: Bool = true) { self.chunks = chunks }
+
+    func call(_ method: String, _ params: JSON) async throws -> JSON {
+        let path = params["path"]?.string ?? ""
+        let data = Data(base64Encoded: params["dataBase64"]?.string ?? "") ?? Data()
+        return try lock.withLock {
+            methods.append(method)
+            switch method {
+            case "fs.uploadChunk" where chunks:
+                let off = Int(params["offset"]?.number ?? -1)
+                var part = off == 0 ? Data() : (parts[path] ?? Data())
+                guard off == part.count else { throw MelonKitError.server(code: "invalid_params", message: "gap") }
+                part.append(data)
+                if params["final"] == .bool(true) { files[path] = part; parts[path] = nil } else { parts[path] = part }
+                return ["bytes": .number(Double(part.count))]
+            case "fs.upload":
+                files[path] = data
+                return .null
+            default:
+                throw MelonKitError.server(code: "not_found", message: "no handler for method: \(method)")
+            }
+        }
+    }
+
+    func events() -> AsyncStream<RemoteEvent> { AsyncStream { $0.finish() } }
+    func terminal(spaceId: String, sid: String?, cols: Int, rows: Int, resize: Bool) async throws -> TerminalStream {
+        throw MelonKitError.notImplemented("terminal")
+    }
+}
+
+@Suite struct FileUploadTests {
+    private func source(_ n: Int) throws -> (URL, Data) {
+        let d = Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        let u = FileManager.default.temporaryDirectory.appending(path: "melon-up-\(UUID().uuidString).bin")
+        try d.write(to: u)
+        return (u, d)
+    }
+
+    @Test func uploadsInPiecesWithProgress() async throws {
+        let (src, data) = try source(1_300_001)
+        let core = FakeUploads()
+        let seen = Counter()
+        try await FileUploader(session: core, chunkSize: 256 * 1024).upload(src, spaceId: "s", to: "docs/a.bin") { seen.set($0) }
+        #expect(core.files["docs/a.bin"] == data)
+        #expect(seen.value == Int64(data.count))
+        #expect(core.methods.allSatisfy { $0 == "fs.uploadChunk" })
+        #expect(core.methods.count == 5)
+    }
+
+    @Test func anEmptyFileIsOnePiece() async throws {
+        let (src, _) = try source(0)
+        let core = FakeUploads()
+        try await FileUploader(session: core).upload(src, spaceId: "s", to: "empty.txt")
+        #expect(core.files["empty.txt"] == Data())
+    }
+
+    @Test func olderCoresTakeTheWholeFile() async throws {
+        let (src, data) = try source(70_000)
+        let core = FakeUploads(chunks: false)
+        try await FileUploader(session: core, chunkSize: 16 * 1024).upload(src, spaceId: "s", to: "a.bin")
+        #expect(core.files["a.bin"] == data)
+        #expect(core.methods == ["fs.uploadChunk", "fs.upload"])
+    }
+
+    @Test func freeNamesNumberLikeFinder() {
+        #expect(FileUploader.freeName("IMG_1.HEIC", in: "", taken: ["README.md"]) == "IMG_1.HEIC")
+        #expect(FileUploader.freeName("photo.jpg", in: "docs", taken: ["photo.jpg", "Photo 2.jpg"]) == "docs/photo 3.jpg")
+        #expect(FileUploader.freeName("notes", in: ".", taken: ["notes"]) == "notes 2")
+    }
+
+    @Test func rangeReadsAPieceForStreaming() async throws {
+        let data = Data((0..<100_000).map { UInt8(truncatingIfNeeded: $0) })
+        let core = FakeFiles(bytes: data)
+        let f = RemoteFile(spaceId: "s", path: "v.mp4", size: Int64(data.count), mtime: 1)
+        let piece = try await FileDownloader(session: core).range(f, offset: 99_000, length: 4096)
+        #expect(piece == data.subdata(in: 99_000..<100_000))
+        let old = FakeFiles(bytes: data, ranges: false)
+        await #expect(throws: FileTransferError.self) { try await FileDownloader(session: old).range(f, offset: 0, length: 10) }
+    }
+
+    @Test func suggestionsPutTheSameNameFirst() {
+        let found = ["src/limit.ts", "web/limit.tsx", "docs/limit.md", "src/limiter.ts", "old/src/limit.ts"]
+        #expect(FileSuggestions.sameName(missing: "/home/me/proj/ios/src/limit.ts", found: found)
+                == ["src/limit.ts", "old/src/limit.ts", "web/limit.tsx", "docs/limit.md"])
+        #expect(FileSuggestions.sameName(missing: "./src/limit.ts", found: found).first == "old/src/limit.ts")
+        #expect(FileSuggestions.query(for: "a/b/limit.ts") == "limit")
+        #expect(FileSuggestions.query(for: ".env") == ".env")
+    }
+}

@@ -68,6 +68,20 @@ public final class FileDownloader: Sendable {
         return try await readWhole(file).prefix(count)
     }
 
+    /// `length` bytes from `offset` (fewer at the end of the file), for streaming a video while it plays. Throws
+    /// `tooLargeForServer` on an older Core without `fs.readRange`.
+    public func range(_ file: RemoteFile, offset: Int64, length: Int64) async throws -> Data {
+        guard RangeSupport.shared.get(session.environmentId) != false else { throw FileTransferError.tooLargeForServer(limit: Self.wholeFileLimit) }
+        do {
+            let (data, _) = try await readRange(file, offset: offset, length: length)
+            RangeSupport.shared.set(session.environmentId, true)
+            return data
+        } catch where Self.isMissingMethod(error) {
+            RangeSupport.shared.set(session.environmentId, false)
+            throw FileTransferError.tooLargeForServer(limit: Self.wholeFileLimit)
+        }
+    }
+
     /// Download the whole file to `destination` (replaced). `progress` gets the bytes received so far.
     public func download(_ file: RemoteFile, to destination: URL, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
         let fm = FileManager.default

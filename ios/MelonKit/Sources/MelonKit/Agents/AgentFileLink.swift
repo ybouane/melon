@@ -43,6 +43,12 @@ public enum AgentFileLink {
         return URL(string: "\(scheme):\(enc)")
     }
 
+    /// A link to `path` itself (a changed file's row), opened like the links in the agent's prose.
+    public static func url(forPath path: String) -> URL? {
+        let enc = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: ":#?"))) ?? path
+        return URL(string: "\(scheme):\(enc)")
+    }
+
     private static let commonExtensions: Set<String> = [
         "swift", "ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "md", "py", "rb", "go", "rs", "c", "h", "cc", "cpp", "hpp",
         "m", "mm", "java", "kt", "cs", "php", "html", "css", "scss", "yml", "yaml", "toml", "sh", "zsh", "sql", "txt",
