@@ -208,6 +208,8 @@ export type Command =
   | { type: "capture.cast"; page: PageId }
   | { type: "import.list" }
   | { type: "import.run"; index: number; items: ImportItem[]; profile: string }
+  /** What the Core read from another Chromium browser (import.chromiumRead), for the engine to write into the Space's profile. */
+  | { type: "import.write"; profile: string; data: ImportWrite }
   /** Whether Melon is the default browser (answered by "browser.default"); making it one opens Windows' settings. */
   | { type: "browser.default" | "browser.makeDefault" }
   /** Chromium's own preferences behind Settings ▸ General (answered by "prefs.state"). */
@@ -324,7 +326,7 @@ export type Event =
   | { type: "capture.recording"; on: boolean }
   | { type: "import.sources"; sources: ImportSource[] }
   | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
-  | { type: "import.done"; ok: boolean }
+  | { type: "import.done"; ok: boolean; reason?: "locked" | "timeout"; counts?: Partial<Record<ImportItem, number>> }
   | { type: "browser.default"; isDefault: boolean }
   /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
   | ({ type: "prefs.state" } & Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>)
@@ -367,6 +369,8 @@ export type Event =
   | { type: "core.status"; state: "starting" | "ready" | "restarting" | "failed"; attempt?: number; delay?: number; message?: string }
   /** Melon quit unexpectedly last time (a crash dump from the previous run), and a report can be sent. */
   | { type: "app.crashed"; id: string; process: string; message: string }
+  /** The browser's UI thread did not answer for `seconds` (the hang watchdog); `frames` are "module+0xoffset" lines, innermost first. */
+  | { type: "app.hang"; seconds: number; frames: string[] }
   /** The command line Melon started with (after the program), for the `--melon-*` launch hooks. */
   | { type: "launch"; args: readonly string[] }
   | {
@@ -462,6 +466,14 @@ export interface ImportSource {
   index: number;
   name: string;
   profile: string;
-  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other" | "arc";
+  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other" | "arc" | "chromium";
   items: ImportItem[];
+}
+
+/** Bookmarks, history and logins the Core read from a Chromium-family browser, for the engine's profile writer. */
+export interface ImportWrite {
+  name: string;
+  bookmarks?: { url: string; title: string; path: string[]; inToolbar: boolean; added: number }[];
+  history?: { url: string; title: string; visits: number; typed: number; last: number }[];
+  passwords?: { origin: string; action: string; usernameElement: string; username: string; passwordElement: string; password: string; realm: string }[];
 }

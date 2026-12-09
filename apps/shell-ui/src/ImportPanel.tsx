@@ -6,6 +6,7 @@
  */
 import type { Host, ImportItem, ImportSource } from "@melon/bridge";
 import { arcTabCount, loadArc, type ArcSidebar } from "./arcImport.js";
+import { callCore } from "./core.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
 import "./import-panel.css";
@@ -24,6 +25,18 @@ const ORDER: ImportItem[] = ["favorites", "history", "passwords", "search", "aut
 
 /** Arc, found by the Core (its sidebar file): one entry that brings its Spaces. */
 const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "arc", items: ["spaces"] };
+
+/** Chrome, Edge, Brave and the other Chromium browsers: the Core reads their folders, the engine writes (Chrome's importer has no reader for them). */
+const CHROMIUM_BASE = 1000;
+interface ChromiumFound {
+  browsers: { id: string; name: string; profiles: { id: string; name: string }[] }[];
+}
+interface ChromiumRead {
+  bookmarks?: unknown[];
+  history?: unknown[];
+  passwords?: unknown[];
+  passwordsSkipped?: { count: number; reason: string };
+}
 
 /** One browser: every profile Chrome's importer found for it. */
 interface Browser {
@@ -45,6 +58,7 @@ export interface ImportModel {
   available: ImportItem[];
   steps: Partial<Record<ImportItem, Step>>;
   status: string;
+  note: string;
   canImport: boolean;
   /** A kind's line with what the chosen browser holds ("3 Spaces, 24 tabs"), when it is known. */
   detail(k: ImportItem): string;
@@ -60,13 +74,34 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const [found, setSources] = useState<ImportSource[] | null>(null);
   const [arc, setArc] = useState<ArcSidebar | null>(null);
   useEffect(() => void loadArc(host).then(setArc), [host]);
-  const sources = found && (arc ? [ARC_SOURCE, ...found] : found);
+  const [chromium, setChromium] = useState<{ sources: ImportSource[]; ids: Map<number, { browser: string; profile: string; name: string }> }>({ sources: [], ids: new Map() });
+  useEffect(() => {
+    void callCore<ChromiumFound>(host, "spaces.importChromiumList", {}, 8000)
+      .then((r) => {
+        const sources: ImportSource[] = [];
+        const ids = new Map<number, { browser: string; profile: string; name: string }>();
+        for (const b of r.browsers ?? [])
+          for (const p of b.profiles) {
+            const index = CHROMIUM_BASE + sources.length;
+            sources.push({ index, name: b.name, profile: p.name, kind: "chromium", items: ["favorites", "history", "passwords"] });
+            ids.set(index, { browser: b.id, profile: p.id, name: b.name });
+          }
+        setChromium({ sources, ids });
+      })
+      .catch(() => undefined);
+  }, [host]);
+  // Chrome's importer reads the old (EdgeHTML) Edge under the same name: the new one replaces it.
+  const listed = found && [...found.filter((f) => !chromium.sources.some((c) => c.name === f.name && f.kind === "edge")), ...chromium.sources];
+  const sources = listed && (arc ? [ARC_SOURCE, ...listed] : listed);
+  const chromiumJob = useRef<{ items: ImportItem[] } | null>(null);
   const [name, setName] = useState<string>();
   const [chosen, setChosen] = useState<number | "all">("all");
   const [kinds, setKinds] = useState<Set<ImportItem>>(new Set());
   const [phase, setPhase] = useState<"choosing" | "running" | "done">("choosing");
   const [steps, setSteps] = useState<Partial<Record<ImportItem, Step>>>({});
   const [status, setStatus] = useState("");
+  // Why a run did not come over, when the engine said (Firefox open and holding its profile).
+  const [note, setNote] = useState("");
   const stepsRef = useRef(steps);
   stepsRef.current = steps;
   // The profiles still to import, one run at a time.
@@ -82,7 +117,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [found, arc]);
+  }, [found, arc, chromium]);
   const browser = browsers.find((b) => b.name === name) ?? browsers[0];
   const profiles = !browser ? [] : chosen === "all" ? browser.profiles : browser.profiles.filter((p) => p.index === chosen);
   const available = ORDER.filter((k) => profiles.some((p) => p.items.includes(k)));
@@ -113,6 +148,24 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     }
     const n = total.current - queue.current.length;
     setStatus(total.current > 1 ? `Profile ${n} of ${total.current}` : "Working…");
+    const from = chromium.ids.get(job.index);
+    if (from) {
+      chromiumJob.current = { items: job.items };
+      setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "running"])) }));
+      callCore<ChromiumRead>(host, "spaces.importChromiumRead", { browser: from.browser, profile: from.profile, kinds: job.items }, 120000)
+        .then((r) => {
+          if (r.passwordsSkipped?.reason === "app-bound") setNote(`${r.passwordsSkipped.count} passwords are protected by ${from.name} itself and can't be read from outside it. Export them from ${from.name} (Password manager ▸ Export) and import the file instead.`);
+          else if (r.passwordsSkipped) setNote(`${r.passwordsSkipped.count} passwords couldn't be decrypted (${r.passwordsSkipped.reason}).`);
+          host.send({ type: "import.write", profile, data: { name: from.name, bookmarks: r.bookmarks as never, history: r.history as never, passwords: r.passwords as never } });
+        })
+        .catch(() => {
+          chromiumJob.current = null;
+          setNote(`${from.name} could not be read.`);
+          setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "failed"])) }));
+          live.current.next();
+        });
+      return;
+    }
     host.send({ type: "import.run", index: job.index, items: job.items, profile });
   };
   const live = useRef({ next });
@@ -140,6 +193,11 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         if (e.item && e.phase === "item") setSteps((s) => ({ ...s, [e.item!]: "running" }));
         if (e.item && e.phase === "itemDone") setSteps((s) => ({ ...s, [e.item!]: "done" }));
       } else if (e.type === "import.done") {
+        if (e.reason === "locked") setNote("Firefox is open. Close it, then import again.");
+        else if (e.reason === "timeout") setNote("The import took too long and was stopped. Try again.");
+        const mine = chromiumJob.current;
+        chromiumJob.current = null;
+        if (mine && e.ok) setSteps((s) => ({ ...s, ...Object.fromEntries(mine.items.map((k) => [k, "done"])) }));
         if (!e.ok) setSteps((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v === "done" ? v : "failed"])));
         live.current.next();
       }
@@ -157,6 +215,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     available,
     steps,
     status,
+    note,
     canImport: phase === "choosing" && available.some((k) => kinds.has(k)),
     detail(k) {
       if (k === "spaces" && arc) {
@@ -189,6 +248,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       queue.current = profiles.map((p) => ({ index: p.index, items: want.filter((k) => p.items.includes(k)) })).filter((j) => j.items.length);
       total.current = queue.current.length;
       setSteps(Object.fromEntries(want.map((k) => [k, "waiting"])));
+      setNote("");
       setPhase("running");
       next();
     },
@@ -302,7 +362,7 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
         </span>
         <span>
           <b>{done ? `Brought over from ${m.browser?.name ?? ""}` : `Importing from ${m.browser?.name ?? ""}…`}</b>
-          <small>{done ? "Everything below is in Melon now." : m.status || "Working…"}</small>
+          <small>{done ? m.note || (Object.values(m.steps).includes("failed") ? "Some of it didn't come over." : "Everything below is in Melon now.") : m.status || "Working…"}</small>
         </span>
       </div>
       <div className="ip-card">

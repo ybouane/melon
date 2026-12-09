@@ -2257,6 +2257,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     const std::string name = String(command, "material");
     const Material material = name == "mica"       ? Material::kMica
                               : name == "mica-alt" ? Material::kMicaAlt
+  } else if (type == "import.write") {
+    // What the Core read from Chrome, Edge, Brave...: written with Chrome's own profile writer.
+    const base::DictValue* data = command.FindDict("data");
+    HostBrowser* host = HostFor(String(command, "profile"));
+    if (import_ && data && host && host->browser()) {
+      import_->Write(host->browser()->GetProfile(), *data);
+    }
                               : name == "none"     ? Material::kNone
                                                    : Material::kAcrylic;
     ApplyWindowMaterial(widget, material);
