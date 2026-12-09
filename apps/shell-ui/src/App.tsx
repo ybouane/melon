@@ -1208,8 +1208,15 @@ const PAGE_RADIUS = settings.pageCorners;
               if (recording) command({ type: "capture.stop", page: activeId ?? "" });
               else setCapture("record");
             }}
+            addExtension={(at) => {
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, [
+                { label: "Open Web Store", run: () => { setShowControls(false); openTab("https://chromewebstore.google.com", "tab"); } },
+                { label: "Load Unpacked Extension…", disabled: !activeId, run: () => { setShowControls(false); if (activeId) command({ type: "extension.loadUnpacked", page: activeId }); } },
+                { label: "Install from ID / URL…", disabled: !activeId, run: () => { setShowControls(false); if (activeId) prompts.askInstall(activeId); } },
+              ]);
+            }}
             more={(at) => {
-              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => command({ type: "extension.loadUnpacked", page: activeId }) : undefined, installFromId: activeId ? () => prompts.askInstall(activeId) : undefined }));
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => { setShowControls(false); command({ type: "extension.loadUnpacked", page: activeId }); } : undefined, installFromId: activeId ? () => { setShowControls(false); prompts.askInstall(activeId); } : undefined }));
             }}
             devtools={() => {
               setShowControls(false);

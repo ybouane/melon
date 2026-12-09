@@ -44,6 +44,8 @@ interface Props {
   nav?: { back(): void; forward(): void; reload(): void; canBack: boolean; canForward: boolean; loading: boolean };
   /** The ⋯ menu: extensions and history. */
   more(at: DOMRect): void;
+  /** The extensions row's "+" tile: Open Web Store / Load Unpacked / Install from ID (BrowserControls.addTile). */
+  addExtension(at: DOMRect): void;
 }
 
 /** The page controls, as macOS's BrowserControls: quick actions, extensions, the page, what the site may do. */
@@ -140,7 +142,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
             </button>
           ))
         )}
-        <button className="add" aria-label="Add extensions" title="Add extensions" onClick={props.openExtensions}>
+        <button className="add" aria-label="Add extensions" title="Add extensions" onClick={(e) => props.addExtension(e.currentTarget.getBoundingClientRect())}>
           <Icon name="plus" size={14} weight="medium" />
         </button>
       </div>
