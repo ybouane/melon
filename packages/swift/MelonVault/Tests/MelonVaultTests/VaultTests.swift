@@ -6,6 +6,22 @@ import XCTest
 /// The shared vectors (core/test/fixtures/vault-vectors.json, made by core/test/vault.test.ts) and the fail-closed
 /// cases a compromised cloud could try.
 final class VaultTests: XCTestCase {
+    // MARK: History, extensions, passwords and the device directory (core/test/fixtures/sync-extras-vectors.json)
+
+    func testSyncExtrasVectors() throws {
+        let v = try fixture("sync-extras-vectors.json")
+        let k = try XCTUnwrap(Keyring(json: try v.obj("keyring")))
+        for o in try XCTUnwrap(v["ids"]?.arrayValue) {
+            XCTAssertEqual(Vault.opaqueId(k, collection: try o.str("collection"), naturalKey: try o.str("naturalKey")), try o.str("id"))
+        }
+        for r in try XCTUnwrap(v["sealed"]?.arrayValue) {
+            let collection = try r.str("collection"), id = try r.str("id"), sealed = try r.obj("record")
+            let data = try XCTUnwrap(Vault.openRecord(k, collection: collection, id: id, record: sealed), "\(collection) opens")
+            XCTAssertEqual(data.canonical, try r.str("canonical"), "same canonical text as the Core")
+            XCTAssertEqual(try Vault.sealRecord(k, collection: collection, id: id, data: data, nonce: try b64u(sealed["n"]?.stringValue)).jsonValue, sealed)
+        }
+    }
+
     // MARK: Shared vectors
 
     func testSharedVectors() throws {

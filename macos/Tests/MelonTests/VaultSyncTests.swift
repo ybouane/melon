@@ -92,6 +92,24 @@ final class VaultSyncTests: XCTestCase {
         XCTAssertEqual(VaultLogic.recordId(keyring, collection: "spaces", naturalKey: "S1"), "S1")
     }
 
+    // MARK: The Windows/Linux Core's records (core/test/fixtures/sync-extras-vectors.json)
+
+    func testPasswordDigestMatchesTheCore() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("core/test/fixtures/sync-extras-vectors.json")
+        let v = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let k = try XCTUnwrap(Keyring(json: try XCTUnwrap(JSONValue.parse(Data(contentsOf: url)))["keyring"]!))
+        for f in try XCTUnwrap(v["storedForms"] as? [[String: Any]]) {
+            // Same JSON (the Mac's canonical text escapes "/" as "\\/", the Core's doesn't: both are plain JSON on the wire).
+            let mine = CloudSync.object(VaultLogic.storedForm(k, collection: "passwords", data: f["data"] as? String))
+            XCTAssertEqual(NSDictionary(dictionary: try XCTUnwrap(mine)), NSDictionary(dictionary: try XCTUnwrap(CloudSync.object(f["stored"] as? String))))
+        }
+        for r in try XCTUnwrap(v["sealed"] as? [[String: Any]]) {
+            let data = try XCTUnwrap(CloudSync.object(r["canonical"] as? String))
+            XCTAssertEqual(NSDictionary(dictionary: try XCTUnwrap(CloudSync.object(CloudSync.canonical(data)))), NSDictionary(dictionary: data), "the Mac reads and writes the same record")
+        }
+    }
+
     // MARK: What the state on disk keeps
 
     func testStoredFormDropsPasswordsButNoticesChanges() throws {
