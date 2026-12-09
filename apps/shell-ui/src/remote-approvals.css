@@ -360,3 +360,48 @@
 .ssh-alert-buttons button:disabled {
   opacity: 0.5;
 }
+
+/* An NSAlert follows the window, and a Light Space puts the window in the Aqua appearance (MainWindowController.swift:2433), so the
+   page alerts and Delete Space turn light with it. The SSH prompts stay dark (RemoteApprovals.swift:42 forces Dark Aqua). */
+.shell.light .ssh-alert.ns-alert,
+.shell.light .ssh-alert.sdd {
+  background: rgb(246 246 246 / 92%);
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 8%),
+    0 20px 50px rgb(0 0 0 / 28%);
+  color: rgb(0 0 0 / 88%);
+  color-scheme: light;
+}
+.shell.light .ssh-alert.ns-alert .ssh-alert-icon,
+.shell.light .ssh-alert.sdd .ssh-alert-icon {
+  color: rgb(0 0 0 / 55%);
+}
+.shell.light .ssh-alert.ns-alert input {
+  background: rgb(255 255 255 / 90%);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%);
+}
+.shell.light .ssh-alert.ns-alert .ssh-alert-buttons button:not(.default),
+.shell.light .ssh-alert.sdd .ssh-alert-buttons button:not(.default) {
+  background: rgb(0 0 0 / 7%);
+}
+.shell.light .ssh-alert.ns-alert .ssh-alert-buttons button:not(.default):not(:disabled):hover,
+.shell.light .ssh-alert.sdd .ssh-alert-buttons button:not(.default):not(:disabled):hover {
+  background: rgb(0 0 0 / 12%);
+}
+.shell.light .ssh-alert.sdd .sdd-fact {
+  color: rgb(0 0 0 / 60%);
+}
+.shell.light .ssh-alert.sdd .sdd-fact.strong {
+  color: rgb(0 0 0 / 88%);
+}
+.shell.light .ssh-alert.sdd .sdd-notes {
+  background: rgb(0 0 0 / 4%);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 10%);
+}
+.shell.light .ssh-alert.sdd .sdd-note + .sdd-note {
+  border-top-color: rgb(0 0 0 / 10%);
+}
+.shell.light .ssh-alert.sdd .sdd-note-icon,
+.shell.light .ssh-alert.sdd .sdd-note-text small {
+  color: rgb(0 0 0 / 50%);
+}
