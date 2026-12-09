@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -54,15 +55,32 @@ void NoteCrash(int sig, siginfo_t* info, void* context) {
   static volatile sig_atomic_t noted = 0;
   if (!noted && g_file[0]) {
     noted = 1;
-    // Where the fault was: the address the signal came from for a bad access, else the program counter is not at hand here,
-    // so the module of the faulting address (or this handler's caller) is what is named.
+    // Where the fault was: the instruction that faulted (the program counter in the signal's context), else the address the
+    // signal came from.
     void* where = info ? info->si_addr : nullptr;
+    if (context) {
+      const ucontext_t* uc = static_cast<const ucontext_t*>(context);
+#if defined(__aarch64__)
+      where = reinterpret_cast<void*>(uc->uc_mcontext.pc);
+#elif defined(__x86_64__)
+      where = reinterpret_cast<void*>(uc->uc_mcontext.gregs[REG_RIP]);
+#endif
+    }
     Dl_info dl = {};
     const char* module = "unknown";
     unsigned long long offset = 0;
     if (where && dladdr(where, &dl) && dl.dli_fname && dl.dli_fbase) {
       const char* slash = strrchr(dl.dli_fname, '/');
       module = slash ? slash + 1 : dl.dli_fname;
+      // The program's own name is Chromium's rewritten command line ("chrome --user-data-dir=..."): its first word only.
+      static char word[128];
+      size_t n = 0;
+      while (module[n] && module[n] != ' ' && n + 1 < sizeof(word)) {
+        word[n] = module[n];
+        ++n;
+      }
+      word[n] = 0;
+      module = word;
       offset = reinterpret_cast<unsigned long long>(where) - reinterpret_cast<unsigned long long>(dl.dli_fbase);
     }
     char line[400];
@@ -87,7 +105,6 @@ void NoteCrash(int sig, siginfo_t* info, void* context) {
   if (sig > 0 && sig < 32) {
     sigaction(sig, &g_previous[sig], nullptr);
   }
-  (void)context;
 }
 
 }  // namespace

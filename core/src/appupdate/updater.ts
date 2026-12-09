@@ -303,7 +303,9 @@ export class Updater {
     // The browser's own command line, so a restart opens it the way it was opened (its profile and Core folders included).
     let argv: string[] = [];
     try {
-      argv = readFileSync(`/proc/${parent}/cmdline`, "utf8").split("\0").filter(Boolean).slice(1);
+      // The shell hands its command line over (MELON_LAUNCH_ARGS, JSON): Chromium rewrites its own /proc/<pid>/cmdline with spaces.
+      const given = process.env.MELON_LAUNCH_ARGS ? (JSON.parse(process.env.MELON_LAUNCH_ARGS) as unknown) : null;
+      argv = Array.isArray(given) ? given.filter((a): a is string => typeof a === "string") : readFileSync(`/proc/${parent}/cmdline`, "utf8").split("\0").filter(Boolean).slice(1);
     } catch {
       /* not readable: it reopens with no arguments */
     }
@@ -354,7 +356,7 @@ export function shellJob(vars: Record<string, string>, args: string[]): string {
  */
 function launchDetachedLinux(script: string, job: string): void {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^MELON_(SOCK|EXIT_WITH_PARENT|APP_DIR|LOG_FILE|BLOCKLIST_FILE|ADBLOCK_FILE|CLOUD_.*|SHOT_DIR)$/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^MELON_(SOCK|EXIT_WITH_PARENT|APP_DIR|LOG_FILE|BLOCKLIST_FILE|ADBLOCK_FILE|CLOUD_.*|SHOT_DIR|LAUNCH_ARGS)$/.test(k)) delete env[k];
   const child = spawn("setsid", ["bash", script, job], { detached: true, stdio: "ignore", env });
   child.on("error", (e) => appendFileSync(join(dirname(script), "update-launch.log"), `setsid: ${e.message}\n`));
   child.unref();

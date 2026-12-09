@@ -37,10 +37,10 @@ start)
   PUB=$(cat /tmp/melon-e2e-pubkey)
   MELON_LINUX_HOME="$E/home" MELON_LINUX_ENV="MELON_RELEASE_PUBKEY=$PUB MELON_SHOT_DIR=/tmp/shots" LIN_E2E=1 \
     lin_ssh "pkill -u \$(id -u) -x chrome; true"
-  # run.sh starts apps/<name>/out/linux/chrome; this copy lives elsewhere, so start it by hand.
-  lin_ssh "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
+  # run.sh starts apps/<name>/out/linux/chrome; this copy lives elsewhere (outside the AppArmor profile's path, hence --no-sandbox), so start it by hand.
+  lin_ssh "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
     mkdir -p /tmp/shots $E/home; cd $E/melon
-    (MELON_RELEASE_PUBKEY=$PUB MELON_SHOT_DIR=/tmp/shots setsid nohup ./chrome --user-data-dir=$E/home --no-first-run --melon-home=$E/home/melon --remote-debugging-port=9222 >$E/chrome.log 2>&1 </dev/null &)
+    (MELON_RELEASE_PUBKEY=$PUB MELON_SHOT_DIR=/tmp/shots setsid nohup ./chrome --no-sandbox --user-data-dir=$E/home --no-first-run --melon-home=$E/home/melon --remote-debugging-port=9222 >$E/chrome.log 2>&1 </dev/null &)
     sleep 8; pgrep -a chrome | head -1 | cut -c1-120"
   "$LIN_TOOLS/tunnel.sh" ;;
 state)

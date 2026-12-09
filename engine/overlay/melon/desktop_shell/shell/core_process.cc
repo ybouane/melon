@@ -240,6 +240,18 @@ base::Process Launch(const std::string& pipe) {
   options.job_handle = ChildrenJob();
 #else
   set("MELON_EXIT_WITH_PARENT", text("1"));
+  // How Melon was started (its profile and Core folders): the self-updater reopens it the same way. /proc/<pid>/cmdline cannot
+  // say, Chromium rewrites its own with spaces.
+  {
+    base::ListValue launch;
+    const std::vector<std::string>& argv = base::CommandLine::ForCurrentProcess()->argv();
+    for (size_t i = 1; i < argv.size(); ++i) {
+      launch.Append(argv[i]);
+    }
+    if (std::optional<std::string> json = base::WriteJson(launch)) {
+      set("MELON_LAUNCH_ARGS", text(*json));
+    }
+  }
 #endif
   base::Process process = base::LaunchProcess(command, options);
   if (!process.IsValid()) {
