@@ -48,6 +48,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/client_view.h"
+#include "url/origin.h"
 #include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
 #include "components/viz/common/frame_sinks/copy_output_request.h"
@@ -243,12 +244,22 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
                                     content::MediaResponseCallback callback) override {
     blink::mojom::StreamDevicesSet set;
     set.stream_devices.emplace_back(blink::mojom::StreamDevices::New());
-    const bool ok = (request.video_type == blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE ||
-                     request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) &&
-                    !request.requested_video_device_ids.empty();
+    bool ok = (request.video_type == blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE ||
+               request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) &&
+              !request.requested_video_device_ids.empty();
     if (ok) {
-      set.stream_devices[0]->video_device =
-          blink::MediaStreamDevice(request.video_type, request.requested_video_device_ids[0], "Screen");
+      // What the page holds is the registry's stream id; the capture device wants the source it stands for (as Chrome's
+      // DesktopCaptureAccessHandler resolves it). Passing the raw id made the launch fail before any capturer existed.
+      const content::DesktopMediaID media_id = content::DesktopStreamsRegistry::GetInstance()->RequestMediaForStreamId(
+          request.requested_video_device_ids[0], request.render_process_id, request.render_frame_id,
+          url::Origin::Create(request.security_origin),
+          request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE ? content::kRegistryStreamTypeTab
+                                                                                      : content::kRegistryStreamTypeDesktop);
+      if (media_id.type == content::DesktopMediaID::TYPE_NONE) {
+        ok = false;
+      } else {
+        set.stream_devices[0]->video_device = blink::MediaStreamDevice(request.video_type, media_id.ToString(), "Screen");
+      }
     }
     std::move(callback).Run(set,
                             ok ? blink::mojom::MediaStreamRequestResult::OK
