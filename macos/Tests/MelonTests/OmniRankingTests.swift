@@ -94,7 +94,9 @@ final class OmniRankingTests: XCTestCase {
         // Not open: the most visited site wins, its shortest URL.
         XCTAssertEqual(titles("you").first, "history:YouTube")
         XCTAssertEqual(titles("gitl").first, "history:GitLab")
-        XCTAssertEqual(titles("mail").first, "history:Inbox - Gmail")
+        // Only a deep page is stored: the site's home page leads, the page follows.
+        XCTAssertEqual(titles("mail").first, "history:mail.google.com")
+        XCTAssertTrue(titles("mail").contains("history:Inbox - Gmail"))
     }
 
     func testOneLetterDoesNotMatchInsideWords() {

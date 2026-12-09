@@ -66,7 +66,7 @@ final class OmniSearch: ObservableObject {
     var discoversEngines = false
     /// What the bar has learned about where the user goes, as of when it opened (OmniIntentSnapshot): it doesn't change
     /// while typing, so results hold still.
-    var intent: OmniIntentSnapshot?
+    var intent: OmniIntentSnapshot = .empty
     /// Counts a navigation chosen in the bar (input typed, page, how). nil in a private window: nothing is learned there.
     var recordIntent: ((String, String, IntentSource) -> Void)?
 
