@@ -43,7 +43,16 @@
 #include "third_party/blink/public/common/mediastream/media_stream_request.h"
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/display/screen.h"
+#include "third_party/skia/include/core/SkCanvas.h"
+#include "third_party/skia/include/core/SkPaint.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
+#include "ui/base/cursor/cursor.h"
+#include "ui/base/cursor/mojom/cursor_type.mojom.h"
 #include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/views/widget/widget.h"
@@ -142,6 +151,71 @@ window.melonRecStop = () => {
 };
 send({ type: 'ready' });
 )";
+
+// The mouse pointer, which neither the compositor's output nor a copy of a page's surface carries: drawn over the picture where
+// it is (the macOS recorder shows it too). `area` is the picture's region in screen coordinates; the shape follows the cursor
+// the window last asked for (arrow, hand, text), drawn as vectors since the system cursor image is not reachable from here.
+SkBitmap WithPointer(const SkBitmap& source, const gfx::Rect& area, ui::mojom::CursorType type) {
+  const gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
+  if (source.drawsNothing() || area.IsEmpty() || !area.Contains(at)) {
+    return source;
+  }
+  SkBitmap bitmap;
+  bitmap.allocPixels(SkImageInfo::MakeN32Premul(source.width(), source.height()));
+  if (!source.readPixels(bitmap.pixmap(), 0, 0)) {
+    return source;
+  }
+  const float k = static_cast<float>(source.width()) / area.width();
+  const float u = std::max(1.f, k) * 1.25f;  // one unit of the shapes below, in pixels
+  SkCanvas canvas(bitmap);
+  canvas.translate((at.x() - area.x()) * k, (at.y() - area.y()) * k);
+  canvas.scale(u, u);
+  SkPaint fill, line;
+  fill.setAntiAlias(true);
+  fill.setColor(SK_ColorWHITE);
+  line.setAntiAlias(true);
+  line.setStyle(SkPaint::kStroke_Style);
+  line.setStrokeWidth(1.1f);
+  line.setStrokeJoin(SkPaint::kRound_Join);
+  line.setColor(SK_ColorBLACK);
+  SkPathBuilder shape;
+  switch (type) {
+    case ui::mojom::CursorType::kIBeam:
+      canvas.translate(0, -8);
+      line.setStrokeWidth(3.2f);
+      line.setColor(SkColorSetARGB(200, 255, 255, 255));
+      shape.moveTo(-3.5f, 0); shape.lineTo(3.5f, 0); shape.moveTo(0, 0); shape.lineTo(0, 16); shape.moveTo(-3.5f, 16); shape.lineTo(3.5f, 16);
+      { const SkPath path = shape.detach(); canvas.drawPath(path, line);
+      line.setStrokeWidth(1.3f);
+      line.setColor(SK_ColorBLACK);
+      canvas.drawPath(path, line); }
+      break;
+    case ui::mojom::CursorType::kHand: {
+      canvas.translate(-5, 0);
+      SkPathBuilder hand;
+      hand.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(4.f, 0.f, 3.2f, 10.f), 1.6f, 1.6f));
+      hand.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(4.f, 7.f, 12.f, 9.5f), 3.2f, 3.2f));
+      const SkPath path = hand.detach();
+      canvas.drawPath(path, fill);
+      canvas.drawPath(path, line);
+      break;
+    }
+    default:
+      shape.moveTo(0, 0); shape.lineTo(0, 16); shape.lineTo(3.8f, 12.6f); shape.lineTo(6.8f, 19.f); shape.lineTo(9.3f, 17.9f);
+      shape.lineTo(6.4f, 11.6f); shape.lineTo(11.3f, 11.6f); shape.close();
+      const SkPath path = shape.detach();
+      canvas.drawPath(path, fill);
+      canvas.drawPath(path, line);
+      break;
+  }
+  return bitmap;
+}
+
+ui::mojom::CursorType CursorOf(gfx::NativeWindow window) {
+  aura::WindowTreeHost* host = window ? window->GetHost() : nullptr;
+  const ui::Cursor cursor = host ? ui::Cursor(host->last_cursor()) : ui::Cursor();
+  return cursor.type();
+}
 
 std::string FileOf(const std::string& path) {
   return path.substr(0, path.find_first_of("?#"));
@@ -422,16 +496,20 @@ void ScreenRecorder::StartLinux(content::BrowserContext* context,
           auto request = std::make_unique<viz::CopyOutputRequest>(
               viz::CopyOutputRequest::ResultFormat::RGBA, viz::CopyOutputRequest::ResultDestination::kSystemMemory,
               base::BindOnce(
-                  [](base::OnceCallback<void(SkBitmap)> done, std::unique_ptr<viz::CopyOutputResult> result) {
+                  [](base::OnceCallback<void(SkBitmap)> done, base::WeakPtr<views::Widget> widget, gfx::Rect area,
+                     std::unique_ptr<viz::CopyOutputResult> result) {
                     SkBitmap bitmap;
                     if (result && !result->IsEmpty()) {
                       auto scoped = result->ScopedAccessSkBitmap();
                       bitmap.allocPixels(scoped.GetOutScopedBitmap().info());
                       scoped.GetOutScopedBitmap().readPixels(bitmap.pixmap(), 0, 0);
+                      if (widget) {
+                        bitmap = WithPointer(bitmap, area, CursorOf(widget->GetNativeWindow()));
+                      }
                     }
                     std::move(done).Run(std::move(bitmap));
                   },
-                  std::move(done)));
+                  std::move(done), widget, widget->client_view()->GetBoundsInScreen()));
           const gfx::Rect client = widget->client_view()->ConvertRectToWidget(widget->client_view()->GetLocalBounds());
           request->set_area(gfx::ScaleToEnclosingRect(client, compositor->device_scale_factor()));
           compositor->root_layer()->RequestCopyOfOutput(std::move(request));
@@ -448,10 +526,18 @@ void ScreenRecorder::StartLinux(content::BrowserContext* context,
           }
           view->CopyFromSurface(gfx::Rect(), gfx::Size(), base::Seconds(1),
                                 base::BindOnce(
-                                    [](base::OnceCallback<void(SkBitmap)> done, const content::CopyFromSurfaceResult& result) {
-                                      std::move(done).Run(result.has_value() ? result->bitmap : SkBitmap());
+                                    [](base::OnceCallback<void(SkBitmap)> done, base::WeakPtr<content::WebContents> contents,
+                                       const content::CopyFromSurfaceResult& result) {
+                                      if (!result.has_value() || !contents || !contents->GetRenderWidgetHostView()) {
+                                        std::move(done).Run(SkBitmap());
+                                        return;
+                                      }
+                                      // The pointer over the page, when it is inside it.
+                                      content::RenderWidgetHostView* view = contents->GetRenderWidgetHostView();
+                                      std::move(done).Run(WithPointer(result->bitmap, view->GetViewBounds(),
+                                                                      CursorOf(contents->GetTopLevelNativeWindow())));
                                     },
-                                    std::move(done)));
+                                    std::move(done), contents));
         },
         tab->GetWeakPtr());
   } else {

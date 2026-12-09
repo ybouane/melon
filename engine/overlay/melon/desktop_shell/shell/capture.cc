@@ -529,7 +529,10 @@ void Capture::StartRecording(const std::string& scope,
   record_page_ = page;
   record_tab_ = contents->GetWeakPtr();
   record_tint_.clear();
-  record_radius_ = scope == "window" && !widget->IsMaximized() ? 12 : 0;
+  // The window's 12 dip corners, in the recording's pixels (the compositor's scale), so the editor rounds exactly them.
+  record_radius_ = scope == "window" && !widget->IsMaximized() && !widget->IsFullscreen() && widget->GetCompositor()
+                       ? static_cast<int>(12 * widget->GetCompositor()->device_scale_factor() + 0.5f)
+                       : 0;
   if (camera) {
     const std::string* name = camera->FindString("camera");
     const std::string* mic = camera->FindString("mic");
@@ -812,3 +815,5 @@ void Capture::ShowError(const std::string& message) {
 }
 
 }  // namespace melon
+          LOG(INFO) << "[Melon] recording: camera file " << (path.empty() ? std::string("none (nothing was recorded)") : path.AsUTF8Unsafe());
+                         LOG(INFO) << "[Melon] recording: camera clip " << (cam.empty() ? "none" : cam);
