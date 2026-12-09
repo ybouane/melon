@@ -45,10 +45,13 @@ class Shell implements SyncHost {
       this.applied.push(c);
       if (this.skip(c)) continue;
       const col = c.collection;
-      const d = c.data;
+      const d = c.data ?? c.previous ?? null;
       const nk = !d ? undefined : col === "history" ? (d.url as string) : col === "extensions" ? `${d.profileId}:${d.extId}` : col === "passwords" ? passwordNaturalKey(d.profileId as string, d.origin as string, d.username as string) : (d.key as string);
-      if (d && nk) this.extras[col][nk] = d;
-      else if (!d) for (const [k, v] of Object.entries(this.extras[col])) if (this.idOf(col, k) === c.id) delete this.extras[col][k];
+      if (c.data && nk) this.extras[col][nk] = c.data;
+      else if (!c.data) {
+        assert.ok(col === "history" || col === "prefs" || c.previous, "a deleted extension or password says which one it was");
+        if (nk) delete this.extras[col][nk];
+      }
     }
     setImmediate(() => {
       this.service.sync.ack(changes);

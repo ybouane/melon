@@ -70,6 +70,8 @@ export interface RemoteChange {
   id: string;
   /** The record's new data, or null when it was deleted on another device. */
   data: RecordData | null;
+  /** What this device had agreed before, for a deleted extension or password (the record's id is opaque): enough to find it. */
+  previous?: RecordData;
   hlc: string;
   /** The device that wrote it (the HLC's device). */
   deviceId: string;

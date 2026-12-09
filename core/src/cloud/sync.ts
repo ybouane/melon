@@ -28,6 +28,8 @@ interface Rec {
 }
 interface PendingChange {
   data: string | null;
+  /** The agreed text before this change, kept for a deleted extension or password. */
+  previous?: string;
   hlc: string;
   deviceId: string;
 }
@@ -708,6 +710,7 @@ export class CloudSync {
       if (o && o.hlc >= hlc) continue;
       if (r.deviceId === me && b?.hlc === hlc) continue;
       const text = data ? canon(data) : null;
+      const previous = text === null && (col === "extensions" || col === "passwords") ? (b?.data ?? undefined) : undefined;
       // A password is kept on disk without its password: the base holds its digest, the pending change the sealed record.
       this.state.base[key] = { data: storedForm(this.keyring, col, text), hlc };
       delete this.state.outbox[key];
@@ -715,7 +718,7 @@ export class CloudSync {
       if (mine !== undefined) this.keptAfterApply.set(key, mine);
       if (text === null) this.lastLocal.delete(key);
       const sealed = col === "passwords" && text !== null && isSealed(r.sealed) ? (r.sealed as SealedRecord) : null;
-      pending[key] = { data: sealed ? canon(sealed) : text, hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
+      pending[key] = { data: sealed ? canon(sealed) : text, ...(previous ? { previous } : {}), hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
       any = true;
     }
     if (any) {
@@ -741,7 +744,8 @@ export class CloudSync {
         if (!plain || typeof plain !== "object") continue;
         data = plain as RecordData;
       }
-      list.push({ collection: collection as SyncCollection | ExtraCollection, id, data, hlc: p.hlc, deviceId: p.deviceId });
+      const previous = p.previous ? parse(p.previous) : null;
+      list.push({ collection: collection as SyncCollection | ExtraCollection, id, data, ...(previous ? { previous } : {}), hlc: p.hlc, deviceId: p.deviceId });
     }
     const up = list.filter((c) => c.data !== null).sort((a, b) => order(a.collection) - order(b.collection));
     const del = list.filter((c) => c.data === null).sort((a, b) => order(b.collection) - order(a.collection));
