@@ -55,6 +55,9 @@ final class ScriptedTour: XCTestCase {
                 } else if case let b = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[arg], b.waitForExistence(timeout: 2) {
                     b.tap()   // a system alert (notifications, location…) over the app
                 } else { log.append("  !! not found: \(arg)") }
+            case "longpress":
+                // A context menu: press and hold an element.
+                if let e = element(arg) { e.press(forDuration: 1.0) } else { log.append("  !! not found: \(arg)") }
             case "doubletap":
                 if let e = element(arg) { e.doubleTap() } else { log.append("  !! not found: \(arg)") }
             case "tapat":

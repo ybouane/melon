@@ -70,6 +70,12 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             ]
         case "fs.stat":
             return DemoFiles.stat(params["path"]?.string ?? "")
+        case "search.files":
+            return .array(DemoFiles.allPaths.map { .string($0) })
+        case "fs.uploadChunk":
+            DemoFiles.receive(params["path"]?.string ?? "", Data(base64Encoded: params["dataBase64"]?.string ?? "") ?? Data(),
+                              offset: Int(params["offset"]?.number ?? 0))
+            return ["bytes": 0]
         case "notes.list":
             return [["id": "/Notes/Ideas.md", "path": "/Notes/Ideas.md", "title": "Ideas", "links": [], "mtime": 1_700_000_000_000],
                     ["id": "/Notes/Mobile.md", "path": "/Notes/Mobile.md", "title": "Mobile", "links": ["Ideas"], "mtime": 1_700_000_000_000]]

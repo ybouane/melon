@@ -1,3 +1,4 @@
+import os
 import UIKit
 import MelonKit
 
@@ -7,8 +8,10 @@ nonisolated enum DemoFiles {
     static func tree(_ dir: String) -> JSON {
         switch dir {
         case "", ".":
-            return [dirEntry("Sources"), dirEntry("web"), dirEntry("docs"),
-                    entry("README.md"), entry("logo.png"), entry("package.json")]
+            let files: [JSON] = [dirEntry("Sources"), dirEntry("web"), dirEntry("docs"),
+                                 entry("README.md"), entry("logo.png"), entry("package.json")]
+            let sent = uploads.withLock { Array($0.keys) }.filter { !$0.contains("/") }.sorted().map { entry($0) }
+            return .array(files + (video == nil ? [] : [entry("clip.mp4")]) + sent)
         case "Sources":
             return [entry("Sources/TabStrip.swift")]
         case "web":
@@ -30,12 +33,36 @@ nonisolated enum DemoFiles {
         }
     }
 
+    /// A video from the Mac to try the player with (`MELON_DEMO_VIDEO=/path/clip.mp4`), shown as `clip.mp4`.
+    static let video: Data? = ProcessInfo.processInfo.environment["MELON_DEMO_VIDEO"].flatMap {
+        try? Data(contentsOf: URL(filePath: $0), options: .alwaysMapped)
+    }
+
+    /// Files uploaded from the phone during the demo.
+    private static let uploads = OSAllocatedUnfairLock<[String: Data]>(initialState: [:])
+
+    static func receive(_ path: String, _ piece: Data, offset: Int) {
+        uploads.withLock { u in
+            var d = offset == 0 ? Data() : (u[path] ?? Data())
+            d.append(piece)
+            u[path] = d
+        }
+    }
+
+    /// Every file, for `search.files` (a "Did you mean" for a missing one).
+    static let allPaths = ["Sources/TabStrip.swift", "web/SpaceCard.tsx", "docs/notes.md", "README.md", "logo.png",
+                           "package.json", "web/server/limit.ts"]
+
     static func data(_ path: String) -> Data? {
+        if let d = uploads.withLock({ $0[path] }) { return d }
         if path == "logo.png" { return png }
+        if path == "clip.mp4" { return video }
         return text(path).map { Data($0.utf8) }
     }
 
     static func stat(_ path: String) -> JSON {
+        // A link to a file that moved (`src/server/limit.ts` lives in web/ in the demo).
+        if path.hasSuffix("src/server/limit.ts") { return ["exists": false] }
         let size = data(path)?.count ?? 1200
         return ["exists": true, "kind": "file", "size": .number(Double(size)), "mtime": 1_700_000_000_000, "writable": true]
     }
