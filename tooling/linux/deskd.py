@@ -82,6 +82,11 @@ def handle(line):
     if c == "shot": shot(p[1])
     elif c == "move": move(p[1], p[2])
     elif c == "click": click(p[1], p[2], p[3] if len(p) > 3 else "left")
+    elif c == "mclick":  # mclick x y shift+alt [button]: a click with modifier keys held
+        ms = [MODS[m] for m in p[3].split("+") if m]
+        for m in ms: call("NotifyKeyboardKeysym", m, True)
+        click(p[1], p[2], p[4] if len(p) > 4 else "left")
+        for m in reversed(ms): call("NotifyKeyboardKeysym", m, False)
     elif c == "dblclick": click(p[1], p[2], "left", 2)
     elif c == "down": move(p[1], p[2]); button("left", True)
     elif c == "up": button("left", False)
