@@ -69,14 +69,20 @@ class ScreenRecorder {
 #if BUILDFLAG(IS_LINUX)
   // Linux: records through Chrome's own capture (a small page of the app asks for the stream and MediaRecorder writes it,
   // WebM): `scope` "tab" the page of `tab` (nothing to ask), "window" this window, "display" the screen (Wayland: the
-  // desktop's own picker asks once, as for any browser). `started` gets "" or why it couldn't start.
+  // desktop's own picker asks once, as for any browser). `system_audio` records the sound too (the tab's own for "tab", the
+  // system's output otherwise). `started` gets "" or why it couldn't start.
   void StartLinux(content::BrowserContext* context,
                   const std::string& scope,
                   content::WebContents* tab,
                   gfx::NativeWindow window,
                   const base::FilePath& path,
+                  bool system_audio,
                   base::OnceCallback<void(std::string error)> started);
 #endif
+  // The system's sound goes into the file too (Windows: WASAPI loopback of the default output, AAC on the video's clock; Linux:
+  // StartLinux takes it as an argument). Set before Start*.
+  // `app_only`: only Melon's own sound (a tab or window recording), where the system can tell it apart.
+  void SetSystemAudio(bool on, bool app_only = false);
   // When the first frame was taken (the camera's clip is placed against it).
   base::Time start_time() const { return start_time_; }
 
@@ -102,6 +108,8 @@ class ScreenRecorder {
   std::shared_ptr<std::atomic<bool>> stop_;
   base::FilePath path_;
   base::Time start_time_;
+  bool system_audio_ = false;
+  bool app_audio_ = false;
   base::WeakPtrFactory<ScreenRecorder> weak_factory_{this};
 };
 

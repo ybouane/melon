@@ -331,7 +331,8 @@ void Capture::Handle(const std::string& type,
     Shot(mode ? *mode : "viewport", command, page, contents);
   } else if (type == "capture.record") {
     const std::string* scope = command.FindString("scope");
-    StartRecording(scope ? *scope : "tab", page, contents, view, command.FindDict("camera"));
+    StartRecording(scope ? *scope : "tab", page, contents, view, command.FindDict("camera"),
+                   command.FindBool("systemAudio").value_or(false));
   } else if (type == "capture.stop") {
     StopRecording();
   } else if (type == "capture.cast") {
@@ -519,10 +520,12 @@ void Capture::StartRecording(const std::string& scope,
                              const std::string& page,
                              content::WebContents* contents,
                              views::View* view,
-                             const base::DictValue* camera) {
+                             const base::DictValue* camera,
+                             bool system_audio) {
   if (recorder_ || camera_) {
     return;
   }
+  record_audio_ = system_audio;
 #if BUILDFLAG(IS_WIN)
   views::Widget* widget = shell_->GetWidget();
   if (!widget) {
@@ -617,6 +620,7 @@ void Capture::RecordScreen(bool with_camera) {
   hud_ = std::make_unique<CaptureHud>(widget->GetNativeWindow(),
                                       base::BindRepeating(&Capture::StopRecording, weak_factory_.GetWeakPtr()));
   recorder_ = std::make_unique<ScreenRecorder>();
+  recorder_->SetSystemAudio(record_audio_, record_scope_ != "display");
   SendRecording(true);
   auto started = base::BindOnce(
       [](base::WeakPtr<Capture> self, std::string error) {
@@ -670,7 +674,7 @@ void Capture::RecordScreen(bool with_camera) {
   SendRecording(true);
   recorder_->StartLinux(
       record_tab_->GetBrowserContext(), record_scope_, record_tab_.get(),
-      widget->GetNativeWindow(), ScreenRecorder::NewPath(),
+      widget->GetNativeWindow(), ScreenRecorder::NewPath(), record_audio_,
       base::BindOnce(
           [](base::WeakPtr<Capture> self, std::string error) {
             if (!self || error.empty()) {

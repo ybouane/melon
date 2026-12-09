@@ -6,15 +6,23 @@
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
+#include <audioclient.h>
+#include <audioclientactivationparams.h>
 #include <mfreadwrite.h>
+#include <mmdeviceapi.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
 #include <utility>
 #include <vector>
 
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/logging.h"
 #include "base/path_service.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/bind_post_task.h"
@@ -40,6 +48,33 @@ constexpr int kMaxHeight = 2304;
 std::string Why(const char* what, HRESULT hr) {
   return base::StringPrintf("%s failed (0x%08lX)", what, static_cast<unsigned long>(hr));
 }
+
+// Waits for ActivateAudioInterfaceAsync (the process loopback is activated asynchronously).
+class ActivateHandler
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                          IActivateAudioInterfaceCompletionHandler,
+                                          Microsoft::WRL::FtmBase> {
+ public:
+  ActivateHandler() : done_(::CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+  ~ActivateHandler() override { ::CloseHandle(done_); }
+  IFACEMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation* operation) override {
+    HRESULT activated = E_FAIL;
+    ComPtr<IUnknown> unknown;
+    if (SUCCEEDED(operation->GetActivateResult(&activated, &unknown)) && SUCCEEDED(activated)) {
+      unknown.As(&client_);
+    }
+    ::SetEvent(done_);
+    return S_OK;
+  }
+  ComPtr<IAudioClient> Wait() {
+    ::WaitForSingleObject(done_, 5000);
+    return client_;
+  }
+
+ private:
+  HANDLE done_;
+  ComPtr<IAudioClient> client_;
+};
 
 }  // namespace
 
@@ -180,11 +215,261 @@ class ScreenRecorder::Worker {
 
   base::Time start_time() const { return start_wall_; }
 
+  // The system's sound goes into the file (set before Start*); `runner` and `stop` drive its polling.
+  void SetSystemAudio(bool on, bool app_only, scoped_refptr<base::SequencedTaskRunner> runner, std::shared_ptr<std::atomic<bool>> stop) {
+    audio_wanted_ = on;
+    app_audio_ = app_only;
+    runner_ = std::move(runner);
+    stop_ = std::move(stop);
+  }
+
  private:
   void Started() {
     start_ = base::TimeTicks::Now();
     start_wall_ = base::Time::Now();
     writing_ = true;
+    StartAudio();
+  }
+
+  // ---- System audio: WASAPI loopback of the default output, AAC in the same file on the video's clock ----
+
+  // Opens the loopback and adds its AAC stream to the writer (before BeginWriting). On any failure there is simply no sound:
+  // a machine with no output device still records its picture.
+  // Melon's own sound (every process of this program: the pages play from helper processes): Windows' process loopback. Null
+  // where it isn't there (before Windows 10 2004), and the output's loopback is used instead.
+  bool OpenProcessLoopback() {
+    AUDIOCLIENT_ACTIVATION_PARAMS params = {};
+    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    params.ProcessLoopbackParams.TargetProcessId = ::GetCurrentProcessId();
+    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    PROPVARIANT activation = {};
+    activation.vt = VT_BLOB;
+    activation.blob.cbSize = sizeof(params);
+    activation.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
+    ComPtr<ActivateHandler> handler = Microsoft::WRL::Make<ActivateHandler>();
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    // Looked up at run time (older Windows has no process loopback; the import library is not linked).
+    using ActivateFn = HRESULT(WINAPI*)(LPCWSTR, REFIID, PROPVARIANT*, IActivateAudioInterfaceCompletionHandler*,
+                                        IActivateAudioInterfaceAsyncOperation**);
+    HMODULE mmdevapi = ::LoadLibraryW(L"mmdevapi.dll");
+    ActivateFn activate = mmdevapi ? reinterpret_cast<ActivateFn>(::GetProcAddress(mmdevapi, "ActivateAudioInterfaceAsync"))
+                                   : nullptr;
+    if (!activate ||
+        FAILED(activate(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &activation, handler.Get(),
+                        &operation))) {
+      return false;
+    }
+    audio_client_ = handler->Wait();
+    if (!audio_client_) {
+      return false;
+    }
+    // The process loopback has no mix format to ask for: 48 kHz 16-bit stereo, converted by the engine.
+    WAVEFORMATEX format = {};
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = 2;
+    format.nSamplesPerSec = 48000;
+    format.wBitsPerSample = 16;
+    format.nBlockAlign = 4;
+    format.nAvgBytesPerSec = 48000 * 4;
+    audio_event_ = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (FAILED(audio_client_->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                         AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                         2'000'000, 0, &format, nullptr)) ||
+        FAILED(audio_client_->SetEventHandle(audio_event_)) || FAILED(audio_client_->GetService(IID_PPV_ARGS(&capture_)))) {
+      capture_.Reset();
+      audio_client_.Reset();
+      return false;
+    }
+    rate_ = 48000;
+    channels_ = 2;
+    bits_per_sample_ = 16;
+    float_ = false;
+    return true;
+  }
+
+  bool OpenDeviceLoopback() {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) {
+      return false;
+    }
+    ComPtr<IMMDevice> device;
+    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) {
+      LOG(WARNING) << "[Melon] recording: no audio output to record";
+      return false;
+    }
+    if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &audio_client_))) {
+      return false;
+    }
+    WAVEFORMATEX* format = nullptr;
+    if (FAILED(audio_client_->GetMixFormat(&format)) || !format) {
+      audio_client_.Reset();
+      return false;
+    }
+    rate_ = format->nSamplesPerSec;
+    channels_ = format->nChannels;
+    bits_per_sample_ = format->wBitsPerSample;
+    bool is_float = format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
+      // The sub-format GUID starts with the plain format tag (WAVE_FORMAT_IEEE_FLOAT = 3).
+      is_float = reinterpret_cast<WAVEFORMATEXTENSIBLE*>(format)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT;
+    }
+    float_ = is_float;
+    // 200 ms of buffer: the polling (every 10 ms, on the recorder's thread, between frames) has room to be late.
+    const HRESULT init = audio_client_->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2'000'000, 0,
+                                                   format, nullptr);
+    ::CoTaskMemFree(format);
+    // The AAC encoder takes 44.1 and 48 kHz; a 16-bit or float mix is converted below.
+    if (FAILED(init) || (rate_ != 44100 && rate_ != 48000) || (!float_ && bits_per_sample_ != 16 && bits_per_sample_ != 32) ||
+        FAILED(audio_client_->GetService(IID_PPV_ARGS(&capture_)))) {
+      LOG(WARNING) << "[Melon] recording: the audio output can't be recorded (" << Why("loopback", init) << ", " << rate_ << " Hz)";
+      capture_.Reset();
+      audio_client_.Reset();
+      return false;
+    }
+    return true;
+  }
+
+  void OpenAudio() {
+    if (!(app_audio_ && OpenProcessLoopback())) {
+      if (!OpenDeviceLoopback()) {
+        return;
+      }
+    }
+    ComPtr<IMFMediaType> out;
+    MFCreateMediaType(&out);
+    out->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    out->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
+    out->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    out->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate_);
+    out->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+    out->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 24000);  // 192 kbit/s
+    out->SetUINT32(MF_MT_AAC_PAYLOAD_TYPE, 0);
+    out->SetUINT32(MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
+    ComPtr<IMFMediaType> in;
+    MFCreateMediaType(&in);
+    in->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    in->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+    in->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    in->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate_);
+    in->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+    in->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+    in->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate_ * 4);
+    in->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+    if (FAILED(writer_->AddStream(out.Get(), &audio_stream_)) ||
+        FAILED(writer_->SetInputMediaType(audio_stream_, in.Get(), nullptr))) {
+      LOG(WARNING) << "[Melon] recording: the AAC encoder isn't available; recording without sound";
+      capture_.Reset();
+      audio_client_.Reset();
+      return;
+    }
+    audio_ok_ = true;
+  }
+
+  void StartAudio() {
+    if (!audio_ok_ || !audio_client_ || FAILED(audio_client_->Start())) {
+      audio_ok_ = false;
+      return;
+    }
+    audio_written_ = 0;
+    PollAudio();
+  }
+
+  // Drains what the loopback holds, writes it (silence where the output played nothing: a loopback delivers no packets then,
+  // and the clock must not stall), and asks to be called again in 10 ms.
+  void PollAudio() {
+    if (!writing_ || !audio_ok_ || (stop_ && stop_->load())) {
+      return;
+    }
+    UINT32 packet = 0;
+    while (SUCCEEDED(capture_->GetNextPacketSize(&packet)) && packet > 0) {
+      BYTE* data = nullptr;
+      UINT32 frames = 0;
+      DWORD flags = 0;
+      if (FAILED(capture_->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) {
+        break;
+      }
+      // Where the packet belongs on the recording's clock: it ends about now.
+      const int64_t now_frames = (base::TimeTicks::Now() - start_).InMicroseconds() * rate_ / 1'000'000;
+      const int64_t begins = now_frames - frames;
+      if (begins > audio_written_ + rate_ / 50) {
+        WriteAudioSilence(begins - audio_written_);
+      }
+      if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+        WriteAudioSilence(frames);
+      } else {
+        WriteAudioFrames(data, frames);
+      }
+      capture_->ReleaseBuffer(frames);
+    }
+    // Nothing is playing: silence up to now (less 30 ms, in case a packet is just about to come).
+    const int64_t due = (base::TimeTicks::Now() - start_).InMicroseconds() * rate_ / 1'000'000 - rate_ / 33;
+    if (due > audio_written_ + rate_ / 50) {
+      WriteAudioSilence(due - audio_written_);
+    }
+    runner_->PostDelayedTask(FROM_HERE,
+                             base::BindOnce(
+                                 [](Worker* self, std::shared_ptr<std::atomic<bool>> stop) {
+                                   if (!stop->load()) {
+                                     self->PollAudio();
+                                   }
+                                 },
+                                 base::Unretained(this), stop_),
+                             base::Milliseconds(10));
+  }
+
+  void WriteAudioSilence(int64_t frames) {
+    // Bounded: a long gap is written in pieces.
+    while (frames > 0) {
+      const int64_t n = std::min<int64_t>(frames, rate_);
+      std::vector<int16_t> zeros(static_cast<size_t>(n) * 2, 0);
+      SubmitAudio(zeros.data(), static_cast<UINT32>(n));
+      frames -= n;
+    }
+  }
+
+  // Converts the device's frames (float or integer, any number of channels) to 16-bit stereo and writes them.
+  void WriteAudioFrames(const BYTE* data, UINT32 frames) {
+    std::vector<int16_t> pcm(static_cast<size_t>(frames) * 2);
+    for (UINT32 i = 0; i < frames; ++i) {
+      for (int c = 0; c < 2; ++c) {
+        const int ch = channels_ == 1 ? 0 : c;
+        float v = 0;
+        const size_t at = static_cast<size_t>(i) * channels_ + ch;
+        if (float_) {
+          v = reinterpret_cast<const float*>(data)[at];
+        } else if (bits_per_sample_ == 16) {
+          v = reinterpret_cast<const int16_t*>(data)[at] / 32768.f;
+        } else {
+          v = reinterpret_cast<const int32_t*>(data)[at] / 2147483648.f;
+        }
+        pcm[static_cast<size_t>(i) * 2 + c] = static_cast<int16_t>(std::clamp(v, -1.f, 1.f) * 32767.f);
+      }
+    }
+    SubmitAudio(pcm.data(), frames);
+  }
+
+  void SubmitAudio(const int16_t* pcm, UINT32 frames) {
+    ComPtr<IMFMediaBuffer> buffer;
+    const DWORD bytes = frames * 4;
+    if (FAILED(MFCreateMemoryBuffer(bytes, &buffer))) {
+      return;
+    }
+    BYTE* dst = nullptr;
+    if (FAILED(buffer->Lock(&dst, nullptr, nullptr))) {
+      return;
+    }
+    memcpy(dst, pcm, bytes);
+    buffer->Unlock();
+    buffer->SetCurrentLength(bytes);
+    ComPtr<IMFSample> sample;
+    MFCreateSample(&sample);
+    sample->AddBuffer(buffer.Get());
+    sample->SetSampleTime(audio_written_ * 10'000'000 / rate_);
+    sample->SetSampleDuration(int64_t{frames} * 10'000'000 / rate_);
+    if (SUCCEEDED(writer_->WriteSample(audio_stream_, sample.Get()))) {
+      audio_written_ += frames;
+    }
   }
 
   // The file and its encoder, for frames `out_w_` × `height`.
@@ -236,6 +521,9 @@ class ScreenRecorder::Worker {
     hr = writer_->SetInputMediaType(stream_, in.Get(), nullptr);
     if (FAILED(hr)) {
       return Why("The video format", hr);
+    }
+    if (audio_wanted_) {
+      OpenAudio();
     }
     hr = writer_->BeginWriting();
     if (FAILED(hr)) {
@@ -312,6 +600,9 @@ class ScreenRecorder::Worker {
   // Finishes the file; "" when it is complete.
   std::string Finish() {
     writing_ = false;
+    if (audio_client_) {
+      audio_client_->Stop();
+    }
     std::string error;
     if (writer_) {
       if (frames_ == 0) {
@@ -327,7 +618,37 @@ class ScreenRecorder::Worker {
   }
 
  private:
+  // A ring that opens and thins where the mouse was pressed (the Mac recorder's click highlight), for 0.45 s.
+  void DrawClickRing(POINT origin) {
+    POINT at = {};
+    const bool down = ((::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON)) & 0x8000) != 0;
+    const base::TimeTicks now = base::TimeTicks::Now();
+    if (down && !was_down_ && ::GetCursorPos(&at)) {
+      click_at_ = at;
+      click_time_ = now;
+    }
+    was_down_ = down;
+    if (click_time_.is_null()) {
+      return;
+    }
+    const double t = (now - click_time_).InSecondsF() / 0.45;
+    if (t >= 1) {
+      click_time_ = base::TimeTicks();
+      return;
+    }
+    const int r = static_cast<int>(14 + 26 * t);
+    const int cx = click_at_.x - origin.x, cy = click_at_.y - origin.y;
+    HPEN pen = ::CreatePen(PS_SOLID, std::max(1, static_cast<int>(4 - 3 * t)), RGB(255, 214, 10));
+    HGDIOBJ old_pen = ::SelectObject(memory_, pen);
+    HGDIOBJ old_brush = ::SelectObject(memory_, ::GetStockObject(NULL_BRUSH));
+    ::Ellipse(memory_, cx - r, cy - r, cx + r, cy + r);
+    ::SelectObject(memory_, old_brush);
+    ::SelectObject(memory_, old_pen);
+    ::DeleteObject(pen);
+  }
+
   void DrawPointer(POINT origin) {
+    DrawClickRing(origin);
     CURSORINFO cursor = {sizeof(cursor)};
     if (!::GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING) || !cursor.hCursor) {
       return;
@@ -417,6 +738,12 @@ class ScreenRecorder::Worker {
   }
 
   void Release() {
+    capture_.Reset();
+    audio_client_.Reset();
+    if (audio_event_) {
+      ::CloseHandle(audio_event_);
+      audio_event_ = nullptr;
+    }
     if (pointer_dc_) {
       if (pointer_old_) {
         ::SelectObject(pointer_dc_, pointer_old_);
@@ -451,6 +778,25 @@ class ScreenRecorder::Worker {
       started_mf_ = false;
     }
   }
+
+  // System audio.
+  bool audio_wanted_ = false;
+  bool app_audio_ = false;
+  HANDLE audio_event_ = nullptr;
+  bool audio_ok_ = false;
+  scoped_refptr<base::SequencedTaskRunner> runner_;
+  std::shared_ptr<std::atomic<bool>> stop_;
+  ComPtr<IAudioClient> audio_client_;
+  ComPtr<IAudioCaptureClient> capture_;
+  DWORD audio_stream_ = 0;
+  UINT32 rate_ = 48000;
+  UINT32 channels_ = 2;
+  UINT32 bits_per_sample_ = 32;
+  bool float_ = true;
+  int64_t audio_written_ = 0;
+  bool was_down_ = false;
+  POINT click_at_ = {};
+  base::TimeTicks click_time_;
 
   HWND follow_ = nullptr;
   gfx::Point origin_;
@@ -577,6 +923,11 @@ void ScreenRecorder::PushTabFrame(const SkBitmap& frame, std::optional<gfx::Poin
   }
 }
 
+void ScreenRecorder::SetSystemAudio(bool on, bool app_only) {
+  system_audio_ = on;
+  app_audio_ = app_only;
+}
+
 void ScreenRecorder::Begin(
     base::OnceCallback<std::pair<std::string, base::Time>(Worker*,
                                                           scoped_refptr<base::SequencedTaskRunner>,
@@ -587,6 +938,7 @@ void ScreenRecorder::Begin(
       {base::MayBlock(), base::TaskPriority::USER_BLOCKING}, base::SingleThreadTaskRunnerThreadMode::DEDICATED);
   worker_ = std::make_unique<Worker>();
   stop_ = std::make_shared<std::atomic<bool>>(false);
+  worker_->SetSystemAudio(system_audio_, app_audio_, runner_, stop_);
   path_ = path;
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(std::move(start), worker_.get(), runner_, stop_),

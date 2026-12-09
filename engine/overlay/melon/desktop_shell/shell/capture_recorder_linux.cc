@@ -23,6 +23,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/sequence_bound.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/common/chrome_paths.h"
 #include "content/public/browser/browser_context.h"
@@ -49,7 +50,9 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "third_party/skia/include/core/SkRRect.h"
+#include "ui/aura/env.h"
 #include "ui/aura/window.h"
+#include "ui/events/event_constants.h"
 #include "ui/aura/window_tree_host.h"
 #include "ui/base/cursor/cursor.h"
 #include "ui/base/cursor/mojom/cursor_type.mojom.h"
@@ -63,6 +66,8 @@
 #include "components/viz/common/frame_sinks/copy_output_request.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/web_contents_media_capture_id.h"
+#include "media/audio/audio_device_description.h"
 #include <optional>
 #include <vector>
 #include "url/gurl.h"
@@ -80,13 +85,19 @@ constexpr char kHtml[] = R"(<!doctype html><html><head><meta charset="utf-8"></h
 constexpr char kJs[] = R"(const send = (m) => chrome.send('screenrec', [m]);
 // H.264 in MP4, like the other platforms' recordings (the editor decodes and exports from it).
 const TYPES = ['video/mp4;codecs=avc1', 'video/mp4'];
+// With sound: AAC if the build has an encoder, else Opus (the editor decodes both).
+const AUDIO_TYPES = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1,opus', ...TYPES];
 let recorder = null;
 let stream = null;
 let chain = Promise.resolve();
+// The system's sound (or the tab's), a stream of its own when the picture is not a capture stream.
+let audioTracks = [];
 const begin = (s) => {
   stream = s;
-  const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000 });
+  audioTracks.forEach((t) => { if (!s.getAudioTracks().includes(t)) s.addTrack(t); });
+  const types = s.getAudioTracks().length ? AUDIO_TYPES : TYPES;
+  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8000000, audioBitsPerSecond: 192000 });
   recorder.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
     const blob = e.data;
@@ -108,15 +119,39 @@ const begin = (s) => {
   recorder.start(1000);
   send({ type: 'started', at: Date.now() });
 };
-// A stream the browser registered (the screen).
-window.melonRecStart = async (id, kind) => {
+// A stream the browser registered (the screen), with the system's sound when asked (Chromium's loopback of the default
+// output's monitor, taken with the picture); if that cannot be had the picture is recorded without it.
+window.melonRecStart = async (id, kind, withAudio) => {
+  const video = { mandatory: { chromeMediaSource: kind, chromeMediaSourceId: id, maxFrameRate: 30 } };
   try {
-    begin(await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { mandatory: { chromeMediaSource: kind, chromeMediaSourceId: id, maxFrameRate: 30 } },
-    }));
+    let s = null;
+    if (withAudio) {
+      try {
+        s = await navigator.mediaDevices.getUserMedia({
+          audio: { mandatory: { chromeMediaSource: kind, chromeMediaSourceId: id } }, video });
+      } catch (e) {
+        send({ type: 'audio', ok: false, why: String((e && (e.name || e.message)) || e) });
+      }
+    }
+    // The registered id is single-use: after a failure with sound the browser registers a second one.
+    if (!s) {
+      if (withAudio) { send({ type: 'retry' }); return; }
+      s = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+    }
+    begin(s);
   } catch (e) {
     send({ type: 'error', why: String((e && (e.name || e.message)) || e) });
+  }
+};
+// The sound for a picture the browser reads itself (a tab, the window): the tab's own audio ('tab'), or the system's output.
+window.melonRecAudio = async (id, kind) => {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia(
+      kind === 'tab' ? { audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: id } } } : { audio: true });
+    audioTracks = s.getAudioTracks();
+    send({ type: 'audioready', ok: audioTracks.length > 0 });
+  } catch (e) {
+    send({ type: 'audioready', ok: false, why: String((e && (e.name || e.message)) || e) });
   }
 };
 // Frames the browser reads from the page or the window and hands over as JPEGs, drawn on a canvas that is recorded.
@@ -168,6 +203,27 @@ SkBitmap WithPointer(const SkBitmap& source, const gfx::Rect& area, ui::mojom::C
   const float k = static_cast<float>(source.width()) / area.width();
   const float u = std::max(1.f, k) * 1.25f;  // one unit of the shapes below, in pixels
   SkCanvas canvas(bitmap);
+  // A ring that opens and thins where the mouse was pressed (the Mac recorder's click highlight), for 0.45 s.
+  {
+    static bool was_down = false;
+    static base::TimeTicks click_time;
+    static gfx::Point click_at;
+    const bool down = (aura::Env::GetInstance()->mouse_button_flags() & (ui::EF_LEFT_MOUSE_BUTTON | ui::EF_RIGHT_MOUSE_BUTTON)) != 0;
+    if (down && !was_down) {
+      click_time = base::TimeTicks::Now();
+      click_at = at;
+    }
+    was_down = down;
+    const double t = click_time.is_null() ? 2 : (base::TimeTicks::Now() - click_time).InSecondsF() / 0.45;
+    if (t < 1) {
+      SkPaint ring;
+      ring.setAntiAlias(true);
+      ring.setStyle(SkPaint::kStroke_Style);
+      ring.setStrokeWidth(std::max(1.f, static_cast<float>(4 - 3 * t)) * std::max(1.f, k));
+      ring.setColor(SkColorSetARGB(static_cast<int>(255 * (1 - t * 0.6)), 255, 214, 10));
+      canvas.drawCircle((click_at.x() - area.x()) * k, (click_at.y() - area.y()) * k, (14 + 26 * t) * std::max(1.f, k), ring);
+    }
+  }
   canvas.translate((at.x() - area.x()) * k, (at.y() - area.y()) * k);
   canvas.scale(u, u);
   SkPaint fill, line;
@@ -247,12 +303,21 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
   using Grab = base::RepeatingCallback<void(base::OnceCallback<void(SkBitmap)>)>;
 
   // `grab`, when set, reads the pictures to record (a tab, the window); else `source` is a stream Chromium captures itself.
+  // `audio`: the system's sound is recorded too; `tab_audio` ids (process, frame) name the page whose own audio it is (a tab
+  // recording), else it is the system's output.
   Worker(content::BrowserContext* context,
          content::DesktopMediaID source,
          Grab grab,
+         bool audio,
+         std::pair<int, int> tab_audio,
          const base::FilePath& path,
          base::OnceCallback<void(std::string)> started)
-      : source_(source), grab_(std::move(grab)), path_(path), started_(std::move(started)) {
+      : source_(source),
+        grab_(std::move(grab)),
+        audio_(audio),
+        tab_audio_(tab_audio),
+        path_(path),
+        started_(std::move(started)) {
     writer_ = base::SequenceBound<Writer>(
         base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE}), path_);
     contents_ = content::WebContents::Create(content::WebContents::CreateParams(context));
@@ -283,17 +348,27 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
     if (!type) {
       return;
     }
-    if (*type == "ready" && grab_) {
-      pump_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps, base::BindRepeating(&Worker::Pump, base::Unretained(this)));
-    } else if (*type == "ready") {
-      // The stream the page may ask for: registered for this frame, once.
-      content::RenderFrameHost* frame = contents_->GetPrimaryMainFrame();
-      // A tab is read by tab capture (no prompt, the page's own pixels); the window and the screen by desktop capture.
-      const bool tab = source_.type == content::DesktopMediaID::TYPE_WEB_CONTENTS;
-      const std::string id = content::DesktopStreamsRegistry::GetInstance()->RegisterStream(
-          frame->GetProcess()->GetDeprecatedID(), frame->GetRoutingID(), frame->GetLastCommittedOrigin(), source_,
-          tab ? content::kRegistryStreamTypeTab : content::kRegistryStreamTypeDesktop);
-      web_ui_->CallJavascriptFunctionUnsafe("melonRecStart", base::Value(id), base::Value(tab ? "tab" : "desktop"));
+    if (*type == "ready") {
+      if (!grab_) {
+        StartStream(audio_);
+      } else if (audio_) {
+        // The sound first, so it is in the recording from its first frame; the pictures follow.
+        StartAudio();
+      } else {
+        StartPump();
+      }
+    } else if (*type == "audioready") {
+      if (!message->FindBool("ok").value_or(false)) {
+        const std::string* why = message->FindString("why");
+        LOG(WARNING) << "[Melon] recording: no system audio: " << (why ? *why : std::string("no audio track"));
+      }
+      StartPump();
+    } else if (*type == "retry") {
+      LOG(WARNING) << "[Melon] recording: system audio unavailable, recording the picture alone";
+      StartStream(false);
+    } else if (*type == "audio") {
+      const std::string* why = message->FindString("why");
+      LOG(WARNING) << "[Melon] recording: no system audio: " << (why ? *why : std::string("unknown"));
     } else if (*type == "started") {
       started_at_ = base::Time::FromMillisecondsSinceUnixEpoch(message->FindDouble("at").value_or(0));
       Started(std::string());
@@ -318,10 +393,19 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
                                     content::MediaResponseCallback callback) override {
     blink::mojom::StreamDevicesSet set;
     set.stream_devices.emplace_back(blink::mojom::StreamDevices::New());
-    bool ok = (request.video_type == blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE ||
-               request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) &&
-              !request.requested_video_device_ids.empty();
-    if (ok) {
+    const bool desktop_audio = request.audio_type == blink::mojom::MediaStreamType::GUM_DESKTOP_AUDIO_CAPTURE;
+    const bool tab_audio = request.audio_type == blink::mojom::MediaStreamType::GUM_TAB_AUDIO_CAPTURE;
+    const bool plain_audio = request.audio_type == blink::mojom::MediaStreamType::DEVICE_AUDIO_CAPTURE;
+    const bool has_video = request.video_type != blink::mojom::MediaStreamType::NO_SERVICE;
+    bool ok = true;
+    if (has_video) {
+      ok = (request.video_type == blink::mojom::MediaStreamType::GUM_DESKTOP_VIDEO_CAPTURE ||
+            request.video_type == blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) &&
+           !request.requested_video_device_ids.empty();
+    } else {
+      ok = desktop_audio || tab_audio || plain_audio;
+    }
+    if (ok && has_video) {
       // What the page holds is the registry's stream id; the capture device wants the source it stands for (as Chrome's
       // DesktopCaptureAccessHandler resolves it). Passing the raw id made the launch fail before any capturer existed.
       const content::DesktopMediaID media_id = content::DesktopStreamsRegistry::GetInstance()->RequestMediaForStreamId(
@@ -335,6 +419,16 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
         set.stream_devices[0]->video_device = blink::MediaStreamDevice(request.video_type, media_id.ToString(), "Screen");
       }
     }
+    if (ok && (desktop_audio || tab_audio || plain_audio)) {
+      if (tab_audio) {
+        // A tab's own sound: the browser has resolved the page (it substitutes the capture id for the device's).
+        set.stream_devices[0]->audio_device = blink::MediaStreamDevice(request.audio_type, "tab", "Tab audio");
+      } else {
+        // The system's sound: Chromium's loopback input (the default output's monitor through PulseAudio / PipeWire).
+        set.stream_devices[0]->audio_device = blink::MediaStreamDevice(
+            request.audio_type, media::AudioDeviceDescription::kLoopbackInputDeviceId, "System audio");
+      }
+    }
     std::move(callback).Run(set,
                             ok ? blink::mojom::MediaStreamRequestResult::OK
                                : blink::mojom::MediaStreamRequestResult::NOT_SUPPORTED,
@@ -345,6 +439,37 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
   }
 
  private:
+  void StartPump() {
+    pump_.Start(FROM_HERE, base::Seconds(1) / ScreenRecorder::kFps, base::BindRepeating(&Worker::Pump, base::Unretained(this)));
+  }
+
+  // The stream the page may ask for: registered for this frame, once.
+  void StartStream(bool with_audio) {
+    content::RenderFrameHost* frame = contents_->GetPrimaryMainFrame();
+    // A tab is read by tab capture (no prompt, the page's own pixels); the window and the screen by desktop capture.
+    const bool tab = source_.type == content::DesktopMediaID::TYPE_WEB_CONTENTS;
+    const std::string id = content::DesktopStreamsRegistry::GetInstance()->RegisterStream(
+        frame->GetProcess()->GetDeprecatedID(), frame->GetRoutingID(), frame->GetLastCommittedOrigin(), source_,
+        tab ? content::kRegistryStreamTypeTab : content::kRegistryStreamTypeDesktop);
+    web_ui_->CallJavascriptFunctionUnsafe("melonRecStart", base::Value(id), base::Value(tab ? "tab" : "desktop"),
+                                          base::Value(with_audio));
+  }
+
+  // The sound for the pictures read here: the recorded tab's own audio, or the system's output (the window).
+  void StartAudio() {
+    if (tab_audio_.second != 0) {
+      content::RenderFrameHost* frame = contents_->GetPrimaryMainFrame();
+      const content::DesktopMediaID tab_source(content::DesktopMediaID::TYPE_WEB_CONTENTS, content::DesktopMediaID::kNullId,
+                                               content::WebContentsMediaCaptureId(tab_audio_.first, tab_audio_.second));
+      const std::string id = content::DesktopStreamsRegistry::GetInstance()->RegisterStream(
+          frame->GetProcess()->GetDeprecatedID(), frame->GetRoutingID(), frame->GetLastCommittedOrigin(), tab_source,
+          content::kRegistryStreamTypeTab);
+      web_ui_->CallJavascriptFunctionUnsafe("melonRecAudio", base::Value(id), base::Value("tab"));
+    } else {
+      web_ui_->CallJavascriptFunctionUnsafe("melonRecAudio", base::Value(""), base::Value("system"));
+    }
+  }
+
   // One picture at a time, at the frame rate or slower: JPEG, to the page, which draws it.
   void Pump() {
     if (pending_ || !web_ui_ || done_) {
@@ -396,6 +521,8 @@ class ScreenRecorder::Worker : public content::WebContentsDelegate {
 
   content::DesktopMediaID source_;
   Grab grab_;
+  bool audio_ = false;
+  std::pair<int, int> tab_audio_;
   base::RepeatingTimer pump_;
   bool pending_ = false;
   base::FilePath path_;
@@ -453,6 +580,11 @@ class RecorderUIConfig : public content::WebUIConfig {
 }  // namespace
 
 ScreenRecorder::ScreenRecorder() = default;
+// Linux takes the sound as an argument of StartLinux.
+void ScreenRecorder::SetSystemAudio(bool on, bool app_only) {
+  system_audio_ = on;
+  app_audio_ = app_only;
+}
 ScreenRecorder::~ScreenRecorder() = default;
 
 // static
@@ -473,6 +605,7 @@ void ScreenRecorder::StartLinux(content::BrowserContext* context,
                                 content::WebContents* tab,
                                 gfx::NativeWindow window,
                                 const base::FilePath& path,
+                                bool system_audio,
                                 base::OnceCallback<void(std::string error)> started) {
   static bool registered = false;
   if (!registered) {
@@ -545,7 +678,13 @@ void ScreenRecorder::StartLinux(content::BrowserContext* context,
     return;
   }
   path_ = path;
-  worker_ = std::make_unique<Worker>(context, source, std::move(grab), path, base::BindOnce(
+  // A tab's own audio (that tab only); the window and the screen take the system's output.
+  std::pair<int, int> tab_audio(0, 0);
+  if (system_audio && scope == "tab" && tab) {
+    content::RenderFrameHost* frame = tab->GetPrimaryMainFrame();
+    tab_audio = {frame->GetProcess()->GetDeprecatedID(), frame->GetRoutingID()};
+  }
+  worker_ = std::make_unique<Worker>(context, source, std::move(grab), system_audio, tab_audio, path, base::BindOnce(
       [](base::WeakPtr<ScreenRecorder> self, base::OnceCallback<void(std::string)> started, std::string error) {
         if (self && error.empty()) {
           self->start_time_ = self->worker_->started_at();

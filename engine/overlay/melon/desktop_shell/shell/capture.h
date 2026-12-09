@@ -67,7 +67,8 @@ class Capture {
                       const std::string& page,
                       content::WebContents* contents,
                       views::View* view,
-                      const base::DictValue* camera);
+                      const base::DictValue* camera,
+                      bool system_audio);
   // The screen, once the camera records (or couldn't).
   void RecordScreen(bool with_camera);
   void GlassFrame();
@@ -89,6 +90,8 @@ class Capture {
   // The page being recorded (a tab recording shows it).
   base::WeakPtr<content::WebContents> record_tab_;
   std::string record_scope_;
+  // The system's sound goes into the recording too (the chooser's "Record system audio").
+  bool record_audio_ = false;
   // What is recorded, in screen pixels (a window's, where it was when it started).
   gfx::Rect record_rect_;
   int record_radius_ = 0;
