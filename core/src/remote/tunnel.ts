@@ -82,7 +82,8 @@ export async function ensureCloudflared(home: string, allowDownload = true): Pro
   const sys = onPath();
   if (sys) return sys;
   if (!allowDownload) throw new CloudflaredUnavailableError("cloudflared is not installed");
-  const asset = ASSETS[`${platform()}-${arch()}`];
+  // Cloudflare ships no Windows ARM64 build; the x64 one runs under Windows' own emulation there.
+  const asset = ASSETS[`${platform()}-${arch()}`] ?? (platform() === "win32" ? ASSETS["win32-x64"] : undefined);
   if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${platform()}-${arch()}; install it from https://github.com/cloudflare/cloudflared/releases`);
   const url = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset.name}`;
   logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
