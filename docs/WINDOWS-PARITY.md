@@ -582,7 +582,7 @@ macOS builds a tailored menu at E/melon_engine.mm:1572-1606; web-driven native t
 ### C-23 Add-extension "+" tile
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
 |---|---|---|---|---|---|
-| C-23.1 | Open Web Store / Load Unpacked Extension… / Install from ID / URL… | — | M/UI/BrowserControls.swift:205-209 | Missing | no "+" tile |
+| C-23.1 | Open Web Store / Load Unpacked Extension… / Install from ID / URL… | — | M/UI/BrowserControls.swift:205-209 | Done | the "+" tile opens Open Web Store / Load Unpacked / Install from ID / URL… (App.tsx `addExtension`) |
 
 ### C-24 Site-permission value menu
 | # | Item | Condition | Mac ref | Win status | Win ref / what's missing |
@@ -1622,3 +1622,10 @@ relink covers them.
   General, Space editor (buttons aligned), private window opening on the command bar, tab context menu, permission prompt, alerts,
   downloads, tab switcher, find, files/terminal/editor/git/agent tools. Not re-verified this round on Windows: extensions,
   split grid, drag and drop, autofill banners (covered by earlier batches).
+
+**Batch 19 - Audit, second pass (2026-12-09)**
+- DevTools in every dock position on the VM at 200 %: right (default), left, bottom and undocked (own "Developer Tools" window with the Melon icon), chosen from the front-end's own dock menu (`tooling/win/scenarios/dock-all.ps1`, 100 % coordinates; `dock-max.ps1` still uses 200 % physical coordinates and no longer lines up). Layouts follow the reserved bounds each time (`engine/build/out/win-run/chrome/20261208-195507-32088` left, `-195555-41628` bottom, `-195643-51120` undocked).
+- Save-password banner (`-195849-75927/shot-e01-save-banner.png`), a second window (`shot-e06-new-window-later.png`; the translucent page shows what is behind it, as acrylic does) and the split menu checked unchanged.
+- Fixed (shared): the Controls "+" tile opened chrome://extensions instead of the three-item menu; Install from ID / Load Unpacked were hidden behind the Controls popover; Settings > Advanced footer now has the Mac's full sentence (the Chromium settings trim exists on the desktop shell); a narrow split pane's address prompt no longer runs under its magnifier.
+- Core: switching the route in use off (Settings > Connections) now moves the open session to another enabled route; a remote `pty.kill` now reaches this device's views as `pty.exited` (`core/test/ssh.test.ts`). The tunnel row says why it is not up (download failed, Cloudflare unreachable after 25 s).
+- Not re-verified this pass on Windows: Little Melon, extension popup/side panel, file/link drag, light theme, Delete/Rename Space, SSH prompts, downloads UI, Shortcuts pane (shared code; Linux covered the shared ones listed in LINUX-PARITY.md).
