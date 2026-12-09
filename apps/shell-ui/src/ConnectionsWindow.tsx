@@ -715,6 +715,7 @@ function ThisComputer({ m }: { m: Model }) {
             ) : (
               <small className="cw-sec">
                 {t.state === "restarting" ? `Restarting the tunnel…${t.restarts > 0 ? ` (${t.restarts} restarts)` : ""}` : t.state === "starting" ? "Starting the tunnel…" : "Stopped"}
+                {t.error && (t.state === "starting" || t.state === "restarting") ? <span style={{ color: ORANGE }}> {t.error}</span> : null}
               </small>
             )}
             {t.state === "running" && t.url && (

@@ -174,7 +174,7 @@ export function Connections({ host }: { host: Host }) {
       <p className="note">Let your other devices reach this computer's Spaces, terminals and agents.</p>
       <label className="check">
         <input type="checkbox" checked={!!access?.settings.tunnel} onChange={(e) => void run("tunnel", "remote.access", { tunnel: e.target.checked }, 60_000)} />
-        Reachable from anywhere (secure tunnel){access?.tunnel?.state ? ` · ${access.tunnel.state}` : ""}
+        Reachable from anywhere (secure tunnel){access?.tunnel?.state ? ` · ${access.tunnel.state}` : ""}{access?.tunnel?.error && access.tunnel.state !== "running" ? ` (${access.tunnel.error})` : ""}
       </label>
       <label className="check">
         <input type="checkbox" checked={!!access?.settings.direct} onChange={(e) => void run("direct", "remote.access", { direct: e.target.checked }, 60_000)} />

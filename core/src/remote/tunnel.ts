@@ -86,7 +86,10 @@ export async function ensureCloudflared(home: string, allowDownload = true): Pro
   if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${platform()}-${arch()}; install it from https://github.com/cloudflare/cloudflared/releases`);
   const url = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset.name}`;
   logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
-  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) });
+  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) }).catch((e: Error) => {
+    const cause = (e.cause as { code?: string } | undefined)?.code ?? e.message;
+    throw new CloudflaredUnavailableError(`couldn't download cloudflared from github.com (${cause}); check the internet connection or install cloudflared`);
+  });
   if (!res.ok) throw new CloudflaredUnavailableError(`couldn't download cloudflared (HTTP ${res.status})`);
   const body = Buffer.from(await res.arrayBuffer());
   const digest = createHash("sha256").update(body).digest("hex");
@@ -264,6 +267,18 @@ export class QuickTunnel extends EventEmitter {
     };
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
+    // Still not registered after a while (cloudflared keeps retrying forever when its edge port is blocked): say why.
+    const slow = setTimeout(() => {
+      if (this.child !== child || this.status.state === "running" || this.status.error) return;
+      const lines = tail.split("\n").filter((l) => /ERR|error|fail|timeout/i.test(l));
+      const last = lines[lines.length - 1] ?? "";
+      const why = /7844|dial|i\/o timeout|no such host|network is unreachable|connection refused|TLS/i.test(last) || !last
+        ? "can't reach Cloudflare (its port 7844 may be blocked by a firewall or the network is offline)"
+        : last.replace(/^\S+\s+(ERR|INF)\s+/, "").slice(0, 140);
+      this.set({ ...this.status, error: why });
+    }, 25_000);
+    slow.unref?.();
+    child.once("exit", () => clearTimeout(slow));
     let gone = false;
     child.on("error", (e) => {
       this.set({ ...this.status, state: "error", error: `can't run cloudflared: ${e.message}` });
