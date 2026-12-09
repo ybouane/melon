@@ -408,6 +408,28 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
   const [sheet, setSheet] = useState<{ kind: "log" | "address"; env: Environment } | { kind: "rename"; device: Device } | null>(null);
   const [sshMenu, setSshMenu] = useState(false);
 
+  // A host whose key isn't known yet is shown with its fingerprints and trusted on the person's say-so (RemoteHostSetup's
+  // check/trust steps); the Core refuses it otherwise, and "not in known_hosts" alone gave nothing to act on.
+  async function connectSsh(h: string, installService: boolean) {
+    const name = h.trim();
+    const check = await callCore<{ ok: boolean; kind?: string }>(host, "ssh.check" as never, { host: name }, 45_000).catch(() => undefined);
+    if (check && !check.ok && check.kind === "host-key-unknown") {
+      const keys = await callCore<{ type: string; fingerprint: string }[]>(host, "ssh.hostKeys" as never, { host: name }, 20_000).catch(() => []);
+      setConfirm({
+        title: `Trust the host key of ${name}?`,
+        message: `${name} isn't in known_hosts yet.${keys.length ? ` It presents ${keys.map((k) => `${k.type} ${k.fingerprint}`).join(", ")}.` : ""} Only continue if that matches the server's own key (ssh-keygen -lf on the host).`,
+        action: "Trust and Connect",
+        run: () =>
+          void (async () => {
+            await callCore(host, "ssh.trust" as never, { host: name }, 45_000).catch((e: Error) => m.setError(e.message));
+            await m.addSsh(name, installService);
+          })(),
+      });
+      return;
+    }
+    await m.addSsh(name, installService);
+  }
+
   const used = m.environments.filter((e) => e.spaces?.length);
   const unused = m.environments.filter((e) => !e.spaces?.length);
   const card = (e: Environment) => (
@@ -512,7 +534,7 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                 <Btn
                   disabled={!ssh || m.busy.has("addSsh")}
                   onClick={() => {
-                    void m.addSsh(ssh, install);
+                    void connectSsh(ssh, install);
                     setSsh("");
                   }}
                 >
