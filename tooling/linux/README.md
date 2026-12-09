@@ -35,6 +35,7 @@ UTM VM) only runs and tests. Mirrors `tooling/win`.
 | `run.sh melon chrome [args]` | runs in the VM's GNOME session (sandbox on; `MELON_LINUX_NO_SANDBOX=1` opts out), takes shell pictures, returns logs |
 | `start.sh` / `shot.sh` / `drive.mjs` / `tunnel.sh` | start for driving, picture (menus included), CDP driver (`key , 2` = Ctrl+,; `MELON_CDP_URL=window=private` picks a window) |
 | `apparmor.sh` | once: lets the dev copy use user namespaces (Ubuntu 23.10+) |
+| `launcher.sh [install\|remove] [--favorite]` | desktop entry + icon (+ dock favourite) for the deployed build, so it starts from Activities like an installed browser |
 | `package.sh` | `.deb` + tarball from the staged program (`packaging/linux/`) |
 | `scenarios/*.sh` | `onboard.sh`, `surfaces.sh` (every shared surface), `glass.sh` (wallpaper glass + refresh) |
 
