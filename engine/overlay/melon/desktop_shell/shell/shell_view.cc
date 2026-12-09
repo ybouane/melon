@@ -1944,10 +1944,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     // extension of the Default not yet in the target is loaded from its folder there.
     const std::string target_id = String(command, "profile");
   } else if (base::StartsWith(type, "sync.")) {
-    // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Never in a
-    // private window.
+    // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Nothing of a
+    // private window is read or written, and it never answers (so nothing looks "read").
+    const bool allowed = role_ != WindowRole::kPrivate;
     const std::string profile_id = String(command, "profile");
-    Profile* target = role_ == WindowRole::kPrivate ? nullptr : SyncProfile(profile_, profile_id);
+    Profile* target = allowed ? SyncProfile(profile_, profile_id) : nullptr;
     const base::ListValue* items = command.FindList("items");
     const base::ListValue none;
     auto answer = [](base::WeakPtr<ShellView> self, const char* event, std::string profile, base::ListValue list) {
@@ -1955,7 +1956,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         self->SendEvent(EventOf(event).Set("profile", profile).Set("items", std::move(list)));
       }
     };
-    if (type == "sync.history.export") {
+    if (!allowed) {
+    } else if (type == "sync.history.export") {
       ExportHistory(target, std::clamp(command.FindInt("max").value_or(500), 1, 1000),
                     std::clamp(command.FindInt("days").value_or(30), 1, 365), &history_tracker_,
                     base::BindOnce(answer, weak_factory_.GetWeakPtr(), "sync.history", profile_id));

@@ -6,6 +6,7 @@ import { callCore } from "./core.js";
 import type { Space } from "./spaces.js";
 import { applyIncoming, legacyFields, locationOf } from "./spaceLocation.js";
 import { SyncExtras } from "./syncExtras.js";
+import { IS_PRIVATE, WINDOW_ROLE } from "./windowRole.js";
 import { toolFor, toolURL, type ToolKind } from "./tools.js";
 
 interface Change {
@@ -191,7 +192,8 @@ export function useCloudSync(
   reloadSpaces: () => Promise<void>,
 ) {
   const { status } = useCloudStatus(host, 5000);
-  const on = !!status?.signedIn;
+  // A private window is off the record: nothing in it is ever synced. Only the first window reads and writes the extras.
+  const on = !!status?.signedIn && !IS_PRIVATE;
   const latest = useRef({ tabs, spaces });
   const me = useRef<string | undefined>(undefined);
   me.current = status?.deviceId ?? undefined;
@@ -202,10 +204,10 @@ export function useCloudSync(
   const pushRef = useRef<() => unknown>(() => undefined);
   const extras = useMemo(() => new SyncExtras(host, () => void pushRef.current()), [host]);
   const push = () =>
-    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces), ...extras.snapshot(latest.current.spaces) }, 10_000).catch(() => undefined);
+    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces), ...(WINDOW_ROLE === "primary" ? extras.snapshot(latest.current.spaces) : {}) }, 10_000).catch(() => undefined);
   pushRef.current = push;
   useEffect(() => {
-    if (!on) return;
+    if (!on || WINDOW_ROLE !== "primary") return;
     extras.start();
     extras.refresh(latest.current.spaces, true);
     const timer = setInterval(() => extras.refresh(latest.current.spaces), 5000);
