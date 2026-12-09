@@ -1268,10 +1268,10 @@ const PAGE_RADIUS = settings.pageCorners;
             if (mode === "element") command({ type: "page.focus", page: activeId });
             setTimeout(() => command({ type: "capture.shot", page: activeId, mode, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 120);
           }}
-          record={(scope, camera) => {
+          record={(scope, camera, systemAudio) => {
             setCapture(null);
             setFlatTab(scope === "tab");
-            setTimeout(() => command({ type: "capture.record", page: activeId, scope, context: { spaceId: tabs.space, theme: toolThemeFor(space) }, ...(camera ? { camera } : {}) }), 120);
+            setTimeout(() => command({ type: "capture.record", page: activeId, scope, context: { spaceId: tabs.space, theme: toolThemeFor(space) }, ...(camera ? { camera } : {}), ...(systemAudio ? { systemAudio } : {}) }), 120);
           }}
         />
       )}

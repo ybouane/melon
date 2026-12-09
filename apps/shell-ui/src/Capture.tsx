@@ -22,6 +22,11 @@ export interface CameraChoice {
 const PREF = { on: "melon.record.camera", camera: "melon.record.cameraName", mic: "melon.record.micName" };
 const NO_MIC = "none";
 
+/** "Record system audio" for the next recording (the sound the computer plays; off by default, remembered). */
+export function systemAudioChoice(): boolean {
+  return localStorage.getItem("melon.record.systemAudio") === "1";
+}
+
 /** What "Include camera" says for the next recording: the devices, or null when off. */
 export function cameraChoice(): CameraChoice | null {
   if (localStorage.getItem(PREF.on) !== "1") return null;
@@ -84,7 +89,7 @@ export const CaptureChooser = forwardRef<
   {
     step: "shot" | "record";
     shot(mode: CaptureMode): void;
-    record(scope: RecordScope, camera: CameraChoice | null): void;
+    record(scope: RecordScope, camera: CameraChoice | null, systemAudio: boolean): void;
     cancel(): void;
   }
 >(function CaptureChooser({ step, shot, record, cancel }, ref) {
@@ -101,13 +106,33 @@ export const CaptureChooser = forwardRef<
         <div className="capture-cards">
           {step === "shot"
             ? SHOTS.map((c) => <Card key={c.mode} icon={c.icon} title={c.title} sub={c.sub} run={() => shot(c.mode)} />)
-            : SCOPES.map((c) => <Card key={c.scope} icon={c.icon} title={c.title} sub={c.sub} run={() => record(c.scope, cameraChoice())} />)}
+            : SCOPES.map((c) => <Card key={c.scope} icon={c.icon} title={c.title} sub={c.sub} run={() => record(c.scope, cameraChoice(), systemAudioChoice())} />)}
         </div>
+        {step === "record" && <SystemAudioRow />}
         {step === "record" && <CameraRow />}
       </div>
     </>
   );
 });
+
+/** "Record system audio": the sound the computer plays goes into the recording (beside the camera's microphone). */
+function SystemAudioRow() {
+  const [on, setOn] = useState(systemAudioChoice);
+  return (
+    <label className="capture-camera">
+      <Icon name="speaker.wave.2" size={13} />
+      Record system audio
+      <Toggle
+        on={on}
+        label="Record system audio"
+        set={(v) => {
+          setOn(v);
+          localStorage.setItem("melon.record.systemAudio", v ? "1" : "0");
+        }}
+      />
+    </label>
+  );
+}
 
 /** A compact device menu with its symbol (RecordChooserView.devicePicker): the name, the system list over it. */
 function DevicePicker({

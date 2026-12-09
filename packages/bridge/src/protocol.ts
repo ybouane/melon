@@ -186,6 +186,8 @@ export type Command =
       scope: "tab" | "window" | "display";
       context: PageContext;
       camera?: { camera: string; mic: string };
+      /** The system's sound is recorded in the file too (the Studio mixes it with the microphone). */
+      systemAudio?: boolean;
     }
   /** Stops the recording; the video studio opens in Little Melon. */
   | { type: "capture.stop"; page: PageId }
