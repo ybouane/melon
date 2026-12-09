@@ -53,6 +53,19 @@ The Core never reads the browser. The shell:
    Spaces it doesn't sync in `excludedSpaces` (their records are never pushed or taken in, and leave quietly without
    tombstones). `ready: false` (or no Spaces) makes the snapshot ignored, so a half-loaded shell never reads as "everything
    was deleted". A collection left out (`undefined`) is not diffed at all.
+
+   **Extras** (`history`, `extensions`, `passwords`, `prefs`; core/src/cloud/extras.ts, the Mac's Cloud/SyncExtras.swift): the
+   snapshot may also carry these collections, keyed by their NATURAL key (`<url>`, `<profileId>:<extensionId>`,
+   `<profileId>\n<origin>\n<username>`, `melon.device/<deviceId>`). The Core derives the record id (`opaqueId`, a keyed hash,
+   so the service never sees a URL or an extension id) and seals each record like any other; the formats are
+   `history {url,title,date,visits?}` (the newest 500 visits of 30 days; a visit is only written when newer than the agreed
+   one, and history is never deleted by a snapshot), `extensions {profileId,extId,name}`, `passwords {profileId,origin,username,
+   password,blocked}` (sealed when queued; the state on disk keeps a keyed digest instead of the password, and a pending
+   remote password waits sealed), `prefs` = the device directory `{key,deviceId,name,serverId,home?,platform?}` (never
+   deleted by another device; `cloud.sync.directory` lists it). An extension or password missing from a snapshot is a
+   deletion only if this device had it earlier in the run (a profile not loaded is never a removal). `excludedProfiles` lists
+   profiles whose Spaces are all opted out: their extras leave quietly. A remote deletion of an extension or password also
+   carries `previous` (what was agreed), since the id is opaque. They sync only when the service lists the collection.
 2. **applies remote changes**: the Core emits `cloud.remote` `{ changes: RemoteChange[] }` (also readable with
    `cloud.sync.pending`, re-sent by `cloud.sync.redeliver`). Each change is `{ collection, id, data | null, hlc, deviceId }`,
    upserts parent-first (spaces, folders, tabs, tool tabs, splits) then deletions child-first. Apply is an upsert (a record
