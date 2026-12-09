@@ -1,22 +1,31 @@
+import AVFoundation
 import SwiftUI
 import MelonKit
 
-/// One file of a Space: code and text in a highlighted, scrollable, editable view; images, SVG, video, audio, PDF and
-/// QuickLook documents previewed from a local copy; anything else offered for download. Saving text checks the file's
-/// mtime first so a change made on the computer since it was opened isn't silently overwritten.
+/// One file of a Space: code and text in a highlighted, scrollable, editable view; video and audio streamed from the
+/// computer as they play; images, SVG, PDF and QuickLook documents previewed from a local copy; anything else offered
+/// to save. Saving text checks the file's mtime first so a change made on the computer since it was opened isn't
+/// silently overwritten. A file that isn't there offers the files of that name elsewhere in the Space.
 struct FileEditorView: View {
     let ctx: ToolContext
     let path: String
+    /// Other places the file may be (a link's path taken from the Space's folder instead of the agent's): the first
+    /// that exists opens when `path` doesn't.
+    var fallbacks: [String] = []
 
     enum Phase: Equatable {
         case loading
         case text
-        /// A big file: ask before downloading it.
+        /// A big file: ask before copying it to the phone to show it.
         case confirm
         case downloading(Int64)
         case preview(URL)
+        /// Video or audio playing from the computer (`player`).
+        case streaming
         /// Downloaded, but nothing on the phone can show it.
         case noPreview(URL)
+        /// Not there: `suggestions` are files of the same name elsewhere.
+        case missing
         case failed(String)
     }
 
@@ -36,19 +45,24 @@ struct FileEditorView: View {
     @State private var saving = false
     @State private var conflict = false
     @State private var message: String?
-    @State private var exportURL: IdentifiedURL?
-    @State private var shareURL: IdentifiedURL?
+    @State private var actions = FileActions()
     @State private var downloadTask: Task<Void, Never>?
+    @State private var player: AVPlayer?
+    @State private var stream: RemoteMediaStream?
+    /// The file shown: `path`, or the fallback that exists.
+    @State private var openPath: String?
+    @State private var suggestions: [String]?
+    @State private var suggestion: String?
     /// A Markdown file shows its source instead of the rendered document (the preview is the default; editing shows
     /// the source either way).
     @State private var markdownSource = false
     @AppStorage("files.wrapLines") private var wraps = true
     @AppStorage("files.lineNumbers") private var lineNumbers = true
 
-    private static let cache = FileCache(directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appending(path: "FilePreviews", directoryHint: .isDirectory))
+    private static var cache: FileCache { FileCaches.previews }
 
-    private var name: String { (path as NSString).lastPathComponent }
+    private var shownPath: String { openPath ?? path }
+    private var name: String { (shownPath as NSString).lastPathComponent }
     private var language: SyntaxLanguage { if case .text(let l) = kind { l } else { .plain } }
     private var isMarkdown: Bool { language == .markdown }
     private var showsMarkdownPreview: Bool { isMarkdown && !markdownSource && !editing }
@@ -61,23 +75,27 @@ struct FileEditorView: View {
             case .failed(let why):
                 StateView(symbol: "doc.questionmark", title: "Can't Open File", message: why, actionTitle: "Try Again") { Task { await load() } }
             case .text where showsMarkdownPreview:
-                MarkdownPreview(source: content, ctx: ctx, path: path)
+                MarkdownPreview(source: content, ctx: ctx, path: shownPath)
             case .text:
                 CodeEditorView(content: content, contentID: contentID, language: language, editable: editing, wraps: wraps,
                                lineNumbers: lineNumbers, controller: controller)
                     .ignoresSafeArea(.container, edges: .bottom)
             case .confirm:
-                StateView(symbol: "arrow.down.circle", title: "Download \(name)?",
-                          message: "It's \(bytes(file?.size ?? 0)). Melon downloads it from \(ctx.computer) to preview it on this phone.",
-                          actionTitle: "Download") { startDownload() }
+                StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: name,
+                          message: "\(bytes(file?.size ?? 0)). Melon copies it from \(ctx.computer) to show it on this phone.",
+                          actionTitle: "Preview") { startDownload() }
             case .downloading(let received):
                 DownloadProgressView(name: name, received: received, total: file?.size ?? 0) { cancelDownload() }
             case .preview(let url):
                 preview(url)
+            case .streaming:
+                if let player { MediaPlayerView(player: player) }
+            case .missing:
+                MissingFileView(path: shownPath, computer: ctx.computer, suggestions: suggestions) { suggestion = $0 }
             case .noPreview(let url):
-                StateView(symbol: FileTypes.symbol(forPath: path, isDirectory: false), title: "No Preview",
+                StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: "No Preview",
                           message: "The phone can't show this kind of file. Save it to Files or share it to open it in another app.",
-                          actionTitle: "Save to Files") { exportURL = IdentifiedURL(url: url) }
+                          actionTitle: "Save to Files") { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
             }
         }
         .navigationTitle(name)
@@ -91,14 +109,16 @@ struct FileEditorView: View {
         .alert("Files", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(message ?? "") }
-        .sheet(item: $exportURL) { item in
-            DocumentExporter(url: item.url).ignoresSafeArea()
-        }
-        .sheet(item: $shareURL) { item in
-            ActivityView(items: [item.url]).presentationDetents([.medium, .large])
+        .fileActions(actions)
+        .navigationDestination(item: $suggestion) { p in
+            FileEditorView(ctx: ctx, path: p)
         }
         .task { await load() }
-        .onDisappear { downloadTask?.cancel() }
+        .onDisappear {
+            downloadTask?.cancel()
+            player?.pause()
+            stream?.cancelAll()
+        }
     }
 
     // MARK: Preview
@@ -109,7 +129,7 @@ struct FileEditorView: View {
             if let image { ZoomableImageView(image: image).ignoresSafeArea(.container, edges: .bottom) }
             else { QuickLookPreview(url: url) }
         case .svg: SVGView(url: url).ignoresSafeArea(.container, edges: .bottom)
-        case .video, .audio: MediaPlayerView(url: url)
+        case .video, .audio: MediaPlayerView(player: player ?? AVPlayer(url: url))
         case .pdf: PDFPreview(url: url).ignoresSafeArea(.container, edges: .bottom)
         default: QuickLookPreview(url: url)
         }
@@ -157,8 +177,8 @@ struct FileEditorView: View {
                         Toggle(isOn: $lineNumbers) { Label("Line Numbers", systemImage: "list.number") }
                         Divider()
                     }
-                    Button("Save to Files", systemImage: "folder") { exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
-                    Button("Share", systemImage: "square.and.arrow.up") { shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
+                    Button("Save to Files", systemImage: "square.and.arrow.down") { actions.exportURL = textFileURL().map { IdentifiedURL(url: $0) } }
+                    Button("Share", systemImage: "square.and.arrow.up") { actions.shareURL = textFileURL().map { IdentifiedURL(url: $0) } }
                     if editing, controller.isDirty {
                         Divider()
                         Button("Revert Changes", systemImage: "arrow.uturn.backward", role: .destructive) {
@@ -171,30 +191,44 @@ struct FileEditorView: View {
                 }
                 .accessibilityLabel("More")
             }
-        } else if case .preview(let url) = phase {
-            ToolbarItem(placement: .primaryAction) { saveMenu(url) }
-        } else if case .noPreview(let url) = phase {
-            ToolbarItem(placement: .primaryAction) { saveMenu(url) }
+        } else if let source = saveSource {
+            ToolbarItem(placement: .primaryAction) { saveMenu(source.local) }
         }
     }
 
-    private func saveMenu(_ url: URL) -> some View {
+    /// What the Save or Share menu works from, when the file isn't text: the phone's copy, or nothing yet.
+    private struct SaveSource { var local: URL? }
+
+    private var saveSource: SaveSource? {
+        switch phase {
+        case .preview(let url), .noPreview(let url): SaveSource(local: url)
+        case .streaming, .confirm: SaveSource(local: nil)
+        default: nil
+        }
+    }
+
+    /// Save to Files (the phone's download), Save to Photos, Share: from the phone's copy, or downloaded first with
+    /// progress (a streamed video, a big file not previewed yet).
+    private func saveMenu(_ url: URL?) -> some View {
         Menu {
-            Button("Save to Files", systemImage: "folder") { exportURL = IdentifiedURL(url: url) }
+            Button("Save to Files", systemImage: "square.and.arrow.down") { actions.perform(.saveToFiles, path: shownPath, ctx: ctx, local: url) }
             if kind.savesToPhotos {
-                Button(kind == .video ? "Save Video" : "Save Image", systemImage: "photo.badge.plus") { Task { await saveToPhotos(url) } }
+                Button(kind == .video ? "Save to Photos" : "Save Image to Photos", systemImage: "photo.badge.plus") {
+                    actions.perform(.saveToPhotos, path: shownPath, ctx: ctx, local: url)
+                }
             }
-            Button("Share", systemImage: "square.and.arrow.up") { shareURL = IdentifiedURL(url: url) }
+            Button("Share…", systemImage: "square.and.arrow.up") { actions.perform(.share, path: shownPath, ctx: ctx, local: url) }
             if kind == .svg || kind == .binary || kind == .document, (file?.size ?? 0) <= Self.maxTextBytes {
                 Divider()
                 Button("Show as Text", systemImage: "doc.plaintext") {
-                    kind = .text(kind == .svg ? .xml : SyntaxLanguage.detect(path: path, firstLine: nil))
+                    kind = .text(kind == .svg ? .xml : SyntaxLanguage.detect(path: shownPath, firstLine: nil))
                     Task { await loadText() }
                 }
             }
         } label: {
-            Image(systemName: "square.and.arrow.down")
+            Image(systemName: "ellipsis")
         }
+        .disabled(actions.transfer != nil)
         .accessibilityLabel("Save or Share")
     }
 
@@ -204,8 +238,21 @@ struct FileEditorView: View {
         phase = .loading
         editing = false
         do {
-            let stat = try await ctx.session.fsStat(spaceId: ctx.spaceId, path: path)
-            if stat["exists"]?.bool == false { phase = .failed("The file no longer exists."); return }
+            var path = self.path
+            var stat = try await ctx.session.fsStat(spaceId: ctx.spaceId, path: path)
+            if stat["exists"]?.bool == false {
+                // A link's other reading (from the Space's folder, not the agent's), when that one is there.
+                for alt in fallbacks where alt != path {
+                    let s = try? await ctx.session.fsStat(spaceId: ctx.spaceId, path: alt)
+                    if let s, s["exists"]?.bool != false { path = alt; stat = s; break }
+                }
+            }
+            openPath = path
+            if stat["exists"]?.bool == false {
+                phase = .missing
+                await suggest()
+                return
+            }
             if stat["kind"]?.string == "dir" { phase = .failed("This is a folder."); return }
             let f = RemoteFile(spaceId: ctx.spaceId, path: path, size: Int64(stat["size"]?.number ?? 0), mtime: stat["mtime"]?.number)
             file = f
@@ -228,16 +275,38 @@ struct FileEditorView: View {
                 await show(cached)
                 return
             }
+            // Video and audio play while they come in; only what AVFoundation can't play is copied over first.
+            if kind == .video || kind == .audio, await startStreaming(f) { return }
             if f.size > Self.askAboveBytes { phase = .confirm } else { startDownload() }
         } catch {
             phase = .failed(error.localizedDescription)
         }
     }
 
+    /// Files of this name elsewhere in the Space, as the desktop offers them.
+    private func suggest() async {
+        suggestions = nil
+        let found = (try? await ctx.session.call("search.files", [
+            "spaceId": .string(ctx.spaceId), "query": .string(FileSuggestions.query(for: shownPath)), "limit": 300,
+        ]))?.array?.compactMap(\.string) ?? []
+        suggestions = FileSuggestions.sameName(missing: shownPath, found: found)
+    }
+
+    /// Play from the computer. False when the file can't be played that way (an older Melon without ranged reads, or a
+    /// format AVFoundation can't play): it is then copied over and shown as before.
+    private func startStreaming(_ f: RemoteFile) async -> Bool {
+        let s = RemoteMediaStream(file: f, session: ctx.session)
+        guard await MediaPlayerView.isPlayable(s.asset) else { s.cancelAll(); return false }
+        stream = s
+        player = AVPlayer(playerItem: AVPlayerItem(asset: s.asset))
+        phase = .streaming
+        return true
+    }
+
     private func loadText() async {
         phase = .loading
         do {
-            let text = try await ctx.session.fsRead(spaceId: ctx.spaceId, path: path)
+            let text = try await ctx.session.fsRead(spaceId: ctx.spaceId, path: shownPath)
             content = text
             contentID += 1
             phase = .text
@@ -290,7 +359,8 @@ struct FileEditorView: View {
             image = await Task.detached(priority: .userInitiated) { ZoomableImageView.load(url) }.value
             phase = .preview(url)
         case .video, .audio:
-            if await MediaPlayerView.isPlayable(url) {
+            if await MediaPlayerView.isPlayable(AVURLAsset(url: url)) {
+                player = AVPlayer(url: url)
                 phase = .preview(url)
             } else {
                 kind = .document // WebM, MKV…: QuickLook may still manage
@@ -313,14 +383,14 @@ struct FileEditorView: View {
         let text = controller.text
         do {
             if !force {
-                let stat = try await ctx.session.fsStat(spaceId: ctx.spaceId, path: path)
+                let stat = try await ctx.session.fsStat(spaceId: ctx.spaceId, path: shownPath)
                 if let now = stat["mtime"]?.number, let opened = file?.mtime, abs(now - opened) > 0.5 {
                     conflict = true
                     return
                 }
             }
-            try await ctx.session.fsWrite(spaceId: ctx.spaceId, path: path, content: text)
-            let stat = try? await ctx.session.fsStat(spaceId: ctx.spaceId, path: path)
+            try await ctx.session.fsWrite(spaceId: ctx.spaceId, path: shownPath, content: text)
+            let stat = try? await ctx.session.fsStat(spaceId: ctx.spaceId, path: shownPath)
             file?.mtime = stat?["mtime"]?.number ?? file?.mtime
             if let size = stat?["size"]?.number { file?.size = Int64(size) }
             content = text
@@ -347,15 +417,6 @@ struct FileEditorView: View {
         }
     }
 
-    private func saveToPhotos(_ url: URL) async {
-        do {
-            try await PhotoSaver.save(url, isVideo: kind == .video)
-            Haptics.success()
-        } catch {
-            message = error.localizedDescription
-        }
-    }
-
     private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 }
 
@@ -365,4 +426,63 @@ private nonisolated final class ProgressRelay: @unchecked Sendable {
     private var v: Int64 = 0
     func set(_ n: Int64) { lock.withLock { v = n } }
     var value: Int64 { lock.withLock { v } }
+}
+
+/// A file that isn't there (a stale link, a moved file), and the files of its name elsewhere in the Space to open
+/// instead, as the desktop's "Did you mean".
+private struct MissingFileView: View {
+    let path: String
+    let computer: String
+    /// nil while searching.
+    let suggestions: [String]?
+    let open: (String) -> Void
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.questionmark").font(.system(size: 40, weight: .light)).foregroundStyle(.secondary)
+                    Text("File Not Found").font(.title3.weight(.semibold))
+                    Text("\(path) isn't on \(computer). It may have moved or been deleted.")
+                        .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .listRowBackground(Color.clear)
+            }
+            if let suggestions {
+                if !suggestions.isEmpty {
+                    Section("Did You Mean") {
+                        ForEach(suggestions, id: \.self) { p in
+                            Button { open(p) } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: FileTypes.symbol(forPath: p, isDirectory: false))
+                                        .foregroundStyle(.secondary).frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text((p as NSString).lastPathComponent).foregroundStyle(.primary).lineLimit(1)
+                                        let dir = (p as NSString).deletingLastPathComponent
+                                        Text(dir.isEmpty ? "Space folder" : dir).font(.caption).foregroundStyle(.secondary)
+                                            .lineLimit(1).truncationMode(.head)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Looking for files with this name…").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("missing-file")
+    }
 }

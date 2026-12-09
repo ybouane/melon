@@ -152,28 +152,25 @@ struct SVGView: UIViewRepresentable {
 
 // MARK: - Video and audio
 
-struct MediaPlayerView: UIViewControllerRepresentable {
-    let url: URL
+/// The system player for a video or audio file, from a local copy or streamed from the computer (`RemoteMediaStream`).
+/// SwiftUI's VideoPlayer, not an AVPlayerViewController child: that one kept the navigation bar's Back from leaving.
+struct MediaPlayerView: View {
+    let player: AVPlayer
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        let vc = AVPlayerViewController()
-        vc.player = AVPlayer(url: url)
-        vc.allowsPictureInPicturePlayback = true
-        vc.view.accessibilityIdentifier = "media-player"
-        return vc
-    }
-
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
-
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: ()) {
-        vc.player?.pause()
+    var body: some View {
+        VideoPlayer(player: player)
+            .background(.black)
+            .accessibilityIdentifier("media-player")
+            .onAppear {
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                player.play()
+            }
+            .onDisappear { player.pause() }
     }
 
     /// Whether AVFoundation can play the file (WebM, MKV and some codecs it can't).
-    static func isPlayable(_ url: URL) async -> Bool {
-        let asset = AVURLAsset(url: url)
-        return (try? await asset.load(.isPlayable)) ?? false
+    static func isPlayable(_ asset: AVAsset) async -> Bool {
+        (try? await asset.load(.isPlayable)) ?? false
     }
 }
 
@@ -248,7 +245,9 @@ struct DocumentExporter: UIViewControllerRepresentable {
     }
 }
 
-enum PhotoSaver {
+/// Not on the main actor: Photos runs the change block on a queue of its own, and a main-actor closure there traps
+/// (the "Save Video" crash).
+nonisolated enum PhotoSaver {
     enum Failure: LocalizedError {
         case denied, incompatible
         var errorDescription: String? {
