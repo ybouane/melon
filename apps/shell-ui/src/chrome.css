@@ -108,7 +108,9 @@
 @keyframes panel-in {
   from {
     opacity: 0;
-    translate: 0 -5px;
+    /* `transform`, not `translate`: the panels that centre themselves with `translate` (the capture chooser) would otherwise
+       glide in from the lower right, the animation's from-value replacing their own offset. */
+    transform: translateY(-5px);
   }
 }
 /* Dialogs fade in, 0.18 s (DialogStyle, WindowScrim). */
