@@ -72,6 +72,7 @@ source_set("melon_desktop") {
     "chrome/melon_desktop_delegate.cc",
     "chrome/melon_desktop_delegate.h",
     "platform/frame.h",
+    "platform/linux/kwin_blur.h",
     "platform/material.h",
     "platform/secret.h",
     "platform/crash_watch.h",

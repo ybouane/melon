@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/base64.h"
+#include "base/logging.h"
 #include "base/base_paths.h"
 #include "base/strings/cstring_view.h"
 #include "base/environment.h"
@@ -30,6 +31,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "melon/desktop_shell/platform/linux/kwin_blur.h"
 #include "melon/desktop_shell/platform/material.h"
 #include "skia/ext/image_operations.h"
 #include "base/functional/callback.h"
@@ -68,10 +70,23 @@ bool OnKde() {
   return Env("XDG_CURRENT_DESKTOP").find("KDE") != std::string::npos;
 }
 
-// A KDE Plasma session on X11: KWin blurs what is behind a window that asks (the property carries the region; empty
-// means the whole window).
+// A KDE Plasma session on X11 whose Blur effect is on: KWin blurs what is behind a window that asks (the property carries the
+// region; empty means the whole window). Decided once from the desktop and ~/.config/kwinrc (kwin_blur.h, tested without a
+// desktop in tooling/linux/tests); MELON_BLUR=kwin|none overrides it. Plasma on Wayland offers org_kde_kwin_blur, which
+// Chromium's Wayland layer does not bind, so that session (and every other desktop) gets the wallpaper blur.
 bool CompositorBlurs() {
-  return OnX11() && OnKde();
+  static const bool blurs = [] {
+    std::string kwinrc;
+    if (OnKde()) {
+      base::FilePath home;
+      base::PathService::Get(base::DIR_HOME, &home);
+      base::ReadFileToString(home.AppendASCII(".config").AppendASCII("kwinrc"), &kwinrc);
+    }
+    const bool yes = kwin::Detect(OnX11(), OnKde(), kwinrc, Env("MELON_BLUR")) == kwin::Blur::kX11Property;
+    LOG(INFO) << "[Melon] blur behind the window: " << (yes ? "KWin (X11 property)" : "none, the UI blurs the wallpaper");
+    return yes;
+  }();
+  return blurs;
 }
 
 std::string Run(const std::vector<std::string>& argv) {

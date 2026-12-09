@@ -3936,7 +3936,7 @@ void ShowShellWindow(Profile* profile,
   if (base::GetFileInfo(crash_file, &info) && base::ReadFileToString(crash_file, &note)) {
     base::DeleteFile(crash_file);
     PreviousCrash() = base::DictValue()
-                          .Set("id", base::StrCat({"win-", base::NumberToString(
+                          .Set("id", base::StrCat({BUILDFLAG(IS_WIN) ? "win-" : "linux-", base::NumberToString(
                                                               info.last_modified.InMillisecondsSinceUnixEpoch())}))
                           .Set("process", "Melon")
                           .Set("message", note);
