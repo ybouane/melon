@@ -38,6 +38,7 @@ import {
   STUDIO_CSS,
   StudioBar,
   TextSection,
+  BrushCursor,
   Toast,
   useFontsReady,
   useStudioStyle,
@@ -142,6 +143,9 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     return state.crop ?? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight };
   }, [img, state.crop]);
   const rscale = rscaleFor(src.w);
+  // A pen or highlighter shows a ring as wide as its stroke (the highlighter's is 2.4x), in its colour.
+  const brush = tool === "pen" || tool === "highlight";
+  const brushWidth = style.annWidth * rscale * (tool === "highlight" ? 2.4 : 1);
 
   // A crop cuts the window's own corners away → then it's an ordinary rectangle that gets the chosen radius.
   const ownCorners = windowRadius > 0 && !state.crop;
@@ -371,11 +375,18 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             <canvas
               ref={canvasRef}
               className="sx-canvas"
-              style={{ cursor: "crosshair" }}
+              style={{ cursor: brush ? "none" : "crosshair" }}
               onPointerDown={onDown}
               onPointerMove={onMove}
               onPointerUp={onUp}
               onPointerCancel={onUp}
+            />
+            <BrushCursor
+              target={canvasRef}
+              active={brush}
+              diameter={brushWidth * view.scale}
+              color={style.annColor}
+              translucent={tool === "highlight"}
             />
             {cropDraft && <div className="sx-croprect" style={cropStyle(cropDraft, view.scale)} />}
           </div>

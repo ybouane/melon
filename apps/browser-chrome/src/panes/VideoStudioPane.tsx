@@ -43,6 +43,7 @@ import {
   STUDIO_CSS,
   StudioBar,
   TextSection,
+  BrushCursor,
   Toast,
   useFontsReady,
   useStudioStyle,
@@ -186,6 +187,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [fontTick, setFontTick] = useState(0);
   useFontsReady(useCallback(() => setFontTick((t) => t + 1), []));
   const [toast, flash] = useToast();
+  const flashRef = useRef(flash);
+  flashRef.current = flash;
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
   // The camera bubble over the recording: its style, size (share of the video's shorter side) and where it is (its
   // centre as shares of the recording; dragged on the video). It starts where it was while recording.
@@ -260,15 +263,25 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (!camUrl) return;
     let alive = true;
-    loadVf()
-      .then((m) => {
-        VF_ = m;
-        return m.probeClip(camUrl, false);
-      })
-      .then(
-        (c) => (alive ? setCam(c) : vf().releaseClip(camUrl)),
-        () => {}, // no camera then, rather than no editor
-      );
+    // One more try before giving up (a Core still finishing the file, a slow first read), and then say so: a camera that was
+    // recorded but silently isn't in the editor looks like it was never recorded.
+    const probe = (left: number): void => {
+      void loadVf()
+        .then((m) => {
+          VF_ = m;
+          return m.probeClip(camUrl, false);
+        })
+        .then(
+          (c) => (alive ? setCam(c) : vf().releaseClip(camUrl)),
+          (e) => {
+            if (!alive) return;
+            console.warn("[Melon] the camera recording couldn't be loaded", camUrl, e);
+            if (left > 0) window.setTimeout(() => alive && probe(left - 1), 1500);
+            else flashRef.current("The camera recording couldn't be loaded", "error"); // the editor opens without it
+          },
+        );
+    };
+    probe(1);
     return () => {
       alive = false;
       setCam(null);
@@ -830,13 +843,22 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             style={{ width: view.w, height: view.h, visibility: showSkeleton ? "hidden" : undefined }}
           >
             <div ref={hostRef} className="vx-player" />
+            <BrushCursor
+              target={canvasRef}
+              active={(tool === "pen" || tool === "highlight") && !exporting && !camCursor}
+              diameter={style.annWidth * rscaleFor(sw) * (tool === "highlight" ? 2.4 : 1) * view.scale}
+              color={style.annColor}
+              translucent={tool === "highlight"}
+            />
             <canvas
               ref={canvasRef}
               className="sx-canvas vx-draw"
               style={{
                 width: view.w,
                 height: view.h,
-                cursor: exporting ? "default" : (camCursor ?? (tool === "none" ? "default" : "crosshair")),
+                cursor: exporting
+                  ? "default"
+                  : (camCursor ?? (tool === "pen" || tool === "highlight" ? "none" : tool === "none" ? "default" : "crosshair")),
               }}
               onPointerDown={onDown}
               onPointerMove={onMove}

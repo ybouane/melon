@@ -116,6 +116,95 @@ function useDismiss(open: boolean, close: () => void, ref: React.RefObject<HTMLE
 
 // ── Top bar ─────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The pointer over a brush-like tool (pen, highlighter): a ring as wide as the stroke it will draw, in the stroke's colour,
+ * centred on the pointer, with the system arrow hidden by the caller (`cursor: none` on the target, like Figma or Photoshop). `diameter` is in screen px, so the caller
+ * folds the editor's zoom in. A hairline dark+light double ring keeps it readable over any background; a dot marks the exact
+ * centre (the only thing left to see for a hairline stroke). `target` is the element that draws (its pointer events drive it).
+ */
+export function BrushCursor(props: {
+  target: React.RefObject<HTMLElement | null>;
+  active: boolean;
+  diameter: number;
+  color: string;
+  /** The highlighter's ink is see-through. */
+  translucent?: boolean;
+}): ReactNode {
+  const { target, active, diameter, color, translucent } = props;
+  const ring = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = target.current;
+    const r = ring.current;
+    if (!el || !r) return;
+    if (!active) {
+      r.style.display = "none";
+      return;
+    }
+    const move = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      r.style.display = "block";
+      r.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0)`;
+    };
+    const hide = () => {
+      r.style.display = "none";
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerdown", move);
+    el.addEventListener("pointerleave", hide);
+    return () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerdown", move);
+      el.removeEventListener("pointerleave", hide);
+      r.style.display = "none";
+    };
+  }, [target, active]);
+  const d = Math.max(6, Math.round(diameter * 10) / 10);
+  return (
+    <div
+      ref={ring}
+      className="sx-brush"
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        display: "none",
+        pointerEvents: "none",
+        zIndex: 2000,
+      }}
+    >
+      <span
+        style={{
+          position: "absolute",
+          left: -d / 2,
+          top: -d / 2,
+          width: d,
+          height: d,
+          borderRadius: "50%",
+          boxSizing: "border-box",
+          background: color,
+          opacity: translucent ? 0.4 : 0.5,
+          boxShadow: "0 0 0 1px rgba(0,0,0,.6), inset 0 0 0 1px rgba(255,255,255,.85)",
+        }}
+      />
+      <span
+        style={{
+          position: "absolute",
+          left: -1.5,
+          top: -1.5,
+          width: 3,
+          height: 3,
+          borderRadius: "50%",
+          background: "#fff",
+          boxShadow: "0 0 0 1px rgba(0,0,0,.7)",
+        }}
+      />
+    </div>
+  );
+}
+
 export const ANN_COLORS = ["#ff3b30", "#ff9500", "#ffd60a", "#34c759", "#0a84ff", "#5e5ce6", "#ffffff", "#1c1c1e"];
 
 export interface ToolDef<T extends string> {
