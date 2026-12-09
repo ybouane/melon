@@ -104,7 +104,8 @@ const list: Shortcut[] = [
   { id: "zoomIn", title: "Zoom In", group: "Page", keys: [ctrl(VK.Plus), ctrl(VK.Plus, { shift: true }), ctrl(VK.Add)], priority: "website" },
   { id: "zoomOut", title: "Zoom Out", group: "Page", keys: [ctrl(VK.Minus), ctrl(VK.Subtract)], priority: "website" },
   { id: "readerMode", title: "Reader Mode", group: "Page", keys: [ctrl(letter("r"), { alt: true })], priority: "melon" },
-  { id: "translatePage", title: "Translate Page", group: "Page", keys: [ctrl(letter("t"), { alt: true })], priority: "melon" },
+  // No "Translate Page" here: the Mac translates with Apple's on-device service and Chromium's own translator is stripped, so the
+  // desktop shell has nothing to run (docs/WINDOWS-PARITY.md M-42).
   { id: "toggleSidebar", title: "Toggle Sidebar", group: "View", keys: [ctrl(VK.Slash)], priority: "both" },
   { id: "toggleSplit", title: "Toggle Split View", group: "View", keys: [ctrl(VK.Backslash)], priority: "website" },
   { id: "addSplit", title: "Add Split View", group: "View", keys: [ctrl(VK.Plus, { alt: true })], priority: "melon" },

@@ -121,7 +121,6 @@ export function mainMenu(ctx: CommandContext, state: MainMenuState): MenuEntry[]
     row("Zoom Out", "zoomOut"),
     null,
     row("Reader Mode", "readerMode"),
-    row("Translate Page", "translatePage"),
     row("Toggle Sidebar", "toggleSidebar"),
     row("Toggle Split View", "toggleSplit"),
     row("Enter Full Screen", "fullScreen"),

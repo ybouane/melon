@@ -93,9 +93,6 @@ export function canRun(id: string, ctx: CommandContext): boolean {
     case "readerMode":
     case "installApp":
       return isRealSite(tab);
-    // Not on Windows yet: their rows show greyed out (docs/WINDOWS-PARITY.md M-41, M-42).
-    case "translatePage":
-      return false;
     default: {
       const space = /^space(\d)$/.exec(id);
       if (space) return space[1] === "9" ? ctx.spaces.length > 1 : ctx.spaces.length >= Number(space[1]);
