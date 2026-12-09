@@ -1559,7 +1559,11 @@ const PAGE_RADIUS = settings.pageCorners;
                       await update(bar.id!, location ? { ...patch, location } : patch);
                       importInto(input.ownProfile ? bar.id! : (input.profileId ?? editing?.profileId));
                     })()
-                  : create(input).then((made) => {
+                  : create(input).then(async (made) => {
+                      // A folder chosen at creation is the Space's location for every device of the account, as an edit's is;
+                      // without it the other devices get the Space with no folder.
+                      const location = made.folder ? await locationForEdit(host, made, made.id, made.folder).catch(() => undefined) : undefined;
+                      if (location) await update(made.id, { location }).catch(() => undefined);
                       importInto(made.profileId);
                       dispatch({ type: "space", space: made.id });
                     });
