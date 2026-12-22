@@ -32,6 +32,8 @@
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/chrome_paths.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "crypto/hash.h"
@@ -662,6 +664,23 @@ class BlocklistThrottle : public content::NavigationThrottle {
   ThrottleCheckResult WillRedirectRequest() override { return Check(); }
 
  private:
+  // Leaving a blocked page: the shell's way where it has one, else the last page that wasn't blocked, else the start page.
+  static void Back(content::WebContents* contents) {
+    if (g_blocked_back_hook) {
+      g_blocked_back_hook(contents);
+      return;
+    }
+    content::NavigationController& history = contents->GetController();
+    for (int i = history.GetLastCommittedEntryIndex() - 1; i >= 0; --i) {
+      if (history.GetEntryAtIndex(i)->GetPageType() != content::PAGE_TYPE_ERROR) {
+        history.GoToIndex(i);
+        return;
+      }
+    }
+    content::NavigationController::LoadURLParams start(GURL("melon://start"));
+    history.LoadURLWithParams(start);
+  }
+
   ThrottleCheckResult Check() {
     const GURL& url = navigation_handle()->GetURL();
     if (!url.SchemeIsHTTPOrHTTPS()) return PROCEED;
@@ -669,12 +688,12 @@ class BlocklistThrottle : public content::NavigationThrottle {
     const std::string host(url.host());
     if (list.IsAllowed(host)) return PROCEED;
     // "Back to safety", where the shell handles it (see SetBlockedBackHook).
-    if (g_blocked_back_hook && url.ref() == std::string(kBackFragmentPrefix) + list.token()) {
+    if (url.ref() == std::string(kBackFragmentPrefix) + list.token()) {
       content::WebContents* contents = navigation_handle()->GetWebContents();
       base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(
                          [](base::WeakPtr<content::WebContents> weak) {
-                           if (weak && g_blocked_back_hook) g_blocked_back_hook(weak.get());
+                           if (weak) Back(weak.get());
                          },
                          contents->GetWeakPtr()));
       return CANCEL_AND_IGNORE;
@@ -714,12 +733,10 @@ class BlocklistThrottle : public content::NavigationThrottle {
     std::string frag = std::string(kAllowFragmentPrefix) + Blocklist::Get().token();
     r.SetRefStr(frag);
     GURL proceed = url.ReplaceComponents(r);
-    std::string back = "melon://start";
-    if (g_blocked_back_hook) {
-      const std::string fragment = std::string(kBackFragmentPrefix) + Blocklist::Get().token();
-      r.SetRefStr(fragment);
-      back = url.ReplaceComponents(r).spec();
-    }
+    // The interstitial is no Melon page, so it can't link to the start page itself (see MelonPageThrottle).
+    const std::string fragment = std::string(kBackFragmentPrefix) + Blocklist::Get().token();
+    r.SetRefStr(fragment);
+    const std::string back = url.ReplaceComponents(r).spec();
     const std::string safe_host = "<b>" + base::EscapeForHTML(host) + "</b>";
     std::string title = "Deceptive site blocked";
     std::string text = safe_host + " is on Melon's list of known malware and phishing sites. Attackers there may "

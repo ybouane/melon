@@ -38,7 +38,21 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
       const std::optional<url::Origin>& request_initiator_origin,
       NonNetworkURLLoaderFactoryMap* factories) override;
 
-  // Chrome's throttles + Melon's local blocklist (the Safe Browsing replacement).
+  bool CanCreateWindow(content::RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source_origin,
+                       content::mojom::WindowContainerType container_type,
+                       const GURL& target_url,
+                       const content::Referrer& referrer,
+                       const std::string& frame_name,
+                       ui::mojom::WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool user_gesture,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override;
+
+  // Chrome's throttles, the wall around Melon's own pages + Melon's local blocklist (the Safe Browsing replacement).
   void CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) override;
 
 #if BUILDFLAG(IS_MAC)

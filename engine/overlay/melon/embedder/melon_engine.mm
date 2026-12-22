@@ -1604,6 +1604,15 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
                  : params.link_url.spec();
   _srcURL = params.src_url.is_valid() ? params.src_url.spec() : std::string();
   _pageURL = params.page_url.is_valid() ? params.page_url.spec() : std::string();
+  // A web page's link or image that points at a Melon page is offered nothing: the shell would open it as its own.
+  if (!frame || frame->GetLastCommittedOrigin().scheme() != "melon") {
+    if (GURL(_linkURL).SchemeIs("melon")) {
+      _linkURL.clear();
+    }
+    if (GURL(_srcURL).SchemeIs("melon")) {
+      _srcURL.clear();
+    }
+  }
   _selectionText = params.selection_text;
   _suggestedFilename = params.suggested_filename;
   _hasImage = params.has_image_contents ||
@@ -4751,6 +4760,14 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     // web", a target=_blank link, window.open) must create a REAL Melon tab — Melon owns the tab
     // strip in Swift. Route it to the shell; only a CURRENT_TAB navigation stays in `source`.
     using Disp = WindowOpenDisposition;
+    // The shell loads what it is handed as its own, past the wall around Melon's pages: check who asked here.
+    if (params.url.SchemeIs("melon") &&
+        !(params.initiator_origin
+              ? params.initiator_origin->scheme() == "melon"
+              : !params.is_renderer_initiated &&
+                    source->GetPrimaryMainFrame()->GetLastCommittedOrigin().scheme() == "melon")) {
+      return nullptr;
+    }
     // Arc's link modifiers: ⌥-click (Chromium's "save link") opens it in a split, ⌘⌥-click in Little Melon.
     if (g_contextMenuObserver && params.disposition == Disp::kSaveToDisk && params.url.SchemeIsHTTPOrHTTPS()) {
       MelonFireContextAction(@"opensplit", base::SysUTF8ToNSString(params.url.spec()));
@@ -4776,6 +4793,8 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     content::NavigationController::LoadURLParams load(params.url);
     load.transition_type = params.transition;
     load.referrer = params.referrer;
+    load.initiator_origin = params.initiator_origin;
+    load.is_renderer_initiated = params.is_renderer_initiated && params.initiator_origin.has_value();
     base::WeakPtr<content::NavigationHandle> handle =
         source->GetController().LoadURLWithParams(load);
     if (navigation_handle_callback && handle) {
@@ -5104,7 +5123,7 @@ class MelonDevToolsWebContentsDelegate : public MelonWebContentsDelegate {
       content::WebContents* source,
       const content::OpenURLParams& params,
       base::OnceCallback<void(content::NavigationHandle&)> navigation_handle_callback) override {
-    if (params.url.is_valid()) {
+    if (params.url.is_valid() && !params.url.SchemeIs("melon")) {
       MelonFireContextAction(@"open-tab", base::SysUTF8ToNSString(params.url.spec()));
     }
     return nullptr;
