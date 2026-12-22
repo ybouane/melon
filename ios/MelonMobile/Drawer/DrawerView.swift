@@ -136,6 +136,17 @@ struct DrawerPanel: View {
                     .accessibilityAction(.escape) { model.isDrawerPresented = false }
             }
         }
+        // The panel has nothing to type in, so it never makes room for a keyboard: squeezed by one (the inset counted by
+        // both the pager and the bar) its list vanished and the Space selector jumped to the top.
+        .ignoresSafeArea(.keyboard)
+        // Opening the switcher puts the keyboard away once; something under it can still raise it afterwards (an agent's
+        // composer that takes focus when its sessions have loaded, a page's script), so it's sent away again.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            DispatchQueue.main.async {
+                guard model.isDrawerPresented, model.sheet == nil else { return }
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
     }
 
