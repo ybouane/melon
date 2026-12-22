@@ -913,10 +913,15 @@ final class PaneView: NSView {
                 content?.frame = NSRect(x: r.minX, y: cb.height - r.minY - r.height,
                                         width: r.width, height: r.height)
             } else if inspectedPageRect == nil {
-                // No layout from the front-end yet: give it the bottom of the card so DevTools shows at once
+                // No layout from the front-end yet: leave it room on its own dock side so DevTools shows at once there
                 // (the page, in front, would otherwise cover it until — or if never — the bounds arrive).
-                let dh = (cb.height * 0.4).rounded()
-                content?.frame = NSRect(x: 0, y: dh, width: cb.width, height: cb.height - dh)
+                if devToolsDockSide == "bottom" {
+                    let dh = (cb.height * 0.4).rounded()
+                    content?.frame = NSRect(x: 0, y: dh, width: cb.width, height: cb.height - dh)
+                } else {
+                    let dw = (cb.width * 0.4).rounded()
+                    content?.frame = NSRect(x: devToolsDockSide == "left" ? dw : 0, y: 0, width: cb.width - dw, height: cb.height)
+                }
             } else {
                 content?.frame = cb   // stale bounds (window resized) → page fills the card until fresh ones
             }
