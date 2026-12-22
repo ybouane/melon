@@ -411,7 +411,9 @@ class MelonURLLoader : public network::mojom::URLLoader {
         outbox_.erase(0, written);
       } else if (r == MOJO_RESULT_SHOULD_WAIT) {
         reading_paused_ = true;
-        producer_watcher_->Arm();
+        // ArmOrNotify, not Arm: the page may have read in the meantime, and a plain Arm() then fails without ever
+        // calling back, which left large downloads and videos stuck partway.
+        producer_watcher_->ArmOrNotify();
         return;
       } else {
         Finish(net::ERR_ABORTED);  // consumer (page) went away
