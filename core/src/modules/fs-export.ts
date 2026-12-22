@@ -6,8 +6,8 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { stat } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 
 export interface DialogCommand {
   command: string;
@@ -94,4 +94,71 @@ export function registerDownloadLink(
   const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
   links.set(token, { ...file, at: Date.now() });
   return `/__melon/dl/${token}`;
+}
+
+/** Folders the user chose in the system dialog (fs.pickFolder), the only places fs.saveToFolder writes to. */
+const pickedFolders = new Map<string, number>();
+const PICK_TTL_MS = 60 * 60 * 1000;
+export const notePicked = (path: string): void => void pickedFolders.set(path, Date.now());
+
+/** Where fs.saveToFolder writes: "downloads" is the user's Downloads folder; anything else must be a picked folder. */
+export async function destinationFor(dest: string): Promise<string> {
+  if (dest === "downloads") {
+    const downloads = join(homedir(), "Downloads");
+    await mkdir(downloads, { recursive: true });
+    return downloads;
+  }
+  const at = pickedFolders.get(dest);
+  if (!at || Date.now() - at > PICK_TTL_MS) throw new Error("Choose the folder again.");
+  return dest;
+}
+
+/** Where saved files come from: this machine, an SSH host or another server's Core. `rel` is a path in the Space. */
+export interface SaveSource {
+  kind(rel: string): Promise<"file" | "dir" | null>;
+  list(rel: string): Promise<string[]>;
+  copyFile(rel: string, out: string): Promise<void>;
+}
+
+/** Copy `rel` (a file, or a folder whole) into `into`, under a free name so nothing is overwritten. Returns that name. */
+export async function saveInto(source: SaveSource, rel: string, into: string, name: string): Promise<string> {
+  const kind = await source.kind(rel);
+  if (!kind) throw new Error(`${rel} isn't there anymore.`);
+  // A name from a server or a path's last part stays a plain file name.
+  const plain = basename(name) === name && name !== ".." && name !== "." ? name : "download";
+  const target = await freeName(plain, (n) => stat(join(into, n)).then(() => true, () => false));
+  const out = join(into, target);
+  if (kind === "dir") {
+    await mkdir(out, { recursive: true });
+    for (const k of await source.list(rel)) await saveInto(source, rel === "." ? k : `${rel.replace(/\/+$/, "")}/${k}`, out, k);
+  } else await source.copyFile(rel, out);
+  return target;
+}
+
+/** A file read in pieces (from another machine) written to `out`, which only appears once it is whole. */
+export async function writeRanged(
+  read: (offset: number, length: number) => Promise<{ dataBase64: string; size: number }>,
+  out: string,
+): Promise<void> {
+  const part = `${out}.melon-part`;
+  const fh = await open(part, "w");
+  try {
+    for (let off = 0; ; ) {
+      const r = await read(off, 4 * 1024 * 1024);
+      const buf = Buffer.from(r.dataBase64, "base64");
+      if (!buf.length) {
+        if (off < r.size) throw new Error("The download stopped early.");
+        break;
+      }
+      await fh.write(buf, 0, buf.length, off);
+      off += buf.length;
+      if (off >= r.size) break;
+    }
+  } catch (e) {
+    await rm(part, { force: true });
+    throw e;
+  } finally {
+    await fh.close();
+  }
+  await rename(part, out);
 }

@@ -34,7 +34,7 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { coalesceFsEvents, isBigTree, removePath } from "./fs-delete.js";
 import { logUnlessMissing } from "../log.js";
-import { freeName, pickFolder, registerDownloadLink } from "./fs-export.js";
+import { destinationFor, notePicked, pickFolder, registerDownloadLink, saveInto, writeRanged, type SaveSource } from "./fs-export.js";
 
 /** Folder archives made for a download (fs.archiveStart), by id, until fs.archiveDone or an hour has passed. */
 interface Archive { spaceId: string; ssh?: string; file: string; size: number; at: number }
@@ -52,11 +52,8 @@ function sweepArchives(now = Date.now()): void {
   }
 }
 
-/** Folders the user chose in the system dialog (fs.pickFolder), the only places fs.saveToFolder writes to. */
-const pickedFolders = new Map<string, number>();
-const PICK_TTL_MS = 60 * 60 * 1000;
 /** Tests: act as if the folder dialog chose `path`. */
-export const __pick = (path: string): void => void pickedFolders.set(path, Date.now());
+export const __pick = notePicked;
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
@@ -322,59 +319,33 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       // fs.saveToFolder will write to, for an hour.
       "fs.pickFolder": async ({ title }) => {
         const path = await pickFolder(title || "Choose where to save");
-        if (path) pickedFolders.set(path, Date.now());
+        if (path) notePicked(path);
         return { path };
       },
       // One file or folder of a Space into a folder picked with fs.pickFolder (under a free name, so nothing there is
       // overwritten). A folder is copied whole. An SSH Space's files are read over the connection.
       "fs.saveToFolder": async ({ spaceId, path, dest }) => {
-        // "downloads" is the user's Downloads folder (a plain "Download"); anything else must be a folder they picked.
-        if (dest === "downloads") {
-          dest = join(homedir(), "Downloads");
-          await mkdir(dest, { recursive: true });
-        } else {
-          const at = pickedFolders.get(dest);
-          if (!at || Date.now() - at > PICK_TTL_MS) throw new Error("Choose the folder again.");
-        }
+        const folder = await destinationFor(dest);
         const space = await ctx.requireSpace(spaceId);
         const ssh = space.folder?.ssh;
         const rootPath = space.folder?.path ?? "~";
-        const exists = (dir: string) => async (n: string) => stat(join(dir, n)).then(() => true, () => false);
-        const label = (p: string) => (p === "." || p === "" ? basename(ssh ? rootPath.replace(/\/+$/, "") || "root" : ctx.spaceRoot(space)) : basename(p));
-        const saveOne = async (rel: string, into: string, name: string): Promise<string> => {
-          const info = ssh ? await remoteStat(ssh, rootPath, rel) : await stat(ctx.resolveInSpace(space, rel)).then(
-            (st) => ({ exists: true, kind: st.isDirectory() ? "dir" : "file" }) as { exists: boolean; kind?: "file" | "dir" },
-            () => ({ exists: false }) as { exists: boolean; kind?: "file" | "dir" },
-          );
-          if (!info.exists) throw new Error(`${rel} isn't there anymore.`);
-          const target = await freeName(name, exists(into));
-          const out = join(into, target);
-          if (info.kind === "dir") {
-            await mkdir(out, { recursive: true });
-            const kids = ssh ? await remoteTree(ssh, rootPath, rel) : await readdir(ctx.resolveInSpace(space, rel), { withFileTypes: true }).then((l) => l.filter((e) => e.name !== ".DS_Store").map((e) => ({ name: e.name })));
-            for (const k of kids) await saveOne(rel === "." ? k.name : `${rel.replace(/\/+$/, "")}/${k.name}`, out, k.name);
-          } else if (ssh) {
-            const part = `${out}.melon-part`;
-            const fh = await open(part, "w");
-            try {
-              for (let off = 0; ; ) {
-                const r = await remoteReadRange(ssh, rootPath, rel, off, 4 * 1024 * 1024);
-                const buf = Buffer.from(r.dataBase64, "base64");
-                if (!buf.length) break;
-                await fh.write(buf, 0, buf.length, off);
-                off += buf.length;
-                if (off >= r.size) break;
-              }
-            } finally {
-              await fh.close();
+        const rel = path || ".";
+        const label = rel === "." ? basename(ssh ? rootPath.replace(/\/+$/, "") || "root" : ctx.spaceRoot(space)) : basename(rel);
+        const source: SaveSource = ssh
+          ? {
+              kind: async (p) => {
+                const i = await remoteStat(ssh, rootPath, p);
+                return i.exists ? (i.kind ?? "file") : null;
+              },
+              list: async (p) => (await remoteTree(ssh, rootPath, p)).map((e) => e.name),
+              copyFile: (p, out) => writeRanged((off, len) => remoteReadRange(ssh, rootPath, p, off, len), out),
             }
-            await rename(part, out);
-          } else {
-            await cp(ctx.resolveInSpace(space, rel), out, { recursive: false, errorOnExist: true, force: false });
-          }
-          return target;
-        };
-        return { name: await saveOne(path || ".", dest, label(path || ".")), folder: dest };
+          : {
+              kind: (p) => stat(ctx.resolveInSpace(space, p)).then((st) => (st.isDirectory() ? ("dir" as const) : ("file" as const)), () => null),
+              list: async (p) => (await readdir(ctx.resolveInSpace(space, p))).filter((n) => n !== ".DS_Store"),
+              copyFile: (p, out) => cp(ctx.resolveInSpace(space, p), out, { recursive: false, errorOnExist: true, force: false }),
+            };
+        return { name: await saveInto(source, rel, folder, label), folder };
       },
       "fs.archiveRange": async ({ spaceId, id, offset, length }) => {
         const a = archives.get(id);

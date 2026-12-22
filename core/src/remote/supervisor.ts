@@ -7,7 +7,7 @@
  *   - port forwarding so Chromium can preview remote dev servers without exposing them
  * Per-operation `ssh host cmd` calls are gone: SSH is only ever the TRANSPORT for the tunnel + the one-time bootstrap.
  */
-import { registerDownloadLink } from "../modules/fs-export.js";
+import { destinationFor, registerDownloadLink, saveInto, writeRanged, type SaveSource } from "../modules/fs-export.js";
 import { CORE_VERSION } from "../version.js";
 import { downloadRuntime, releasedRuntime } from "./releases.js";
 import { createServer, type Server } from "node:net";
@@ -1854,6 +1854,27 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         },
       });
       return { handled: true, result: { url, name: path.split("/").filter(Boolean).pop() ?? "download", size } };
+    }
+    // "Download to Folder…": the folder is on this machine, so this Core writes it, reading from the server.
+    if (method === "fs.saveToFolder" && space) {
+      const folder = await destinationFor(String(params?.dest ?? ""));
+      const rel = String(params?.path || ".");
+      const spaceId = args.spaceId;
+      const call = async <T>(m: string, a: object): Promise<T> => {
+        const c = await this.link(envId).ready(20_000);
+        return c.call<T>(m, { spaceId, ...a }, { deadlineMs: 60_000 });
+      };
+      const source: SaveSource = {
+        kind: async (p) => {
+          const i = await call<{ exists: boolean; kind?: "file" | "dir" }>("fs.stat", { path: p });
+          return i.exists ? (i.kind ?? "file") : null;
+        },
+        list: async (p) => (await call<{ name: string }[]>("fs.tree", { dir: p })).map((e) => e.name),
+        copyFile: (p, out) => writeRanged((offset, length) => call("fs.readRange", { path: p, offset, length }), out),
+      };
+      const rootName = (space.folder?.path ?? "").split(/[\\/]/).filter(Boolean).pop() ?? space.name;
+      const name = rel === "." ? rootName : (rel.split("/").filter(Boolean).pop() ?? "download");
+      return { handled: true, result: { name: await saveInto(source, rel, folder, name), folder } };
     }
     // A terminal the server knows by another id now (revived after a server restart).
     if (/^pty\.(attach|resize|kill)$/.test(method) && params?.id && this.terms.has(params.id)) args.id = this.terms.get(params.id)!.remoteId;

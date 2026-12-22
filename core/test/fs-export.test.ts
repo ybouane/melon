@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fsModule } from "../src/modules/fs.js";
+import { EnvironmentSupervisor } from "../src/remote/supervisor.js";
 
 test("saveToFolder copies files and folders under free names, and refuses a folder nobody picked", async () => {
   const root = mkdtempSync(join(tmpdir(), "melon-save-src-"));
@@ -81,5 +82,45 @@ test("downloadLink hands out a link that reads the file in pieces, and refuses a
     await assert.rejects(h["fs.downloadLink"]!({ spaceId: "s", path: "dir" }), /Only a file/);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("saveToFolder of a server's Space writes on this machine, reading from the server", async () => {
+  const dest = mkdtempSync(join(tmpdir(), "melon-save-dest-"));
+  writeFileSync(join(dest, "a.txt"), "already here");
+  // What the server holds: a file and a folder with one file in it.
+  const files: Record<string, string> = { "a.txt": "from the server", "docs/n.txt": "note" };
+  const sent: string[] = [];
+  const client = {
+    call: async (method: string, p: { path?: string; dir?: string; offset?: number; length?: number }) => {
+      sent.push(method);
+      if (method === "fs.stat") return p.path! in files ? { exists: true, kind: "file" } : p.path === "docs" ? { exists: true, kind: "dir" } : { exists: false };
+      if (method === "fs.tree") return [{ name: "n.txt" }];
+      const data = Buffer.from(files[p.path!]!);
+      return { dataBase64: data.subarray(p.offset, p.offset! + p.length!).toString("base64"), size: data.length };
+    },
+  };
+  const space = { id: "s", name: "Remote", folder: { path: "/srv/p", environmentId: "e" } };
+  const sup = Object.create(EnvironmentSupervisor.prototype) as Record<string, unknown>;
+  Object.assign(sup, {
+    ctx: { store: { getSpace: async () => space }, runtime: {} },
+    manual: new Set(),
+    envForSpace: async () => "e",
+    link: () => ({ ready: async () => client }),
+    ensureRemoteSpace: async () => "r",
+  });
+  const intercept = (sup as unknown as { intercept(m: string, p: unknown, l: () => Promise<unknown>): Promise<{ result: { name: string } }> }).intercept.bind(sup);
+  const forward = (m: string, p: unknown) => intercept(m, p, async () => null);
+  try {
+    const { __pick } = await import("../src/modules/fs.js");
+    await assert.rejects(forward("fs.saveToFolder", { spaceId: "s", path: "a.txt", dest }), /Choose the folder again/);
+    __pick(dest);
+    assert.equal((await forward("fs.saveToFolder", { spaceId: "s", path: "a.txt", dest })).result.name, "a (1).txt");
+    assert.equal(readFileSync(join(dest, "a (1).txt"), "utf8"), "from the server");
+    assert.equal((await forward("fs.saveToFolder", { spaceId: "s", path: "docs", dest })).result.name, "docs");
+    assert.equal(readFileSync(join(dest, "docs/n.txt"), "utf8"), "note");
+    assert.ok(!sent.includes("fs.saveToFolder"), "the server is never asked to write into this machine's folder");
+  } finally {
+    rmSync(dest, { recursive: true, force: true });
   }
 });
