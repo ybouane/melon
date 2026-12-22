@@ -22,7 +22,22 @@ function tiny(w: number, h: number): CanvasRenderingContext2D {
   return scratch.getContext("2d")!;
 }
 
-/** Draw `src`'s region (sx,sy,sw,sh — in the source's own pixels) hidden into (dx,dy,dw,dh) of `ctx`. */
+/** `d` grown to whole device pixels, so no sliver of the original shows along an edge. */
+function snap(ctx: CanvasRenderingContext2D, d: { x: number; y: number; w: number; h: number }) {
+  const m = ctx.getTransform();
+  if (m.b !== 0 || m.c !== 0 || m.a <= 0 || m.d <= 0) return d;
+  const x = (Math.floor(d.x * m.a + m.e) - m.e) / m.a;
+  const y = (Math.floor(d.y * m.d + m.f) - m.f) / m.d;
+  const r = (Math.ceil((d.x + d.w) * m.a + m.e) - m.e) / m.a;
+  const b = (Math.ceil((d.y + d.h) * m.d + m.f) - m.f) / m.d;
+  return { x, y, w: r - x, h: b - y };
+}
+
+/**
+ * Draw `src`'s region (sx,sy,sw,sh — in the source's own pixels) hidden into (dx,dy,dw,dh) of `ctx`. The pixels there
+ * are REPLACED, not painted over: a see-through capture (a glass window's sidebar) makes a see-through patch, and the
+ * original would show through it. So `ctx` should hold only the picture being hidden, with any backdrop on its own layer.
+ */
 export function drawHidden(
   ctx: CanvasRenderingContext2D,
   src: CanvasImageSource,
@@ -31,6 +46,7 @@ export function drawHidden(
   mode: HideMode,
 ): void {
   if (d.w < 1 || d.h < 1) return;
+  d = snap(ctx, d);
   if (mode === "solid") {
     ctx.save();
     ctx.fillStyle = "#16161a";
@@ -52,6 +68,7 @@ export function drawHidden(
   ctx.beginPath();
   ctx.rect(d.x, d.y, d.w, d.h);
   ctx.clip();
+  ctx.clearRect(d.x, d.y, d.w, d.h);
   ctx.imageSmoothingEnabled = mode === "blur";
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(scratch!, 0, 0, tw, th, d.x, d.y, d.w, d.h);
