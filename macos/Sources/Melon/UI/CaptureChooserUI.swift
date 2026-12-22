@@ -21,13 +21,14 @@ struct CaptureChooserView: View {
             HStack(spacing: 10) {
                 card("rectangle.inset.filled", "Visible", "Current view", .viewport)
                 card("macwindow", "Window", "Pick a window", .pickWindow)
+                card("display", "Full Screen", "The whole display", .screen)
                 card("doc.plaintext", "Full Page", "Top → bottom", .fullPage)
                 card("crop", "Region", "Drag to select", .region)
                 card("square.dashed.inset.filled", "Element", "Pick on page", .element)
             }
         }
         .padding(16)
-        .frame(width: 560)
+        .frame(width: 660)
         .glassSurface(cornerRadius: 16, veil: 0)
     }
 

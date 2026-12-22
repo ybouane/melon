@@ -15,6 +15,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/geometry/rect.h"
@@ -36,6 +37,7 @@ namespace melon {
 class ShellView;
 class CameraBubble;
 class CaptureHud;
+class LinuxScreenGrab;
 class ScreenRecorder;
 
 class Capture {
@@ -61,6 +63,9 @@ class Capture {
             content::WebContents* contents);
   void PickElement(const std::string& page, base::WeakPtr<content::WebContents> contents, int tries);
   void CaptureWindow(const std::string& page);
+  // The whole display the window is on (Linux: what Chromium's screen capture gives, on Wayland the one picked in the
+  // system's dialog).
+  void CaptureScreen(const std::string& page);
   // Stashes a PNG in the Core and opens the screenshot studio for it.
   void OpenShot(const std::string& page, const std::string& kind, std::string png, int radius = 0);
   void OpenStudio(const std::string& page, const std::string& tool, const std::string& query);
@@ -85,6 +90,10 @@ class Capture {
   void ShowError(const std::string& message);
 
   raw_ptr<ShellView> shell_;
+#if BUILDFLAG(IS_LINUX)
+  // A screen screenshot under way (LinuxScreenGrab owns the capturer until its frame arrives).
+  std::unique_ptr<LinuxScreenGrab> screen_grab_;
+#endif
   // The Space and theme of the tab the capture started from, for the studio tool (its page context).
   std::string context_;
   std::string record_page_;

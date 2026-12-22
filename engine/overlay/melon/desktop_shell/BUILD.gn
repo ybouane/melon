@@ -209,6 +209,7 @@ source_set("melon_desktop") {
       "//components/dbus",
       "//components/viz/common",
       "//dbus",
+      "//third_party/webrtc_overrides:webrtc_component",
       "//ui/gfx/x",
       "//ui/ozone",
       "//ui/platform_window/wm",

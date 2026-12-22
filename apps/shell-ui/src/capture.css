@@ -1,5 +1,5 @@
 /* The capture choosers (UI/CaptureChooserUI.swift): a glass card (glassSurface, radius 16, no veil) 18 % of the window
-   above its centre (ChooserPanelController), 560 wide for screenshots, 380 for recordings. */
+   above its centre (ChooserPanelController), 660 wide for screenshots, 380 for recordings. */
 .capture-chooser {
   position: fixed;
   left: 50%;

@@ -22,7 +22,7 @@ export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "
  */
 export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "browser" | "activity" | "fs" | "search" | "local"}.${string}`;
 
-export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
+export type CaptureMode = "viewport" | "window" | "screen" | "fullPage" | "region" | "element";
 
 export interface PageContext {
   spaceId: string;

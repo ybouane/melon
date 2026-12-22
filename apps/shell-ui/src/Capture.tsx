@@ -72,6 +72,7 @@ function Head({ title, cancel }: { title: string; cancel(): void }) {
 const SHOTS: { mode: CaptureMode; icon: IconName; title: string; sub: string }[] = [
   { mode: "viewport", icon: "rectangle.inset.filled", title: "Visible", sub: "Current view" },
   { mode: "window", icon: "macwindow", title: "Window", sub: "Whole window" },
+  { mode: "screen", icon: "display", title: "Full Screen", sub: "The whole display" },
   { mode: "fullPage", icon: "doc.plaintext", title: "Full Page", sub: "Top → bottom" },
   { mode: "region", icon: "crop", title: "Region", sub: "Drag to select" },
   { mode: "element", icon: "square.dashed.inset.filled", title: "Element", sub: "Pick on page" },
@@ -83,7 +84,7 @@ const SCOPES: { scope: RecordScope; icon: IconName; title: string; sub: string }
   { scope: "display", icon: "display", title: "Full Screen", sub: "The whole display" },
 ];
 
-/** "Take Screenshot" (560 wide) or "Record Screen" (380 wide), floating over the window; Esc or a click outside closes it. */
+/** "Take Screenshot" (660 wide) or "Record Screen" (380 wide), floating over the window; Esc or a click outside closes it. */
 export const CaptureChooser = forwardRef<
   HTMLDivElement,
   {

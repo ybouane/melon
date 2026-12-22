@@ -54,6 +54,12 @@
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "content/public/browser/desktop_capture.h"
+#include "third_party/webrtc/modules/desktop_capture/desktop_capturer.h"
+#include "third_party/webrtc/modules/desktop_capture/desktop_frame.h"
+#endif
+
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
@@ -314,6 +320,64 @@ SkBitmap GrabScreen(const gfx::Rect& rect) {
 
 }  // namespace
 
+#if BUILDFLAG(IS_LINUX)
+// One frame of the screen from Chromium's screen capture. On Wayland the frames start once the user has answered the
+// desktop's ScreenCast dialog, so it asks until one arrives (or two minutes pass, or the dialog is refused).
+class LinuxScreenGrab : public webrtc::DesktopCapturer::Callback {
+ public:
+  explicit LinuxScreenGrab(base::OnceCallback<void(std::string)> done)
+      : capturer_(content::desktop_capture::CreateScreenCapturer(
+            content::desktop_capture::CreateDesktopCaptureOptions(), /*for_snapshot=*/true)),
+        done_(std::move(done)) {
+    if (!capturer_) {
+      LOG(ERROR) << "[Melon] screenshot: no screen capturer";
+      return;
+    }
+    capturer_->SelectSource(webrtc::kFullDesktopScreenId);
+    capturer_->Start(this);
+    timer_.Start(FROM_HERE, base::Milliseconds(200), this, &LinuxScreenGrab::Ask);
+  }
+
+ private:
+  void Ask() {
+    if (++tries_ > 600) {
+      timer_.Stop();
+      return;
+    }
+    capturer_->CaptureFrame();
+  }
+
+  void OnCaptureResult(webrtc::DesktopCapturer::Result result, std::unique_ptr<webrtc::DesktopFrame> frame) override {
+    if (!done_ || result == webrtc::DesktopCapturer::Result::ERROR_TEMPORARY) {
+      return;
+    }
+    timer_.Stop();
+    std::string png;
+    if (result == webrtc::DesktopCapturer::Result::SUCCESS && frame) {
+      const int width = frame->size().width();
+      const int height = frame->size().height();
+      SkBitmap bitmap;
+      if (width > 0 && height > 0 && bitmap.tryAllocN32Pixels(width, height, /*isOpaque=*/false)) {
+        for (int y = 0; y < height; ++y) {
+          const uint32_t* from = reinterpret_cast<const uint32_t*>(frame->data() + y * frame->stride());
+          uint32_t* row = bitmap.getAddr32(0, y);
+          for (int x = 0; x < width; ++x) {
+            row[x] = from[x] | 0xFF000000;
+          }
+        }
+        png = EncodePNG(bitmap);
+      }
+    }
+    std::move(done_).Run(std::move(png));
+  }
+
+  std::unique_ptr<webrtc::DesktopCapturer> capturer_;
+  base::OnceCallback<void(std::string)> done_;
+  base::RepeatingTimer timer_;
+  int tries_ = 0;
+};
+#endif
+
 Capture::Capture(ShellView* shell) : shell_(shell) {}
 
 Capture::~Capture() = default;
@@ -353,6 +417,12 @@ void Capture::Shot(const std::string& mode,
     // A beat for the chooser to be gone from the screen.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE, base::BindOnce(&Capture::CaptureWindow, weak_factory_.GetWeakPtr(), page),
+        base::Milliseconds(150));
+    return;
+  }
+  if (mode == "screen") {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&Capture::CaptureScreen, weak_factory_.GetWeakPtr(), page),
         base::Milliseconds(150));
     return;
   }
@@ -488,6 +558,29 @@ void Capture::CaptureWindow(const std::string& page) {
   request->set_area(gfx::ScaleToEnclosingRect(client, scale));
   compositor->ScheduleFullRedraw();
   compositor->root_layer()->RequestCopyOfOutput(std::move(request));
+#endif
+}
+
+void Capture::CaptureScreen(const std::string& page) {
+#if BUILDFLAG(IS_WIN)
+  views::Widget* widget = shell_->GetWidget();
+  if (!widget) {
+    return;
+  }
+  MONITORINFO info = {sizeof(info)};
+  ::GetMonitorInfo(::MonitorFromWindow(views::HWNDForWidget(widget), MONITOR_DEFAULTTONEAREST), &info);
+  std::string png = EncodePNG(GrabScreen(gfx::Rect(info.rcMonitor)));
+  if (!png.empty()) {
+    OpenShot(page, "screen", std::move(png));
+  }
+#elif BUILDFLAG(IS_LINUX)
+  screen_grab_ = std::make_unique<LinuxScreenGrab>(base::BindOnce(
+      [](base::WeakPtr<Capture> self, std::string page, std::string png) {
+        if (self && !png.empty()) {
+          self->OpenShot(page, "screen", std::move(png));
+        }
+      },
+      weak_factory_.GetWeakPtr(), page));
 #endif
 }
 

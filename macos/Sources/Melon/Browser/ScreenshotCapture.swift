@@ -3,18 +3,19 @@ import SwiftUI
 import ScreenCaptureKit
 
 /// Coordinates "take a screenshot": when invoked it shows a small premium CHOOSER (Visible area · Window ·
-/// Full page · Selected region · Pick element), performs the chosen capture against the active tab's engine
+/// Full screen · Full page · Selected region · Pick element), performs the chosen capture against the active tab's engine
 /// WebContents, then hands the PNG to the editor modal (ScreenshotRelay → ScreenshotStudio).
 ///
 /// • Visible area — the rendered viewport (engine compositor read-back).
 /// • Window       — pick any on-screen window (WindowPickOverlay), like macOS's own tool; Melon's own keeps its glass.
+/// • Full screen  — the whole display the Melon window is on.
 /// • Full page    — scroll-and-stitch the whole document into one tall image.
 /// • Region       — a native drag-select overlay over the page; crop the viewport to it.
 /// • Element       — inject a hover/click picker into the page; crop the viewport to the element's rect.
 @MainActor
 final class ScreenshotCapture: NSObject {
     static let shared = ScreenshotCapture()
-    enum Mode { case viewport, window, pickWindow, fullPage, region, element }
+    enum Mode { case viewport, window, pickWindow, screen, fullPage, region, element }
 
     private let chooserCtl = ChooserPanelController()
     private var regionOverlay: RegionSelectWindow?
@@ -44,7 +45,7 @@ final class ScreenshotCapture: NSObject {
             onPick: { [weak self] m in self?.chooserCtl.dismiss(); pick(m) },
             onCancel: { [weak self] in self?.chooserCtl.dismiss() })
         // Shared chooser controller → identical Esc + click-outside-to-dismiss as the recording chooser.
-        chooserCtl.present(view, size: NSSize(width: 560, height: 168), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
+        chooserCtl.present(view, size: NSSize(width: 660, height: 168), over: parent) { [weak self] in self?.chooserCtl.dismiss() }
     }
 
     // MARK: - Capture dispatch
@@ -59,6 +60,8 @@ final class ScreenshotCapture: NSObject {
             captureWindow(window: window, browser: browser)
         case .pickWindow:
             pickWindow(browser: browser, over: window)
+        case .screen:
+            captureScreen(window: window, browser: browser)
         case .fullPage:
             captureFullPage(host: host, view: view, browser: browser)
         case .region:
@@ -128,12 +131,46 @@ final class ScreenshotCapture: NSObject {
         }
     }
 
+    // MARK: - Whole screen
+
+    /// Everything on the display the Melon window is on (the same one a full-screen recording takes).
+    private func captureScreen(window: NSWindow, browser: BrowserModel) {
+        guard Self.hasScreenAccess(for: "the screen"),
+              let screen = window.screen ?? NSScreen.main,
+              let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return }
+        let scale = screen.backingScaleFactor
+        // A beat for the chooser to leave the screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            let open: (CGImage?) -> Void = { cg in
+                guard let cg, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+                    NSLog("[Melon] screen screenshot failed (screen-recording permission?)"); return
+                }
+                ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "screen")
+            }
+            guard #available(macOS 14.0, *) else { open(CGDisplayCreateImage(displayID)); return }
+            Task { @MainActor in
+                do {
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+                    let cfg = SCStreamConfiguration()
+                    cfg.width = Int((CGFloat(display.width) * scale).rounded())
+                    cfg.height = Int((CGFloat(display.height) * scale).rounded())
+                    cfg.showsCursor = false
+                    open(try await SCScreenshotManager.captureImage(
+                        contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: cfg))
+                } catch {
+                    NSLog("%@", "[Melon] screen screenshot failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
     // MARK: - Any window (pick it, like macOS's own screenshot tool)
 
     /// Light up the window under the pointer on every screen; the click's window is captured. Melon's own window goes
     /// through the on-screen path above (glass, corners); any other window is captured alone, without its shadow.
     private func pickWindow(browser: BrowserModel, over window: NSWindow) {
-        guard Self.hasScreenAccess() else { return }
+        guard Self.hasScreenAccess(for: "a window") else { return }
         let mainID = CGWindowID(window.windowNumber)
         let picker = WindowPickOverlay(defaultWindowID: mainID)
         windowPicker = picker
@@ -146,12 +183,12 @@ final class ScreenshotCapture: NSObject {
     }
 
     /// Screen Recording permission: asks for it the first time; false (with a note) while it isn't granted.
-    private static func hasScreenAccess() -> Bool {
+    private static func hasScreenAccess(for what: String) -> Bool {
         if CGPreflightScreenCaptureAccess() { return true }
         _ = CGRequestScreenCaptureAccess()
         let a = NSAlert()
         a.messageText = "Screen Recording permission needed"
-        a.informativeText = "Allow Melon in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording to capture a window, then try again."
+        a.informativeText = "Allow Melon in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording to capture \(what), then try again."
         a.addButton(withTitle: "Open Settings")
         a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn,
