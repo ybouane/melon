@@ -57,6 +57,8 @@ export const FILES_UI_CSS = `
 .fx-banner.is-warning{background:color-mix(in srgb,var(--warning) 10%,transparent)}
 .fx-banner.is-info{background:var(--accent-soft)}
 .fx-banner-ico{display:inline-flex;flex:none}
+/* Over Quick Look the banner is a toast at the bottom: across the top it covered the preview's Download button. */
+.fx:has(.fx-pv) .fx-banner{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:min(560px,90%);border:1px solid var(--border-strong);border-radius:10px;background:var(--bg-raised);box-shadow:0 8px 28px rgba(0,0,0,.22);animation:none}
 .fx-banner.is-danger .fx-banner-ico{color:var(--danger)}
 .fx-banner.is-warning .fx-banner-ico{color:var(--warning)}
 .fx-banner.is-info .fx-banner-ico{color:var(--accent-text)}
