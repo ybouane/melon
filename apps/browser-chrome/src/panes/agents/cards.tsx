@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useClient } from "@melon/client";
 import type { AgentFailure, AgentQuestion, PlatformInfo, SpaceId } from "@melon/types";
 import { describeTool, type PlanStep } from "../agentModel.js";
-import { toolURL } from "../../toolUrl.js";
+import { openTerminalRunning } from "../../toolUrl.js";
 import { AssistantText } from "./markdown.js";
 import { SHIELD_SVG } from "./ui.js";
 
@@ -279,7 +279,7 @@ export function FailureCard({ text, failure, rowKey }: { text: string; failure: 
   const [busy, setBusy] = useState(false);
   const own = useProviderAction(spaceId, recheck);
   const runInTerminal = (command: string) => {
-    window.open(toolURL("terminal", spaceId ? { spaceId, command } : { command }), "_blank");
+    void openTerminalRunning(client, command, spaceId);
     recheck?.();
   };
   let fix: { label: string; run: () => void; title?: string } | null = null;

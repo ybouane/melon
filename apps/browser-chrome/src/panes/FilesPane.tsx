@@ -25,7 +25,7 @@ import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
 import type { RpcResult } from "@melon/rpc-protocol";
 import { FILE_MANAGER, REVEAL_LABEL } from "./keyHints.js";
 import { paneParams } from "./util.js";
-import { keepInUrl, openToolPage, toolURL, urlParam, type OpenModifiers } from "../toolUrl.js";
+import { openTerminalRunning, keepInUrl, openToolPage, toolURL, urlParam, type OpenModifiers } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { PREVIEW_CSS } from "./filePreview.js";
@@ -728,7 +728,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   );
   const run = (e: FsEntry) => {
     const cmd = runCommandFor(e.path);
-    if (cmd) window.open(toolURL("terminal", spaceId ? { spaceId, command: cmd } : { command: cmd }), "_blank");
+    if (cmd) void openTerminalRunning(client, cmd, spaceId);
   };
   const reveal = useCallback(
     (e: FsEntry) => {

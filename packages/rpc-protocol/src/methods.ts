@@ -213,6 +213,11 @@ export interface RpcMethods {
   };
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };
   "pty.kill": { params: { id: string }; result: void };
+  /** Leave a command for a terminal about to open. A URL can name only the one-time ticket, never a command: a terminal
+   *  runs what a Melon page registered here and nothing that arrived in its address. */
+  "pty.stageCommand": { params: { command: string }; result: { ticket: string } };
+  /** The staged command, once; null when the ticket is unknown, used or old. */
+  "pty.takeCommand": { params: { ticket: string }; result: { command: string | null } };
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
 
   // ── ssh (remote spaces) ───────────────────────────────────────────────────

@@ -221,12 +221,27 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     setImmediate(() => void warm(spaceId));
   };
 
+  // Commands waiting for the terminal that was opened to run them (see pty.stageCommand).
+  const staged = new Map<string, { command: string; until: number }>();
+
   // Expose live terminals to the activity module.
   ctx.runtime.listTerminals = () => [...terms.values()].map((t) => t.session);
 
   return {
     name: "pty",
     handlers: {
+      "pty.stageCommand": async ({ command }) => {
+        if (typeof command !== "string" || !command || command.length > 8192) throw new Error("No command to run.");
+        for (const [ticket, s] of staged) if (s.until < Date.now() || staged.size >= 64) staged.delete(ticket);
+        const ticket = randomUUID();
+        staged.set(ticket, { command, until: Date.now() + 60_000 });
+        return { ticket };
+      },
+      "pty.takeCommand": async ({ ticket }) => {
+        const s = staged.get(ticket);
+        staged.delete(ticket);
+        return { command: s && s.until >= Date.now() ? s.command : null };
+      },
       "pty.create": async ({ spaceId, cwd, cols, rows, shell, sid, warm: acceptsWarm }) => {
         const space = await ctx.requireSpace(spaceId);
         // A terminal is owned by the Core, not by whichever client opened it. If a live one already exists for

@@ -9,7 +9,10 @@ export interface PaneParams {
   dir?: string;
   line?: number;
   url?: string;
+  /** A command to run, from a pane of the chrome UI itself. Never read from a tool page's URL (see `ticket`). */
   command?: string;
+  /** A one-time ticket for a command a Melon page staged with the Core (pty.takeCommand). */
+  ticket?: string;
   resourceId?: string;
   /** Stable terminal session id — keys the persisted scrollback so history is revived on reopen. */
   sid?: string;
@@ -39,7 +42,7 @@ export function sanitizePaneParams(raw: unknown): PaneParams {
   const out: PaneParams = {};
   const spaceId = str(r.spaceId);
   if (spaceId) out.spaceId = spaceId as SpaceId;
-  for (const k of ["path", "dir", "url", "command", "resourceId", "repo"] as const) {
+  for (const k of ["path", "dir", "url", "command", "ticket", "resourceId", "repo"] as const) {
     const v = str(r[k]);
     if (v !== undefined) out[k] = v;
   }

@@ -61,7 +61,7 @@ interface FindResults {
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaces } = useApp();
-  const { spaceId, command, sid } = paneParams(props);
+  const { spaceId, command, ticket, sid } = paneParams(props);
   const space = spaces.find((s) => s.id === spaceId);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -506,7 +506,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           });
           // Don't re-run the launch command when the session is being REVIVED (its output is already in the restored
           // buffer), only on the very first open.
-          if (firstConnect && command && !restored) client.sendStream(created.id, command + "\n");
+          if (firstConnect && !restored) {
+            const send = (run: string | null) => run && client.sendStream(created.id, run + "\n");
+            if (command) send(command);
+            else if (ticket) void client.call("pty.takeCommand", { ticket }).then((r) => send(r.command), () => {});
+          }
           firstConnect = false;
           // A silent shell must not leave the connecting state up. A remote one gets longer: ssh can take a while.
           liveTimer = setTimeout(markLive, remote ? 15000 : 3000);
@@ -627,7 +631,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (window.__melonTerm) delete window.__melonTerm;
       // Intentionally NOT killing the PTY: it survives the view (resource, §1.3).
     };
-  }, [client, spaceId, command, sid]);
+  }, [client, spaceId, command, ticket, sid]);
 
   const runFind = (text: string) => {
     const s = searchRef.current;

@@ -16,7 +16,7 @@ import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { AgentDefaults, AgentEvent, AgentRun, AgentRunId, AgentState, ModelInfo, NativeSessionInfo, GitFileDiff, GitFileStatus, PlatformInfo, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
 import { keys } from "./keyHints.js";
-import { toolURL } from "../toolUrl.js";
+import { openTerminalRunning, toolURL } from "../toolUrl.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
 import { FolderChoice, folderChoiceCss } from "./agents/folderChoice.js";
@@ -1478,7 +1478,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const openInTerminal = (command: string) => {
     const dir = resumeCommand?.cwd ?? current?.cwd ?? thread.thread?.cwd;
     const quoted = dir ? `'${dir.replace(/'/g, `'\\''`)}'` : null;
-    window.open(toolURL("terminal", { spaceId: spaceId!, command: quoted ? `cd ${quoted} && ${command}` : command }), "_blank");
+    void openTerminalRunning(client, quoted ? `cd ${quoted} && ${command}` : command, spaceId);
   };
   const subagents = useMemo(() => liveSubagents(thread), [thread]);
   const threadCwd = thread.thread?.cwd;
@@ -3055,8 +3055,9 @@ function SetupCard(props: {
 }): ReactNode {
   const pl = props.platform;
   const own = useProviderAction(props.spaceId, props.onRecheck);
+  const client = useClient();
   const runInTerminal = (command: string) => {
-    window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
+    void openTerminalRunning(client, command, props.spaceId);
   };
   return (
     <div className="ag-setup">

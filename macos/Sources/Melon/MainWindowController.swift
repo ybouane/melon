@@ -606,7 +606,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         let files = self.browser.newTab(url: BrowserModel.toolURL("files"), kind: .tool)
                         let git = self.browser.newTab(url: BrowserModel.toolURL("git", params: ["path": "src/limits.ts"]), kind: .tool)
                         let editor = self.browser.newTab(url: BrowserModel.toolURL("editor", params: ["path": "src/upload.ts"]), kind: .tool)
-                        let term = self.browser.newTab(url: BrowserModel.toolURL("terminal", params: ["command": "npm test"]), kind: .tool)
+                        let term = self.browser.newTab(url: BrowserModel.toolURL("terminal"), kind: .tool)
                         self.browser.splitTabs(term, with: editor)
                         let shot = { (name: String, id: UUID, wait: Double) async in
                             self.browser.select(id)

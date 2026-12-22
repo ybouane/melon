@@ -285,3 +285,14 @@ test("git: another repository than the Space folder's, and the repository a path
   assert.equal(none.root, null);
   c.close();
 });
+
+test("terminal: a staged command is handed out once, to the ticket's holder only", async () => {
+  const c = new TestClient();
+  await c.connect(PORT);
+  const { ticket } = await c.call<{ ticket: string }>("pty.stageCommand", { command: "echo hi" });
+  assert.deepEqual(await c.call("pty.takeCommand", { ticket: "nope" }), { command: null });
+  assert.deepEqual(await c.call("pty.takeCommand", { ticket }), { command: "echo hi" });
+  assert.deepEqual(await c.call("pty.takeCommand", { ticket }), { command: null });
+  await assert.rejects(c.call("pty.stageCommand", { command: "" }));
+  c.close();
+});

@@ -11,6 +11,8 @@
  * from inside a tool routes to a NEW native tab (the engine turns window.open into a Melon tab).
  */
 
+import type { useClient } from "@melon/client";
+
 /** Tools that render as a single-pane native tab. The HOST of a `melon://<kind>/` tool URL. */
 export const TOOL_KINDS = [
   "terminal",
@@ -105,6 +107,13 @@ export function toolURL(tool: string, params: Record<string, unknown> = {}): str
     if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
   }
   return u.toString();
+}
+
+/** Open a terminal tab that runs `command`. The command is registered with the Core and the URL carries only a one-time
+ *  ticket for it, so no address can make a terminal run anything. */
+export async function openTerminalRunning(client: ReturnType<typeof useClient>, command: string, spaceId?: string | null): Promise<void> {
+  const { ticket } = await client.call("pty.stageCommand", { command });
+  window.open(toolURL("terminal", spaceId ? { spaceId, ticket } : { ticket }), "_blank");
 }
 
 /**
