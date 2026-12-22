@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { TextButton } from "@melon/ui";
+import { Icon, TextButton } from "@melon/ui";
 import { useOptionalClient } from "@melon/client";
 import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
 import type { OcrLine } from "./sensitive.js";
@@ -11,6 +11,9 @@ import type { OcrLine } from "./sensitive.js";
 export function FindSensitive(props: {
   task: (recognize: (c: HTMLCanvasElement) => Promise<OcrLine[]>, progress: (done: number, total: number) => void, signal: AbortSignal) => Promise<number>;
   what: string;
+  /** A single toolbar button (progress in its label); the outcome goes to `onNote`. */
+  inline?: boolean;
+  onNote?: (message: string, kind?: "error") => void;
 }): ReactNode {
   const client = useOptionalClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -41,15 +44,35 @@ export function FindSensitive(props: {
       setPct(0);
       const { recognize } = await import("./ocr.js");
       const n = await props.task(recognize, (d, t) => setPct(t ? d / t : null), ac.signal);
-      setNote(n ? `Hid ${n} private ${n === 1 ? "area" : "areas"}. Check them below.` : `Nothing private found in ${props.what}.`);
+      const found = `Hid ${n} private ${n === 1 ? "area" : "areas"}.`;
+      const message = n ? (props.inline ? found : `${found} Check them below.`) : `Nothing private found in ${props.what}.`;
+      if (props.onNote) props.onNote(message);
+      else setNote(message);
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === "AbortError")) setNote(e instanceof Error ? e.message : "Couldn't read the text.");
+      if (!(e instanceof DOMException && e.name === "AbortError")) {
+        const message = e instanceof Error ? e.message : "Couldn't read the text.";
+        if (props.onNote) props.onNote(message, "error");
+        else setNote(message);
+      }
     } finally {
       setBusy(null);
       setPct(null);
       abort.current = null;
     }
   };
+
+  if (props.inline)
+    return (
+      <button
+        className={`mln-btn sx-findbtn${busy ? " is-busy" : ""}`}
+        title={busy ? "Cancel" : "Find private info: emails, API keys, passwords, card and phone numbers"}
+        aria-label={busy ? "Cancel" : "Find private info"}
+        onClick={() => (busy ? abort.current?.abort() : void run())}
+      >
+        <Icon name="text" size={15} />
+        <span>{busy ? `${pct != null ? `${Math.round(pct * 100)}% · ` : ""}Cancel` : "Find private info"}</span>
+      </button>
+    );
 
   return (
     <div className="sx-stack">

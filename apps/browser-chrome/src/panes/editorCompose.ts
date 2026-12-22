@@ -277,6 +277,25 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
   paintPlate(ctx, geo, opts, mediaW, mediaH, S);
   paintGlass(ctx, geo, opts, mediaW, mediaH, S);
 
+  if (a.annotations.some((an) => an.kind === "hide")) {
+    // Hidden areas replace pixels of the picture, so it is put together on its own layer and laid over the backdrop.
+    const layer = document.createElement("canvas");
+    layer.width = Math.max(1, Math.ceil(geo.w * S));
+    layer.height = Math.max(1, Math.ceil(geo.h * S));
+    const lc = layer.getContext("2d")!;
+    lc.scale(S, S);
+    paintMedia(lc, a);
+    ctx.drawImage(layer, 0, 0, layer.width / S, layer.height / S);
+  } else paintMedia(ctx, a);
+
+  paintAnnotations(ctx, a);
+  paintWatermark(ctx, geo, opts, S);
+  ctx.restore();
+}
+
+/** The picture and its hidden areas, in composition units. `ctx` holds nothing else (see drawHidden). */
+export function paintMedia(ctx: CanvasRenderingContext2D, a: PaintArgs): void {
+  const { geo, media, mediaW, mediaH, crop } = a;
   ctx.save();
   if (geo.clip) {
     roundRect(ctx, geo.imgX, geo.imgY, mediaW, mediaH, geo.radius);
@@ -286,7 +305,17 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
   if (crop) ctx.drawImage(media, crop.x, crop.y, crop.w, crop.h, geo.imgX, geo.imgY, mediaW, mediaH);
   else ctx.drawImage(media, geo.imgX, geo.imgY, mediaW, mediaH);
   // Hidden areas are made from the media itself, under every other mark.
-  for (const an of a.annotations) {
+  paintHides(ctx, a, a.draft ? [...a.annotations, a.draft] : a.annotations);
+  ctx.restore();
+}
+
+export function paintHides(
+  ctx: CanvasRenderingContext2D,
+  a: Pick<PaintArgs, "geo" | "media" | "mediaW" | "crop">,
+  annotations: Annotation[],
+): void {
+  const { geo, media, mediaW, crop } = a;
+  for (const an of annotations) {
     if (an.kind !== "hide") continue;
     const x = Math.min(an.a.x, an.b.x),
       y = Math.min(an.a.y, an.b.y);
@@ -297,11 +326,6 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
       cy = crop?.y ?? 0;
     drawHidden(ctx, media, { x, y, w, h }, { x: geo.imgX + (x - cx) * k, y: geo.imgY + (y - cy) * k, w: w * k, h: h * k }, an.mode);
   }
-  ctx.restore();
-
-  paintAnnotations(ctx, a);
-  paintWatermark(ctx, geo, opts, S);
-  ctx.restore();
 }
 
 /* The pieces below draw in COMPOSITION units on a context already scaled by the caller (S = device px per unit).

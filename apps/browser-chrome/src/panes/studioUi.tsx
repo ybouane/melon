@@ -229,6 +229,10 @@ export function StudioBar<T extends string>(props: {
   onRedo: () => void;
   disabled?: boolean;
   children?: ReactNode; // right-side actions
+  /** The picked tool's own choices, beside the tools. */
+  options?: ReactNode;
+  /** Whether the picked tool has a colour and size. */
+  ink?: boolean;
 }): ReactNode {
   return (
     <div className="sx-bar" aria-disabled={props.disabled || undefined}>
@@ -247,13 +251,16 @@ export function StudioBar<T extends string>(props: {
           </button>
         ))}
       </div>
-      <InkPicker
-        color={props.color}
-        width={props.width}
-        onColor={props.onColor}
-        onWidth={props.onWidth}
-        disabled={props.disabled}
-      />
+      {props.ink !== false && (
+        <InkPicker
+          color={props.color}
+          width={props.width}
+          onColor={props.onColor}
+          onWidth={props.onWidth}
+          disabled={props.disabled}
+        />
+      )}
+      {props.options}
       <div className="sx-bar__sep" />
       <button
         className="sx-iconbtn"
@@ -764,6 +771,9 @@ export const STUDIO_CSS = `
 .sx-bar[aria-disabled]{opacity:.55;pointer-events:none}
 .sx-bar__sep{width:1px;height:20px;background:var(--border-subtle);margin:0 4px}
 .sx-bar__spacer{flex:1;min-width:8px}
+.sx-hideopts{display:flex;align-items:center;gap:6px;min-width:0}
+.sx-findbtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;white-space:nowrap}
+@media (max-width:1100px){.sx-findbtn:not(.is-busy) span{display:none}}
 .sx-tools{display:flex;gap:2px;padding:3px;background:var(--bg-sunken);border:1px solid var(--border-subtle);border-radius:10px}
 .sx-tool,.sx-iconbtn{display:grid;place-items:center;width:30px;height:28px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);cursor:pointer;transition:background var(--dur) var(--ease),color var(--dur) var(--ease),transform var(--dur) var(--ease)}
 .sx-iconbtn{width:30px;height:30px;border-radius:8px}

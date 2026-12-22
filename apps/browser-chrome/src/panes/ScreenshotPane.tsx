@@ -13,17 +13,24 @@
  * Annotations (pen · highlighter · arrow · rectangle) and the crop are stored in SCREENSHOT pixels, so they stay pinned
  * to the shot whatever the frame does. The look (background, frame, fonts, ink) is remembered for the next capture.
  */
-import { HideSection, useHideMode } from "./HideSection.js";
+import { useHideMode } from "./HideSection.js";
+import { HIDE_MODES, type HideMode } from "./hideRegions.js";
 import { FindSensitive } from "./FindSensitive.js";
 import { findSensitive } from "./sensitive.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
-import { Icon } from "@melon/ui";
+import { Icon, Segmented } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { downloadBlob, fileStamp } from "./save.js";
 import {
   computeGeo,
+  paintAnnotations,
   paintComposition,
+  paintGlass,
+  paintHides,
+  paintMedia,
+  paintPlate,
+  paintWatermark,
   rscaleFor,
   type Annotation,
   type FrameOpts,
@@ -122,8 +129,10 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     setState(next);
   }, [state]);
 
-  const [draft, setDraft] = useState<Annotation | null>(null);
-  const [cropDraft, setCropDraft] = useState<{ a: Pt; b: Pt } | null>(null);
+  // What is being dragged lives in refs and is drawn straight to the canvas: a React render per pointer move lags.
+  const draftRef = useRef<Annotation | null>(null);
+  const cropDraft = useRef<{ a: Pt; b: Pt } | null>(null);
+  const cropEl = useRef<HTMLDivElement>(null);
 
   // Switching to the highlighter auto-selects yellow (the classic marker colour); other tools keep the colour.
   const pickTool = (t: Tool) => {
@@ -174,47 +183,101 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
   const geo = useMemo(() => computeGeo(src.w || 1, src.h || 1, frameOpts), [src, frameOpts]);
   const out = exportSize(geo.w, geo.h, aspect);
 
-  const paint = useCallback(
-    (ctx: CanvasRenderingContext2D, scale: number, g: Geo = geo) => {
-      if (!img) return;
-      paintComposition(ctx, scale, {
-        geo: g,
-        opts: frameOpts,
-        media: img,
-        mediaW: src.w,
-        mediaH: src.h,
-        crop: src,
-        annotations: state.annotations,
-        draft,
-      });
-    },
-    [img, geo, frameOpts, src, state.annotations, draft],
+  const paintArgs = useCallback(
+    (g: Geo) => ({
+      geo: g,
+      opts: frameOpts,
+      media: img!,
+      mediaW: src.w,
+      mediaH: src.h,
+      crop: src,
+      annotations: state.annotations,
+    }),
+    [img, frameOpts, src, state.annotations],
   );
 
-  // Fit-to-stage render.
+  // Fit-to-stage render. The backdrop and the picture (with its hidden areas) are painted once into layers; a frame
+  // while drawing only copies those and adds the marks.
   const [view, setView] = useState({ scale: 1, w: 0, h: 0 });
+  const [stage, setStage] = useState("");
+  const layers = useRef<{ under: HTMLCanvasElement; media: HTMLCanvasElement; scratch: HTMLCanvasElement; k: number } | null>(null);
+  const frame = useRef(0);
   useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setStage(`${el.clientWidth}x${el.clientHeight}`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const draw = useCallback(() => {
+    const cv = canvasRef.current;
+    const l = layers.current;
+    if (!cv || !l || !img) return;
+    const ctx = cv.getContext("2d")!;
+    const a = paintArgs(geo);
+    const draft = draftRef.current;
+    let media = l.media;
+    if (draft?.kind === "hide") {
+      // Live preview of the area being hidden, on a copy of the picture's layer.
+      const sc = l.scratch.getContext("2d")!;
+      sc.setTransform(1, 0, 0, 1, 0, 0);
+      sc.clearRect(0, 0, l.scratch.width, l.scratch.height);
+      sc.drawImage(l.media, 0, 0);
+      sc.setTransform(l.k, 0, 0, l.k, 0, 0);
+      if (geo.clip) {
+        sc.save();
+        sc.beginPath();
+        sc.roundRect(geo.imgX, geo.imgY, a.mediaW, a.mediaH, geo.radius);
+        sc.clip();
+        paintHides(sc, a, [draft]);
+        sc.restore();
+      } else paintHides(sc, a, [draft]);
+      media = l.scratch;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(l.under, 0, 0);
+    ctx.drawImage(media, 0, 0);
+    ctx.setTransform(l.k, 0, 0, l.k, 0, 0);
+    paintAnnotations(ctx, { ...a, draft });
+    paintWatermark(ctx, geo, frameOpts, l.k);
+  }, [img, geo, frameOpts, paintArgs]);
+  const redraw = () => {
+    frame.current ||= requestAnimationFrame(() => {
+      frame.current = 0;
+      drawRef.current();
+    });
+  };
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  useLayoutEffect(() => {
     const el = wrapRef.current;
     const cv = canvasRef.current;
     if (!el || !cv || !img) return;
-    const fit = () => {
-      const m = el.clientWidth < 700 ? 28 : 48;
-      const scale = Math.min((el.clientWidth - m * 2) / geo.w, (el.clientHeight - m * 2) / geo.h, 1.5);
-      const dpr = window.devicePixelRatio || 1;
-      cv.width = Math.max(1, Math.round(geo.w * scale * dpr));
-      cv.height = Math.max(1, Math.round(geo.h * scale * dpr));
-      cv.style.width = `${geo.w * scale}px`;
-      cv.style.height = `${geo.h * scale}px`;
-      const ctx = cv.getContext("2d")!;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      paint(ctx, scale);
-      setView({ scale, w: geo.w * scale, h: geo.h * scale });
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [img, geo, paint]);
+    const m = el.clientWidth < 700 ? 28 : 48;
+    const scale = Math.min((el.clientWidth - m * 2) / geo.w, (el.clientHeight - m * 2) / geo.h, 1.5);
+    const dpr = window.devicePixelRatio || 1;
+    const k = scale * dpr;
+    cv.width = Math.max(1, Math.round(geo.w * k));
+    cv.height = Math.max(1, Math.round(geo.h * k));
+    cv.style.width = `${geo.w * scale}px`;
+    cv.style.height = `${geo.h * scale}px`;
+    const layer = () => Object.assign(document.createElement("canvas"), { width: cv.width, height: cv.height });
+    const l = { under: layer(), media: layer(), scratch: layer(), k };
+    const uc = l.under.getContext("2d")!;
+    uc.scale(k, k);
+    paintPlate(uc, geo, frameOpts, src.w, src.h, k);
+    paintGlass(uc, geo, frameOpts, src.w, src.h, k);
+    const mc = l.media.getContext("2d")!;
+    mc.scale(k, k);
+    paintMedia(mc, paintArgs(geo));
+    layers.current = l;
+    drawRef.current();
+    setView((v) => (v.scale === scale && v.w === geo.w * scale && v.h === geo.h * scale ? v : { scale, w: geo.w * scale, h: geo.h * scale }));
+  }, [img, geo, frameOpts, src, paintArgs, stage]);
 
   // ── Pointer → ORIGINAL image coords ──────────────────────────────────────────────────────────────
   const toOut = (e: React.PointerEvent): Pt => {
@@ -225,34 +288,49 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     const o = toOut(e);
     return { x: o.x - geo.imgX + src.x, y: o.y - geo.imgY + src.y };
   };
+  const showCrop = () => {
+    const el = cropEl.current;
+    const c = cropDraft.current;
+    if (!el) return;
+    el.style.display = c ? "" : "none";
+    if (c) Object.assign(el.style, cropStyle(c, view.scale));
+  };
 
   const onDown = (e: React.PointerEvent) => {
     if (!img || e.button !== 0) return;
     (e.target as Element).setPointerCapture?.(e.pointerId);
     if (tool === "crop") {
-      setCropDraft({ a: toOut(e), b: toOut(e) });
+      cropDraft.current = { a: toOut(e), b: toOut(e) };
+      showCrop();
       return;
     }
     const p = toImg(e);
     // Stroke widths are stored in image pixels, scaled to the capture so they read the same on any size.
     const w = style.annWidth * rscale;
     const color = style.annColor;
-    if (tool === "pen") setDraft({ kind: "pen", color, width: w, points: [p] });
-    else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
-    else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
-    else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
-    else if (tool === "hide") setDraft({ kind: "hide", mode: hideMode, a: p, b: p });
+    if (tool === "pen") draftRef.current = { kind: "pen", color, width: w, points: [p] };
+    else if (tool === "highlight") draftRef.current = { kind: "highlight", color, width: w * 2.4, points: [p] };
+    else if (tool === "arrow") draftRef.current = { kind: "arrow", color, width: w, a: p, b: p };
+    else if (tool === "rect") draftRef.current = { kind: "rect", color, width: w, a: p, b: p };
+    else if (tool === "hide") draftRef.current = { kind: "hide", mode: hideMode, a: p, b: p };
+    redraw();
   };
   const onMove = (e: React.PointerEvent) => {
     if (!img) return;
-    if (cropDraft) setCropDraft((c) => (c ? { ...c, b: toOut(e) } : c));
-    else if (draft && (draft.kind === "pen" || draft.kind === "highlight"))
-      setDraft({ ...draft, points: [...draft.points, toImg(e)] });
-    else if (draft && (draft.kind === "arrow" || draft.kind === "rect" || draft.kind === "hide")) setDraft({ ...draft, b: toImg(e) });
+    if (cropDraft.current) {
+      cropDraft.current.b = toOut(e);
+      showCrop();
+      return;
+    }
+    const draft = draftRef.current;
+    if (!draft) return;
+    if (draft.kind === "pen" || draft.kind === "highlight") draft.points.push(toImg(e));
+    else draft.b = toImg(e);
+    redraw();
   };
   const onUp = () => {
-    if (cropDraft && img) {
-      const { a, b } = cropDraft;
+    if (cropDraft.current && img) {
+      const { a, b } = cropDraft.current;
       const iw = img.naturalWidth,
         ih = img.naturalHeight;
       const clampX = (v: number) => Math.max(0, Math.min(v, iw));
@@ -266,18 +344,20 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         h = y2 - y1;
       // Enforce a 32×32 minimum — ignore anything smaller (an accidental click / sliver).
       if (w >= 32 && h >= 32) commit({ ...state, crop: { x: x1, y: y1, w, h } });
-      setCropDraft(null);
+      cropDraft.current = null;
+      showCrop();
       setTool("arrow");
       return;
     }
-    if (draft) {
-      const ok =
-        draft.kind === "pen" || draft.kind === "highlight"
-          ? draft.points.length > 1
-          : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
-      if (ok) commit({ ...state, annotations: [...state.annotations, draft] });
-      setDraft(null);
-    }
+    const draft = draftRef.current;
+    if (!draft) return;
+    draftRef.current = null;
+    const ok =
+      draft.kind === "pen" || draft.kind === "highlight"
+        ? draft.points.length > 1
+        : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
+    if (ok) commit({ ...state, annotations: [...state.annotations, draft] });
+    else redraw();
   };
 
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────
@@ -289,7 +369,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     const c = document.createElement("canvas");
     c.width = o.w;
     c.height = o.h;
-    paint(c.getContext("2d")!, o.scale, g);
+    paintComposition(c.getContext("2d")!, o.scale, paintArgs(g));
     return c;
   };
   const toBlob = async () => {
@@ -365,6 +445,42 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
         canRedo={redoStack.current.length > 0}
         onUndo={undo}
         onRedo={redo}
+        options={
+          // Stays mounted while another tool is picked, so a running search isn't cancelled.
+          <div className="sx-hideopts" style={tool === "hide" ? undefined : { display: "none" }}>
+            <Segmented<HideMode> options={HIDE_MODES} value={hideMode} onChange={setHideMode} />
+            <FindSensitive
+              inline
+              onNote={flash}
+              what="this screenshot"
+              task={async (recognize, progress, signal) => {
+                if (!img) return 0;
+                const c = document.createElement("canvas");
+                c.width = img.naturalWidth;
+                c.height = img.naturalHeight;
+                c.getContext("2d")!.drawImage(img, 0, 0);
+                progress(0, 1);
+                const lines = await recognize(c);
+                if (signal.aborted) throw new DOMException("canceled", "AbortError");
+                const pad = 3;
+                const hides: Annotation[] = findSensitive(lines).map((f) => ({
+                  kind: "hide",
+                  mode: hideMode,
+                  a: { x: Math.max(0, f.box.x0 - pad), y: Math.max(0, f.box.y0 - pad) },
+                  b: { x: Math.min(c.width, f.box.x1 + pad), y: Math.min(c.height, f.box.y1 + pad) },
+                }));
+                if (hides.length) {
+                  const cur = stateRef.current;
+                  undoStack.current.push(cur);
+                  redoStack.current = [];
+                  setState({ ...cur, annotations: [...cur.annotations, ...hides] });
+                }
+                return hides.length;
+              }}
+            />
+          </div>
+        }
+        ink={tool !== "hide"}
       >
         <button className="mln-btn sx-act" onClick={copy} disabled={!img} title="Copy image (⌘C)">
           <Icon name="copy" size={15} /> Copy
@@ -396,7 +512,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
               color={style.annColor}
               translucent={tool === "highlight"}
             />
-            {cropDraft && <div className="sx-croprect" style={cropStyle(cropDraft, view.scale)} />}
+            <div ref={cropEl} className="sx-croprect" style={{ display: "none" }} />
           </div>
           {!img && !loadError && (
             <div className="sx-skel" aria-label="Loading capture">
@@ -433,35 +549,6 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
-          <HideSection mode={hideMode} onMode={setHideMode}>
-            <FindSensitive
-              what="this screenshot"
-              task={async (recognize, progress, signal) => {
-                if (!img) return 0;
-                const c = document.createElement("canvas");
-                c.width = img.naturalWidth;
-                c.height = img.naturalHeight;
-                c.getContext("2d")!.drawImage(img, 0, 0);
-                progress(0, 1);
-                const lines = await recognize(c);
-                if (signal.aborted) throw new DOMException("canceled", "AbortError");
-                const pad = 3;
-                const hides: Annotation[] = findSensitive(lines).map((f) => ({
-                  kind: "hide",
-                  mode: hideMode,
-                  a: { x: Math.max(0, f.box.x0 - pad), y: Math.max(0, f.box.y0 - pad) },
-                  b: { x: Math.min(c.width, f.box.x1 + pad), y: Math.min(c.height, f.box.y1 + pad) },
-                }));
-                if (hides.length) {
-                  const cur = stateRef.current;
-                  undoStack.current.push(cur);
-                  redoStack.current = [];
-                  setState({ ...cur, annotations: [...cur.annotations, ...hides] });
-                }
-                return hides.length;
-              }}
-            />
-          </HideSection>
           {state.crop && (
             <Section title="Crop">
               <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>
