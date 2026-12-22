@@ -71,6 +71,7 @@ enum VaultTestHook {
         let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
         switch parts.first {
         case "newtab": if parts.count == 2 { _ = SyncExtras.shared.browser?.newTab(url: URL(string: parts[1])) }
+        case "bgtab": if parts.count == 2 { _ = SyncExtras.shared.browser?.newTab(url: URL(string: parts[1]), activate: false, fromLink: true) }
         case "signout": if parts.count == 2 { CloudAccount.shared.signOutDevice(parts[1]) }
         case "reopen": CloudVault.shared.testReopenEnvelope()
         case "sync": CloudSync.shared.syncSoon()
@@ -157,6 +158,16 @@ enum VaultTestHook {
                     }
                 }
             }
+        case "cmdclick":      // ⌘-click handed straight to the page view (works while the window is in the background)
+            if let cv = (MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }))?.contentView,
+               let w = cv.window, let v = cv.hitTest(NSPoint(x: cv.bounds.midX + 100, y: cv.bounds.midY)) {
+                for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                    guard let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: cv.bounds.midX + 100, y: cv.bounds.midY), modifierFlags: [.command],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                    type == .leftMouseDown ? v.mouseDown(with: e) : v.mouseUp(with: e)
+                }
+            }
         case "space":         // `space <id> <folder>`: a local Space on a folder
             // `space <id> <folder> [background]` (background: "glass", "flat"…)
             let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
@@ -182,7 +193,7 @@ enum VaultTestHook {
         case "screenshot":    // `screenshot viewport|window|fullpage|region|element`: take a screenshot without the chooser; the editor opens
             if let b = SyncExtras.shared.browser,
                let w = MainWindowController.frontmost?.window ?? NSApp.windows.first(where: { $0.windowController is MainWindowController }) {
-                let modes: [String: ScreenshotCapture.Mode] = ["window": .window, "fullpage": .fullPage, "region": .region, "element": .element]
+                let modes: [String: ScreenshotCapture.Mode] = ["window": .window, "screen": .screen, "fullpage": .fullPage, "region": .region, "element": .element]
                 ScreenshotCapture.shared.testCapture(parts.count == 2 ? modes[parts[1]] ?? .viewport : .viewport, browser: b, over: w)
             }
         case "recordchooser": // the record chooser (This Tab · Window · Full Screen, camera and microphone)
