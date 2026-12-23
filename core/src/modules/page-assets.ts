@@ -12,16 +12,19 @@ import { dirname, relative, sep } from "node:path";
 import { RpcError } from "@melon/rpc-protocol";
 import { isInside } from "../platform.js";
 
-const ASSET = /\.(?:css|m?js|png|jpe?g|gif|webp|bmp|ico|avif|apng|svg|woff2?|ttf|otf|mp4|m4v|webm|mov|mp3|m4a|wav|ogg)$/i;
+const ASSET =
+  /\.(?:css|m?js|png|jpe?g|gif|webp|bmp|ico|avif|apng|svg|woff2?|ttf|otf|mp4|m4v|webm|mov|mp3|m4a|wav|ogg)$/i;
 
-const refused = (): RpcError => new RpcError("permission_denied", "a previewed page may only use its own project's files");
+const refused = (): RpcError =>
+  new RpcError("permission_denied", "a previewed page may only use its own project's files");
 
 /** The real path of `file` when the page `page` may use it; throws otherwise. All absolute; `root` is the Space's. */
 export async function pageAsset(root: string, page: string, file: string, home: string = homedir()): Promise<string> {
   const [realRoot, realPage, realFile, realHome] = await Promise.all([root, page, file, home].map((p) => realpath(p)));
   const project = isInside(realRoot!, realPage!) && !isInside(realRoot!, realHome!) ? realRoot! : dirname(realPage!);
   const inside = relative(project, realFile!);
-  if (!isInside(project, realFile!) || !ASSET.test(realFile!) || inside.split(sep).some((part) => part.startsWith("."))) throw refused();
+  if (!isInside(project, realFile!) || !ASSET.test(realFile!) || inside.split(sep).some((part) => part.startsWith(".")))
+    throw refused();
   return realFile!;
 }
 

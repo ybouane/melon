@@ -40,7 +40,9 @@ after(async () => {
 });
 
 const framed = (method: string, url: string, body = Buffer.alloc(0)): Buffer => {
-  const head = Buffer.from(JSON.stringify({ method, url, headers: { "content-type": "application/json" }, bodyLen: body.length }));
+  const head = Buffer.from(
+    JSON.stringify({ method, url, headers: { "content-type": "application/json" }, bodyLen: body.length }),
+  );
   const len = Buffer.alloc(4);
   len.writeUInt32BE(head.length, 0);
   return Buffer.concat([len, head, body]);
@@ -74,7 +76,12 @@ const until = async (f: () => boolean, what: string): Promise<void> => {
 };
 
 test("output goes to the pages showing the terminal", async () => {
-  const [mine, other, second, shell] = [listen("?sub=pane-mine0001"), listen("?sub=pane-other001"), listen("?sub=pane-second01"), listen("?streams=0")];
+  const [mine, other, second, shell] = [
+    listen("?sub=pane-mine0001"),
+    listen("?sub=pane-other001"),
+    listen("?sub=pane-second01"),
+    listen("?streams=0"),
+  ];
   await until(() => [mine, other, second, shell].every((l) => l.got.length > 0), "downlinks open");
   const t = await rpc("pty.create", { spaceId, cols: 80, rows: 24, sub: "pane-mine0001" });
   router.routeStreamData(t.id, "echo first-$((40+2))\n");
@@ -109,12 +116,21 @@ test("a busy terminal's output arrives whole, in order, in few frames, and an at
     const joined = out.length;
     await until(() => out.includes("end-2"), "finished");
     assert.ok(out.slice(0, joined).endsWith(at.scrollback.slice(-2000)), "nothing held back at the attach");
-    const all = out.slice(out.indexOf("\r\n1\r\n") + 2, out.indexOf("end-2")).split(/\r+\n/).filter(Boolean);
-    assert.deepEqual(all, Array.from({ length: 60000 }, (_, i) => String(i + 1)));
+    const all = out
+      .slice(out.indexOf("\r\n1\r\n") + 2, out.indexOf("end-2"))
+      .split(/\r+\n/)
+      .filter(Boolean);
+    assert.deepEqual(
+      all,
+      Array.from({ length: 60000 }, (_, i) => String(i + 1)),
+    );
     assert.equal((await router.dispatch("pty.attach", { id: t.id })).scrollback.length, 256 * 1024);
     // The saved copy: no half-written file left, and it holds the end.
     await new Promise((r) => setTimeout(r, 900));
-    assert.deepEqual((await readdir(join(home, "terminals"))).filter((f) => f.includes("busy")), ["busy-1.log"]);
+    assert.deepEqual(
+      (await readdir(join(home, "terminals"))).filter((f) => f.includes("busy")),
+      ["busy-1.log"],
+    );
     router.routeStreamData(t.id, "exit\n");
     await until(() => closed, "closed");
     const back = await router.dispatch("pty.create", { spaceId: spaceId as never, cols: 80, rows: 24, sid: "busy-1" });

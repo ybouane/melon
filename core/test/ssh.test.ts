@@ -266,7 +266,7 @@ test("remote execution goes through the remote Core RPC: fs/git/search/pty/agent
   const run = (await a.router.dispatch("agents.start", {
     spaceId: space.id,
     model: "mock",
-    request: { cwd: "x", prompt: "remote hello" },
+    request: { cwd: repo, prompt: "remote hello" },
   })) as AgentRun;
   assert.equal(run.spaceId, space.id, "run is reported against the LOCAL space id");
   await until(

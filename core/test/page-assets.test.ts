@@ -13,7 +13,22 @@ const put = (p: string) => {
   mkdirSync(dirname(join(home, p)), { recursive: true });
   writeFileSync(join(home, p), p);
 };
-for (const p of [".ssh/id_rsa", ".ssh/key.js", "photo.png", "work/index.html", "work/docs/page.html", "work/a.css", "work/img/p.PNG", "work/.env.js", "work/.git/x.js", "work/secret.txt", "work2/b.css", "Downloads/evil.html", "Downloads/evil.css"]) put(p);
+for (const p of [
+  ".ssh/id_rsa",
+  ".ssh/key.js",
+  "photo.png",
+  "work/index.html",
+  "work/docs/page.html",
+  "work/a.css",
+  "work/img/p.PNG",
+  "work/.env.js",
+  "work/.git/x.js",
+  "work/secret.txt",
+  "work2/b.css",
+  "Downloads/evil.html",
+  "Downloads/evil.css",
+])
+  put(p);
 symlinkSync(join(home, ".ssh/id_rsa"), join(home, "work/link.js"));
 symlinkSync(join(home, ".ssh"), join(home, "work/keys"));
 symlinkSync(join(home, "work/a.css"), join(home, "work/same.css"));
@@ -41,7 +56,10 @@ const CASES: Array<[root: string, page: string, file: string, ok: boolean]> = [
 test("a previewed page gets its own project's assets and nothing else", async () => {
   for (const [root, page, file, ok] of CASES) {
     const r = join(home, root);
-    const got = await pageAsset(r, join(r, page), join(r, file), home).then(() => true, () => false);
+    const got = await pageAsset(r, join(r, page), join(r, file), home).then(
+      () => true,
+      () => false,
+    );
     assert.equal(got, ok, `${root} ${page} ${file}`);
   }
 });
@@ -50,7 +68,11 @@ test("the same over plain ssh", { skip: process.platform === "win32" }, () => {
   for (const [root, page, file, ok] of CASES) {
     let got = "";
     try {
-      got = execFileSync("sh", ["-c", `cd ${q(join(home, root))} && ${remotePageAsset(page, file, q)} && cat -- "$f"`], { env: { ...process.env, HOME: home }, encoding: "utf8", stdio: "pipe" });
+      got = execFileSync(
+        "sh",
+        ["-c", `cd ${q(join(home, root))} && ${remotePageAsset(page, file, q)} && cat -- "$f"`],
+        { env: { ...process.env, HOME: home }, encoding: "utf8", stdio: "pipe" },
+      );
     } catch {
       /* refused */
     }

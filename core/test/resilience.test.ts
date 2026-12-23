@@ -135,13 +135,13 @@ test("ssh: per-op timeout yields deadline_exceeded", async () => {
   const f = fakeSsh();
   f.env({ FAKE_FAILS: "0", FAKE_MODE: "hang" });
   await assert.rejects(
-    sshExec("h", "true", undefined, { timeoutMs: 150 }),
+    sshExec("h", "true", undefined, { timeoutMs: 1500 }) /* time for the fake ssh to start and count itself */,
     (e: unknown) => e instanceof RpcError && e.code === "deadline_exceeded",
   );
   assert.equal(f.calls(), 1);
   // idempotent + timeout retries (bounded)
   await assert.rejects(
-    sshExec("h", "true", undefined, { idempotent: true, timeoutMs: 100, attempts: 2, sleep: noSleep }),
+    sshExec("h", "true", undefined, { idempotent: true, timeoutMs: 1500, attempts: 2, sleep: noSleep }),
     (e: unknown) => e instanceof RpcError && e.code === "deadline_exceeded",
   );
   assert.equal(f.calls(), 3);

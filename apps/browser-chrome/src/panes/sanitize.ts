@@ -33,12 +33,16 @@ export function guardLink(el: Element): void {
 }
 
 /** A length that can't pull or push content over its neighbours: never negative, and no more than `px` (or `em`). */
-const length = (px: number, em: number) => (v: string): boolean => {
-  const m = /^(\d+(?:\.\d+)?|\.\d+)(px|pt|em|rem|%)?$/.exec(v);
-  if (!m) return v === "auto" || v === "normal";
-  const n = Number(m[1]);
-  return n === 0 || (m[2] === "%" ? n <= 100 : m[2] === "em" || m[2] === "rem" ? n <= em : m[2] !== undefined && n <= px);
-};
+const length =
+  (px: number, em: number) =>
+  (v: string): boolean => {
+    const m = /^(\d+(?:\.\d+)?|\.\d+)(px|pt|em|rem|%)?$/.exec(v);
+    if (!m) return v === "auto" || v === "normal";
+    const n = Number(m[1]);
+    return (
+      n === 0 || (m[2] === "%" ? n <= 100 : m[2] === "em" || m[2] === "rem" ? n <= em : m[2] !== undefined && n <= px)
+    );
+  };
 /** A keyword, a color or a list of names: nothing that loads (`url()`) or is worked out later (`var()`, `calc()`). */
 const word = (v: string): boolean => /^(?:[\w\s,.#%"'-]+|(?:rgb|hsl)a?\([\d\s,.%/]+\))$/.test(v);
 
@@ -49,8 +53,14 @@ const word = (v: string): boolean => /^(?:[\w\s,.#%"'-]+|(?:rgb|hsl)a?\([\d\s,.%
  */
 const STYLES: Array<[RegExp, (v: string) => boolean]> = [
   [/^(?:color|background-color|border-(?:top|right|bottom|left)-(?:color|style)|border-collapse)$/, word],
-  [/^(?:font-(?:family|style|weight|variant-caps)|text-(?:align|transform)|text-decoration-(?:line|style|color))$/, word],
-  [/^(?:white-space-collapse|text-wrap-mode|list-style-type|(?:justify|align)-(?:content|items)|flex-(?:wrap|direction))$/, word],
+  [
+    /^(?:font-(?:family|style|weight|variant-caps)|text-(?:align|transform)|text-decoration-(?:line|style|color))$/,
+    word,
+  ],
+  [
+    /^(?:white-space-collapse|text-wrap-mode|list-style-type|(?:justify|align)-(?:content|items)|flex-(?:wrap|direction))$/,
+    word,
+  ],
   [/^display$/, (v) => /^(?:block|inline|inline-block|flex|inline-flex)$/.test(v)],
   [/^vertical-align$/, (v) => /^[a-z-]+$/.test(v)],
   [/^font-size$/, (v) => length(48, 3)(v) || /^(?:x{0,2}-?(?:small|large)|medium|smaller|larger)$/.test(v)],
@@ -70,7 +80,8 @@ export function keptStyle(el: Element): void {
   for (const name of style ? Array.from(style) : []) {
     const value = style!.getPropertyValue(name).trim();
     // An image's height only sizes the image.
-    const ok = name === "height" && el.nodeName === "IMG" ? length(4000, 250) : STYLES.find(([re]) => re.test(name))?.[1];
+    const ok =
+      name === "height" && el.nodeName === "IMG" ? length(4000, 250) : STYLES.find(([re]) => re.test(name))?.[1];
     if (value && value !== "initial" && ok?.(value)) kept.push(`${name}:${value}`);
   }
   if (kept.length) el.setAttribute("style", kept.join(";"));

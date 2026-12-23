@@ -11,8 +11,10 @@ const S2 = "s2" as never;
 const make = () => {
   const { handlers } = terminalLaunchModule({} as CoreContext);
   return {
-    stage: async (command: string, spaceId?: never) => (await handlers["terminal.stageCommand"]!({ command, spaceId })).ticket,
-    take: async (ticket: string, spaceId?: never) => (await handlers["terminal.takeCommand"]!({ ticket, spaceId })).command,
+    stage: async (command: string, spaceId?: never) =>
+      (await handlers["terminal.stageCommand"]!({ command, spaceId })).ticket,
+    take: async (ticket: string, spaceId?: never) =>
+      (await handlers["terminal.takeCommand"]!({ ticket, spaceId })).command,
   };
 };
 
@@ -46,7 +48,18 @@ test("tickets can't be guessed, and unused ones don't pile up or last", async (t
 
 test("only one line of visible text is taken", async () => {
   const { stage } = make();
-  for (const c of ["", "  ", "a\nb", "a\rb", "a\u0003b", "a\u001b[201~b", "a\u202eb", "a\u200bb", "x".repeat(9000), 1 as never])
+  for (const c of [
+    "",
+    "  ",
+    "a\nb",
+    "a\rb",
+    "a\u0003b",
+    "a\u001b[201~b",
+    "a\u202eb",
+    "a\u200bb",
+    "x".repeat(9000),
+    1 as never,
+  ])
     await assert.rejects(stage(c, S1), /one line of visible text/, JSON.stringify(c).slice(0, 20));
   assert.ok(await stage("cd '/a b/é' && claude --resume 1", S1));
 });

@@ -50,7 +50,8 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   let runtimeError: string | null = null;
   try {
     runtime = new RemoteRuntime(ctx, CORE_VERSION);
-  } catch (e) {
+  } catch (first) {
+    let e = first;
     // Inside the Mac app (not a standalone server), a server identity whose key was wiped (the keychain was cleared)
     // is replaced, as the device key is: this Mac keeps working as a Melon Server; phones paired to it pair again.
     // Never when the key is only locked (written with another master key than this process has): the identity is

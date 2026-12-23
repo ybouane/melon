@@ -32,7 +32,14 @@ after(async () => {
 });
 
 const frame = (body: Buffer): Buffer => {
-  const head = Buffer.from(JSON.stringify({ method: "POST", url: "/__melon/rpc", headers: { "content-type": "application/json" }, bodyLen: body.length }));
+  const head = Buffer.from(
+    JSON.stringify({
+      method: "POST",
+      url: "/__melon/rpc",
+      headers: { "content-type": "application/json" },
+      bodyLen: body.length,
+    }),
+  );
   const len = Buffer.alloc(4);
   len.writeUInt32BE(head.length, 0);
   return Buffer.concat([len, head, body]);
@@ -52,7 +59,12 @@ async function send(pieces: Buffer[], gap = false): Promise<string> {
 
 test("a request is read whole however it is cut", async () => {
   const all = frame(Buffer.from(JSON.stringify({ method: "spaces.list", params: {} })));
-  const cuts = [[...all].map((b) => Buffer.from([b])), [all], [all.subarray(0, 3), all.subarray(3, 5), all.subarray(5)], [all.subarray(0, all.length - 1), all.subarray(all.length - 1)]];
+  const cuts = [
+    [...all].map((b) => Buffer.from([b])),
+    [all],
+    [all.subarray(0, 3), all.subarray(3, 5), all.subarray(5)],
+    [all.subarray(0, all.length - 1), all.subarray(all.length - 1)],
+  ];
   for (const [i, pieces] of cuts.entries()) assert.match(await send(pieces, true), /"ok":true/, `cut ${i}`);
 });
 

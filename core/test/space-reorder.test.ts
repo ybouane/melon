@@ -27,7 +27,10 @@ test("reordering Spaces tells about the ones that moved, not all of them", async
     const next = [ids[1]!, ids[0]!, ...ids.slice(2)];
     await router.dispatch("spaces.reorder", { order: next });
     assert.deepEqual(told.sort(), [ids[0], ids[1]].sort());
-    assert.deepEqual((await router.dispatch("spaces.list", {})).map((s) => s.id).filter((id) => ids.includes(id)), next);
+    assert.deepEqual(
+      (await router.dispatch("spaces.list", {})).map((s) => s.id).filter((id) => ids.includes(id)),
+      next,
+    );
     told.length = 0;
     await router.dispatch("spaces.reorder", { order: next });
     assert.deepEqual(told, []);

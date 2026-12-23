@@ -8,7 +8,11 @@ import { toolURL } from "../toolUrl.js";
  * core/src/modules/terminalLaunch.ts), as a link could carry any command. Without a ticket the command is typed there
  * instead, for the person to run.
  */
-export async function openTerminalWith(client: Pick<MelonClient, "call">, command: string, spaceId?: string): Promise<void> {
+export async function openTerminalWith(
+  client: Pick<MelonClient, "call">,
+  command: string,
+  spaceId?: string,
+): Promise<void> {
   const space = spaceId ? { spaceId: spaceId as SpaceId } : {};
   const launch = await client
     .call("terminal.stageCommand", { command, ...space })

@@ -18,15 +18,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 9 }
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v4 # the version is package.json's "packageManager"
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: pnpm }
+        with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Lint
         run: pnpm lint
-      - name: Format check
-        run: pnpm format:check
+      # New files only: most older ones were never formatted (`pnpm format:check` lists them).
+      - name: Format check (new files)
+        run: tooling/check-new-files-format.sh "$BASE"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - name: Web Store request rules (engine)
         run: tooling/test-webstore-request.sh
       - name: Build workspace packages
@@ -41,15 +44,18 @@ jobs:
         run: pnpm --filter @melon/browser-chrome build
       - name: Web tools tests
         run: pnpm --filter @melon/browser-chrome test
+      - name: Sanitizer checks (in Chrome)
+        run: node tooling/test-sanitize.mjs
   audit:
-    # Non-blocking: reports known-vulnerable dependencies without failing the PR.
+    # A serious advisory in what ships fails the run; one in a development tool is only reported.
     runs-on: ubuntu-22.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with: { version: 9 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20, cache: pnpm }
+        with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level high
       - run: pnpm audit --audit-level high
+        if: always()
+        continue-on-error: true

@@ -13,7 +13,17 @@ type Pane = ComponentType<IDockviewPanelProps>;
 /** Its files couldn't be read (Melon was updated under an open page): say so, rather than leave the tab blank. */
 function LoadFailed(): ReactNode {
   return (
-    <div role="alert" style={{ flex: 1, display: "grid", placeContent: "center", justifyItems: "center", gap: 12, color: "var(--text-dim)" }}>
+    <div
+      role="alert"
+      style={{
+        flex: 1,
+        display: "grid",
+        placeContent: "center",
+        justifyItems: "center",
+        gap: 12,
+        color: "var(--text-dim)",
+      }}
+    >
       This tool couldn't be loaded.
       <button type="button" className="btn" onClick={() => location.reload()}>
         Reload
