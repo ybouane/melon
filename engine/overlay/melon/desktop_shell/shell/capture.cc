@@ -35,6 +35,7 @@
 #include "melon/desktop_shell/shell/capture_camera.h"
 #include "melon/desktop_shell/shell/capture_hud.h"
 #include "melon/desktop_shell/shell/capture_recorder.h"
+#include "melon/desktop_shell/shell/element_shot_script.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -48,7 +49,6 @@
 #include "ui/compositor/layer.h"
 #include "ui/gfx/codec/png_codec.h"
 #include "ui/gfx/geometry/rect_conversions.h"
-#include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/view.h"
 #include "ui/views/window/client_view.h"
 #include "ui/views/widget/widget.h"
@@ -84,14 +84,12 @@ std::string EncodePNG(const SkBitmap& bitmap, bool keep_alpha = false) {
 }
 
 // One DevTools-protocol screenshot of a page, as the Mac engine's MelonScreenshotClient (melon_engine.mm): the whole
-// scrollable page rendered at once (captureBeyondViewport), so fixed and sticky parts show once, or one clip of it (CSS
-// px, page coordinates) for an element. Hands over the PNG ("" if none), then goes.
+// scrollable page rendered at once (captureBeyondViewport), so fixed and sticky parts show once. Hands over the PNG
+// ("" if none), then goes.
 class ScreenshotClient : public content::DevToolsAgentHostClient {
  public:
-  static void Capture(content::WebContents* contents,
-                      std::optional<gfx::RectF> clip,
-                      base::OnceCallback<void(std::string)> done) {
-    new ScreenshotClient(content::DevToolsAgentHost::GetOrCreateFor(contents), clip, std::move(done));
+  static void Capture(content::WebContents* contents, base::OnceCallback<void(std::string)> done) {
+    new ScreenshotClient(content::DevToolsAgentHost::GetOrCreateFor(contents), std::move(done));
   }
 
   void DispatchProtocolMessage(content::DevToolsAgentHost*, base::span<const uint8_t> message) override {
@@ -113,23 +111,13 @@ class ScreenshotClient : public content::DevToolsAgentHostClient {
  private:
   static constexpr int kId = 1;
 
-  ScreenshotClient(scoped_refptr<content::DevToolsAgentHost> host,
-                   std::optional<gfx::RectF> clip,
-                   base::OnceCallback<void(std::string)> done)
+  ScreenshotClient(scoped_refptr<content::DevToolsAgentHost> host, base::OnceCallback<void(std::string)> done)
       : host_(std::move(host)), done_(std::move(done)) {
     host_->AttachClient(this);
     base::DictValue params;
     params.Set("format", "png");
     params.Set("captureBeyondViewport", true);
     params.Set("fromSurface", true);
-    if (clip) {
-      params.Set("clip", base::DictValue()
-                             .Set("x", clip->x())
-                             .Set("y", clip->y())
-                             .Set("width", clip->width())
-                             .Set("height", clip->height())
-                             .Set("scale", 1.0));
-    }
     std::optional<std::string> json = base::WriteJson(
         base::DictValue().Set("id", kId).Set("method", "Page.captureScreenshot").Set("params", std::move(params)));
     host_->DispatchProtocolMessage(this, base::as_byte_span(json.value_or("{}")));
@@ -209,22 +197,6 @@ std::string IdOf(const std::optional<std::string>& reply) {
   const std::string* id = dict ? dict->FindString("id") : nullptr;
   return id ? *id : std::string();
 }
-
-// The element picker (ScreenshotCapture.swift captureElement): a blue box follows the pointer; a click picks the element
-// under it (page coordinates, CSS px), Esc cancels. The result is kept as an object for the poll below.
-constexpr char16_t kPickScript[] = uR"((function(){
-  if (window.__melonPick) return 'busy';
-  window.__melonPickResult = null;
-  var ov = document.createElement('div');
-  ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;box-shadow:0 0 0 2000px rgba(0,0,0,.12)';
-  document.documentElement.appendChild(ov);
-  function move(e){ var el=document.elementFromPoint(e.clientX,e.clientY); if(!el||el===ov)return; var r=el.getBoundingClientRect(); ov.style.left=r.left+'px';ov.style.top=r.top+'px';ov.style.width=r.width+'px';ov.style.height=r.height+'px'; window.__melonHover=el; }
-  function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); var sx=window.scrollX||0, sy=window.scrollY||0; window.__melonPickResult={x:r.left+sx,y:r.top+sy,w:r.width,h:r.height};} else {window.__melonPickResult={cancel:true};} cleanup(); }
-  function key(e){ if(e.key==='Escape'){window.__melonPickResult={cancel:true};cleanup();} }
-  function cleanup(){ document.removeEventListener('mousemove',move,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true); ov.remove(); window.__melonPick=false; }
-  document.addEventListener('mousemove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
-  window.__melonPick=true; return 'ok';
-})())";
 
 #if BUILDFLAG(IS_WIN)
 // The window's frame on screen (pixels), without the invisible resize border.
@@ -392,7 +364,7 @@ void Capture::Handle(const std::string& type,
   }
   if (type == "capture.shot") {
     const std::string* mode = command.FindString("mode");
-    Shot(mode ? *mode : "viewport", command, page, contents);
+    Shot(mode ? *mode : "viewport", command, page, contents, view);
   } else if (type == "capture.record") {
     const std::string* scope = command.FindString("scope");
     StartRecording(scope ? *scope : "tab", page, contents, view, command.FindDict("camera"),
@@ -412,7 +384,8 @@ void Capture::Handle(const std::string& type,
 void Capture::Shot(const std::string& mode,
                    const base::DictValue& command,
                    const std::string& page,
-                   content::WebContents* contents) {
+                   content::WebContents* contents,
+                   views::View* view) {
   if (mode == "window") {
     // A beat for the chooser to be gone from the screen.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
@@ -428,7 +401,7 @@ void Capture::Shot(const std::string& mode,
   }
   if (mode == "fullPage") {
     ScreenshotClient::Capture(
-        contents, std::nullopt,
+        contents,
         base::BindOnce(
             [](base::WeakPtr<Capture> self, std::string page, std::string png) {
               if (self && !png.empty()) {
@@ -439,8 +412,9 @@ void Capture::Shot(const std::string& mode,
     return;
   }
   if (mode == "element") {
-    contents->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(kPickScript, base::NullCallback(), kPickWorld);
-    PickElement(page, contents->GetWeakPtr(), 0);
+    element_parts_.clear();
+    contents->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(kElementShotScript, base::NullCallback(), kPickWorld);
+    ElementStep(page, contents->GetWeakPtr(), ++element_run_, 0);
     return;
   }
   // The page as it shows (viewport), or a part of it (region: the rectangle dragged over it, in its DIPs).
@@ -453,6 +427,12 @@ void Capture::Shot(const std::string& mode,
     if (const base::DictValue* rect = command.FindDict("rect")) {
       source = gfx::Rect(rect->FindInt("x").value_or(0), rect->FindInt("y").value_or(0),
                          rect->FindInt("width").value_or(0), rect->FindInt("height").value_or(0));
+      // Dragged over the pane's frame: with developer tools docked the page is only a part of it.
+      const base::DictValue* frame = command.FindDict("frame");
+      if (frame && view) {
+        source.Offset(frame->FindInt("x").value_or(0) - view->x(), frame->FindInt("y").value_or(0) - view->y());
+        source.Intersect(gfx::Rect(view->size()));
+      }
     }
     if (source.width() < 32 || source.height() < 32) {
       return;
@@ -474,42 +454,101 @@ void Capture::Shot(const std::string& mode,
           weak_factory_.GetWeakPtr(), page, mode == "region" ? std::string("region") : std::string("viewport")));
 }
 
-void Capture::PickElement(const std::string& page, base::WeakPtr<content::WebContents> contents, int tries) {
-  // About a minute, as the Mac.
-  if (!contents || tries > 600) {
+// Element (ScreenshotCapture.swift captureElement): the page script picks the element and brings it into view; each part
+// is cut out of a copy of the page as it is on screen, so nothing is laid out again.
+void Capture::ElementStep(const std::string& page, base::WeakPtr<content::WebContents> contents, int run, int steps) {
+  // About two minutes of picking; a newer element shot ends this one.
+  if (!contents || run != element_run_ || steps > 1200) {
     return;
   }
   contents->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
-      u"window.__melonPickResult || null",
+      u"window.__melonShot ? window.__melonShot.step() : null",
       base::BindOnce(
-          [](base::WeakPtr<Capture> self, std::string page, base::WeakPtr<content::WebContents> contents, int tries,
-             base::Value result) {
-            if (!self || !contents) {
+          [](base::WeakPtr<Capture> self, std::string page, base::WeakPtr<content::WebContents> contents, int run,
+             int steps, base::Value result) {
+            if (!self || !contents || run != self->element_run_) {
               return;
             }
-            const base::DictValue* picked = result.GetIfDict();
-            if (!picked) {
+            const base::DictValue* reply = result.GetIfDict();
+            if (!reply || reply->Find("cancel")) {
+              self->element_parts_.clear();
+              return;
+            }
+            if (const std::optional<double> wait = reply->FindDouble("wait")) {
               base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-                  FROM_HERE, base::BindOnce(&Capture::PickElement, self, page, contents, tries + 1),
-                  base::Milliseconds(100));
+                  FROM_HERE, base::BindOnce(&Capture::ElementStep, self, page, contents, run, steps + 1),
+                  base::Milliseconds(*wait));
               return;
             }
-            const std::optional<double> x = picked->FindDouble("x"), y = picked->FindDouble("y"),
-                                        w = picked->FindDouble("w"), h = picked->FindDouble("h");
-            if (picked->Find("cancel") || !x || !y || !w || !h || *w <= 1 || *h <= 1) {
+            const base::DictValue* tile = reply->FindDict("tile");
+            content::RenderWidgetHostView* rwhv = contents->GetRenderWidgetHostView();
+            if (!tile || !rwhv || !rwhv->IsSurfaceAvailableForCopy()) {
+              self->FinishElement(page, contents.get());
               return;
             }
-            ScreenshotClient::Capture(contents.get(), gfx::RectF(*x, *y, *w, *h),
-                                      base::BindOnce(
-                                          [](base::WeakPtr<Capture> self, std::string page, std::string png) {
-                                            if (self && !png.empty()) {
-                                              self->OpenShot(page, "element", std::move(png));
-                                            }
-                                          },
-                                          self, page));
+            rwhv->CopyFromSurface(
+                gfx::Rect(), gfx::Size(), base::Seconds(3),
+                base::BindOnce(&Capture::OnElementFrame, self, page, contents, run, steps, tile->Clone()));
           },
-          weak_factory_.GetWeakPtr(), page, contents, tries),
+          weak_factory_.GetWeakPtr(), page, contents, run, steps),
       kPickWorld);
+}
+
+// One part of the element: cut out of the copy, kept with its place (top-left, pixels) in the whole.
+void Capture::OnElementFrame(const std::string& page,
+                             base::WeakPtr<content::WebContents> contents,
+                             int run,
+                             int steps,
+                             base::DictValue tile,
+                             const content::CopyFromSurfaceResult& result) {
+  if (!contents || run != element_run_) {
+    return;
+  }
+  const auto n = [&tile](const char* key) { return tile.FindDouble(key).value_or(0); };
+  if (!result.has_value() || n("vw") <= 0) {
+    FinishElement(page, contents.get());
+    return;
+  }
+  const SkBitmap& shot = result->bitmap;
+  const double k = shot.width() / n("vw");  // picture pixels per CSS px (page zoom x the screen's scale)
+  const auto px = [k](double v) { return static_cast<int>(std::lround(v * k)); };
+  gfx::Rect cut(px(n("sx")), px(n("sy")), px(n("sx") + n("sw")) - px(n("sx")), px(n("sy") + n("sh")) - px(n("sy")));
+  cut.Intersect(gfx::Rect(shot.width(), shot.height()));
+  SkBitmap part;
+  if (cut.IsEmpty() || !part.tryAllocPixels(shot.info().makeWH(cut.width(), cut.height())) ||
+      !shot.readPixels(part.pixmap(), cut.x(), cut.y())) {
+    FinishElement(page, contents.get());
+    return;
+  }
+  const gfx::Point at(cut.x() - px(n("sx") - n("dx")), cut.y() - px(n("sy") - n("dy")));
+  element_parts_.emplace_back(std::move(part), at);
+  ElementStep(page, contents, run, steps + 1);
+}
+
+// The parts put together, and the page left as it was.
+void Capture::FinishElement(const std::string& page, content::WebContents* contents) {
+  contents->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
+      u"window.__melonShot && window.__melonShot.cancel()", base::NullCallback(), kPickWorld);
+  std::vector<std::pair<SkBitmap, gfx::Point>> parts = std::move(element_parts_);
+  element_parts_.clear();
+  gfx::Rect bounds;
+  for (const auto& [part, at] : parts) {
+    bounds.Union(gfx::Rect(at, gfx::Size(part.width(), part.height())));
+  }
+  SkBitmap whole;
+  if (bounds.IsEmpty() || static_cast<int64_t>(bounds.width()) * bounds.height() > 120000000 ||
+      !whole.tryAllocPixels(parts.front().first.info().makeWH(bounds.width(), bounds.height()))) {
+    return;
+  }
+  whole.eraseColor(SK_ColorTRANSPARENT);
+  for (const auto& [part, at] : parts) {
+    whole.writePixels(part.pixmap(), at.x() - bounds.x(), at.y() - bounds.y());
+  }
+  // With its alpha: where nothing could be brought into view the picture is clear, not black.
+  std::string png = EncodePNG(whole, /*keep_alpha=*/true);
+  if (!png.empty()) {
+    OpenShot(page, "element", std::move(png));
+  }
 }
 
 void Capture::CaptureWindow(const std::string& page) {

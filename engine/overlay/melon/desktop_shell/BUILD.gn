@@ -83,6 +83,7 @@ source_set("melon_desktop") {
     "shell/capture_camera.h",
     "shell/capture_hud.cc",
     "shell/capture_hud.h",
+    "shell/element_shot_script.h",
     "shell/capture_recorder.h",
     "shell/core_process.cc",
     "shell/core_process.h",

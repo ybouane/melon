@@ -11,7 +11,8 @@ import ScreenCaptureKit
 /// • Full screen  — the whole display the Melon window is on.
 /// • Full page    — scroll-and-stitch the whole document into one tall image.
 /// • Region       — a native drag-select overlay over the page; crop the viewport to it.
-/// • Element       — inject a hover/click picker into the page; crop the viewport to the element's rect.
+/// • Element       — inject a hover/click picker into the page; cut the element out of the page as it shows (scrolling
+///                  it into view part by part when it doesn't fit).
 @MainActor
 final class ScreenshotCapture: NSObject {
     static let shared = ScreenshotCapture()
@@ -356,7 +357,7 @@ final class ScreenshotCapture: NSObject {
             let sy = pxH / Double(view.bounds.height)
             let cropPx = CGRect(x: rectInView.minX * sx, y: rectInView.minY * sy,
                                 width: rectInView.width * sx, height: rectInView.height * sy)
-            if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
+            if let cropped = img.cropped(toPixels: cropPx)?.pngData() {
                 ScreenshotRelay.shared.open(pngData: cropped, browser: browser, kind: "region")
             }
         }
@@ -364,59 +365,64 @@ final class ScreenshotCapture: NSObject {
         regionOverlay = overlay
     }
 
-    // MARK: - Element (inject hover/click picker, poll for the rect)
+    // MARK: - Element (inject hover/click picker, then picture the element as it shows, part by part)
 
+    /// The page script (ElementShotScript.swift) picks the element and brings it into view; each part is cut out of a
+    /// picture of the page as it is on screen, so nothing is laid out again (CDP's captureBeyondViewport resizes the page,
+    /// which moved fixed headers, re-filled virtualised lists and lost inner scrollers).
     private func captureElement(host: WebTabHosting, view: NSView, browser: BrowserModel) {
-        // Result is stored as an OBJECT (not a pre-stringified string), because the engine JSON-encodes
-        // the eval result — so `window.__melonPickResult` reads back as clean JSON (`null` until set).
-        let inject = """
-        (function(){
-          if (window.__melonPick) return 'busy';
-          window.__melonPickResult = null;
-          var ov = document.createElement('div');
-          ov.style.cssText='position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0a84ff;background:rgba(10,132,255,.16);border-radius:3px;box-shadow:0 0 0 2000px rgba(0,0,0,.12)';
-          document.body.appendChild(ov);
-          function move(e){ var el=document.elementFromPoint(e.clientX,e.clientY); if(!el||el===ov)return; var r=el.getBoundingClientRect(); ov.style.left=r.left+'px';ov.style.top=r.top+'px';ov.style.width=r.width+'px';ov.style.height=r.height+'px'; window.__melonHover=el; }
-          function click(e){ e.preventDefault();e.stopPropagation(); var el=window.__melonHover; if(el){var r=el.getBoundingClientRect(); var sx=window.scrollX||0, sy=window.scrollY||0; window.__melonPickResult={x:r.left+sx,y:r.top+sy,w:r.width,h:r.height};} else {window.__melonPickResult={cancel:true};} cleanup(); }
-          function key(e){ if(e.key==='Escape'){window.__melonPickResult={cancel:true};cleanup();} }
-          function cleanup(){ document.removeEventListener('mousemove',move,true);document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true); ov.remove(); window.__melonPick=false; }
-          document.addEventListener('mousemove',move,true);document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);
-          window.__melonPick=true; return 'ok';
-        })()
-        """
         Task { @MainActor in
-            _ = await eval(host, inject)
-            for _ in 0..<600 {   // ~60s timeout
-                let s = (await eval(host, "window.__melonPickResult") ?? "null")
-                if s == "null" || s.isEmpty {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
-                    continue
+            _ = await eval(host, elementShotScript)
+            var parts: [(image: CGImage, at: CGPoint)] = []
+            for _ in 0..<1200 {   // ~2 minutes of picking
+                guard let reply = Self.json(await eval(host, "window.__melonShot ? window.__melonShot.step() : null")),
+                      reply["cancel"] == nil else { return }   // cancelled, or the page went away
+                if let ms = reply["wait"] as? Double {
+                    try? await Task.sleep(nanoseconds: UInt64(ms * 1_000_000))
+                } else if let t = reply["tile"] as? [String: Any] {
+                    guard let part = await Self.part(of: view, tile: t) else { break }
+                    parts.append(part)
+                } else {
+                    break   // done
                 }
-                guard let m = Self.json(s) else { return }
-                if m["cancel"] != nil { return }
-                guard let x = m["x"] as? Double, let y = m["y"] as? Double,
-                      let w = m["w"] as? Double, let h = m["h"] as? Double, w > 1, h > 1 else { return }
-                // Prefer the DevTools-protocol clip capture (page coords, CSS px) — captures the element
-                // even if it's partly/fully outside the viewport, with no scroll juggling.
-                if let engine = EngineBridge.shared.engine, engine.captureClipPNG != nil {
-                    engine.captureClipPNG!(forView: view, x: x, y: y, width: w, height: h) { data in
-                        DispatchQueue.main.async {
-                            if let data, !data.isEmpty { ScreenshotRelay.shared.open(pngData: data, browser: browser, kind: "element") }
-                        }
-                    }
-                    return
-                }
-                // Fallback: crop the visible snapshot (only works if the element is on-screen).
-                guard let data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil,
-                      let img = NSImage(data: data) else { return }
-                let scale = img.size.height / view.bounds.height
-                let cropPx = CGRect(x: x * scale, y: y * scale, width: w * scale, height: h * scale)
-                if let cropped = img.cropped(toPixels: cropPx, flipY: true)?.pngData() {
-                    ScreenshotRelay.shared.open(pngData: cropped, browser: browser, kind: "element")
-                }
-                return
             }
+            _ = await eval(host, "window.__melonShot && window.__melonShot.cancel(); null")
+            if let png = Self.compose(parts) { ScreenshotRelay.shared.open(pngData: png, browser: browser, kind: "element") }
         }
+    }
+
+    /// The page as it is on screen now.
+    private static func snapshot(of view: NSView) async -> CGImage? {
+        var data = EngineBridge.shared.engine?.snapshotPNG?(for: view, maxPixelWidth: 0) ?? nil
+        if data == nil { data = EngineBridge.shared.engine?.snapshotPNG?(for: view) ?? nil }
+        return data.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+    }
+
+    /// One part of the element: cut out of a picture of the page, with its place (top-left, pixels) in the whole.
+    private static func part(of view: NSView, tile t: [String: Any]) async -> (image: CGImage, at: CGPoint)? {
+        func n(_ key: String) -> Double { (t[key] as? NSNumber)?.doubleValue ?? 0 }
+        guard n("vw") > 0, let shot = await snapshot(of: view) else { return nil }
+        let k = Double(shot.width) / n("vw")   // picture pixels per CSS px (page zoom × the screen's scale)
+        let x0 = (n("sx") * k).rounded(), y0 = (n("sy") * k).rounded()
+        let rect = CGRect(x: x0, y: y0, width: ((n("sx") + n("sw")) * k).rounded() - x0, height: ((n("sy") + n("sh")) * k).rounded() - y0)
+            .intersection(CGRect(x: 0, y: 0, width: shot.width, height: shot.height))
+        // CGImage rects are from the top-left, as the page's.
+        guard rect.width >= 1, rect.height >= 1, let cut = shot.cropping(to: rect) else { return nil }
+        return (cut, CGPoint(x: rect.minX - ((n("sx") - n("dx")) * k).rounded(), y: rect.minY - ((n("sy") - n("dy")) * k).rounded()))
+    }
+
+    private static func compose(_ parts: [(image: CGImage, at: CGPoint)]) -> Data? {
+        let bounds = parts.reduce(CGRect.null) { $0.union(CGRect(x: $1.at.x, y: $1.at.y, width: CGFloat($1.image.width), height: CGFloat($1.image.height))) }
+        guard !bounds.isNull, bounds.width * bounds.height <= 120_000_000,
+              let ctx = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: parts[0].image.colorSpace ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        for p in parts {
+            // The context's origin is bottom-left.
+            ctx.draw(p.image, in: CGRect(x: p.at.x - bounds.minX, y: bounds.maxY - p.at.y - CGFloat(p.image.height),
+                                         width: CGFloat(p.image.width), height: CGFloat(p.image.height)))
+        }
+        return ctx.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
 
     private static func json(_ s: String?) -> [String: Any]? {
@@ -428,13 +434,11 @@ final class ScreenshotCapture: NSObject {
 // MARK: - NSImage cropping
 
 extension NSImage {
-    /// Crop to a pixel-space rect. `flipY` converts a top-left-origin rect (web/screen) to the
-    /// bottom-left-origin pixel space of the bitmap.
-    func cropped(toPixels rect: CGRect, flipY: Bool) -> NSImage? {
+    /// Crop to a pixel rect counted from the top-left (as the page and CGImage count; flipping it took the mirrored
+    /// part of the page: a region near the top came out as one near the bottom).
+    func cropped(toPixels rect: CGRect) -> NSImage? {
         guard let tiff = tiffRepresentation, let src = NSBitmapImageRep(data: tiff)?.cgImage else { return nil }
-        let H = CGFloat(src.height)
-        let r = flipY ? CGRect(x: rect.minX, y: H - rect.maxY, width: rect.width, height: rect.height) : rect
-        let clamped = r.intersection(CGRect(x: 0, y: 0, width: CGFloat(src.width), height: H))
+        let clamped = rect.integral.intersection(CGRect(x: 0, y: 0, width: src.width, height: src.height))
         guard clamped.width > 1, clamped.height > 1, let cg = src.cropping(to: clamped) else { return nil }
         return NSImage(cgImage: cg, size: NSSize(width: clamped.width, height: clamped.height))
     }

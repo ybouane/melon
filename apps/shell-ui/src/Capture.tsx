@@ -347,7 +347,8 @@ export function RegionSelect({
 }: {
   /** The page's frame in the window. */
   page: { x: number; y: number; width: number; height: number };
-  done(rect: { x: number; y: number; width: number; height: number } | null): void;
+  /** The selection, relative to `page`'s frame, and where that frame is. */
+  done(rect: { x: number; y: number; width: number; height: number } | null, frame?: { x: number; y: number; width: number; height: number }): void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
@@ -444,12 +445,16 @@ export function RegionSelect({
         const h = Math.abs(drag.y1 - drag.y0);
         // At least 32 × 32 (the editor's crop minimum); smaller is a cancel.
         if (w < 32 || h < 32) return done(null);
-        done({
-          x: Math.round(Math.min(drag.x0, drag.x1) - page.x),
-          y: Math.round(Math.min(drag.y0, drag.y1) - page.y),
-          width: Math.round(w),
-          height: Math.round(h),
-        });
+        const at = { x: Math.round(page.x), y: Math.round(page.y), width: Math.round(page.width), height: Math.round(page.height) };
+        done(
+          {
+            x: Math.round(Math.min(drag.x0, drag.x1) - at.x),
+            y: Math.round(Math.min(drag.y0, drag.y1) - at.y),
+            width: Math.round(w),
+            height: Math.round(h),
+          },
+          at,
+        );
       }}
     />
   );

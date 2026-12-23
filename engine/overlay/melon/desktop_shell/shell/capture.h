@@ -7,6 +7,8 @@
 
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback_helpers.h"
@@ -18,6 +20,7 @@
 #include "build/build_config.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace content {
@@ -60,8 +63,16 @@ class Capture {
   void Shot(const std::string& mode,
             const base::DictValue& command,
             const std::string& page,
-            content::WebContents* contents);
-  void PickElement(const std::string& page, base::WeakPtr<content::WebContents> contents, int tries);
+            content::WebContents* contents,
+            views::View* view);
+  void ElementStep(const std::string& page, base::WeakPtr<content::WebContents> contents, int run, int steps);
+  void OnElementFrame(const std::string& page,
+                      base::WeakPtr<content::WebContents> contents,
+                      int run,
+                      int steps,
+                      base::DictValue tile,
+                      const content::CopyFromSurfaceResult& result);
+  void FinishElement(const std::string& page, content::WebContents* contents);
   void CaptureWindow(const std::string& page);
   // The whole display the window is on (Linux: what Chromium's screen capture gives, on Wayland the one picked in the
   // system's dialog).
@@ -90,6 +101,9 @@ class Capture {
   void ShowError(const std::string& message);
 
   raw_ptr<ShellView> shell_;
+  // The element shot under way: its parts so far, each with its place in the whole.
+  std::vector<std::pair<SkBitmap, gfx::Point>> element_parts_;
+  int element_run_ = 0;
 #if BUILDFLAG(IS_LINUX)
   // A screen screenshot under way (LinuxScreenGrab owns the capturer until its frame arrives).
   std::unique_ptr<LinuxScreenGrab> screen_grab_;

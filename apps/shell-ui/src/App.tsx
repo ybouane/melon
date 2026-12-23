@@ -1388,9 +1388,9 @@ const PAGE_RADIUS = settings.pageCorners;
       {capture === "region" && activeId && (
         <RegionSelect
           page={(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).find((f) => f.page === activeId) ?? area}
-          done={(rect) => {
+          done={(rect, frame) => {
             setCapture(null);
-            if (rect) setTimeout(() => command({ type: "capture.shot", page: activeId, mode: "region", rect, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 60);
+            if (rect) setTimeout(() => command({ type: "capture.shot", page: activeId, mode: "region", rect, frame, context: { spaceId: tabs.space, theme: toolThemeFor(space) } }), 60);
           }}
         />
       )}

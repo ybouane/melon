@@ -208,7 +208,7 @@ export type Command =
    * A screenshot of a page (macOS ScreenshotCapture): what shows, the whole window, the whole page, the rectangle `rect`
    * dragged over it (its DIPs), or an element picked on it. The studio opens in Little Melon in the tab's `context`.
    */
-  | { type: "capture.shot"; page: PageId; mode: CaptureMode; rect?: Rect; context: PageContext }
+  | { type: "capture.shot"; page: PageId; mode: CaptureMode; rect?: Rect; frame?: Rect; context: PageContext }
   /** Records the page's tab, the window or the whole display (RecordingController); `capture.recording` follows. With
    *  `camera`, the webcam (and microphone, or "none") is recorded beside it in a bubble (CameraRecorder), by device name. */
   | {
