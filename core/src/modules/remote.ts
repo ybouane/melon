@@ -316,13 +316,13 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
 
     /** A pairing invitation (QR + link). Never pre-approved over the API: the new device always waits for approval. */
     "pairing.invite": async (p: { ttlSec?: number; scopes?: string[]; spaces?: string[]; label?: string } = {}) => {
-      const inv = need().invite({ ttlSec: p.ttlSec, scopes: capScopes(p, p.scopes as Scope[] | undefined), spaces: p.spaces, label: p.label, createdBy: actor(p) });
+      const inv = need().invite({ ttlSec: p.ttlSec, scopes: capScopes(p, (p.scopes as Scope[] | undefined) ?? defaultScopes()), spaces: p.spaces, label: p.label, createdBy: actor(p) });
       const { secret: _secret, ...pub } = inv;
       return { ...pub, qrSvg: await QRCode.toString(inv.link, { type: "svg", margin: 1 }) };
     },
     "pairing.pending": () => need().authority.pendingRequests(),
     "pairing.approve": (p: { requestId: string; scopes?: string[]; spaces?: string[] }) =>
-      need().authority.approve(p.requestId, actor(p), { scopes: capScopes(p, p.scopes as Scope[] | undefined), ...(p.spaces ? { spaces: p.spaces } : {}) }),
+      need().authority.approve(p.requestId, actor(p), { scopes: capScopes(p, (p.scopes as Scope[] | undefined) ?? need().authority.pendingRequests().find((r) => r.requestId === p.requestId)?.scopes), ...(p.spaces ? { spaces: p.spaces } : {}) }),
     "pairing.deny": (p: { requestId: string }) => need().authority.deny(p.requestId, actor(p)),
     "pairing.revokeInvitations": () => need().authority.revokeInvitations(),
   };
