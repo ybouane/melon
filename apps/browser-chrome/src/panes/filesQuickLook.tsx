@@ -44,8 +44,8 @@ function CodeView({ text, path }: { text: string; path: string }): ReactNode {
     let alive = true;
     let stop = () => {};
     setHtml(null);
-    void import("monaco-editor")
-      .then(async (monaco) => {
+    void import("../monaco-setup.js")
+      .then(async ({ monaco }) => {
         if (!alive) return;
         applyMelonTheme(monaco);
         stop = watchMelonTheme(monaco);

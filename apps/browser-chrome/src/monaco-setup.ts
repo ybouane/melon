@@ -1,6 +1,6 @@
 /**
  * Local Monaco setup. Bundles Monaco + its workers via Vite so the editor works
- * offline inside the embedded engine (no CDN). Imported once from main.tsx.
+ * offline inside the embedded engine (no CDN). Imported by what shows code, never by main.tsx: it is most of the bundle.
  */
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
@@ -21,3 +21,5 @@ self.MonacoEnvironment = {
 };
 
 loader.config({ monaco });
+
+export { monaco };

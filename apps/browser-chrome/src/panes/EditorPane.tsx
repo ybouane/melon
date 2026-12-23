@@ -9,6 +9,7 @@
  * Save is driven from the native title bar: we expose window.__melonSave and window.__melonDirty (the confirm-on-close
  * path and the peek window read them), and the tab title carries the "• " dirty prefix. ⌘S also works inside Monaco.
  */
+import "../monaco-setup.js";
 import Editor, { type OnMount, type Monaco } from "@monaco-editor/react";
 import {
   useCallback,
