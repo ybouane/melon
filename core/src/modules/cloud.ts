@@ -173,6 +173,7 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.vault.approve": (p: P) => on(async () => (await service.vault.approve(str(p.deviceId, "deviceId")), service.vaultState())),
     "cloud.vault.decline": (p: P) => on(async () => (await service.vault.decline(str(p.deviceId, "deviceId")), service.vaultState())),
     "cloud.vault.askAgain": () => on(() => (service.vault.askAgain(), service.vaultState())),
+    "cloud.vault.acceptNewKey": () => on(() => (service.vault.acceptNewKey(), service.vaultState())),
     "cloud.vault.reset": (p: P) => on(async () => (await service.vault.resetSync(str(p.email, "email")), service.vaultState())),
     "cloud.vault.recoveryKey": () => on(() => ({ words: service.vault.pendingRecoveryWords() })),
     "cloud.vault.confirmRecovery": () => on(() => (service.vault.confirmRecoverySaved(), service.vaultState())),
@@ -188,6 +189,7 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.sync.directory": () => ({ devices: service.sync.directory() }),
     "cloud.sync.pause": (p: P) => on(() => (service.sync.setPaused(p.paused !== false), service.sync.getStatus())),
     "cloud.sync.now": () => on(async () => (await service.sync.syncNow(), service.sync.getStatus())),
+    "cloud.sync.heldDeletes": (p: P) => on(() => (service.sync.answerHeldDeletes(p.apply === true), service.sync.getStatus())),
     /** Remote changes the shell hasn't acknowledged (read after a restart; also re-sent as `cloud.remote` events). */
     "cloud.sync.pending": () => {
       const changes = service.sync.pendingChanges();

@@ -142,7 +142,14 @@ export class CloudShares {
           logWarn("cloud", "a device asking for access has no keys registered yet", new Error(String(grantId)));
           continue;
         }
-        const profile = this.vault.profileOf(dev);
+        // Once the account has a vault, only a device that proved it holds the sync key is offered for approval: its
+        // profile is sealed with it, so a sign-in alone (or the service) can't make one.
+        const vaulted = !!this.vault.keyring || this.vault.heldVault;
+        const profile = vaulted ? this.vault.sealedProfileOf(dev) : this.vault.profileOf(dev);
+        if (vaulted && !profile) {
+          logWarn("cloud", "a device asking for access hasn't shown it holds the sync key; not offered for approval", new Error(String(grantId)));
+          continue;
+        }
         grants.push({
           grantId,
           spaceId: g.spaceId!,

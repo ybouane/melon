@@ -18,10 +18,12 @@ export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
     "secrets.get": ({ name }) => ({ value: internal(name) ? null : getSecret(ctx.config.home, name) }),
     "secrets.set": ({ name, value }) => {
       assertSecretName(name);
+      if (internal(name)) throw new Error("that name is Melon's own");
       if (typeof value !== "string" || value.length > 1024 * 1024) throw new Error("invalid secret value");
       setSecret(ctx.config.home, name, value);
     },
     "secrets.delete": ({ name }) => {
+      if (internal(name)) return;
       deleteSecret(ctx.config.home, name);
     },
   },

@@ -13,7 +13,7 @@ import { gunzipSync } from "node:zlib";
 import { EventBus } from "../src/bus.js";
 import { CloudClient } from "../src/cloud/client.js";
 import type { CloudConfig } from "../src/cloud/config.js";
-import { CloudFeedback, lastCrashInfo, scrub } from "../src/cloud/feedback.js";
+import { CloudFeedback, lastCrashInfo, recentLog, scrub } from "../src/cloud/feedback.js";
 import { CloudMessages, MAX_AGE_MS, pinnedKey, verifyEnvelope } from "../src/cloud/messages.js";
 import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
@@ -175,6 +175,25 @@ test("reports: the Mac's payloads, signed in when there is a session, scrubbed l
     const off = new CloudFeedback(new CloudClient({ config: () => null, fetch: net.f }), { signedIn: () => false });
     await assert.rejects(() => off.submit({ kind: "bug", comment: "x" }), /isn't set up/);
     assert.equal(scrub("see /Users/bob/x and /home/eve/y"), "see ~/x and ~/y");
+    assert.equal(
+      scrub("melon://editor/?p=a ssh root@10.0.0.7 then bob@build-box to 192.168.1.20:22 and fe80::1ff:fe23:4567 at nas.local, api.example.com /Volumes/My Disk/proj"),
+      "<url> ssh <email> then <email> to <ip>:22 and <ip> at <host>, <host> /Volumes/<volume>/proj",
+    );
+    const kept = "Melon 1.0.19 Chromium 159.0.7390.54 at 12:34:56 on 127.0.0.1 in base::debug::Stack() index.ts Melon.app @melon/rpc-protocol pkg@1.2.3";
+    assert.equal(scrub(kept), kept);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the report's log includes the run before the last restart", () => {
+  const dir = tmp();
+  try {
+    const log = join(dir, "core.log");
+    assert.equal(recentLog(log), null);
+    writeFileSync(`${log}.1`, "the crash");
+    writeFileSync(log, "started again");
+    assert.equal(recentLog(log), "the crash\n--- restart ---\nstarted again");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

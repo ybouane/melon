@@ -4,8 +4,12 @@ export interface ClockState {
   clockCounter: number;
 }
 
+/** How far ahead of our own time another device's clock may move ours (Melon Cloud refuses writes beyond it too). */
+export const MAX_AHEAD_MS = 24 * 60 * 60 * 1000;
+
 export function tick(s: ClockState, deviceId: string, now = Date.now()): string {
-  if (now > s.clockMs) {
+  // A clock left far ahead (by a bad record, or a wrong date once) would make every write of ours be refused.
+  if (now > s.clockMs || s.clockMs > now + MAX_AHEAD_MS) {
     s.clockMs = now;
     s.clockCounter = 0;
   } else {
@@ -15,11 +19,12 @@ export function tick(s: ClockState, deviceId: string, now = Date.now()): string 
 }
 
 /** Keep our clock ahead of anything we've seen, so our next write sorts after it. */
-export function observe(s: ClockState, hlc: string): void {
+export function observe(s: ClockState, hlc: string, now = Date.now()): void {
   const m = /^(\d{1,15})-([0-9a-f]{1,8})-/.exec(hlc);
   if (!m) return;
   const ms = Number(m[1]);
   const c = parseInt(m[2]!, 16);
+  if (ms > now + MAX_AHEAD_MS) return;
   if (ms > s.clockMs) {
     s.clockMs = ms;
     s.clockCounter = c;

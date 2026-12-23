@@ -14,8 +14,14 @@ import type { CloudStore } from "./store.js";
 import { verifyMessage } from "../remote/crypto.js";
 import { canon, displayFingerprint } from "../secure/session.js";
 import {
+  anchorOf,
+  authorityKey,
   cleanProfile,
+  continuesAnchor,
+  deviceKeyStatement,
   envelopeStatement,
+  selfStatement,
+  type KeyringAnchor,
   isSealed,
   newKeyring,
   openDeviceProfile,
@@ -43,7 +49,8 @@ export interface VaultIdentity {
   encPrivateKey(): Buffer;
 }
 
-export type VaultPhase = "off" | "checking" | "ready" | "setup" | "waiting" | "declined" | "failed";
+/** "changed": the account's sync was set up again elsewhere; nothing syncs until the person accepts the new key. */
+export type VaultPhase = "off" | "checking" | "ready" | "setup" | "waiting" | "declined" | "changed" | "failed";
 
 export interface VaultEnvelope {
   epoch: number;
@@ -63,6 +70,8 @@ export interface VaultKeyRequest {
   /** The three words to compare with the new device's screen. */
   words: string | null;
   expiresAt: number;
+  /** The new device runs a build that doesn't sign its encryption key: the approval screen says so. */
+  unsigned: boolean;
 }
 export interface VaultHolder {
   deviceId: string;
@@ -77,6 +86,11 @@ export interface VaultInfo {
   hasRecovery: boolean;
   requests: Record<string, unknown>[];
   holders: VaultHolder[];
+  /** No vault now, but the account had one. */
+  hadVault?: boolean;
+  /** Whether this device's envelope lets it manage the vault (absent: an older service). */
+  trusted?: boolean;
+  authority?: string | null;
 }
 
 export const REQUEST_TTL_MS = 15 * 60 * 1000;
@@ -149,6 +163,21 @@ export function rotationTargets(devices: RawDevice[], holders: Set<string>, me: 
   return out;
 }
 
+const signedBy = (publicKey: string | null | undefined, message: string, sig: string): boolean => {
+  try {
+    return !!publicKey && verifyMessage(publicKey, message, sig);
+  } catch {
+    return false;
+  }
+};
+
+/** A rotation target without a sealed profile naming its keys: the keys approved earlier, else a valid signature; an older build has neither. */
+export function keyStillTrusted(accountId: string, d: RawDevice, pin?: { ed: string; enc: string }): boolean {
+  if (pin) return pin.enc === d.encPublicKey && pin.ed === d.publicKey;
+  const sig = d.encSig;
+  return typeof sig !== "string" || signedBy(d.publicKey, deviceKeyStatement(accountId, d.id, String(d.encPublicKey)), sig);
+}
+
 export class VaultFailure extends Error {
   constructor(message: string) {
     super(message);
@@ -169,9 +198,24 @@ interface Meta {
   profileStamp: string | null;
   /** The device keys last registered with the account. */
   deviceKeyStamp: string | null;
+  /** Other devices' keys as this one approved or sealed to them: a key that changes afterwards gets nothing. */
+  pins: Record<string, { ed: string; enc: string }>;
+  /** A device was removed and the key hasn't changed since: retried until it has. */
+  pendingRotation: { removed: string[]; epoch: number } | null;
+  /** Who Melon Cloud listed as holding the current epoch's key: one vanishing from it (and the account) was removed. */
+  seenHolders: { epoch: number; ids: string[] } | null;
 }
 const metaFile = "vault.json";
-const freshMeta = (accountId: string): Meta => ({ accountId, recoveryConfirmed: true, holders: [], envelopeHash: null, requestedAt: null, declined: false, needsSelfEnvelope: false, profileStamp: null, deviceKeyStamp: null });
+/** Kept through sign-outs: what this device last held, per account. */
+const anchorFile = (accountId: string) => `anchor-${accountId.replace(/[^A-Za-z0-9_-]/g, "_")}.json`;
+const freshMeta = (accountId: string): Meta => ({ accountId, recoveryConfirmed: true, holders: [], envelopeHash: null, requestedAt: null, declined: false, needsSelfEnvelope: false, profileStamp: null, deviceKeyStamp: null, pins: {}, pendingRotation: null, seenHolders: null });
+
+/** The keyring offered isn't the one this device held (or a rotation of it). */
+class KeyringChanged extends Error {
+  constructor(readonly id: string) {
+    super("Sync was reset on another device.");
+  }
+}
 
 export type Gate = { kind: "ready"; keyring: Keyring } | { kind: "legacy" } | { kind: "locked" };
 
@@ -255,16 +299,42 @@ export class CloudVault {
     this.dirty = true;
   }
 
+  // ── continuity ──
+  private anchor(accountId: string): KeyringAnchor | null {
+    const a = this.store.readJson<KeyringAnchor>(anchorFile(accountId));
+    return a && typeof a.idKey === "string" && a.epochs ? a : null;
+  }
+  private saveAnchor(k: Keyring): void {
+    this.store.writeJson(anchorFile(k.accountId), anchorOf(k));
+  }
+  /** Whether this device ever held this account's key: from then on nothing unsealed is taken. */
+  get heldVault(): boolean {
+    const a = this.accountId;
+    return !!a && !!this.anchor(a);
+  }
+  /** The offered key that isn't the one held before, and the one the person accepted. */
+  private changedKey: string | null = null;
+  private acceptedKey: string | null = null;
+  /** "Sync was reset on another device": the person accepts the new key. */
+  acceptNewKey(): void {
+    if (this.phase !== "changed" || !this.changedKey) throw new VaultFailure("There is no new sync key to accept.");
+    this.acceptedKey = this.changedKey;
+    this.dirty = true;
+    this.hooks.syncSoon();
+  }
+
   // ── device keys & profile ──
   /** Register this device's public keys with the account (needed to take part in the vault and Space grants). */
   async ensureDeviceKey(): Promise<void> {
     const account = this.accountId;
-    if (!account) return;
+    const deviceId = this.deviceId;
+    if (!account || !deviceId) return;
     const me = this.identity();
-    const stamp = `${account}|${me.publicKey}|${me.encPublicKey}`;
+    const stamp = `${account}|${me.publicKey}|${me.encPublicKey}|signed`;
     if (this.loadMeta(account).deviceKeyStamp === stamp) return;
-    // Public keys only: Melon Cloud never gets a name or a private key.
-    await this.client.json("PUT", "/v1/account/device-key", { auth: true, body: { publicKey: me.publicKey, encPublicKey: me.encPublicKey } });
+    // Public keys only: Melon Cloud never gets a name or a private key. The signature binds the encryption key to this device.
+    const encSig = me.sign(deviceKeyStatement(account, deviceId, me.encPublicKey));
+    await this.client.json("PUT", "/v1/account/device-key", { auth: true, body: { publicKey: me.publicKey, encPublicKey: me.encPublicKey, encSig } });
     this.updateMeta((m) => (m.deviceKeyStamp = stamp));
   }
 
@@ -273,10 +343,11 @@ export class CloudVault {
     const me = this.deviceId;
     if (!me) return;
     const p = this.self();
-    const stamp = `${k.epoch}|${p.name}`;
+    const stamp = `${k.epoch}|${p.name}|keys`;
     if (this.meta?.profileStamp === stamp) return;
     try {
-      await this.client.json("PUT", "/v1/account/device-profile", { auth: true, body: { profile: sealDeviceProfile(k, me, p) } });
+      const ident = this.identity();
+      await this.client.json("PUT", "/v1/account/device-profile", { auth: true, body: { profile: sealDeviceProfile(k, me, { ...p, edPub: ident.publicKey, encPub: ident.encPublicKey }) } });
       this.updateMeta((m) => (m.profileStamp = stamp));
     } catch (e) {
       logWarn("cloud", "store the sealed device profile", e);
@@ -292,6 +363,15 @@ export class CloudVault {
     }
     if (typeof d.name === "string" && d.name) return cleanProfile({ name: d.name, platform: d.platform ?? "" });
     return null;
+  }
+
+  /** The profile only a key holder could have written for this device, matching the keys the account lists for it (else null). */
+  sealedProfileOf(d: RawDevice): DeviceProfile | null {
+    const k = this.keyring;
+    const p = k && d.profile ? openDeviceProfile(k, d.id, d.profile) : null;
+    if (!p) return null;
+    if (p.edPub && (p.edPub !== d.publicKey || p.encPub !== d.encPublicKey)) return null;
+    return p;
   }
 
   /** This device's profile sealed to each other device of the account that has an encryption key, for its key request. */
@@ -324,6 +404,7 @@ export class CloudVault {
     }
     const m = this.loadMeta(account);
     if (this.keyring?.accountId !== account) this.keyring = this.store.keyring(account);
+    if (this.keyring && !this.anchor(account)) this.saveAnchor(this.keyring); // held since before anchors
     if (this.keyring && this.phase === "ready" && !this.dirty && Date.now() - this.lastChecked < 30_000) return { kind: "ready", keyring: this.keyring };
     if (this.phase === "failed" && !this.dirty && Date.now() - this.lastFailure < 300_000) return { kind: "locked" };
     if (this.phase === "off") this.phase = "checking";
@@ -336,16 +417,24 @@ export class CloudVault {
       case "create":
         if (this.keyring) this.lostKey();
         this.setPhase("setup");
-        return { kind: "legacy" };
+        // An account that had a vault has nothing readable left that this device should take in.
+        return info.hadVault || this.heldVault ? { kind: "locked" } : { kind: "legacy" };
       case "ready":
         this.setPhase("ready");
         await this.updateRequests(info.requests);
         await this.publishProfile(this.keyring!);
+        await this.upkeep(info);
         return { kind: "ready", keyring: this.keyring! };
       case "open": {
         try {
           await this.open(d.env, account, me);
         } catch (e) {
+          if (e instanceof KeyringChanged) {
+            this.changedKey = e.id;
+            if (this.keyring) this.lostKey();
+            this.setPhase("changed");
+            return { kind: "locked" };
+          }
           this.fail(e instanceof Error ? e.message : String(e));
         }
         // Only a keyring of the vault's current epoch writes (an older one would seal to a removed device's key).
@@ -354,6 +443,7 @@ export class CloudVault {
         this.setPhase("ready");
         await this.updateRequests(info.requests);
         await this.publishProfile(k);
+        await this.upkeep(info);
         return { kind: "ready", keyring: k };
       }
       case "request": {
@@ -370,6 +460,54 @@ export class CloudVault {
         return { kind: "locked" };
       }
     }
+  }
+
+  /** After a round with the key: become trusted, register the authority key, finish a rotation that is owed. */
+  private async upkeep(info: VaultInfo): Promise<void> {
+    const k = this.keyring;
+    const me = this.deviceId;
+    if (!k || !me || k.epoch !== info.epoch) return;
+    try {
+      // Recovered on an older build: the envelope is stored again, now with proof that this device holds the key.
+      if (info.trusted === false && info.authority) await this.storeSelfEnvelope(k, me);
+      else if (info.trusted === true && !info.authority)
+        await this.client.json("PUT", "/v1/vault/authority", { auth: true, body: { epoch: k.epoch, publicKey: authorityKey(k)!.publicKey } });
+    } catch (e) {
+      logWarn("cloud", "vault upkeep", e);
+    }
+    // A holder that vanished at this epoch and from the account was removed by someone who couldn't change the key.
+    const listed = info.holders.filter((h) => h.epoch === k.epoch).map((h) => h.deviceId);
+    const seen = this.meta?.seenHolders;
+    const missing = seen?.epoch === k.epoch ? seen.ids.filter((id) => id !== me && !listed.includes(id)) : [];
+    let gone: string[] = [];
+    if (missing.length) {
+      const account = await this.account.info().catch(() => null);
+      if (account) gone = missing.filter((id) => !account.devices.some((d) => d.id === id));
+      else return; // look again next round
+    }
+    this.updateMeta((m) => {
+      m.seenHolders = { epoch: k.epoch, ids: listed };
+      if (gone.length) m.pendingRotation = { removed: [...new Set([...(m.pendingRotation?.removed ?? []), ...gone])], epoch: k.epoch };
+    });
+    await this.rotateIfOwed();
+  }
+
+  private async rotateIfOwed(): Promise<void> {
+    const k = this.keyring;
+    const owed = this.meta?.pendingRotation;
+    if (!k || !owed) return;
+    if (k.epoch > owed.epoch) {
+      this.updateMeta((m) => (m.pendingRotation = null)); // changed since, by this device or another
+      return;
+    }
+    try {
+      await this.rotateTo(rotate(k), owed.removed[0] ?? null);
+      this.notice = null;
+    } catch (e) {
+      logWarn("cloud", "rotate the sync key", e);
+      this.notice = `Couldn't change the sync key after signing the device out (Melon will try again): ${e instanceof Error ? e.message : String(e)}`;
+    }
+    this.hooks.changed();
   }
 
   private setPhase(p: VaultPhase): void {
@@ -418,13 +556,20 @@ export class CloudVault {
   }
 
   /** Takes a keyring that was just opened: the existing-data check, then the secrets store. */
-  private async adopt(k: Keyring, o: { envelopeHash: string | null; issuer: string | null; checked?: boolean; needsSelfEnvelope?: boolean }): Promise<void> {
+  private async adopt(k: Keyring, o: { envelopeHash: string | null; issuer: string | null; checked?: boolean; needsSelfEnvelope?: boolean; recovered?: boolean }): Promise<void> {
     const prev = this.keyring;
     // A rotation of the keyring this device already trusts needs no check: same account, same id key, every old epoch.
     const rotation = !!prev && prev.accountId === k.accountId && prev.idKey === k.idKey && Object.entries(prev.keys).every(([e, v]) => k.keys[e] === v);
-    if (!rotation && !o.checked && !(await this.opensExistingData(k))) throw OPENS_NOTHING;
+    const anchor = this.anchor(k.accountId);
+    const continues = !!anchor && continuesAnchor(anchor, k);
+    // Another keyring than the one held before is taken only when the person says so, or typed its recovery words.
+    const id = anchorOf(k).idKey;
+    if (anchor && !continues && !o.recovered && this.acceptedKey !== id) throw new KeyringChanged(id);
+    if (!rotation && !continues && !o.checked && !(await this.opensExistingData(k))) throw OPENS_NOTHING;
     if (!this.store.saveKeyring(k)) throw new VaultFailure("Melon couldn't save the sync key.");
+    this.saveAnchor(k);
     this.keyring = k;
+    this.acceptedKey = this.changedKey = null;
     this.updateMeta((m) => {
       m.envelopeHash = o.envelopeHash;
       m.requestedAt = null;
@@ -520,7 +665,7 @@ export class CloudVault {
     if (!(await this.opensExistingData(k))) throw OPENS_NOTHING;
     // This device's own envelope first, so the next round finds it (without it, it would ask the other devices again).
     const hash = await this.storeSelfEnvelope(k, me);
-    await this.adopt(k, { envelopeHash: hash, issuer: null, checked: true, needsSelfEnvelope: hash === null });
+    await this.adopt(k, { envelopeHash: hash, issuer: null, checked: true, needsSelfEnvelope: hash === null, recovered: true });
     this.hooks.syncSoon();
   }
 
@@ -530,7 +675,9 @@ export class CloudVault {
     if (!id) return null;
     try {
       const env = this.sealedEnvelope(k, id, null);
-      await this.client.json("PUT", "/v1/vault/self", { auth: true, body: env.body });
+      // Proof that this device holds the account key, not only a sign-in.
+      const proof = authorityKey(k)!.sign(selfStatement(k.accountId, id, k.epoch, env.sealed));
+      await this.client.json("PUT", "/v1/vault/self", { auth: true, body: { ...env.body, proof } });
       const hash = envelopeHash(env.sealed);
       if (this.keyring) this.updateMeta((m) => {
         m.envelopeHash = hash;
@@ -551,6 +698,9 @@ export class CloudVault {
       if (e instanceof CloudError && e.cloudCode === "confirm_mismatch") throw new VaultFailure("That isn't your account's email.");
       throw e;
     }
+    // This person reset it: the next key is expected to be a new one.
+    const a = this.accountId;
+    if (a) this.store.removeJson(anchorFile(a));
     this.resetLocal();
   }
 
@@ -586,7 +736,7 @@ export class CloudVault {
     try {
       await this.client.json("POST", "/v1/vault/init", {
         auth: true,
-        body: { epoch: 1, envelope: { sealed: env.sealed, issuer: me, sig: env.sig }, recovery: sealRecovery(k) },
+        body: { epoch: 1, envelope: { sealed: env.sealed, issuer: me, sig: env.sig }, recovery: sealRecovery(k), authority: authorityKey(k)!.publicKey },
       });
     } catch (e) {
       if (e instanceof CloudError && e.cloudCode === "vault_exists") {
@@ -601,6 +751,7 @@ export class CloudVault {
     }
     if (!this.store.saveKeyring(k)) throw new VaultFailure("Melon couldn't save the sync key.");
     if (!saved) this.store.savePendingRecoveryKey(account, r);
+    this.saveAnchor(k);
     this.keyring = k;
     this.setupKey = null;
     this.updateMeta((m) => {
@@ -654,14 +805,12 @@ export class CloudVault {
   async deviceRemoved(id: string, publicKey?: string | null): Promise<void> {
     const k = this.keyring;
     if (!k) return;
-    this.updateMeta((m) => (m.holders = m.holders.filter((x) => x !== id)));
-    try {
-      await this.rotateTo(rotate(k), id);
-    } catch (e) {
-      logWarn("cloud", "rotate the sync key", e);
-      this.notice = `Couldn't change the sync key after signing the device out: ${e instanceof Error ? e.message : String(e)}`;
-      this.hooks.changed();
-    }
+    this.updateMeta((m) => {
+      m.holders = m.holders.filter((x) => x !== id);
+      delete m.pins[id];
+      m.pendingRotation = { removed: [...new Set([...(m.pendingRotation?.removed ?? []), id])], epoch: k.epoch };
+    });
+    await this.rotateIfOwed();
     if (publicKey) await Promise.resolve(this.hooks.deviceRemoved?.(publicKey)).catch((e) => logWarn("cloud", "revoke the removed device on its servers", e));
   }
 
@@ -671,10 +820,31 @@ export class CloudVault {
     if (!me || !current || next.epoch !== current.epoch + 1) return;
     const acct = await this.account.info();
     const info = parseVaultInfo(await this.client.json("GET", "/v1/vault", { auth: true }));
+    const pins = this.loadMeta(current.accountId).pins;
     const keys: Record<string, string> = {};
-    for (const d of acct.devices) if (typeof d.publicKey === "string") keys[d.id] = d.publicKey;
-    const verified = verifiedHolders(info.holders.filter((h) => h.epoch === info.epoch), new Set(this.meta?.holders ?? []), me, current.accountId, keys, removed);
+    for (const d of acct.devices) if (typeof d.publicKey === "string") keys[d.id] = pins[d.id]?.ed ?? d.publicKey;
+    const holders = info.holders.filter((h) => h.epoch === info.epoch);
+    // Keys written inside a profile sealed with the current key: only a holder of it can have said so.
+    const sealedKeys = new Map<string, DeviceProfile>();
+    for (const d of acct.devices) {
+      if ((d.profile as { e?: unknown } | null)?.e !== current.epoch) continue;
+      const p = openDeviceProfile(current, d.id, d.profile);
+      if (p?.edPub && p.encPub) sealedKeys.set(d.id, p);
+    }
+    // A device that recovered with the words signed its own envelope: its sealed profile shows it holds the key.
+    const known = new Set(this.meta?.holders ?? []);
+    for (const h of holders) if (h.issuer === h.deviceId && sealedKeys.has(h.deviceId)) known.add(h.deviceId);
+    const verified = verifiedHolders(holders, known, me, current.accountId, keys, removed);
     const targets = rotationTargets(acct.devices, verified, me, removed);
+    for (const d of acct.devices) {
+      if (d.id === me || !(d.id in targets)) continue;
+      const sealed = sealedKeys.get(d.id);
+      if (sealed) targets[d.id] = sealed.encPub!;
+      else if (!keyStillTrusted(current.accountId, d, pins[d.id])) {
+        delete targets[d.id];
+        logWarn("cloud", "a device's key changed since it was approved; it has to ask for the sync key again", new Error(d.id));
+      }
+    }
     const envelopes: Record<string, { sealed: string; issuer: string; sig: string }> = {};
     let mine: { sealed: string; sig: string } | null = null;
     for (const [id, enc] of Object.entries(targets)) {
@@ -688,7 +858,7 @@ export class CloudVault {
       mine = e;
     }
     try {
-      await this.client.json("POST", "/v1/vault/rotate", { auth: true, body: { epoch: next.epoch, envelopes, recovery: sealRecovery(next) } });
+      await this.client.json("POST", "/v1/vault/rotate", { auth: true, body: { epoch: next.epoch, envelopes, recovery: sealRecovery(next), authority: authorityKey(next)!.publicKey } });
     } catch (e) {
       if (e instanceof CloudError && e.cloudCode === "stale_epoch") {
         this.dirty = true;
@@ -698,11 +868,15 @@ export class CloudVault {
       throw e;
     }
     if (!this.store.saveKeyring(next)) throw new VaultFailure("Melon couldn't save the sync key.");
+    this.saveAnchor(next);
     this.keyring = next;
     const hash = envelopeHash(mine.sealed);
     this.updateMeta((m) => {
       m.envelopeHash = hash;
       m.holders = Object.keys(targets).sort();
+      m.pendingRotation = null;
+      for (const d of acct.devices)
+        if (d.id !== me && d.id in targets && typeof d.publicKey === "string") m.pins[d.id] = { ed: sealedKeys.get(d.id)?.edPub ?? d.publicKey, enc: targets[d.id]! };
       m.profileStamp = null; // re-seal this device's profile under the new epoch
     });
     this.hooks.keyringChanged(false);
@@ -746,12 +920,20 @@ export class CloudVault {
         }
       }
       const publicKey = typeof d.publicKey === "string" ? d.publicKey : null;
+      const encPublicKey = typeof d.encPublicKey === "string" ? d.encPublicKey : null;
+      const encSig = typeof d.encSig === "string" ? d.encSig : null;
+      // The words the person compares come from `publicKey`; its signature is what ties the encryption key to them.
+      if (encSig && !signedBy(publicKey, deviceKeyStatement(account, d.deviceId, encPublicKey ?? ""), encSig)) {
+        logWarn("cloud", "a key request whose encryption key isn't signed by its device; ignored", new Error(d.deviceId));
+        continue;
+      }
       out.push({
         deviceId: d.deviceId,
         name,
         platform,
         publicKey,
-        encPublicKey: typeof d.encPublicKey === "string" ? d.encPublicKey : null,
+        encPublicKey,
+        unsigned: !encSig,
         requestedAt,
         profile,
         words: publicKey ? deviceWords(publicKey) : null,
@@ -784,6 +966,7 @@ export class CloudVault {
     }
     this.updateMeta((m) => {
       if (!m.holders.includes(deviceId)) m.holders.push(deviceId);
+      if (r.publicKey && r.encPublicKey) m.pins[deviceId] = { ed: r.publicKey, enc: r.encPublicKey };
     });
     this.requests = this.requests.filter((x) => x.deviceId !== deviceId);
     this.hooks.changed();
@@ -846,6 +1029,7 @@ export class CloudVault {
     this.dirty = true;
     this.setupKey = null;
     this.newRecovery = null;
+    this.changedKey = this.acceptedKey = null;
     this.openedProfiles.clear();
     this.hooks.changed();
   }
@@ -863,5 +1047,8 @@ function parseVaultInfo(d: Record<string, unknown>): VaultInfo {
     holders: (Array.isArray(d.holders) ? (d.holders as Record<string, unknown>[]) : []).filter(
       (h): h is Record<string, unknown> & VaultHolder => typeof h.deviceId === "string" && typeof h.epoch === "number" && typeof h.issuer === "string" && typeof h.sig === "string" && typeof h.sealedHash === "string",
     ),
+    hadVault: d.hadVault === true,
+    trusted: typeof d.trusted === "boolean" ? d.trusted : undefined,
+    authority: typeof (d.authority as { publicKey?: unknown } | null | undefined)?.publicKey === "string" ? (d.authority as { publicKey: string }).publicKey : null,
   };
 }

@@ -9,6 +9,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { x25519FromPrivate, x25519Generate } from "../src/secure/noise.js";
 import {
+  anchorOf,
+  authorityKey,
+  checkRecordProof,
+  continuesAnchor,
+  deviceKeyStatement,
+  recordProof,
+  selfStatement,
   envelopeStatement,
   isSealed,
   leaseKey,
@@ -199,8 +206,42 @@ function makeVectors() {
       profile: { name: "iPad", platform: "ios" },
       sealed: sealJoinProfile(recipient.publicKey, "acc_vectors", "dev_new", "dev_phone", { name: "iPad", platform: "ios" }),
     },
+    proofs: makeProofs(keyring, profile, b),
   };
 }
+
+/** The statements a key holder signs (§4a): deterministic. */
+function makeProofs(keyring: Keyring, profile: { name: string; platform: string }, b: (n: number, fill: number) => Buffer) {
+  const edPub = b(32, 12).toString("base64url");
+  const encPub = b(32, 13).toString("base64url");
+  const record = { collection: "tabs", id: "tab-1", hlc: "000001800000000-0001-dev_mac", data: { v: 2, e: 2, box: "AAAA" } };
+  return {
+    deviceKeyStatement: deviceKeyStatement("acc_vectors", "dev_mac", encPub),
+    encPublicKey: encPub,
+    authorityPublicKey: authorityKey(keyring)!.publicKey,
+    selfStatement: selfStatement("acc_vectors", "dev_mac", 2, "c2VhbGVk"),
+    selfSealed: "c2VhbGVk",
+    record,
+    recordProof: recordProof(keyring, record.collection, record.id, record.hlc, record.data),
+    tombstoneProof: recordProof(keyring, record.collection, record.id, record.hlc, null),
+    profileWithKeys: { edPub, encPub, nonce: b(12, 14).toString("base64url"), sealed: sealDeviceProfile(keyring, "dev_mac", { ...profile, edPub, encPub }, b(12, 14)) },
+  };
+}
+
+test("continuity, proofs and authority: only a key holder can write them", () => {
+  const k = newKeyring("acc_p", randomBytes(32));
+  const k2 = rotate(k);
+  const a = anchorOf(k);
+  assert.ok(continuesAnchor(a, k) && continuesAnchor(a, k2), "a rotation continues the key");
+  assert.ok(!continuesAnchor(a, newKeyring("acc_p", randomBytes(32))), "a new vault doesn't");
+  assert.ok(!continuesAnchor(anchorOf(k2), k), "nor does a keyring that lost an epoch");
+  const proof = recordProof(k, "tabs", "t", "h", null);
+  assert.equal(checkRecordProof(k2, "tabs", "t", "h", null, proof), "ok");
+  assert.equal(checkRecordProof(k, "tabs", "t", "h2", null, proof), "bad");
+  assert.equal(checkRecordProof(k, "tabs", "t", "h", null, undefined), "none");
+  assert.equal(checkRecordProof(k, "tabs", "t", "h", null, recordProof(k2, "tabs", "t", "h", null)), "none", "an epoch not held");
+  assert.notEqual(authorityKey(k2)!.publicKey, authorityKey(k)!.publicKey);
+});
 
 test("shared vectors match (deterministic parts) and open (envelope)", () => {
   if (process.env.MELON_WRITE_VAULT_VECTORS) {
@@ -220,6 +261,7 @@ test("shared vectors match (deterministic parts) and open (envelope)", () => {
     assert.deepEqual(openRecord(k, r.collection, r.id, r.sealed), r.data);
   }
   for (const r of v.legacyRecords) assert.deepEqual(openRecord(k, r.collection, r.id, r.sealed), r.data, `legacy ${r.collection}/${r.id}`);
+  assert.deepEqual(v.proofs, makeProofs(k, v.deviceProfile.profile, (n, fill) => Buffer.alloc(n, fill)));
   assert.deepEqual(sealDeviceProfile(k, v.deviceProfile.deviceId, v.deviceProfile.profile, Buffer.from(v.deviceProfile.nonce, "base64url")), v.deviceProfile.sealed);
   assert.deepEqual(openDeviceProfile(k, v.deviceProfile.deviceId, v.deviceProfile.sealed), v.deviceProfile.profile);
   const jp = v.joinProfile;

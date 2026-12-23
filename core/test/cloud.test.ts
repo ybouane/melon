@@ -168,6 +168,12 @@ test("hybrid logical clock: string-ordered, monotonic, ahead of anything observe
   assert.ok(d > "000000000009999-0007-dev_b", "the next write sorts after what was seen");
   assert.equal(hlcDevice(d), "dev_a");
   assert.equal(hlcDevice("000000000000001-0000-dev_-x-y"), "dev_-x-y");
+  // A clock more than a day ahead is neither taken over nor kept.
+  const t = { clockMs: 0, clockCounter: 0 };
+  observe(t, "000000999999999-0000-dev_b", 1_000);
+  assert.equal(t.clockMs, 0);
+  t.clockMs = 999_999_999;
+  assert.equal(tick(t, "dev_a", 1_000), "000000000001000-0000-dev_a");
 });
 
 test("vault decisions: create / ready / open / request, request cadence, existing-data check, verified holders, rotation targets", () => {

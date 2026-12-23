@@ -487,3 +487,68 @@ test("a host that doesn't manage Space locations never drops one: a rename keeps
     d.svc.dispose();
   }
 });
+
+test("a mass deletion without proof waits for the person; a vault set up again is only taken when accepted", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const address = `held-${Date.now()}@example.com`;
+  const sign = async (d: Device) => {
+    await d.svc.account.start(address);
+    await d.svc.account.verify(cloud!.codeFor(address));
+  };
+  const approve = async (from: Device, to: Device) => {
+    await until(async () => (from.svc.vault.recheck(), await from.svc.sync.syncNow(), from.svc.vault.requests.length > 0), "the key request");
+    assert.equal(from.svc.vault.requests[0]!.unsigned, false, "this build signs its encryption key");
+    await from.svc.vault.approve(from.svc.vault.requests[0]!.deviceId);
+    to.svc.vault.recheck();
+    await to.svc.sync.syncNow();
+  };
+  const A = boot();
+  const B = boot();
+  try {
+    await sign(A);
+    await A.svc.sync.syncNow();
+    await A.svc.vault.createVault(true);
+    A.shell.model.spaces.s1 = { name: "Work", order: 1 };
+    for (let i = 0; i < 30; i++) A.shell.model.tabs[`t${i}`] = { spaceId: "s1", url: `https://example.com/${i}`, title: `${i}`, pinned: false, order: i };
+    A.shell.push();
+    await A.svc.sync.syncNow();
+    await sign(B);
+    await B.svc.sync.syncNow();
+    await approve(A, B);
+    await until(async () => (await B.svc.sync.syncNow(), Object.keys(B.shell.model.tabs).length === 30), "B to receive the tabs");
+    await B.svc.sync.syncNow();
+
+    // Deletions made with the sign-in alone (no proof), as a stolen session or the service would.
+    const hlc = `${String(Date.now() + 60_000).padStart(15, "0")}-0000-${A.svc.account.session!.deviceId}`;
+    await A.svc.client.json("POST", "/v1/sync/push", { auth: true, body: { ops: Object.keys(A.shell.model.tabs).map((id) => ({ collection: "tabs", id, hlc, data: null })) } });
+    await B.svc.sync.syncNow();
+    assert.equal(B.svc.sync.getStatus().heldDeletes, 30);
+    assert.equal(Object.keys(B.shell.model.tabs).length, 30, "nothing is deleted before the answer");
+    B.svc.sync.answerHeldDeletes(false);
+    await B.svc.sync.syncNow();
+    assert.equal(B.svc.sync.getStatus().heldDeletes, 0);
+    const kept = await B.svc.client.json<{ records: { collection: string; data: unknown }[] }>("GET", "/v1/sync/pull?cursor=0&limit=200", { auth: true });
+    assert.equal(kept.records.filter((r) => r.collection === "tabs" && r.data !== null).length, 30, "kept here: put back everywhere");
+
+    // A starts over; B signs in again and is offered another key than the one it held.
+    await A.svc.vault.resetSync(address);
+    A.svc.sync.accountChanged();
+    await A.svc.sync.syncNow();
+    await A.svc.vault.createVault(true);
+    await B.svc.sync.syncNow(); // its session was signed out by the reset
+    B.svc.sync.accountChanged();
+    await sign(B);
+    B.svc.sync.accountChanged();
+    await B.svc.sync.syncNow();
+    await approve(A, B);
+    assert.equal(B.svc.vault.phase, "changed");
+    assert.equal(B.svc.vault.keyring, null);
+    assert.equal(B.svc.sync.getStatus().state, "locked");
+    B.svc.vault.acceptNewKey();
+    await B.svc.sync.syncNow();
+    assert.equal(B.svc.vault.phase, "ready");
+  } finally {
+    A.svc.dispose();
+    B.svc.dispose();
+  }
+});

@@ -21,7 +21,7 @@ import type { CloudStore } from "./store.js";
 import type { CloudVault } from "./vault.js";
 import { logWarn } from "../log.js";
 import { canon } from "../secure/session.js";
-import { isSealed, openRecord, sealRecord, type Keyring, type SealedRecord } from "../secure/vault.js";
+import { checkRecordProof, isSealed, openRecord, recordProof, sealRecord, type Keyring, type SealedRecord } from "../secure/vault.js";
 
 interface Rec {
   data: string | null;
@@ -61,7 +61,17 @@ export interface SyncState {
   stopped?: string[];
   /** Shares still to be stopped on the service (shares.ts): "keep" leaves the copies, "remove" deletes them. */
   shareOps?: Record<string, "keep" | "remove">;
+  /** Deletions no key holder vouched for, not yet applied: a few are at the end of the pull, a mass of them waits for the person. */
+  held?: Record<string, { hlc: string; deviceId: string }>;
+  /** `held` is large enough that the person is being asked. */
+  holding?: boolean;
+  /** Writes the service refused for now (clock, quota): queued again, with a new clock, at the next round. */
+  refused?: Record<string, Rec & { error: string }>;
 }
+/** What a mass deletion is measured over, and when it is one. */
+const GUARDED = new Set(["tabs", "folders", "spaces", "tooltabs", "passwords", "extensions"]);
+const HOLD_COUNT = 20;
+const HOLD_SHARE = 0.3;
 const freshState = (accountId: string | null = null): SyncState => ({ accountId, cursor: 0, base: {}, outbox: {}, clockMs: 0, clockCounter: 0 });
 
 export type SyncStatusName = "off" | "syncing" | "synced" | "offline" | "failed" | "locked" | "paused";
@@ -72,6 +82,8 @@ export interface SyncStatus {
   outbox: number;
   pending: number;
   live: boolean;
+  /** Deletions from another device waiting for the person's answer (0: none). */
+  heldDeletes: number;
 }
 
 export interface SyncOptions {
@@ -86,8 +98,12 @@ export interface SyncOptions {
 }
 
 const MAX_PUSH = 500;
+/** A push body's records stay around this size (the service takes 36 MB; smaller requests survive slow links). */
+const MAX_PUSH_BYTES = 1_500_000;
 const PULL_OVERLAP = 25;
+/** In bytes: what still seals within the service's limit per record (secure/vault.ts PAD_MAX). */
 const MAX_DATA = 48_000;
+const size = (s: string): number => Buffer.byteLength(s);
 const split = (key: string): [string, string] => {
   const i = key.indexOf("/");
   return [key.slice(0, i), key.slice(i + 1)];
@@ -212,6 +228,7 @@ export class CloudSync {
       outbox: Object.keys(this.state.outbox).length,
       pending: Object.keys(this.state.pending ?? {}).length,
       live: this.ws?.readyState === 1,
+      heldDeletes: this.state.holding ? Object.keys(this.state.held ?? {}).length : 0,
     };
   }
   private setStatus(state: SyncStatusName, message: string | null = null): void {
@@ -361,7 +378,7 @@ export class CloudSync {
       const natural = new Map<string, RecordData>();
       for (const [nk, data] of Object.entries(m)) {
         if (!nk || nk.length > 2048 || !data || typeof data !== "object" || Array.isArray(data)) continue;
-        if (canon(data).length > MAX_DATA) {
+        if (size(canon(data)) > MAX_DATA) {
           logWarn("cloud", `${col} record is too large to sync; skipped`);
           continue;
         }
@@ -389,7 +406,7 @@ export class CloudSync {
     for (const col of SYNC_COLLECTIONS) {
       for (const [id, rec] of normalized[col] ?? []) {
         let text = canon(rec);
-        if (text.length > MAX_DATA) {
+        if (size(text) > MAX_DATA) {
           logWarn("cloud", `${col} record ${id} is too large to sync; skipped`);
           // What was agreed stands: left out of the snapshot it would read as deleted.
           const agreed = this.state.base[`${col}/${id}`]?.data;
@@ -600,6 +617,7 @@ export class CloudSync {
         this.state.rebasePull = undefined;
         this.save();
       }
+      this.requeueRefused();
       this.scan();
       await this.push();
       await this.pull();
@@ -607,7 +625,15 @@ export class CloudSync {
       if (Object.keys(this.state.outbox).length) await this.push();
       await this.afterRound?.();
       this.retryDelay = this.retryMs;
-      this.setStatus("synced");
+      const refused = Object.values(this.state.refused ?? {});
+      if (!refused.length) this.setStatus("synced");
+      else
+        this.setStatus(
+          "failed",
+          refused.some((x) => x.error === "quota_exceeded")
+            ? "Your Melon Cloud storage is full: some changes aren't synced."
+            : "Some changes aren't synced: check this computer's date and time.",
+        );
     } catch (e) {
       if (e instanceof CloudError && e.cloudCode === "encryption_required") {
         this.vault.recheck();
@@ -641,14 +667,21 @@ export class CloudSync {
     const keyring = this.keyring;
     if (!keyring) return; // never without the key (nothing leaves this device readable)
     while (Object.keys(this.state.outbox).length) {
-      const batch = Object.entries(this.state.outbox).slice(0, MAX_PUSH);
-      const ops = batch.map(([key, rec]) => {
+      const batch: [string, Rec][] = [];
+      const ops: Record<string, unknown>[] = [];
+      let bytes = 0;
+      for (const [key, rec] of Object.entries(this.state.outbox)) {
         const [collection, id] = split(key);
         const plain = parse(rec.data);
         // A password was sealed when it was queued (its plaintext is never kept in the outbox).
-        return { collection, id, hlc: rec.hlc, data: plain ? (collection === "passwords" && isSealed(plain) ? plain : sealRecord(keyring, collection, id, plain)) : null };
-      });
-      const r = await this.client.json<{ results?: { collection?: string; id?: string; accepted?: boolean; current?: Record<string, unknown> }[] }>("POST", "/v1/sync/push", { auth: true, body: { ops } });
+        const data = plain ? (collection === "passwords" && isSealed(plain) ? plain : sealRecord(keyring, collection, id, plain)) : null;
+        const op = { collection, id, hlc: rec.hlc, data, proof: recordProof(keyring, collection, id, rec.hlc, data) };
+        bytes += size(JSON.stringify(op));
+        if (batch.length && (bytes > MAX_PUSH_BYTES || batch.length >= MAX_PUSH)) break;
+        batch.push([key, rec]);
+        ops.push(op);
+      }
+      const r = await this.client.json<{ results?: { collection?: string; id?: string; accepted?: boolean; error?: string; current?: Record<string, unknown> }[] }>("POST", "/v1/sync/push", { auth: true, body: { ops } });
       const incoming: Record<string, unknown>[] = [];
       const epochs = (this.state.epochs ??= {});
       for (const res of r.results ?? []) {
@@ -657,6 +690,9 @@ export class CloudSync {
         const sent = batch.find(([k]) => k === key)?.[1];
         const now = this.state.outbox[key];
         if (sent && now && now.hlc === sent.hlc) delete this.state.outbox[key];
+        if (res.accepted === false && sent && (res.error === "clock_skew" || res.error === "quota_exceeded")) (this.state.refused ??= {})[key] = { ...sent, error: res.error };
+        else delete this.state.refused?.[key];
+        if (res.accepted === false && res.error === "record_too_large") logWarn("cloud", `sync: ${res.collection} record ${res.id} is too large for Melon Cloud; not synced`);
         if (res.accepted !== false) {
           if (sent?.data == null) delete epochs[key];
           else epochs[key] = keyring.epoch;
@@ -670,12 +706,76 @@ export class CloudSync {
     }
   }
 
+  /** Refused writes that are still this device's latest word go out again, stamped now. */
+  private requeueRefused(): void {
+    for (const [key, rec] of Object.entries(this.state.refused ?? {})) {
+      const b = this.state.base[key];
+      if (b?.hlc === rec.hlc && !this.state.outbox[key]) {
+        const hlc = tick(this.state, this.me);
+        this.state.base[key] = { data: b.data, hlc };
+        this.state.outbox[key] = { data: rec.data, hlc };
+      }
+      delete this.state.refused![key]; // the push puts it back if it is refused again
+    }
+  }
+
+  // ── mass deletions ──
+  /** Held deletions, when a pull has ended: applied if few, else kept for the person to decide. */
+  private settleDeletes(): void {
+    const held = Object.keys(this.state.held ?? {});
+    if (!held.length) {
+      this.state.holding = undefined;
+      return;
+    }
+    if (this.state.holding) return;
+    const live = Object.entries(this.state.base).filter(([k, v]) => v.data !== null && GUARDED.has(split(k)[0])).length;
+    if (held.length > HOLD_COUNT && held.length > live * HOLD_SHARE) {
+      this.state.holding = true;
+      this.save();
+      this.host.statusChanged?.();
+    } else this.applyHeld();
+  }
+
+  private applyHeld(): void {
+    const held = this.state.held ?? {};
+    this.state.held = undefined;
+    this.state.holding = undefined;
+    this.apply(
+      Object.entries(held).map(([key, v]) => {
+        const [collection, id] = split(key);
+        return { collection, id, data: null, hlc: v.hlc, deviceId: v.deviceId, proven: true };
+      }),
+    );
+    this.save();
+  }
+
+  /** The person's answer about held deletions: apply them here too, or keep these items (and put them back everywhere). */
+  answerHeldDeletes(apply: boolean): void {
+    this.load();
+    if (!this.state.holding) return;
+    if (apply) this.applyHeld();
+    else {
+      // Forgetting what was agreed makes the next scan send each one again, newer than its deletion.
+      for (const key of Object.keys(this.state.held ?? {})) {
+        delete this.state.base[key];
+        delete this.state.outbox[key];
+      }
+      this.state.held = undefined;
+      this.state.holding = undefined;
+      this.save();
+      this.scan();
+    }
+    this.host.statusChanged?.();
+    this.syncSoon();
+  }
+
   /** `legacy`: no vault exists yet, records are readable as they are. Otherwise every record is opened with the keyring. */
   private async pull(legacy = false): Promise<void> {
     if (!legacy && !this.keyring) return;
     this.pulling = true;
     try {
       await this.pullPages(legacy);
+      this.settleDeletes(); // only after a whole pull: part of a mass deletion would look like a few
     } finally {
       this.pulling = false;
       this.emitPending();
@@ -738,13 +838,22 @@ export class CloudSync {
     for (const r of records) {
       if (typeof r.collection !== "string" || typeof r.id !== "string") continue;
       const key = `${r.collection}/${r.id}`;
+      // A proof that doesn't match means the record, its clock or a deletion was made up: it isn't taken.
+      const proof = typeof r.hlc === "string" ? checkRecordProof(keyring, r.collection, r.id, r.hlc, r.data ?? null, r.proof) : "none";
+      if (proof === "bad") {
+        if (!this.unreadable.has(key)) {
+          this.unreadable.add(key);
+          logWarn("cloud", `sync: ${r.collection} record ${r.id} doesn't carry this account's proof; ignored`);
+        }
+        continue;
+      }
       if (r.data == null) {
-        out.push(r);
+        out.push({ ...r, data: null, proven: proof === "ok" });
         continue;
       }
       const plain = isSealed(r.data) ? openRecord(keyring, r.collection, r.id, r.data) : null;
       if (plain && typeof plain === "object") {
-        out.push({ ...r, data: plain, ...(r.collection === "passwords" ? { sealed: r.data } : {}) });
+        out.push({ ...r, data: plain, proven: proof === "ok", ...(r.collection === "passwords" ? { sealed: r.data } : {}) });
         epochs[key] = (r.data as { e: number }).e;
       } else if (!this.unreadable.has(key)) {
         this.unreadable.add(key);
@@ -790,6 +899,7 @@ export class CloudSync {
       this.state.base = {};
       this.state.outbox = {};
       this.state.pending = {};
+      this.state.held = this.state.holding = this.state.refused = undefined;
       this.state.cursor = 0;
       this.state.epochs = undefined;
       this.state.rebasePull = true;
@@ -829,6 +939,12 @@ export class CloudSync {
       if (o && o.hlc >= hlc) continue;
       if (r.deviceId === me && b?.hlc === hlc) continue;
       const text = data ? canon(data) : null;
+      if (text !== null) delete this.state.held?.[key];
+      else if (r.proven !== true && GUARDED.has(col) && b && b.data !== null) {
+        (this.state.held ??= {})[key] = { hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
+        this.save();
+        continue;
+      }
       // What the shell had before: to find a deleted extension or password, and what a Space record no longer says. A change
       // still waiting keeps the one from before the first.
       const previous =

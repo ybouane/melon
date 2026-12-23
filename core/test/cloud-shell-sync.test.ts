@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { containerItems, emptyTabs, leaves, reduce, syncedMoves, toSaved, type TabsAction, type TabsState } from "../../packages/shell-model/src/index.js";
 import { SyncLoop, type SyncLoopIO } from "../../apps/shell-ui/src/syncLoop.js";
-import { remoteAction, snapshotOf } from "../../apps/shell-ui/src/syncModel.js";
+import { remoteAction, snapshotOf, webAddress } from "../../apps/shell-ui/src/syncModel.js";
 import type { Space } from "../../apps/shell-ui/src/spaces.js";
 import type { RecordData, RemoteChange, SyncHost, SyncSnapshot } from "../src/cloud/host.js";
 import { normalize, type Seen } from "../src/cloud/records.js";
@@ -1068,10 +1068,18 @@ test("a record's tool tab never brings a command to run", { timeout: 120_000 }, 
   assert.doesNotMatch(owner.tab("W")?.url ?? "", /command|pwned/);
   const web = { collection: "tabs", id: "w", hlc: "", data: { spaceId: "s1", url: run, title: "W", pinned: true, pinnedURL: run } } as unknown as RemoteChange;
   const action = remoteAction({ changes: [web] }, owner.tabs, owner.spaces) as unknown as { tabs: { url: string; home?: string }[] };
-  assert.deepEqual([action.tabs[0]!.url, action.tabs[0]!.home], ["melon://terminal/?sid=9", "melon://terminal/?sid=9"]);
+  // An ordinary tab never opens a tool at all (tools sync as tool tabs).
+  assert.deepEqual([action.tabs[0]!.url, action.tabs[0]!.home], ["about:blank", "about:blank"]);
   assert.doesNotMatch(owner.tab("P")!.home!, /command|pwned|=id/);
 
   // And what this computer's own terminal was opened with isn't sent on.
   owner.act({ type: "open", id: "mine", url: "melon://terminal/?sid=m&command=claude", space: "s1" });
   assert.doesNotMatch(JSON.stringify(snapshotOf(owner.tabs, owner.spaces).tooltabs.mine), /command|claude/);
+});
+
+test("only a web address is taken from another device's tab; the tab itself is kept", () => {
+  for (const u of ["https://a.example/x", "http://a.example", "about:blank", "melon://start"]) assert.equal(webAddress(u), u);
+  for (const u of ["file:///etc/passwd", "javascript:alert(1)", "chrome://settings", "melon://terminal/", "data:text/html,x", "", undefined]) assert.equal(webAddress(u), undefined);
+  const action = remoteAction({ changes: [{ collection: "tabs", id: "t1", data: { spaceId: "s1", url: "file:///etc/passwd", title: "x" } }] } as never, { tabs: [], folders: [] } as never, []) as unknown as { tabs: { id: string; url: string }[] };
+  assert.deepEqual(action.tabs?.map((t) => [t.id, t.url]), [["t1", "about:blank"]]);
 });

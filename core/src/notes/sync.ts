@@ -282,7 +282,7 @@ export class NotesSync {
             hlc: r.hlc,
             data: r.data === null ? null : sealWithKey(key, epoch, r.collection, r.id, r.data),
           }));
-          let res: { results?: { collection: string; id: string; accepted: boolean; current?: CloudRecord | null }[] };
+          let res: { results?: { collection: string; id: string; accepted: boolean; error?: string; current?: CloudRecord | null }[] };
           try {
             res = await this.api("POST", "/v1/sync/push", { ops });
           } catch (e) {
@@ -293,10 +293,12 @@ export class NotesSync {
             collection: x.collection,
             id: x.id,
             accepted: !!x.accepted,
+            error: x.error,
             current: x.accepted || !x.current ? undefined : (this.open(x.current) ?? null),
           }));
           this.store.ack(batch, results);
-          if (!results.length) break;
+          // Refused for now (clock, quota): the next change or poll tries again.
+          if (!results.length || results.some((x) => x.error === "clock_skew" || x.error === "quota_exceeded")) break;
         }
         this.pushFails = 0;
       } catch (e) {

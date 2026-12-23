@@ -27,6 +27,8 @@ export interface RawDevice {
   lastSeenAt?: number;
   publicKey?: string | null;
   encPublicKey?: string | null;
+  /** The device's signature over its encryption key (deviceKeyStatement). */
+  encSig?: string | null;
   current?: boolean;
   name?: string;
   platform?: string;

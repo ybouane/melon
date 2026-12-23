@@ -51,6 +51,7 @@ export interface PushResult {
   collection: string;
   id: string;
   accepted: boolean;
+  error?: string;
   current?: InRecord | null;
 }
 
@@ -697,8 +698,14 @@ export class NotesStore {
   }
 
   /** Up to `limit` records to upload (Spaces in `synced` only), marked in flight until `ack` or `release`. */
-  collectOutgoing(limit = 500): OutRecord[] {
+  collectOutgoing(limit = 500, maxBytes = 1_000_000): OutRecord[] {
     if (!this.synced.size || this.resetPending) return [];
+    let bytes = 0;
+    /** Whether this record still goes in this request (one always does). */
+    const fits = (data: unknown): boolean => {
+      bytes += Buffer.byteLength(JSON.stringify(data));
+      return !out.length || bytes <= maxBytes;
+    };
     const spaces = [...this.synced];
     const inList = spaces.map(() => "?").join(",");
     const out: OutRecord[] = [];
@@ -717,9 +724,11 @@ export class NotesStore {
         this.db.prepare("UPDATE nodes SET pending=0 WHERE id=? AND hlc=?").run(r.id, r.hlc);
         continue;
       }
-      out.push({ collection: "notes", id: r.id, data: r.data_json ? JSON.parse(r.data_json) : null, hlc: stamp(r.hlc, "nodes", r.id) });
+      const data = r.data_json ? JSON.parse(r.data_json) : null;
+      if (!fits(data)) break;
+      out.push({ collection: "notes", id: r.id, data, hlc: stamp(r.hlc, "nodes", r.id) });
     }
-    if (out.length < limit)
+    if (out.length < limit && bytes <= maxBytes)
       for (const r of this.db
         .prepare(`SELECT * FROM ops WHERE pushed=0 AND (y IS NOT NULL OR tomb=1) AND space_id IN (${inList}) ORDER BY created_at, rowid LIMIT ?`)
         .all(...spaces, limit + this.inflight.size) as OpRow[]) {
@@ -730,6 +739,7 @@ export class NotesStore {
           : r.kind === "update"
             ? { noteId: r.note_id, spaceId: r.space_id, kind: "update", y: b64(r.y!) }
             : { noteId: r.note_id, spaceId: r.space_id, kind: "snapshot", gen: r.gen, part: r.part, parts: r.parts, y: b64(r.y!) };
+        if (!fits(data)) break;
         out.push({ collection: "noteops", id: r.id, data, hlc: stamp(r.hlc, "ops", r.id) });
       }
     for (const r of out) this.inflight.add(`${r.collection}/${r.id}`);
@@ -749,6 +759,12 @@ export class NotesStore {
         this.inflight.delete(key);
         const r = byKey.get(key);
         if (!r) continue;
+        if (!r.accepted && (r.error === "clock_skew" || r.error === "quota_exceeded")) {
+          // Refused for now: it stays pending, stamped again for the next try.
+          this.reportOnce(`refused/${r.error}`, r.error === "quota_exceeded" ? "Melon Cloud storage is full: notes aren't uploaded" : "Melon Cloud refused notes: check this computer's date and time");
+          this.db.prepare(`UPDATE ${s.collection === "notes" ? "nodes" : "ops"} SET hlc=? WHERE id=? AND hlc=?`).run(this.tick(), s.id, s.hlc);
+          continue;
+        }
         if (r.accepted || !r.current) {
           // Accepted, or refused with a stored version we can't read (it wins: we never retry forever).
           if (!r.accepted) this.reportOnce(`refused/${key}`, `Melon Cloud kept a newer ${key} this Mac can't open`);

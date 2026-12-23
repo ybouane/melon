@@ -27,6 +27,8 @@ export const GEN_ID = /^g_[0-9A-Za-z]{1,64}$/;
  * `<15-digit zero-padded ms>-<4-digit hex counter>-<deviceId>`: plain string comparison orders writes. Strictly
  * increasing for this Core (its own counter), and it moves past every clock it observes (a pulled record).
  */
+const MAX_AHEAD_MS = 24 * 60 * 60 * 1000;
+
 export class Hlc {
   private ms = 0;
   private c = 0;
@@ -42,7 +44,8 @@ export class Hlc {
 
   next(deviceId: string): string {
     const t = this.now();
-    if (t > this.ms) [this.ms, this.c] = [t, 0];
+    // A clock left far ahead would make Melon Cloud refuse every write of ours.
+    if (t > this.ms || this.ms > t + MAX_AHEAD_MS) [this.ms, this.c] = [t, 0];
     else if (++this.c > 0xffff) [this.ms, this.c] = [this.ms + 1, 0];
     this.save?.(this.ms, this.c);
     return formatHlc(this.ms, this.c, deviceId);
@@ -51,7 +54,7 @@ export class Hlc {
   /** A record written elsewhere: every later write here sorts after it. */
   observe(hlc: string): void {
     const p = parseHlc(hlc);
-    if (p) this.restore(p.ms, p.c);
+    if (p && p.ms <= this.now() + MAX_AHEAD_MS) this.restore(p.ms, p.c);
   }
 }
 

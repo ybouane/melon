@@ -94,7 +94,10 @@ test("vault: the shell opens envelopes sealed to this device and gets envelope s
     const op = (to: string) => router.dispatch("vault.openJoinProfile" as never, { sealed: jp, accountId: "acc_v", from: "dev_new", to } as never) as Promise<{ profile: unknown }>;
     assert.deepEqual((await op("dev_me")).profile, { name: "iPhone", platform: "ios" });
     assert.equal((await op("dev_other")).profile, null);
-    for (const m of ["vault.openEnvelope", "vault.openJoinProfile", "vault.signEnvelope"])
+    const { deviceKeyStatement } = await import("../src/secure/vault.js");
+    const { encSig } = (await router.dispatch("vault.signDeviceKey" as never, { accountId: "acc_v", deviceId: "dev_me" } as never)) as { encSig: string };
+    assert.ok(verifyMessage(me.publicKey, deviceKeyStatement("acc_v", "dev_me", me.encPublicKey), encSig));
+    for (const m of ["vault.openEnvelope", "vault.openJoinProfile", "vault.signEnvelope", "vault.signDeviceKey"])
       assert.throws(() => authorize({ kind: "device", deviceId: "d", sessionId: "s", scopes: ["*"] }, m), /only available/);
   } finally {
     await sup.dispose();

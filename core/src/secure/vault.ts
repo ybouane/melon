@@ -176,6 +176,9 @@ export function openEnvelope(sealed: string, encPriv: Buffer, accountId: string,
 export interface DeviceProfile {
   name: string;
   platform: string;
+  /** The device's own keys, so another device can trust them without taking Melon Cloud's word (SYNC-E2E §3b). */
+  edPub?: string;
+  encPub?: string;
 }
 export const DEVICE_PROFILE_COLLECTION = "device-profile";
 const JOIN_INFO = "melon-device-profile/1";
@@ -187,12 +190,15 @@ export function cleanProfile(x: unknown): DeviceProfile | null {
   // eslint-disable-next-line no-control-regex
   const name = o.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
   const platform = o.platform.replace(/[^a-z0-9._-]/g, "").slice(0, 32);
-  return name ? { name, platform } : null;
+  const key = (v: unknown) => (typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v) ? v : undefined);
+  const edPub = key(o.edPub);
+  const encPub = key(o.encPub);
+  return name ? { name, platform, ...(edPub && encPub ? { edPub, encPub } : {}) } : null;
 }
 
 /** The device's own profile, sealed with the account's records key like a record (`collection` "device-profile", id = its cloud device id). */
 export const sealDeviceProfile = (k: Keyring, deviceId: string, p: DeviceProfile, nonce?: Buffer): SealedRecord =>
-  sealRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, { name: p.name, platform: p.platform }, nonce);
+  sealRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, { name: p.name, platform: p.platform, ...(p.edPub && p.encPub ? { edPub: p.edPub, encPub: p.encPub } : {}) }, nonce);
 export const openDeviceProfile = (k: Keyring, deviceId: string, sealed: unknown): DeviceProfile | null =>
   cleanProfile(openRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, sealed));
 
@@ -210,6 +216,55 @@ export function openJoinProfile(sealed: string, encPriv: Buffer, accountId: stri
     return null;
   }
 }
+
+// ── proofs (SYNC-E2E §3b) ─────────────────────────────────────────────────────────────────────────
+
+/** What a device signs with its identity key to bind its encryption key to it (`encSig`). */
+export const deviceKeyStatement = (accountId: string, deviceId: string, encPublicKey: string): string =>
+  `melon-device-key/1\n${canon({ accountId, deviceId, encPublicKey })}`;
+
+/** The epoch's authority key: proves to Melon Cloud that a self-stored envelope's device holds the account key. */
+export function authorityKey(k: Keyring, epoch = k.epoch): AccountAccessKey | null {
+  const ak = accountKey(k, epoch);
+  return ak ? accessKeyFromSeed(hkdf(ak, "authority"), epoch) : null;
+}
+export const selfStatement = (accountId: string, deviceId: string, epoch: number, sealed: string): string =>
+  `melon-vault-self/1\n${canon({ accountId, deviceId, epoch, sealedHash: createHash("sha256").update(Buffer.from(sealed, "base64url")).digest("base64url") })}`;
+
+/** A MAC by a holder of the account key over one pushed record (`data`: the sealed object, or null for a deletion). */
+export interface RecordProof {
+  e: number;
+  m: string;
+}
+const recordMac = (ak: Buffer, accountId: string, collection: string, id: string, hlc: string, data: unknown): string =>
+  createHmac("sha256", hkdf(ak, "record-proof")).update(`melon-record-proof/1\n${canon({ accountId, collection, id, hlc, data })}`).digest("base64url");
+export function recordProof(k: Keyring, collection: string, id: string, hlc: string, data: unknown): RecordProof {
+  return { e: k.epoch, m: recordMac(accountKey(k, k.epoch)!, k.accountId, collection, id, hlc, data) };
+}
+/** "none": no proof, or one for an epoch this keyring lacks (an older writer, or a rotation not seen yet). */
+export function checkRecordProof(k: Keyring, collection: string, id: string, hlc: string, data: unknown, proof: unknown): "ok" | "bad" | "none" {
+  const p = proof as Partial<RecordProof> | null | undefined;
+  if (!p || typeof p.e !== "number" || typeof p.m !== "string") return "none";
+  const ak = accountKey(k, p.e);
+  if (!ak) return "none";
+  return recordMac(ak, k.accountId, collection, id, hlc, data) === p.m ? "ok" : "bad";
+}
+
+// ── keyring continuity (SYNC-E2E §4a) ─────────────────────────────────────────────────────────────
+
+/** What a device remembers of the keyring it held (hashes only), so a different one is never taken silently. */
+export interface KeyringAnchor {
+  idKey: string;
+  epochs: Record<string, string>;
+}
+const anchorHash = (s: string): string => createHash("sha256").update(`melon-anchor/1\n${s}`).digest("base64url");
+export const anchorOf = (k: Keyring): KeyringAnchor => ({
+  idKey: anchorHash(k.idKey),
+  epochs: Object.fromEntries(Object.entries(k.keys).map(([e, v]) => [e, anchorHash(v)])),
+});
+/** Whether `k` is the anchored keyring, possibly rotated since: the same id key and every remembered epoch key. */
+export const continuesAnchor = (a: KeyringAnchor, k: Keyring): boolean =>
+  a.idKey === anchorHash(k.idKey) && Object.entries(a.epochs).every(([e, h]) => !!k.keys[e] && anchorHash(k.keys[e]!) === h);
 
 /** What the issuing device signs (Ed25519) for an envelope it made. */
 export const envelopeStatement = (accountId: string, deviceId: string, epoch: number, sealed: string, issuer: string): string =>

@@ -19,30 +19,46 @@ import type { CloudClient } from "./client.js";
 const MAX_ATTACHMENT = 2 << 20;
 const MAX_AUTO_PER_RUN = 5;
 
-/** Remove what could identify the person or what they were doing: web addresses, emails, home folders (Diagnostics.scrub). */
+/** Addresses that say nothing about anyone. */
+const PLAIN_ADDRESS = /^(?:127\.|0\.0\.0\.0$|255\.|::1?$)/;
+const ip = (m: string) => (PLAIN_ADDRESS.test(m) ? m : "<ip>");
+
+/**
+ * Remove what could identify the person or what they were doing: addresses of any scheme, IP addresses, host names,
+ * `user@host`, emails, home folders and volume names. Version numbers, timestamps and symbols stay.
+ * (Diagnostics.scrub has the same patterns.)
+ */
 export function scrub(s: string): string {
   return s
-    .replace(/\b(?:https?|wss?|ftp|file|blob|data):[^\s"'<>)\]]+/g, "<url>")
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<email>")
+    .replace(/\b(?:[a-z][a-z0-9+.-]{1,30}:\/\/|(?:file|blob|data):)[^\s"'<>)\]]+/gi, "<url>")
+    .replace(/(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\w)/g, ip)
+    .replace(/(?<![\w:.])(?=[a-f:]*\d)(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?:%\w+)?(?![\w:])/gi, ip)
+    .replace(/[A-Za-z0-9._%+-]+@(?:<ip>|[A-Za-z][A-Za-z0-9._-]*)/g, "<email>")
+    .replace(/\/Volumes\/(?:[^/\n"']+(?=\/)|[^/\s"']+)/g, "/Volumes/<volume>")
     .replace(/\/Users\/[^/\s"']+/g, "~")
     .replace(/\/home\/[^/\s"']+/g, "~")
-    .replace(/[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"']+/gi, "~");
+    .replace(/[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"']+/gi, "~")
+    .replace(/(?<![\w.\/-])(?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|surf|cloud|local|lan|internal|arpa|ts\.net)(?![\w-]|\.\w)/g, "<host>");
 }
 
-/** The last `lines` lines of a log file (at most its last 512 KB), scrubbed. */
+/** The last `lines` lines of a log file and of the run before it (`<file>.1`), at most 512 KB of each, scrubbed. */
 export function recentLog(file: string | undefined, lines = 600): string | null {
   if (!file) return null;
-  try {
-    const size = statSync(file).size;
-    const start = Math.max(0, size - 512_000);
-    const fd = openSync(file, "r");
-    const buf = Buffer.alloc(size - start);
-    readSync(fd, buf, 0, buf.length, start);
-    closeSync(fd);
-    return scrub(buf.toString("utf8").split("\n").slice(-lines).join("\n"));
-  } catch {
-    return null;
-  }
+  const tail = (path: string): string | null => {
+    try {
+      const size = statSync(path).size;
+      const start = Math.max(0, size - 512_000);
+      const fd = openSync(path, "r");
+      const buf = Buffer.alloc(size - start);
+      readSync(fd, buf, 0, buf.length, start);
+      closeSync(fd);
+      return buf.toString("utf8");
+    } catch {
+      return null;
+    }
+  };
+  const runs = [tail(`${file}.1`), tail(file)].filter((t): t is string => t !== null);
+  return runs.length ? scrub(runs.join("\n--- restart ---\n").split("\n").slice(-lines).join("\n")) : null;
 }
 
 type P = Record<string, unknown>;
