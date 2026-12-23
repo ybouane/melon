@@ -9,7 +9,7 @@ import { posix } from "node:path";
 import { RpcError } from "@melon/rpc-protocol";
 import type { FsEntry } from "@melon/types";
 import { logWarn } from "../log.js";
-import { baseArgs, classifySshError, isSafeSshHost, sshBin } from "../remote/ssh.js";
+import { baseArgs, classifySshError, isSafeSshHost, MAX_SSH_ERRORS, MAX_SSH_OUTPUT, sshBin } from "../remote/ssh.js";
 import { sshEnv, withSshPasswordThrowing } from "../remote/sshAuth.js";
 import { withRetry } from "../retry.js";
 
@@ -58,8 +58,14 @@ function sshOnce(host: string, command: string, input: string | undefined, timeo
     }, timeoutMs);
     p.stdout.setEncoding("utf8");
     p.stderr.setEncoding("utf8");
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => (err += d));
+    p.stdout.on("data", (d) => {
+      if (out.length + d.length > MAX_SSH_OUTPUT) {
+        p.kill("SIGKILL");
+        return done(() => reject(new RpcError("internal", `ssh ${host}: the answer is too big`, { kind: "remote-command" })));
+      }
+      out += d;
+    });
+    p.stderr.on("data", (d) => (err = (err + d).slice(-MAX_SSH_ERRORS)));
     p.stdin.on("error", () => {
       /* EPIPE when ssh dies early; the exit handler reports the real cause */
     });
@@ -235,14 +241,58 @@ export const remoteArchiveToFile = (host: string, root: string, paths: string | 
 export const remoteArchiveRemove = (host: string, file: string): Promise<unknown> =>
   /\/melon-download-[A-Za-z0-9]+$/.test(file) ? sshExec(host, `rm -f -- ${q(file)}`, undefined, { idempotent: true }) : Promise.resolve();
 
-export const remoteWrite = (host: string, root: string, path: string, content: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && cat > ${q(path)}`, content, { idempotent: true });
+/** The exit status of a command that found something already there (`refuseExisting`). */
+const EXISTS_EXIT = 17;
+
+/** Shell: stop with `EXISTS_EXIT` when `path` is taken. */
+const refuseExisting = (path: string): string =>
+  `if [ -e ${q(path)} ] || [ -L ${q(path)} ]; then echo exists >&2; exit ${EXISTS_EXIT}; fi`;
+
+/** That exit status, as the error every client knows. */
+const orExists = (path: string) => (e: unknown): never => {
+  if (e instanceof RpcError && e.details?.exitCode === EXISTS_EXIT)
+    throw new RpcError("conflict", `“${posix.basename(path)}” already exists.`, { reason: "exists" });
+  throw e;
+};
+
+/**
+ * Shell: what `feed` reads from stdin (`bytes` long) as the whole content of `path`, through a temporary file renamed
+ * over it, so a connection that drops mid-way leaves the file that was there. A symlink, a read-only file or a folder
+ * that takes no new files is written in place.
+ */
+function replaceFile(path: string, feed: string, bytes: number): string {
+  return [
+    `f=${q(path)}`,
+    `if [ -L "$f" ] || { [ -e "$f" ] && { [ ! -w "$f" ] || [ ! -f "$f" ]; }; } || [ ! -w "$(dirname -- "$f")" ]; then ${feed} > "$f"; exit; fi`,
+    `t="$f.melon-tmp-$$"`,
+    `{ [ ! -e "$f" ] || cp -p -- "$f" "$t"; } && ${feed} > "$t" && { [ "$(($(wc -c < "$t")))" -eq ${bytes} ] || { echo "the transfer was cut short" >&2; false; }; } && mv -f -- "$t" "$f" || { rm -f -- "$t"; exit 1; }`,
+  ].join("\n");
+}
+
+/** `script` run by `sh` in `root`, whatever the account's own shell is. */
+const inRoot = (root: string, script: string): string => `cd ${rootArg(root)} && sh -c ${q(script)}`;
+
+/** `exclusive`: only a new file; one that is there already is refused. */
+export const remoteWrite = (host: string, root: string, path: string, content: string, exclusive = false): Promise<unknown> => {
+  const script = replaceFile(path, "cat", Buffer.byteLength(content, "utf8"));
+  // Not retried when exclusive: a first try that got through would make the second one report the file as taken.
+  return sshExec(host, inRoot(root, exclusive ? `${refuseExisting(path)}\n${script}` : script), content, {
+    idempotent: !exclusive,
+  }).catch(orExists(path));
+};
 
 export const remoteMkdir = (host: string, root: string, path: string): Promise<unknown> =>
   sshExec(host, `cd ${rootArg(root)} && mkdir -p -- ${q(path)}`, undefined, { idempotent: true });
 
+/** Never over something else (`mv` would replace it). The same file under another spelling (a case-only rename) is fine. */
 export const remoteRename = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && mv -- ${q(from)} ${q(to)}`);
+  sshExec(
+    host,
+    inRoot(
+      root,
+      `if { [ -e ${q(to)} ] || [ -L ${q(to)} ]; } && ! { [ ${q(from)} -ef ${q(to)} ] && [ ! -L ${q(to)} ]; }; then echo exists >&2; exit ${EXISTS_EXIT}; fi\nmv -- ${q(from)} ${q(to)}`,
+    ),
+  ).catch(orExists(to));
 
 /** Removing or copying a big folder takes far longer than a read: the default minute cut it off. */
 const TREE_TIMEOUT_MS = 30 * 60_000;
@@ -254,25 +304,33 @@ export const remoteMove = (host: string, root: string, from: string, to: string)
   sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
 
 export const remoteCopy = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`, undefined, { timeoutMs: TREE_TIMEOUT_MS });
+  sshExec(
+    host,
+    inRoot(root, `${refuseExisting(to)}\nmkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`),
+    undefined,
+    { timeoutMs: TREE_TIMEOUT_MS },
+  ).catch(orExists(to));
 
 /// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
-export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d > ${q(path)}`, base64, {
-    idempotent: true,
+export const remoteUpload = (host: string, root: string, path: string, base64: string, overwrite = true): Promise<unknown> => {
+  const script = `mkdir -p -- "$(dirname -- ${q(path)})" || exit 1\n${replaceFile(path, "base64 -d", Buffer.from(base64, "base64").length)}`;
+  return sshExec(host, inRoot(root, overwrite ? script : `${refuseExisting(path)}\n${script}`), base64, {
+    idempotent: overwrite,
     timeoutMs: 300_000,
-  });
+  }).catch(orExists(path));
+};
 
 /// One piece of a big upload: appended (or, at offset 0, started afresh) to `<path>.melon-part`, and moved into place
 /// with the final piece. Not idempotent (a replayed append would double the piece), so it is never retried.
-export const remoteUploadPart = (host: string, root: string, path: string, base64: string, first: boolean, final: boolean): Promise<unknown> =>
-  sshExec(
-    host,
-    `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d ${first ? ">" : ">>"} ${q(path + ".melon-part")}` +
-      (final ? ` && mv -f -- ${q(path + ".melon-part")} ${q(path)}` : ""),
-    base64,
-    { idempotent: false, timeoutMs: 300_000 },
-  );
+export const remoteUploadPart = (host: string, root: string, path: string, base64: string, first: boolean, final: boolean, overwrite = true): Promise<unknown> => {
+  const script =
+    `mkdir -p -- "$(dirname -- ${q(path)})" && base64 -d ${first ? ">" : ">>"} ${q(path + ".melon-part")}` +
+    (final ? ` && mv -f -- ${q(path + ".melon-part")} ${q(path)}` : "");
+  return sshExec(host, inRoot(root, !overwrite && (first || final) ? `${refuseExisting(path)}\n${script}` : script), base64, {
+    idempotent: false,
+    timeoutMs: 300_000,
+  }).catch(orExists(path));
+};
 
 /// Run `git <args>` in the remote repo root over SSH and return stdout.
 /// Args are shell-quoted; `root` is inserted raw so a leading `~` expands in the remote login shell —
@@ -299,7 +357,10 @@ const READ_ONLY_GIT = new Set([
 ]);
 /// Retry only for plain read-only subcommands (branch/remote/config/worktree only when listing, i.e. no mutating verbs).
 function isReadOnlyGit(args: string[]): boolean {
-  const sub = args.find((a) => !a.startsWith("-"));
+  // `-c <key=value>` and `-C <dir>` before the subcommand take the next word.
+  let at = 0;
+  while (args[at] === "-c" || args[at] === "-C") at += 2;
+  const sub = args.slice(at).find((a) => !a.startsWith("-"));
   if (!sub || !READ_ONLY_GIT.has(sub)) return false;
   if (["branch", "remote", "config", "worktree"].includes(sub)) {
     const rest = args.slice(args.indexOf(sub) + 1);

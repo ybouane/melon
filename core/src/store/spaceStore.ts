@@ -4,7 +4,8 @@
  * and never touched. Layout is kept in its own layout.json next to space.json.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   asProfileId,
@@ -17,6 +18,7 @@ import {
 } from "@melon/types";
 import type { Config } from "../config.js";
 import { logUnlessMissing } from "../log.js";
+import { readJsonFile, writeFileAtomic } from "./atomicFile.js";
 
 export class SpaceStore {
   constructor(private config: Config) {}
@@ -78,15 +80,16 @@ export class SpaceStore {
   /** Persist a new Space order (drag-reorder). Writes `order` = position for each listed id. */
   async reorderSpaces(orderedIds: string[]): Promise<void> {
     await Promise.all(
-      orderedIds.map(async (id, i) => {
-        const space = await this.getSpace(asSpaceId(id));
-        if (space) {
+      orderedIds.map((id, i) =>
+        this.inTurn(id, async () => {
+          const space = await this.getSpace(asSpaceId(id));
+          if (!space) return;
           space.order = i;
           const { layout, ...rest } = space;
           void layout;
           await this.writeSpace(rest as Space);
-        }
-      }),
+        }),
+      ),
     );
   }
 
@@ -118,7 +121,8 @@ export class SpaceStore {
     sync?: Space["sync"];
   }): Promise<Space> {
     const wanted = input.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.id) ? input.id : undefined;
-    const id = wanted && !(await this.getSpace(asSpaceId(wanted))) ? wanted : randomUUID();
+    // (A space.json that can't be read still holds that id: it isn't written over.)
+    const id = wanted && !existsSync(join(this.spaceDir(wanted), "space.json")) ? wanted : randomUUID();
     // Never persist an empty folder binding (`{}`) — a folder must have a path; otherwise drop it so it
     // reads back as "no folder" (a malformed `folder: {}` is what was blanking the native space bar).
     const folder = input.folder?.path ? (input.folder as FolderBinding) : undefined;
@@ -157,8 +161,12 @@ export class SpaceStore {
    * back the old Space without the first one's change (a Space lost its folder that way).
    */
   updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
+    return this.inTurn(id, () => this.applyUpdate(id, patch));
+  }
+
+  private inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
     const prev = this.updates.get(id) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.applyUpdate(id, patch));
+    const run = prev.catch(() => undefined).then(work);
     this.updates.set(id, run);
     void run.finally(() => {
       if (this.updates.get(id) === run) this.updates.delete(id);
@@ -185,22 +193,19 @@ export class SpaceStore {
     await rm(this.spaceDir(id), { recursive: true, force: true });
   }
 
-  async saveLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
-    const existing = (await this.readLayout(id)) ?? { active: name, arrangements: [] };
-    const idx = existing.arrangements.findIndex((a) => a.name === name);
-    if (idx >= 0) existing.arrangements[idx] = { name, tree };
-    else existing.arrangements.push({ name, tree });
-    existing.active = name;
-    await writeFile(join(this.spaceDir(id), "layout.json"), JSON.stringify(existing, null, 2));
+  saveLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
+    return this.inTurn(id, async () => {
+      const existing = (await this.readLayout(id)) ?? { active: name, arrangements: [] };
+      const idx = existing.arrangements.findIndex((a) => a.name === name);
+      if (idx >= 0) existing.arrangements[idx] = { name, tree };
+      else existing.arrangements.push({ name, tree });
+      existing.active = name;
+      await writeFileAtomic(join(this.spaceDir(id), "layout.json"), JSON.stringify(existing, null, 2));
+    });
   }
 
-  private async readLayout(id: SpaceId): Promise<SavedLayout | null> {
-    try {
-      return JSON.parse(await readFile(join(this.spaceDir(id), "layout.json"), "utf8")) as SavedLayout;
-    } catch (e) {
-      logUnlessMissing("spaces", `layout for ${id} unreadable`, e);
-      return null;
-    }
+  private readLayout(id: SpaceId): Promise<SavedLayout | null> {
+    return readJsonFile<SavedLayout>(join(this.spaceDir(id), "layout.json"), "spaces");
   }
 
   /** Per-Space write chains, so saves of one Space land in the order they were made. */
@@ -210,14 +215,9 @@ export class SpaceStore {
     const { layout, ...rest } = space;
     void layout;
     const body = JSON.stringify(rest, null, 2);
-    // Write-then-rename: a concurrent reader never sees a half-written space.json. The temp name is unique, so two
-    // saves of the same Space in the same millisecond (a terminal and Files opening together) can't collide.
+    // A concurrent reader never sees a half-written space.json (atomicFile.ts).
     const file = join(this.spaceDir(space.id), "space.json");
-    const write = async () => {
-      const tmp = `${file}.${randomUUID()}.tmp`;
-      await writeFile(tmp, body);
-      await rename(tmp, file);
-    };
+    const write = () => writeFileAtomic(file, body);
     const prev = this.writes.get(space.id) ?? Promise.resolve();
     const next = prev.then(write, write);
     this.writes.set(space.id, next);
@@ -231,36 +231,44 @@ export class SpaceStore {
   }
 
   async listProfiles(): Promise<Profile[]> {
-    try {
-      return JSON.parse(await readFile(this.profilesIndex(), "utf8")) as Profile[];
-    } catch (e) {
-      logUnlessMissing("spaces", "profiles.json unreadable", e);
-      return [];
-    }
+    return (await readJsonFile<Profile[]>(this.profilesIndex(), "spaces")) ?? [];
+  }
+
+  /** Changes to profiles.json run one after another. */
+  private profileWrites: Promise<unknown> = Promise.resolve();
+
+  private inProfileTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.profileWrites.then(work, work);
+    this.profileWrites = run.catch(() => undefined);
+    return run;
   }
 
   /** Remove a named profile from the list (its web data stays on disk). Refused while a Space still uses it. */
-  async deleteProfile(id: string): Promise<boolean> {
-    if ((await this.listSpaces()).some((s) => (s.profileId as string) === id)) return false;
-    const all = await this.listProfiles();
-    const rest = all.filter((p) => (p.id as string) !== id);
-    if (rest.length === all.length) return false;
-    await writeFile(this.profilesIndex(), JSON.stringify(rest, null, 2));
-    return true;
+  deleteProfile(id: string): Promise<boolean> {
+    return this.inProfileTurn(async () => {
+      if ((await this.listSpaces()).some((s) => (s.profileId as string) === id)) return false;
+      const all = await this.listProfiles();
+      const rest = all.filter((p) => (p.id as string) !== id);
+      if (rest.length === all.length) return false;
+      await writeFileAtomic(this.profilesIndex(), JSON.stringify(rest, null, 2));
+      return true;
+    });
   }
 
-  async createProfile(name: string): Promise<Profile> {
-    const id = randomUUID();
-    const profile: Profile = {
-      id: asProfileId(id),
-      name,
-      partitionDir: join(this.config.profilesDir, id),
-      createdAt: Date.now(),
-    };
-    await mkdir(profile.partitionDir, { recursive: true });
-    const all = await this.listProfiles();
-    all.push(profile);
-    await writeFile(this.profilesIndex(), JSON.stringify(all, null, 2));
-    return profile;
+  createProfile(name: string): Promise<Profile> {
+    return this.inProfileTurn(async () => {
+      const id = randomUUID();
+      const profile: Profile = {
+        id: asProfileId(id),
+        name,
+        partitionDir: join(this.config.profilesDir, id),
+        createdAt: Date.now(),
+      };
+      await mkdir(profile.partitionDir, { recursive: true });
+      const all = await this.listProfiles();
+      all.push(profile);
+      await writeFileAtomic(this.profilesIndex(), JSON.stringify(all, null, 2));
+      return profile;
+    });
   }
 }
