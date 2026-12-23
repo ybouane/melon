@@ -104,6 +104,13 @@ if [ -n "${MELON_SAFE_BROWSING_KEY:-}" ]; then
   CLOUD_PLIST+="  <key>MelonSafeBrowsingKey</key><string>$(xml "$MELON_SAFE_BROWSING_KEY")</string>"$'\n'
   echo "    Google Safe Browsing key embedded"
 fi
+# A release build ignores the development environment overrides (update feed and key, cloud, Core and engine paths). A
+# test copy of one keeps them (macos/Sources/Melon/Support/ReleaseOverrides.swift); never one signed for distribution.
+if [ "${MELON_TEST_OVERRIDES:-0}" = "1" ]; then
+  [ -z "${MELON_RELEASE_IDENTITY:-}" ] || { echo "error: MELON_TEST_OVERRIDES is for test copies, not for a build signed for distribution" >&2; exit 1; }
+  CLOUD_PLIST+="  <key>MelonTestOverrides</key><true/>"$'\n'
+  echo "    test copy: environment overrides stay on"
+fi
 
 echo "==> swift build ($CONFIG)"
 ( cd macos && swift build -c "$CONFIG" ${SWIFT_ARCH[@]+"${SWIFT_ARCH[@]}"} )
@@ -371,7 +378,9 @@ if [ "$EMBEDDED_ENGINE" = "1" ]; then
   for h in "Melon Helper" "Melon Helper (Renderer)" "Melon Helper (GPU)" "Melon Helper (Alerts)"; do
     [ -d "$V/Helpers/$h.app" ] || continue
     if [ "$RELEASE" = "1" ]; then
-      codesign --force "${RT[@]}" --entitlements "$ENT_HELPER" --sign "$SIGN_ID" "$V/Helpers/$h.app"
+      ent="$ENT_HELPER"
+      case "$h" in *"(Renderer)"|*"(GPU)") ent="$ROOT/tooling/melon.helper.renderer.entitlements";; esac
+      codesign --force "${RT[@]}" --entitlements "$ent" --sign "$SIGN_ID" "$V/Helpers/$h.app"
     else
       codesign --force --sign "$SIGN_ID" --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
     fi

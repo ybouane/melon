@@ -15,6 +15,7 @@ win_ps "\$e = 'C:/Users/ybouane/melon-e2e'; Remove-Item -Recurse -Force \$e -Err
 New-Item -ItemType Directory -Force \$e/feed, \$e/rel | Out-Null
 robocopy C:/Users/ybouane/melon-port/apps/chrome/out/win \$e/Melon /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 Set-Content -NoNewline \$e/Melon/version.txt '$OLD'
+New-Item -ItemType File \$e/Melon/test-overrides | Out-Null
 Set-Content \$e/Melon/update.json '{\"feed\":\"http://127.0.0.1:8098\"}'
 robocopy \$e/Melon \$e/rel/Melon /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 Set-Content -NoNewline \$e/rel/Melon/version.txt '$NEW'

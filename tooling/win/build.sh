@@ -44,6 +44,7 @@ if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   cp "$ICON" "$OUT/shell_ui/melon.ico"
 fi
 "$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
+"$REPO/engine/build/restore-quarantine.sh" "$SRC"
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.
 for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123]-*.patch; do

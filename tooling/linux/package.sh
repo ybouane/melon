@@ -11,6 +11,7 @@ DEB_ARCH=arm64; [ "$ARCH" = x64 ] && DEB_ARCH=amd64
 # MELON_PACKAGE_OUT: where the .deb and tarball go (default engine/build/out/linux-package). An official build
 # (MELON_OFFICIAL=1) must have been staged with the cloud's configuration (tooling/cloud-json.sh), or it is refused.
 [ "${MELON_OFFICIAL:-0}" != "1" ] || [ -f "$STAGE/cloud.json" ] || [ "${MELON_SELF_BUILD:-0}" = "1" ] || die "official package: the staged program has no cloud.json"
+[ "${MELON_OFFICIAL:-0}" != "1" ] || [ ! -e "$STAGE/test-overrides" ] || die "official package: the staged program is a test copy (test-overrides)"
 DEST="${MELON_PACKAGE_OUT:-$REPO/engine/build/out/linux-package}"; mkdir -p "$DEST"
 PKG="$REPO/packaging/linux"
 python3 -I - "$STAGE" "$PKG" "$DEST" "$VERSION" "$DEB_ARCH" "$(dirname "$0")" <<'PY'

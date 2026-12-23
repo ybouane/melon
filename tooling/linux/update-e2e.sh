@@ -18,6 +18,7 @@ require("fs").writeFileSync(process.argv[1] + "/key.pem", privateKey.export({ ty
   lin_ssh "pkill -u \$(id -u) -x chrome; pkill -f '[f]eed.py'; rm -rf $E; mkdir -p $E/feed $E/rel
     rsync -a $REMOTE/apps/melon/out/linux/ $E/melon/
     printf %s '$OLD' > $E/melon/version.txt
+    touch $E/melon/test-overrides
     printf '{\"feed\":\"http://127.0.0.1:8098\"}' > $E/melon/update.json
     rsync -a $E/melon/ $E/rel/melon/
     printf %s '$NEW' > $E/rel/melon/version.txt; rm -f $E/rel/melon/update.json

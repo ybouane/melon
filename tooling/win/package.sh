@@ -9,6 +9,7 @@ D=$("$WIN_TOOLS/stage.sh" //chrome:chrome "${MELON_STAGE_NAME:-chrome}" | tail -
 # with the cloud's configuration (tooling/cloud-json.sh), or the zip is refused.
 OUTDIR="${MELON_PACKAGE_OUT:-$REPO/dist}"; mkdir -p "$OUTDIR"
 [ "${MELON_OFFICIAL:-0}" != "1" ] || [ -f "$D/out/win/cloud.json" ] || [ "${MELON_WIN_SELF_BUILD:-0}" = "1" ] || die "official package: the staged program has no cloud.json"
+[ "${MELON_OFFICIAL:-0}" != "1" ] || [ ! -e "$D/out/win/test-overrides" ] || die "official package: the staged program is a test copy (test-overrides)"
 PKG="$OUTDIR/Melon-win-$ARCH"
 rm -rf "$PKG"; mkdir -p "$PKG"
 rsync -a "$D/out/win/" "$PKG/Melon/"

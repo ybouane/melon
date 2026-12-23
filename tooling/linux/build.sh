@@ -32,6 +32,7 @@ if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   rsync -a --checksum "$REPO/apps/shell-ui/dist/" "$OUT/shell_ui/"
 fi
 "$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
+"$REPO/engine/build/restore-quarantine.sh" "$SRC"
 cd "$SRC"
 for patch in "$LIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123]-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"

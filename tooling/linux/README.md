@@ -37,7 +37,7 @@ UTM VM) only runs and tests. Mirrors `tooling/win`.
 | `apparmor.sh` | once: lets the dev copy use user namespaces (Ubuntu 23.10+) |
 | `launcher.sh [install\|remove] [--favorite]` | desktop entry + icon (+ dock favourite) for the deployed build, so it starts from Activities like an installed browser |
 | `package.sh` | `.deb`, `.rpm` (`rpmpack.py`, a pure-Python writer: no rpmbuild needed) + tarball from the staged program (`packaging/linux/`); the tarball's `install.sh` installs and uninstalls it for one user |
-| `appimage.sh` | `Melon-<version>-<arch>.AppImage` from the tarball: squashfs made on the VM (`squashfs-tools`) + the vendored type2 runtime (`packaging/linux/appimage/`, sha256 pinned); `AppRun` falls back to `--no-sandbox` (with a one-time notice) where the system refuses user namespaces to an AppImage, `--melon-install-sandbox-profile` fixes that once |
+| `appimage.sh` | `Melon-<version>-<arch>.AppImage` from the tarball: squashfs made on the VM (`squashfs-tools`) + the vendored type2 runtime (`packaging/linux/appimage/`, sha256 pinned); where the system refuses user namespaces to an AppImage, `AppRun` asks every time before running with `--no-sandbox` (and doesn't start without a dialog tool), `--melon-install-sandbox-profile` fixes that once |
 | `scenarios/*.sh` | `onboard.sh`, `surfaces.sh` (every shared surface), `glass.sh` (wallpaper glass + refresh) |
 
 Results land in `engine/build/out/linux-run/<name>/<time>/`.

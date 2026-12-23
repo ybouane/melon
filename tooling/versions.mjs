@@ -55,6 +55,7 @@ export const INPUTS = {
     "tooling/melon-version.sh",
     "tooling/melon.entitlements",
     "tooling/melon.helper.entitlements",
+    "tooling/melon.helper.renderer.entitlements",
     "tooling/melon.node.entitlements",
     "tooling/melon.passkeys.entitlements",
   ],
