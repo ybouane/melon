@@ -5,6 +5,7 @@
     <!-- Cleartext: direct routes to a Melon Server are ws://, encrypted by the session protocol itself. -->
     <application
         android:label="Melon"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
