@@ -78,11 +78,24 @@ private struct VaultPrompts: ViewModifier {
         content
             .onChange(of: needsKey, initial: true) { _, needs in if needs { present(.syncKey) } }
             .onChange(of: model.services?.vault.approvals.first?.id) { _, id in if id != nil { present(.approveDevice) } }
+            .alert("\(model.services?.vault.heldDeletes ?? 0) Items Deleted Elsewhere", isPresented: $askingAboutDeletes) {
+                Button("Delete Them Here Too", role: .destructive) { model.services?.vault.answerHeldDeletes(apply: true) }
+                Button("Keep Them") { model.services?.vault.answerHeldDeletes(apply: false) }
+                Button("Later", role: .cancel) {}
+            } message: {
+                Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.")
+            }
+            .onChange(of: model.services?.vault.heldDeletes ?? 0, initial: true) { old, n in
+                if n > 0, old == 0 || old == n { askingAboutDeletes = !model.isDemo }
+                if n == 0 { askingAboutDeletes = false }
+            }
     }
+
+    @State private var askingAboutDeletes = false
 
     private var needsKey: Bool {
         switch model.services?.vault.state {
-        case .newRecoveryKey, .waitingForApproval: true
+        case .newRecoveryKey, .waitingForApproval, .changed: true
         default: false
         }
     }

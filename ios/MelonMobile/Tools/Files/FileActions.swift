@@ -107,7 +107,7 @@ final class FileActions {
                     transfer = Transfer(title: sources.count == 1 ? "Uploading \(src.lastPathComponent)" : "Uploading \(i + 1) of \(sources.count)",
                                         done: before, total: total)
                     relay.set(0)
-                    try await FileUploader(session: ctx.session).upload(src, spaceId: ctx.spaceId, to: target) { relay.set($0) }
+                    try await FileUploader(session: ctx.session).upload(src, spaceId: ctx.spaceId, to: target, overwrite: false) { relay.set($0) }
                     before += sizes[i]
                 }
                 Haptics.success()

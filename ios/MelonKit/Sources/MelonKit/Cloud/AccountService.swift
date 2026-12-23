@@ -1,4 +1,5 @@
 import Foundation
+import MelonVault
 
 /// Email + code sign-in to Melon Cloud, the device-key registration and sign-out.
 @MainActor
@@ -99,9 +100,14 @@ final class AccountService: AccountImpl {
     /// Registers this device's public keys with Melon Cloud (idempotent): the Ed25519 identity owners bind access to and
     /// the X25519 key access grants are sealed to. (Not its own id: Melon Cloud doesn't need it.)
     func registerDeviceKey() async {
-        _ = try? await api.request("PUT", "/v1/account/device-key", body: [
-            "publicKey": .string(device.publicKey), "encPublicKey": .string(device.encPublicKey),
-        ])
+        var body: [String: JSON] = ["publicKey": .string(device.publicKey), "encPublicKey": .string(device.encPublicKey)]
+        // The signature binds the encryption key to this device.
+        if let t = await api.tokens,
+           let sig = try? device.signing.signature(for: Vault.deviceKeyStatement(accountId: t.accountId, deviceId: t.deviceId,
+                                                                                 encPublicKey: device.encPublicKey)) {
+            body["encSig"] = .string(B64U.encode(sig))
+        }
+        _ = try? await api.request("PUT", "/v1/account/device-key", body: .object(body))
     }
 
     private func signedOutElsewhere() {

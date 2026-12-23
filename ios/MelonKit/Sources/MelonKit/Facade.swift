@@ -232,13 +232,16 @@ public struct DeviceApprovalRequest: Identifiable, Hashable, Sendable {
     /// The three short codes the other device shows.
     public var words: String
     public var expiresAt: Date
+    /// The asking device runs a build that doesn't sign its encryption key: the approval screen says so.
+    public var unsigned: Bool
 
-    public init(id: String, name: String, platform: String, words: String, expiresAt: Date) {
+    public init(id: String, name: String, platform: String, words: String, expiresAt: Date, unsigned: Bool = false) {
         self.id = id
         self.name = name
         self.platform = platform
         self.words = words
         self.expiresAt = expiresAt
+        self.unsigned = unsigned
     }
 
     public var platformName: String {
@@ -290,6 +293,8 @@ public final class SyncVault {
         case newRecoveryKey(words: [String])
         /// Waiting for another device to approve this phone. `words` are this phone's codes.
         case waitingForApproval(words: String, expiresAt: Date?, declined: Bool)
+        /// Sync was set up again elsewhere: nothing syncs until the person takes the new key (`acceptNewKey()`).
+        case changed
         case failed(String)
     }
 
@@ -298,6 +303,8 @@ public final class SyncVault {
     public internal(set) var approvals: [DeviceApprovalRequest] = []
     /// Synced passwords, by site.
     public internal(set) var passwords: [SavedPassword] = []
+    /// Deletions from another device waiting for the person's answer (0: none).
+    public internal(set) var heldDeletes = 0
     /// The words of a new recovery key being made ("Create New Recovery Key"), until committed or cancelled.
     public internal(set) var pendingRecoveryWords: [String]?
     /// The last problem worth showing (a refused key, a failed request).
@@ -313,6 +320,10 @@ public final class SyncVault {
     public func useRecoveryKey(_ words: String) async throws { try await requireImpl().useRecoveryKey(words) }
     /// Ask the other devices again (after a decline or expiry).
     public func askAgain() async { await impl?.askAgain() }
+    /// After `.changed`: take the key of the new sync.
+    public func acceptNewKey() async { await impl?.acceptNewKey() }
+    /// About `heldDeletes`: delete those items here too, or keep them (and put them back on the other devices).
+    public func answerHeldDeletes(apply: Bool) { impl?.answerHeldDeletes(apply: apply) }
     /// Last resort: delete every synced record and key of the account. `email` must be the account's.
     public func resetSync(confirmEmail email: String) async throws { try await requireImpl().resetSync(confirmEmail: email) }
     public func approve(_ request: DeviceApprovalRequest) async throws { try await requireImpl().approve(request.id) }
@@ -337,6 +348,8 @@ public final class SyncVault {
     func finishSetup() async throws
     func useRecoveryKey(_ words: String) async throws
     func askAgain() async
+    func acceptNewKey() async
+    func answerHeldDeletes(apply: Bool)
     func resetSync(confirmEmail: String) async throws
     func approve(_ deviceId: String) async throws
     func decline(_ deviceId: String) async
@@ -712,7 +725,11 @@ public extension RemoteSession {
     func gitCheckout(spaceId: String, branch: String) async throws { _ = try await call("git.checkout", ["spaceId": .string(spaceId), "branch": .string(branch)]) }
 
     func fsTree(spaceId: String, dir: String) async throws -> [FsEntry] { try await call("fs.tree", ["spaceId": .string(spaceId), "dir": .string(dir)]).decode([FsEntry].self) }
-    func fsRead(spaceId: String, path: String) async throws -> String { try await call("fs.read", ["spaceId": .string(spaceId), "path": .string(path)])["content"]?.string ?? "" }
+    /// `lossy`: the file isn't UTF-8 text, so what was read can't be saved back over it.
+    func fsRead(spaceId: String, path: String) async throws -> (content: String, lossy: Bool) {
+        let r = try await call("fs.read", ["spaceId": .string(spaceId), "path": .string(path)])
+        return (r["content"]?.string ?? "", r["lossy"]?.bool ?? false)
+    }
     func fsStat(spaceId: String, path: String) async throws -> JSON { try await call("fs.stat", ["spaceId": .string(spaceId), "path": .string(path)]) }
     func fsWrite(spaceId: String, path: String, content: String) async throws { _ = try await call("fs.write", ["spaceId": .string(spaceId), "path": .string(path), "content": .string(content)]) }
 

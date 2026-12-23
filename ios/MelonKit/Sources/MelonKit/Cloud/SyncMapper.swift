@@ -160,12 +160,20 @@ enum SyncMapper {
                             parentId: nonEmpty(d["parentId"]), order: d["order"]?.number ?? 0)
     }
 
+    /// An address another device may hand this one to open: web pages only (no `javascript:`, `file:`, app links).
+    static func webURL(_ s: String?) -> String? {
+        guard let s, let scheme = s.firstIndex(of: ":").map({ s[..<$0].lowercased() }) else { return nil }
+        return scheme == "http" || scheme == "https" ? s : nil
+    }
+
     static func webTab(id: String, data d: JSON) -> SyncedTab? {
-        guard let sid = d["spaceId"]?.string, let url = d["url"]?.string else { return nil }
+        guard let sid = d["spaceId"]?.string, let raw = d["url"]?.string else { return nil }
+        // The tab stays either way: dropping it would close it for every device.
+        let url = webURL(raw) ?? "about:blank"
         var tab = SyncedTab(id: id, spaceId: sid, content: .web(url: url), title: d["title"]?.string ?? "",
                             customTitle: nonEmpty(d["customTitle"]), pinned: d["pinned"]?.bool ?? false,
                             listPinned: d["listPinned"]?.bool ?? false, folderId: nonEmpty(d["folderId"]),
-                            splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0, pinnedURL: nonEmpty(d["pinnedURL"]))
+                            splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0, pinnedURL: webURL(d["pinnedURL"]?.string))
         tab.everywhere = d["everywhere"]?.bool
         return tab
     }
@@ -262,16 +270,21 @@ struct HybridClock: Codable, Equatable, Sendable {
     var ms: Int64 = 0
     var counter = 0
 
+    /// How far ahead of our own time another device's clock may move ours (Melon Cloud refuses writes beyond it too).
+    static let maxAheadMs: Int64 = 24 * 60 * 60 * 1000
+
     mutating func tick(deviceId: String, now: Date = Date()) -> String {
         let t = Int64(now.timeIntervalSince1970 * 1000)
-        if t > ms { ms = t; counter = 0 } else { counter += 1 }
+        // A clock left far ahead would make every write of ours be refused.
+        if t > ms || ms > t + Self.maxAheadMs { ms = t; counter = 0 } else { counter += 1 }
         return Self.format(ms: ms, counter: counter, deviceId: deviceId)
     }
 
     /// Keep ahead of anything seen, so the next local write sorts after it.
-    mutating func observe(_ hlc: String) {
+    mutating func observe(_ hlc: String, now: Date = Date()) {
         let parts = hlc.split(separator: "-", maxSplits: 2)
         guard parts.count >= 2, let m = Int64(parts[0]), let c = Int(parts[1], radix: 16) else { return }
+        guard m <= Int64(now.timeIntervalSince1970 * 1000) + Self.maxAheadMs else { return }
         if m > ms { ms = m; counter = c } else if m == ms { counter = max(counter, c) }
     }
 

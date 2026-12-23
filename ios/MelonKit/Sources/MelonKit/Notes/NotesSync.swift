@@ -136,26 +136,39 @@ final class NotesSync: NotesImpl {
         while true {
             let batch = store.pushable(limit: 500)
             if batch.isEmpty { return }
-            let ops: [JSON] = try batch.map { item in
+            // About 1.5 MB a request (one record always goes).
+            var ops: [JSON] = []
+            var bytes = 0
+            for item in batch {
                 let (col, id) = SyncMapper.split(item.key)
                 let data: JSON = try item.rec.data.map {
                     JSON(try Vault.sealNotesRecord(key: key, epoch: epoch, collection: col, id: id, data: $0.vaultValue).jsonValue)
                 } ?? .null
-                return ["collection": .string(col), "id": .string(id), "hlc": .string(item.rec.hlc), "data": data]
+                let op: JSON = ["collection": .string(col), "id": .string(id), "hlc": .string(item.rec.hlc), "data": data]
+                bytes += op.vaultValue.canonicalData.count
+                if !ops.isEmpty, bytes > 1_500_000 { break }
+                ops.append(op)
             }
             let r = try await api.request("POST", "/v1/sync/push", body: ["ops": .array(ops)])
             var incoming: [JSON] = []
             var acknowledged = 0
+            var refused = false
             let sent = Dictionary(batch.map { ($0.key, $0.rec) }, uniquingKeysWith: { a, _ in a })
             for res in r["results"]?.array ?? [] {
                 guard let col = res["collection"]?.string, let id = res["id"]?.string, let rec = sent["\(col)/\(id)"] else { continue }
                 let accepted = res["accepted"]?.bool != false
+                if !accepted, let error = res["error"]?.string, error == "clock_skew" || error == "quota_exceeded" {
+                    store.restamp(key: "\(col)/\(id)", sent: rec)   // refused for now: stays queued
+                    refused = true
+                    continue
+                }
                 store.acknowledge(key: "\(col)/\(id)", sent: rec, accepted: accepted)
                 acknowledged += 1
                 if !accepted, let cur = res["current"] { incoming.append(cur) }    // a later write won
             }
             if !incoming.isEmpty { store.apply(incoming, keys: keys) }
             store.save()
+            if refused { throw CloudError(status: 200, code: "refused", message: "Some notes aren't synced: check this iPhone's date and time, and your Melon Cloud storage.") }
             if acknowledged == 0 { return }     // nothing acknowledged: don't spin
         }
     }

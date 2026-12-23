@@ -167,6 +167,7 @@ private struct NewAgentSessionView: View {
                 if let e = error ?? catalog.error {
                     Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                 }
+                AgentTrustCard(ctx: ctx)
                 // Or carry on a session: this Space's recent ones, or one started outside Melon (as on the desktop).
                 AgentResumeSections(ctx: ctx, open: started) { anything in
                     // The keyboard would cover the sessions to carry on: it comes up by itself only when there are none.
@@ -226,6 +227,41 @@ private struct NewAgentSessionView: View {
             } catch {
                 self.error = "Couldn't start the session: \(error.localizedDescription)"
             }
+        }
+    }
+}
+
+/// "Trust this folder?": the project has settings that can run commands, which agents leave out until it is trusted
+/// (on the computer the Space is on).
+private struct AgentTrustCard: View {
+    let ctx: ToolContext
+    @State private var risks: [String] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !risks.isEmpty {
+                Label("Trust this folder?", systemImage: "lock.shield").font(.subheadline.weight(.semibold))
+                Text("Its settings (\(risks.joined(separator: ", "))) can run commands on \(ctx.computer). Agents leave them out until you trust it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if let error { Text(error).font(.footnote).foregroundStyle(.red) }
+                Button("Trust Folder") { Task { await trust() } }.buttonStyle(.glass)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            // An older computer has no trust list: nothing to ask.
+            let r = try? await ctx.session.call("trust.status", ["spaceId": .string(ctx.spaceId)])
+            risks = r?["risks"]?.array?.compactMap(\.string) ?? []
+        }
+    }
+
+    private func trust() async {
+        do {
+            _ = try await ctx.session.call("trust.set", ["spaceId": .string(ctx.spaceId), "trusted": true])
+            risks = []
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

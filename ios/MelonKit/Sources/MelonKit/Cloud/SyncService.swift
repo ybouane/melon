@@ -26,7 +26,30 @@ final class SyncService: SyncImpl {
         var shares: [SpaceShare] = []
         var grants: [SpaceGrant] = []
         var deviceNames: [String: String] = [:]
+        // Optional: a cache written by an earlier build doesn't have them.
+        /// Deletions no key holder vouched for, not yet applied: a few are at the end of the pull, a mass of them waits for the person.
+        var held: [String: String]?          // key → the deletion's clock
+        /// `held` is large enough that the person is being asked.
+        var holding: Bool?
+        /// Writes the service refused for now (clock, quota): queued again, with a new clock, at the next round.
+        var refused: [String: Refused]?
+        /// Passwords the person kept against a deletion: sent again from the Keychain (never stored here). id → clock.
+        var resend: [String: String]?
     }
+
+    struct Refused: Codable, Sendable {
+        var rec: Rec
+        var error: String
+    }
+
+    /// What a mass deletion is measured over, and when it is one.
+    private static let guarded: Set<String> = ["spaces", "folders", "tabs", "tooltabs", "passwords"]
+    private static let holdCount = 20
+    private static let holdShare = 0.3
+    /// A push body's records stay around this size.
+    private static let maxPushBytes = 1_500_000
+    /// In bytes: what still seals within the service's limit per record (core secure/vault.ts PAD_MAX).
+    private static let maxDataBytes = 48_000
 
     let api: CloudAPI
     weak var store: SyncedSpacesStore?
@@ -84,6 +107,7 @@ final class SyncService: SyncImpl {
             load()
             if cache.accountId != t.accountId { cache = Cache(); cache.accountId = t.accountId; save() }
             active = true
+            publishHeld()
             rebuild()
             startLive()
             startPoll()
@@ -152,6 +176,7 @@ final class SyncService: SyncImpl {
                     return
                 }
             }
+            requeueRefused()
             try await push(keyring)
             try await pull(keyring)
             if let keyring { reencrypt(keyring) }
@@ -160,7 +185,13 @@ final class SyncService: SyncImpl {
                 // A server without Space sharing yet: every Space is legacy (shown, no environment).
             }
             if Date().timeIntervalSince(lastDevicesFetch) > 600 { await fetchDeviceNames() }
-            store?.status = .upToDate(at: Date())
+            if let refused = cache.refused?.values, !refused.isEmpty {
+                store?.status = .failed(refused.contains { $0.error == "quota_exceeded" }
+                    ? "Your Melon Cloud storage is full: some changes aren't synced."
+                    : "Some changes aren't synced: check this iPhone's date and time.")
+            } else {
+                store?.status = .upToDate(at: Date())
+            }
             if keyring != nil { onKeyedRound?() }
         } catch let e as CloudError where e.code == "offline" {
             store?.status = .offline
@@ -176,29 +207,152 @@ final class SyncService: SyncImpl {
     }
 
     private func push(_ keyring: Keyring?) async throws {
-        while !cache.outbox.isEmpty {
-            let batch = Array(cache.outbox.prefix(500))
-            let ops: [JSON] = try batch.map { key, rec in
+        while !cache.outbox.isEmpty || (keyring != nil && !(cache.resend ?? [:]).isEmpty) {
+            var batch: [String: Rec] = [:]
+            var ops: [JSON] = []
+            var bytes = 0
+            for (key, rec) in queued(keyring) {
                 let (col, id) = SyncMapper.split(key)
+                if let d = rec.data, d.vaultValue.canonicalData.count > Self.maxDataBytes {
+                    Self.log.warning("\(key, privacy: .public) is too large to sync; skipped")
+                    cache.outbox[key] = nil
+                    continue
+                }
                 let data = try keyring.map { try VaultSync.seal($0, collection: col, id: id, data: rec.data) } ?? rec.data ?? .null
-                return ["collection": .string(col), "id": .string(id), "hlc": .string(rec.hlc), "data": data]
+                var op: [String: JSON] = ["collection": .string(col), "id": .string(id), "hlc": .string(rec.hlc), "data": data]
+                if let keyring { op["proof"] = VaultSync.proof(keyring, collection: col, id: id, hlc: rec.hlc, data: data) }
+                bytes += JSON.object(op).vaultValue.canonicalData.count
+                if !batch.isEmpty, bytes > Self.maxPushBytes || batch.count >= 500 { break }
+                batch[key] = rec
+                ops.append(.object(op))
             }
+            if ops.isEmpty { break }
             let r = try await api.request("POST", "/v1/sync/push", body: ["ops": .array(ops)])
             var incoming: [JSON] = []
+            var acknowledged = 0
             for res in r["results"]?.array ?? [] {
                 guard let col = res["collection"]?.string, let id = res["id"]?.string else { continue }
                 let key = "\(col)/\(id)"
-                let sent = batch.first { $0.key == key }?.value
+                guard let sent = batch[key] else { continue }
+                let accepted = res["accepted"]?.bool != false
+                let error = res["error"]?.string
+                if col == "passwords", cache.resend?[id] == sent.hlc { cache.resend?[id] = nil; acknowledged += 1 }
                 if cache.outbox[key] == sent {
                     cache.outbox[key] = nil
-                    if let keyring, res["accepted"]?.bool != false, cache.records[key]?.hlc == sent?.hlc { cache.records[key]?.e = keyring.epoch }
+                    acknowledged += 1
+                    if let keyring, accepted, cache.records[key]?.hlc == sent.hlc { cache.records[key]?.e = keyring.epoch }
                 }
-                if res["accepted"]?.bool == false, let cur = res["current"] { incoming.append(cur) }   // a later write won
+                if !accepted, let error, error == "clock_skew" || error == "quota_exceeded", col != "passwords" {
+                    var refused = cache.refused ?? [:]
+                    refused[key] = Refused(rec: sent, error: error)
+                    cache.refused = refused
+                } else {
+                    cache.refused?[key] = nil
+                }
+                if !accepted, error == "record_too_large" { Self.log.warning("\(key, privacy: .public) is too large for Melon Cloud; not synced") }
+                if !accepted, let cur = res["current"] { incoming.append(cur) }   // a later write won
             }
             if !incoming.isEmpty { apply(incoming, keyring: keyring) }
             save()
-            if batch.allSatisfy({ cache.outbox[$0.key] == $0.value }) { break }   // nothing acknowledged: don't spin
+            if acknowledged == 0 { break }   // nothing acknowledged: don't spin
         }
+    }
+
+    /// The outbox, then the passwords being put back (their data read from the Keychain only now).
+    private func queued(_ keyring: Keyring?) -> [(String, Rec)] {
+        var out = cache.outbox.map { ($0.key, $0.value) }
+        guard keyring != nil, let vault else { return out }
+        for (id, hlc) in cache.resend ?? [:] {
+            guard let login = vault.passwords.logins[id] else { cache.resend?[id] = nil; continue }
+            let data: JSON = ["profileId": .string(login.profileId), "origin": .string(login.origin), "username": .string(login.username),
+                              "password": .string(login.password), "blocked": .bool(login.blocked)]
+            out.append(("passwords/\(id)", Rec(data: data, hlc: hlc)))
+        }
+        return out
+    }
+
+    /// Refused writes that are still this phone's latest word go out again, stamped now.
+    private func requeueRefused() {
+        for (key, item) in cache.refused ?? [:] {
+            let stands = item.rec.data == nil ? cache.records[key] == nil : cache.records[key]?.hlc == item.rec.hlc
+            if stands, cache.outbox[key] == nil {
+                let rec = Rec(data: item.rec.data, hlc: cache.clock.tick(deviceId: deviceId))
+                if rec.data != nil { cache.records[key] = rec }
+                cache.outbox[key] = rec
+            }
+            cache.refused?[key] = nil      // the push puts it back if it is refused again
+        }
+    }
+
+    // MARK: Mass deletions
+
+    private func publishHeld() {
+        vault?.facade?.heldDeletes = cache.holding == true ? cache.held?.count ?? 0 : 0
+    }
+
+    private func hold(_ key: String, _ hlc: String) {
+        var held = cache.held ?? [:]
+        held[key] = hlc
+        cache.held = held
+        scheduleSave()
+    }
+
+    /// Held deletions, when a pull has ended: applied if few, else kept for the person to decide.
+    private func settleDeletes() {
+        let held = cache.held?.count ?? 0
+        if held == 0 { cache.holding = nil }
+        else if cache.holding != true {
+            let live = cache.records.keys.filter { Self.guarded.contains(SyncMapper.split($0).0) }.count + (vault?.passwords.logins.count ?? 0)
+            if held > Self.holdCount && Double(held) > Double(live) * Self.holdShare { cache.holding = true }
+            else { applyHeld() }
+        }
+        publishHeld()
+    }
+
+    private func applyHeld() {
+        var passwordsChanged = false
+        for (key, hlc) in cache.held ?? [:] {
+            let (col, id) = SyncMapper.split(key)
+            if col == "passwords" {
+                passwordsChanged = vault?.passwords.apply(id: id, hlc: hlc, data: nil) == true || passwordsChanged
+            } else if let rec = cache.records[key], rec.hlc < hlc {
+                cache.records[key] = nil
+                cache.outbox[key] = nil
+            }
+        }
+        cache.held = nil
+        cache.holding = nil
+        if passwordsChanged, let vault { vault.passwords.save(); vault.publishPasswords() }
+        rebuild()
+        save()
+    }
+
+    /// The person's answer about held deletions: apply them here too, or keep these items (and put them back everywhere).
+    func answerHeldDeletes(apply: Bool) {
+        guard cache.holding == true else { return }
+        if apply {
+            applyHeld()
+        } else {
+            for key in (cache.held ?? [:]).keys {
+                let (col, id) = SyncMapper.split(key)
+                // A new clock makes each one newer than its deletion.
+                if col == "passwords" {
+                    guard vault?.passwords.logins[id] != nil else { continue }
+                    var resend = cache.resend ?? [:]
+                    resend[id] = cache.clock.tick(deviceId: deviceId)
+                    cache.resend = resend
+                } else if let old = cache.records[key] {
+                    let rec = Rec(data: old.data, hlc: cache.clock.tick(deviceId: deviceId))
+                    cache.records[key] = rec
+                    cache.outbox[key] = rec
+                }
+            }
+            cache.held = nil
+            cache.holding = nil
+            save()
+        }
+        publishHeld()
+        syncSoon()
     }
 
     private func pull(_ keyring: Keyring?) async throws {
@@ -222,15 +376,18 @@ final class SyncService: SyncImpl {
             for (key, rec) in cache.records where !seen.contains(key) && cache.outbox[key] == nil {
                 let sid = key.hasPrefix("spaces/") ? String(key.dropFirst("spaces/".count)) : rec.data?["spaceId"]?.string
                 if let sid, kept.contains(sid) { continue }
-                cache.records[key] = nil
+                // Missing from the account is a deletion nobody vouched for: a mass of them waits for the person.
+                if keyring != nil, Self.guarded.contains(SyncMapper.split(key).0) { hold(key, rec.hlc + "~") }
+                else { cache.records[key] = nil }
             }
             if let vault, keyring != nil {
-                vault.passwords.keepOnly(Set(seen.filter { $0.hasPrefix("passwords/") }.map { String($0.dropFirst("passwords/".count)) }))
-                vault.passwords.save()
-                vault.publishPasswords()
+                for (id, hlc) in vault.passwords.hlcs where vault.passwords.logins[id] != nil && !seen.contains("passwords/\(id)") {
+                    hold("passwords/\(id)", hlc + "~")
+                }
             }
             rebuild()
         }
+        if keyring != nil { settleDeletes() }   // only after a whole pull: part of a mass deletion would look like a few
         save()
     }
 
@@ -249,9 +406,22 @@ final class SyncService: SyncImpl {
                 if let s = d.string { return try? JSON.parse(s) }       // tolerate a stringified payload
                 return d
             }()
+            // A proof that doesn't match means the record, its clock or a deletion was made up: it isn't taken.
+            var proven = false
+            if let keyring {
+                switch VaultSync.checkProof(keyring, r) {
+                case .bad:
+                    vault?.reportUnproven(key)
+                    continue
+                case .ok: proven = true
+                case .none: break
+                }
+            }
             if col == "passwords" {
                 // Passwords only ever travel sealed; they live in the Keychain, never in the cache.
                 guard let keyring, let vault, vault.passwords.isNewer(id: id, hlc: hlc) else { continue }
+                if raw == nil, !proven, vault.passwords.logins[id] != nil { hold(key, hlc); continue }
+                if raw != nil { cache.held?[key] = nil }
                 var data: JSON?
                 if let raw {
                     guard let opened = VaultSync.open(keyring, collection: col, id: id, data: raw) else {
@@ -267,6 +437,8 @@ final class SyncService: SyncImpl {
             cache.clock.observe(hlc)
             if let b = cache.records[key], b.hlc >= hlc { continue }
             if let o = cache.outbox[key], o.hlc >= hlc { continue }
+            if raw != nil { cache.held?[key] = nil }
+            else if keyring != nil, !proven, Self.guarded.contains(col), cache.records[key] != nil { hold(key, hlc); continue }
             var data = raw
             var epoch: Int?
             if let raw {
@@ -334,6 +506,11 @@ final class SyncService: SyncImpl {
         cache.records = [:]
         cache.outbox = [:]
         cache.cursor = 0
+        cache.held = nil
+        cache.holding = nil
+        cache.refused = nil
+        cache.resend = nil
+        publishHeld()
         rebuild()
         save()
         onVaultReset?()
@@ -568,6 +745,8 @@ final class SyncService: SyncImpl {
         let key = "tabs/\(id)"
         guard active, var d = cache.records[key]?.data else { return }
         if d["url"]?.string == url && d["title"]?.string == title { return }
+        // A tab whose address isn't a web one is shown blank here: that blank page isn't a navigation to send back.
+        if url == "about:blank", SyncMapper.webURL(d["url"]?.string) == nil { return }
         d[set: "url"] = .string(url)
         d[set: "title"] = .string(title)
         write(key, d)

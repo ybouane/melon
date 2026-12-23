@@ -190,10 +190,15 @@ public struct SealedBox: Codable, Hashable, Sendable {
 public struct DeviceProfile: Hashable, Sendable {
     public var name: String
     public var platform: String
+    /// The device's own keys, so another device can trust them without taking Melon Cloud's word (both or neither).
+    public var edPub: String?
+    public var encPub: String?
 
-    public init(name: String, platform: String) {
+    public init(name: String, platform: String, edPub: String? = nil, encPub: String? = nil) {
         self.name = name
         self.platform = platform
+        self.edPub = edPub
+        self.encPub = encPub
     }
 
     /// As readers accept it (the same rules as Node's `cleanProfile`): control characters removed, the name trimmed to
@@ -207,9 +212,18 @@ public struct DeviceProfile: Hashable, Sendable {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789._-".unicodeScalars)
         self.name = name
         self.platform = String(String.UnicodeScalarView(p.unicodeScalars.filter { allowed.contains($0) }).prefix(32))
+        let key = { (v: JSONValue?) -> String? in
+            guard let s = v?.stringValue, s.utf8.count == 43, B64U.decode(s) != nil else { return nil }
+            return s
+        }
+        if let ed = key(json["edPub"]), let enc = key(json["encPub"]) { edPub = ed; encPub = enc }
     }
 
-    public var jsonValue: JSONValue { .object(["name": .string(name), "platform": .string(platform)]) }
+    public var jsonValue: JSONValue {
+        var o: [String: JSONValue] = ["name": .string(name), "platform": .string(platform)]
+        if let edPub, let encPub { o["edPub"] = .string(edPub); o["encPub"] = .string(encPub) }
+        return .object(o)
+    }
 }
 
 // MARK: - Vault

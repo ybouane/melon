@@ -39,6 +39,12 @@ struct SyncKeyFlow: View {
                     }
                 case .waitingForApproval(let words, let expiresAt, let declined):
                     ApprovePhoneView(words: words, expiresAt: expiresAt, declined: declined)
+                case .changed:
+                    StateView(symbol: "exclamationmark.arrow.triangle.2.circlepath", title: "Sync Was Reset",
+                              message: "Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off.",
+                              actionTitle: "Use the New Key") {
+                        Task { await vault.acceptNewKey() }
+                    }
                 case .checking, .off:
                     StateView(symbol: "lock", title: "Checking Sync…", progress: true)
                 case .ready:
@@ -334,6 +340,12 @@ struct DeviceApprovalView: View {
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity)
             .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+            if request.unsigned {
+                Label("This device runs an older Melon. Approve it only if you're sure it's yours, then update it.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
             Text("Expires in \(request.expiresAt, style: .timer)").font(.footnote).foregroundStyle(.secondary)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             HStack(spacing: 12) {
@@ -382,6 +394,16 @@ struct SyncSection: View {
                     Text("Melon Cloud stores your synced data but can't read it. A new recovery key replaces the old one on all your devices.")
                 }
             }
+            if vault.heldDeletes > 0 {
+                Section {
+                    Button("Delete Them Here Too", role: .destructive) { vault.answerHeldDeletes(apply: true) }
+                    Button("Keep Them") { vault.answerHeldDeletes(apply: false) }
+                } header: {
+                    Text("\(vault.heldDeletes) Items Deleted Elsewhere")
+                } footer: {
+                    Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.")
+                }
+            }
             if !vault.approvals.isEmpty {
                 Section("Devices Waiting for Approval") {
                     ForEach(vault.approvals) { r in
@@ -399,6 +421,7 @@ struct SyncSection: View {
         case .newRecoveryKey: "Set up"
         case .waitingForApproval(_, _, let declined): declined ? "Declined" : "Waiting for approval"
         case .failed: "Problem"
+        case .changed: "Reset elsewhere"
         case .checking, .off: "Checking…"
         case .ready: "On"
         }

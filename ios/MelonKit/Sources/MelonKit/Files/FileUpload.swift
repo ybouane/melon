@@ -17,7 +17,8 @@ public final class FileUploader: Sendable {
     }
 
     /// Upload `source` to `path` in the Space (replaced if it exists). `progress` gets the bytes sent so far.
-    public func upload(_ source: URL, spaceId: String, to path: String, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
+    /// With `overwrite: false` the server refuses a name that's taken after all (one made since the folder was listed).
+    public func upload(_ source: URL, spaceId: String, to path: String, overwrite: Bool = true, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
         let handle = try FileHandle(forReadingFrom: source)
         defer { try? handle.close() }
         let size = Int64((try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value ?? 0)
@@ -29,10 +30,10 @@ public final class FileUploader: Sendable {
             do {
                 _ = try await session.call("fs.uploadChunk", [
                     "spaceId": .string(spaceId), "path": .string(path), "dataBase64": .string(piece.base64EncodedString()),
-                    "offset": .number(Double(offset)), "final": .bool(final),
+                    "offset": .number(Double(offset)), "final": .bool(final), "overwrite": .bool(overwrite),
                 ])
             } catch where offset == 0 && FileDownloader.isMissingMethod(error) {
-                try await uploadWhole(source, size: size, spaceId: spaceId, path: path)
+                try await uploadWhole(source, size: size, spaceId: spaceId, path: path, overwrite: overwrite)
                 progress(size)
                 return
             }
@@ -42,10 +43,10 @@ public final class FileUploader: Sendable {
         } while true
     }
 
-    private func uploadWhole(_ source: URL, size: Int64, spaceId: String, path: String) async throws {
+    private func uploadWhole(_ source: URL, size: Int64, spaceId: String, path: String, overwrite: Bool) async throws {
         guard size <= FileDownloader.wholeFileLimit else { throw FileTransferError.tooLargeForServer(limit: FileDownloader.wholeFileLimit) }
         let data = try Data(contentsOf: source)
-        _ = try await session.call("fs.upload", ["spaceId": .string(spaceId), "path": .string(path), "dataBase64": .string(data.base64EncodedString())])
+        _ = try await session.call("fs.upload", ["spaceId": .string(spaceId), "path": .string(path), "dataBase64": .string(data.base64EncodedString()), "overwrite": .bool(overwrite)])
     }
 
     /// `name` in `dir`, numbered (`photo 2.jpg`) when `taken` already has it, as Finder names a copy.

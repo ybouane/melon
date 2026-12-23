@@ -581,3 +581,72 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     #expect(p.platform == "ios")
     #expect(!body.text.contains(p.name))
 }
+
+@MainActor @Test func unprovenMassDeletionWaitsAndForgedProofsAreIgnored() async throws {
+    let phone = Phone("vault-held.test")
+    defer { phone.finish() }
+    let k = keyring()
+    phone.secure.set(k.canonicalData, for: VaultService.keyringAccount(accountId))
+    phone.route("GET /v1/vault", ["epoch": 1, "envelope": .null, "hasRecovery": true, "requests": []])
+    var records = [rec("spaces", "S1", sealed(k, "spaces", "S1", ["name": "Melon", "order": 0]))]
+    for i in 0..<30 {
+        records.append(rec("tabs", "T\(i)", sealed(k, "tabs", "T\(i)", ["spaceId": "S1", "url": .string("https://a.dev/\(i)"), "title": "A", "order": .number(Double(i))])))
+    }
+    phone.route("GET /v1/sync/pull", ["cursor": 31, "more": false, "records": .array(records)])
+    phone.route("GET /v1/shares", ["shares": [], "grants": [], "purges": []])
+    await phone.sync.accountChanged()
+    await phone.sync.syncNow()
+    #expect(phone.store.tabs(in: "S1").count == 30)
+
+    // A deletion with a proof that doesn't match is ignored outright.
+    var forged = rec("tabs", "T0", .null, "002-0000-dev_mac").object!
+    forged["proof"] = ["e": 1, "m": "AAAA"]
+    phone.route("GET /v1/sync/pull", ["cursor": 32, "more": false, "records": [.object(forged)]])
+    await phone.sync.syncNow()
+    #expect(phone.store.tabs(in: "S1").count == 30 && phone.facade.heldDeletes == 0)
+
+    phone.route("GET /v1/sync/pull", ["cursor": 62, "more": false, "records": .array((0..<30).map { rec("tabs", "T\($0)", .null, "003-0000-dev_mac") })])
+    await phone.sync.syncNow()
+    #expect(phone.facade.heldDeletes == 30)
+    #expect(phone.store.tabs(in: "S1").count == 30)
+
+    phone.route("GET /v1/sync/pull", ["cursor": 62, "more": false, "records": []])
+    phone.facade.answerHeldDeletes(apply: false)
+    await phone.sync.syncNow()
+    await phone.eventually { phone.pushed().count >= 30 }
+    #expect(phone.facade.heldDeletes == 0 && phone.store.tabs(in: "S1").count == 30)
+    let op = try #require(phone.pushed().first { $0["id"]?.string == "T3" })
+    #expect(op["data"] != .null && VaultSync.checkProof(k, op) == .ok)
+}
+
+@MainActor @Test func anotherKeyThanTheOneHeldWaitsForThePerson() async throws {
+    let phone = Phone("vault-changed.test")
+    defer { phone.finish() }
+    let mac = DeviceIdentity.ephemeral()
+    let old = keyring()
+    let next = keyring()
+    phone.secure.setCodable(KeyringAnchor(old), for: VaultService.anchorAccount(accountId))     // held before a sign-out
+    let env = try VaultSync.makeEnvelope(next, accountId: accountId, deviceId: "dev_phone", encPublicKey: phone.device.encPublicKey,
+                                         issuer: "dev_mac", signing: mac.signing)
+    phone.route("GET /v1/vault", ["epoch": 1, "envelope": env.json, "hasRecovery": true, "requests": []])
+    phone.route("GET /v1/account", ["account": ["id": .string(accountId)], "devices": [["id": "dev_mac", "publicKey": .string(mac.publicKey)]]])
+    phone.route("GET /v1/sync/pull", ["cursor": 0, "more": false, "records": []])
+    phone.route("GET /v1/shares", ["shares": [], "grants": [], "purges": []])
+    await phone.sync.accountChanged()
+    await phone.sync.syncNow()
+    #expect(phone.facade.state == .changed)
+    #expect(phone.vault.keyring == nil && phone.pushed().isEmpty)
+    await phone.facade.acceptNewKey()
+    #expect(phone.facade.state == .ready && phone.vault.keyring == next)
+}
+
+@Test func otherDevicesAddressesAndClocksAreBounded() {
+    let tab = SyncMapper.webTab(id: "T", data: ["spaceId": "S", "url": "javascript:alert(1)", "pinnedURL": "file:///etc/passwd"])
+    #expect(tab?.content == .web(url: "about:blank") && tab?.pinnedURL == nil)      // kept, never opened
+    var clock = HybridClock()
+    let now = Date(timeIntervalSince1970: 1_000)
+    clock.observe("000000999999999-0000-dev_b", now: now)
+    #expect(clock.ms == 0)
+    clock.ms = 999_999_999
+    #expect(clock.tick(deviceId: "a", now: now) == "000000001000000-0000-a")
+}

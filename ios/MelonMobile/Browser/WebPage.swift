@@ -61,6 +61,7 @@ final class WebPage: NSObject {
     @ObservationIgnored private let permissionBridge: SitePermissionBridge
     /// "Allow Once" answers, kept until the page navigates (permission rawValue + host).
     @ObservationIgnored private var onceGrants: Set<String> = []
+    @ObservationIgnored private var askingToOpenApp = false
 
     @ObservationIgnored weak var host: WebPageHost?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -304,11 +305,37 @@ extension WebPage: WKNavigationDelegate {
         // Hand non-web schemes (tel:, mailto:, App Store, maps) to the system.
         if let scheme = url.scheme?.lowercased(), !["http", "https", "about", "data", "blob", "file", "javascript"].contains(scheme) {
             if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil || scheme == "itms-apps" {
-                await UIApplication.shared.open(url)
+                openInAnotherApp(url, scheme: scheme, action: navigationAction)
             }
             return .cancel
         }
         return .allow
+    }
+
+    /// Only the page and its own site's frames can send someone to another app, and only a tapped mail, phone or message
+    /// link goes without a question. A page never reaches Melon's own links (pairing with a computer is one of them).
+    private func openInAnotherApp(_ url: URL, scheme: String, action: WKNavigationAction) {
+        guard scheme != "melon", scheme != "melon-pair" else { return }
+        let source = action.sourceFrame
+        let origin = source.securityOrigin
+        guard source.isMainFrame || isPageOrigin(origin) else { return }
+        if action.navigationType == .linkActivated, ["mailto", "tel", "sms"].contains(scheme) {
+            UIApplication.shared.open(url)
+            return
+        }
+        guard !askingToOpenApp else { return }
+        askingToOpenApp = true
+        Task {
+            if await JSDialogs.openInAnotherApp(scheme: scheme, host: origin.host) { await UIApplication.shared.open(url) }
+            askingToOpenApp = false
+        }
+    }
+
+    private func isPageOrigin(_ origin: WKSecurityOrigin) -> Bool {
+        guard let u = webView.url else { return false }
+        return u.scheme?.lowercased() == origin.protocol.lowercased()
+            && u.host(percentEncoded: false)?.lowercased() == origin.host.lowercased()
+            && (u.port ?? 0) == origin.port
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
@@ -335,7 +362,7 @@ extension WebPage: WKNavigationDelegate {
         syncFromWebView()
         // The clipboard check is synchronous in the page (see SitePermissionBridge), so the answer goes in as a flag.
         if SiteSettings.shared.permission(.clipboard, for: webView.url) == false {
-            webView.evaluateJavaScript("window.__melonClipboardBlocked = true", completionHandler: nil)
+            webView.evaluateJavaScript("window.__melonBlockClipboard && window.__melonBlockClipboard()", completionHandler: nil)
         }
         // The site's zoom and version, as the person left them.
         let z = SiteSettings.shared.zoom(for: webView.url)
@@ -426,8 +453,15 @@ extension WebPage: WKUIDelegate {
         let host = origin.host
         let settings = SiteSettings.shared
         let remember = !ref.isPrivate
-        let saved = needed.map { settings.permission($0, for: url) }
+        // Another site's frame inside the page: both are named, and it can only be allowed once, whatever was saved.
+        let pageSite = SiteSettings.key(webView.url)
+        let embedded = pageSite != SiteSettings.key(URL(string: "\(origin.protocol)://\(origin.host)"))
+        let saved = needed.map { p -> Bool? in
+            let answer = settings.permission(p, for: url)
+            return embedded && answer == true ? nil : answer
+        }
         if saved.contains(false) {
+            if embedded { return .deny }
             // A remembered "Don't Allow" used to refuse in silence, which looks like a missing dialog: say so, and offer to allow.
             let blocked = zip(needed, saved).filter { $0.1 == false }.map(\.0)
             guard await JSDialogs.blockedBySite(blocked, host: host) else { return .deny }
@@ -437,7 +471,7 @@ extension WebPage: WKUIDelegate {
         if saved.contains(nil) {
             let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
             if !pending.isEmpty {
-                switch await JSDialogs.sitePermission(pending, host: host) {
+                switch await JSDialogs.sitePermission(pending, host: host, inside: embedded ? pageSite ?? "this page" : nil) {
                 case .deny:
                     // Not remembered (an accidental tap would silence the site for ever): the next request asks again.
                     // Blocking a site for good is the Site Settings picker's job.
@@ -543,18 +577,33 @@ enum JSDialogs {
     enum SiteChoice { case deny, once, always }
 
     /// "host would like to use your Camera and Microphone": the one prompt Melon shows (and remembers) per site.
-    static func sitePermission(_ what: [SitePermission], host: String) async -> SiteChoice {
+    /// `inside` is the page's site when the request comes from another site's frame: that is allowed once or not at all.
+    static func sitePermission(_ what: [SitePermission], host: String, inside: String? = nil) async -> SiteChoice {
         let names = what.map(\.title).joined(separator: " and ")
         return await withCheckedContinuation { (c: CheckedContinuation<SiteChoice, Never>) in
             let a = UIAlertController(title: "\"\(host)\" Would Like to Use Your \(names)",
-                                      message: "Always Allow remembers this for the site. You can change it later in the page's Site Settings.",
+                                      message: inside.map { "\(host) is a part of the page you're on, \($0)." }
+                                          ?? "Always Allow remembers this for the site. You can change it later in the page's Site Settings.",
                                       preferredStyle: .alert)
             a.addAction(UIAlertAction(title: "Don't Allow", style: .cancel) { _ in c.resume(returning: .deny) })
             a.addAction(UIAlertAction(title: "Allow Once", style: .default) { _ in c.resume(returning: .once) })
-            let always = UIAlertAction(title: "Always Allow", style: .default) { _ in c.resume(returning: .always) }
-            a.addAction(always)
-            a.preferredAction = always
+            if inside == nil {
+                let always = UIAlertAction(title: "Always Allow", style: .default) { _ in c.resume(returning: .always) }
+                a.addAction(always)
+                a.preferredAction = always
+            }
             Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: .deny) } }
+        }
+    }
+
+    static func openInAnotherApp(scheme: String, host: String) async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let a = UIAlertController(title: "Open in Another App?",
+                                      message: "\(host.isEmpty ? "This page" : host) wants to open a \(scheme) link.",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: false) })
+            a.addAction(UIAlertAction(title: "Open", style: .default) { _ in c.resume(returning: true) })
+            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: false) } }
         }
     }
 

@@ -42,16 +42,20 @@ final class SitePermissionBridge: NSObject {
       } catch (e) {}
       // Clipboard reads: a site the person blocked gets a refusal; otherwise iOS's own Paste prompt decides.
       try {
-        var c = navigator.clipboard;
-        if (c) {
+        // The answer is a private variable the page can only set to "blocked", never back.
+        var clipboardBlocked = false;
+        Object.defineProperty(window, '__melonBlockClipboard', { value: function () { clipboardBlocked = true; } });
+        var proto = window.Clipboard && window.Clipboard.prototype;
+        if (proto) {
           ['readText', 'read'].forEach(function (m) {
-            var real = c[m] && c[m].bind(c);
+            var real = proto[m];
             if (!real) return;
-            c[m] = function () {
+            // On the prototype, and fixed there: the page can't reach the real one around it.
+            Object.defineProperty(proto, m, { configurable: false, writable: false, value: function () {
               // Synchronous, so the page's tap still counts as the gesture iOS's Paste prompt needs.
-              if (window.__melonClipboardBlocked) return Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError'));
-              return real.apply(null, arguments);
-            };
+              if (clipboardBlocked) return Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError'));
+              return real.apply(this, arguments);
+            } });
           });
         }
       } catch (e) {}

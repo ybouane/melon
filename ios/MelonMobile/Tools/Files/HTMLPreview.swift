@@ -58,60 +58,42 @@ struct HTMLPreview: UIViewRepresentable {
         var html = source
         html = html.replacingOccurrences(of: "<meta[^>]*http-equiv\\s*=\\s*[\"']?(refresh|content-security-policy)[^>]*>", with: "", options: [.regularExpression, .caseInsensitive])
         html = html.replacingOccurrences(of: "<base\\b[^>]*>", with: "", options: [.regularExpression, .caseInsensitive])
-        let dir = (path as NSString).deletingLastPathComponent
-        html = await inline(html, pattern: "(<(?:img|source|video|audio|input)\\b[^>]*?\\b(?:src|poster)\\s*=\\s*)([\"'])(.*?)\\2", ctx: ctx, dir: dir) { ref, data in
+        html = await inline(html, pattern: "(<(?:img|source|video|audio|input)\\b[^>]*?\\b(?:src|poster)\\s*=\\s*)([\"'])(.*?)\\2", ctx: ctx, from: path) { ref, data in
             "data:\(mime(ref));base64,\(data.base64EncodedString())"
         }
-        html = await inlineText(html, pattern: "<link\\b[^>]*?rel\\s*=\\s*[\"']?stylesheet[\"']?[^>]*?href\\s*=\\s*([\"'])(.*?)\\1[^>]*>", ctx: ctx, dir: dir) { "<style>\($0)</style>" }
-        html = await inlineText(html, pattern: "<script\\b[^>]*?src\\s*=\\s*([\"'])(.*?)\\1[^>]*>\\s*</script>", ctx: ctx, dir: dir) {
+        html = await inlineText(html, pattern: "<link\\b[^>]*?rel\\s*=\\s*[\"']?stylesheet[\"']?[^>]*?href\\s*=\\s*([\"'])(.*?)\\1[^>]*>", ctx: ctx, from: path, kind: .style) { "<style>\($0)</style>" }
+        html = await inlineText(html, pattern: "<script\\b[^>]*?src\\s*=\\s*([\"'])(.*?)\\1[^>]*>\\s*</script>", ctx: ctx, from: path, kind: .script) {
             "<script>\($0.replacingOccurrences(of: "</script", with: "<\\/script", options: .caseInsensitive))</script>"
         }
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
-        if let head = html.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            html.insert(contentsOf: meta, at: head.upperBound)
-        } else {
-            html = "<!doctype html><head>\(meta)</head>" + html
-        }
-        return html
+        return HTMLAssets.withPolicy(html, policy: policy)
     }
 
-    private static func isLocal(_ ref: String) -> Bool {
-        let r = ref.trimmingCharacters(in: .whitespaces)
-        if r.isEmpty || r.hasPrefix("#") || r.hasPrefix("//") { return false }
-        return r.range(of: "^[A-Za-z][A-Za-z0-9+.-]*:", options: .regularExpression) == nil
-    }
-
-    private static func fullPath(_ ref: String, dir: String) -> String? {
-        let clean = String(ref.split(whereSeparator: { $0 == "?" || $0 == "#" }).first ?? "")
-        return FsPaths.resolve(clean.removingPercentEncoding ?? clean, from: dir)
-    }
-
-    private static func read(_ ref: String, ctx: ToolContext, dir: String) async -> Data? {
-        guard isLocal(ref), let full = fullPath(ref, dir: dir) else { return nil }
-        guard let r = try? await ctx.session.call("fs.readBase64", ["spaceId": .string(ctx.spaceId), "path": .string(full)]),
+    private static func read(_ ref: String, ctx: ToolContext, from: String, kind: HTMLAssets.Kind) async -> Data? {
+        guard let at = HTMLAssets.assetPath(ref, from: from, kind: kind) else { return nil }
+        guard let r = try? await ctx.session.call("fs.readBase64", ["spaceId": .string(ctx.spaceId), "path": .string(at.path), "within": .string(at.within)]),
               let b64 = r["dataBase64"]?.string, b64.count < 8_000_000 else { return nil }
         return Data(base64Encoded: b64)
     }
 
-    private static func inline(_ html: String, pattern: String, ctx: ToolContext, dir: String, make: (String, Data) -> String) async -> String {
+    private static func inline(_ html: String, pattern: String, ctx: ToolContext, from: String, make: (String, Data) -> String) async -> String {
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return html }
         var out = html
         let ns = html as NSString
         for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)).reversed() {
             let ref = ns.substring(with: m.range(at: 3))
-            guard let data = await read(ref, ctx: ctx, dir: dir), let r = Range(m.range(at: 3), in: out) else { continue }
+            guard let data = await read(ref, ctx: ctx, from: from, kind: .media), let r = Range(m.range(at: 3), in: out) else { continue }
             out.replaceSubrange(r, with: make(ref, data))
         }
         return out
     }
 
-    private static func inlineText(_ html: String, pattern: String, ctx: ToolContext, dir: String, make: (String) -> String) async -> String {
+    private static func inlineText(_ html: String, pattern: String, ctx: ToolContext, from: String, kind: HTMLAssets.Kind, make: (String) -> String) async -> String {
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return html }
         var out = html
         let ns = html as NSString
         for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)).reversed() {
             let ref = ns.substring(with: m.range(at: 2))
-            guard let data = await read(ref, ctx: ctx, dir: dir), let text = String(data: data, encoding: .utf8),
+            guard let data = await read(ref, ctx: ctx, from: from, kind: kind), let text = String(data: data, encoding: .utf8),
                   let r = Range(m.range, in: out) else { continue }
             out.replaceSubrange(r, with: make(text))
         }

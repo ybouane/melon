@@ -18,6 +18,8 @@ struct PairView: View {
 
     enum Phase: Equatable {
         case scanning, connecting
+        /// A link another app or a web page opened: nothing happens until the person says so.
+        case confirm(link: String, addresses: [String])
         case waiting(words: String, fingerprint: String, expiresAt: Date?)
         case paired(String)
         case failed(String)
@@ -28,6 +30,18 @@ struct PairView: View {
             switch phase {
             case .scanning:
                 scanner
+            case .confirm(let link, let addresses):
+                VStack(spacing: 12) {
+                    StateView(symbol: "questionmark.circle", title: "Pair with \(serverName ?? "this server")?",
+                              message: "Something asked Melon to open this pairing link. Pair only with your own computer, and only if you just asked for the link."
+                                  + (addresses.isEmpty ? "" : "\n\n" + addresses.joined(separator: "\n")),
+                              actionTitle: "Pair") { pair(link) }
+                    Button("Don’t Pair", role: .cancel) { close() }
+                        .buttonStyle(.glass)
+                        .controlSize(.large)
+                        .accessibilityIdentifier("pair-decline")
+                }
+                .padding(.bottom, 24)
             case .connecting:
                 StateView(symbol: "lock.shield", title: "Connecting…", message: "Checking \(serverName ?? "the server")'s identity.", progress: true)
             case .waiting(let words, let fingerprint, let expiresAt):
@@ -45,7 +59,7 @@ struct PairView: View {
         .navigationTitle("Pair a Server")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if let initialLink, !initialLink.isEmpty { pair(initialLink) }
+            if let initialLink, !initialLink.isEmpty, phase == .scanning { offer(initialLink) }
         }
         .onDisappear { task?.cancel() }
 
@@ -105,6 +119,14 @@ struct PairView: View {
             Spacer(minLength: 0)
         }
         .padding(.top, 12)
+    }
+
+    /// Ask before pairing with a link nobody scanned or pasted here. A link that can't be read goes straight to its error.
+    private func offer(_ url: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = try? PairLink(trimmed) else { return pair(trimmed) }
+        serverName = parsed.name
+        phase = .confirm(link: trimmed, addresses: parsed.urls.compactMap { URL(string: $0)?.host() })
     }
 
     private func pair(_ url: String) {

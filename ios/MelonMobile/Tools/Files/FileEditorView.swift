@@ -38,6 +38,8 @@ struct FileEditorView: View {
     @State private var kind: FilePreviewKind = .binary
     @State private var file: RemoteFile?
     @State private var content = ""
+    /// Not UTF-8 text: shown, never edited (saving would replace the bytes that couldn't be read).
+    @State private var lossy = false
     @State private var contentID = 0
     @State private var controller = CodeEditorController()
     @State private var image: UIImage?
@@ -178,6 +180,10 @@ struct FileEditorView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 if saving { ProgressView() }
+                else if lossy {
+                    Text("Read-only").font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityHint("This file isn't UTF-8 text")
+                }
                 else if editing {
                     Button("Save") { Task { await save(force: false) } }.disabled(!controller.isDirty)
                 } else {
@@ -336,7 +342,8 @@ struct FileEditorView: View {
     private func loadText() async {
         phase = .loading
         do {
-            let text = try await ctx.session.fsRead(spaceId: ctx.spaceId, path: shownPath)
+            let (text, notUTF8) = try await ctx.session.fsRead(spaceId: ctx.spaceId, path: shownPath)
+            lossy = notUTF8
             content = text
             contentID += 1
             phase = .text

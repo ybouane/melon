@@ -483,7 +483,11 @@ public actor SecureChannel {
         if f.flags & Frame.fin == 0 {
             var p = partial[key] ?? ([], 0)
             p.bytes += body.count
-            if p.bytes > Frame.maxAssembled { return close(code: 4413, reason: "message too large") }
+            // A sender finishes one message before the next, so only a hostile one holds many open.
+            let others = partial.reduce(0) { $1.key == key ? $0 : $0 + $1.value.bytes }
+            if p.bytes + others > Frame.maxAssembled || (partial[key] == nil && partial.count >= 8) {
+                return close(code: 4413, reason: "message too large")
+            }
             p.parts.append(body)
             partial[key] = p
             return

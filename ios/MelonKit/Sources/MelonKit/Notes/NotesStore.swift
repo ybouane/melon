@@ -371,6 +371,13 @@ public final class NotesStore {
         scheduleSave()
     }
 
+    /// The service refused a write for now (clock, quota): it gets a new clock for the next try.
+    func restamp(key: String, sent: Outgoing) {
+        guard state.outbox[key] == sent else { return }
+        state.outbox[key]?.hlc = tick()
+        scheduleSave()
+    }
+
     /// A pushed record was accepted (or a later write won): it leaves the outbox if it wasn't rewritten since. A
     /// compaction whose parts are all accepted tombstones the ops it covers (step 2).
     func acknowledge(key: String, sent: Outgoing, accepted: Bool) {

@@ -290,6 +290,47 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(Vault.openRecord(k, collection: "tabs", id: "t", sealed: s), data)
     }
 
+    func testProofVectors() throws {
+        let v = try fixture("vault-vectors.json")
+        let k = try XCTUnwrap(Keyring(json: try v.obj("keyring")))
+        let p = try v.obj("proofs")
+        func text(_ d: Data) -> String { String(decoding: d, as: UTF8.self) }
+
+        XCTAssertEqual(text(Vault.deviceKeyStatement(accountId: "acc_vectors", deviceId: "dev_mac", encPublicKey: try p.str("encPublicKey"))),
+                       try p.str("deviceKeyStatement"))
+        XCTAssertEqual(B64U.encode(try XCTUnwrap(Vault.authorityKey(k)).publicKey.rawRepresentation), try p.str("authorityPublicKey"))
+        XCTAssertEqual(text(try XCTUnwrap(Vault.selfStatement(accountId: "acc_vectors", deviceId: "dev_mac", epoch: 2, sealed: try p.str("selfSealed")))),
+                       try p.str("selfStatement"))
+
+        let r = try p.obj("record")
+        let collection = try r.str("collection"), id = try r.str("id"), hlc = try r.str("hlc"), data = try r.obj("data")
+        let proof = try XCTUnwrap(RecordProof(json: try p.obj("recordProof")))
+        let tombstone = try XCTUnwrap(RecordProof(json: try p.obj("tombstoneProof")))
+        XCTAssertEqual(Vault.recordProof(k, collection: collection, id: id, hlc: hlc, data: data), proof)
+        XCTAssertEqual(Vault.recordProof(k, collection: collection, id: id, hlc: hlc, data: .null), tombstone)
+        XCTAssertEqual(Vault.checkRecordProof(k, collection: collection, id: id, hlc: hlc, data: data, proof: proof), .ok)
+        XCTAssertEqual(Vault.checkRecordProof(k, collection: collection, id: id, hlc: hlc, data: .null, proof: proof), .bad)
+        XCTAssertEqual(Vault.checkRecordProof(k, collection: collection, id: id, hlc: hlc, data: data, proof: nil), .none)
+        XCTAssertEqual(Vault.checkRecordProof(k, collection: collection, id: id, hlc: hlc, data: data, proof: RecordProof(e: 9, m: proof.m)), .none)
+
+        let pk = try p.obj("profileWithKeys")
+        let device = try v.obj("deviceProfile")
+        var profile = try XCTUnwrap(DeviceProfile(json: try device.obj("profile")))
+        profile.edPub = try pk.str("edPub")
+        profile.encPub = try pk.str("encPub")
+        let sealed = try Vault.sealDeviceProfile(k, deviceId: "dev_mac", profile: profile, nonce: try b64u(pk["nonce"]?.stringValue))
+        XCTAssertEqual(sealed.jsonValue, try pk.obj("sealed"))
+        XCTAssertEqual(Vault.openDeviceProfile(k, deviceId: "dev_mac", sealed: sealed.jsonValue), profile)
+    }
+
+    func testAnchor() throws {
+        let k = Keyring.new(accountId: "acc_p", recoveryKey: Vault.newRecoveryKey())
+        let k2 = k.rotated()
+        XCTAssertTrue(KeyringAnchor(k).continues(k) && KeyringAnchor(k).continues(k2), "a rotation continues the key")
+        XCTAssertFalse(KeyringAnchor(k).continues(Keyring.new(accountId: "acc_p", recoveryKey: Vault.newRecoveryKey())))
+        XCTAssertFalse(KeyringAnchor(k2).continues(k), "a keyring that lost an epoch")
+    }
+
     func testDeviceProfiles() throws {
         let k = Keyring.new(accountId: "acc_p", recoveryKey: Vault.newRecoveryKey())
         let p = DeviceProfile(name: "Alice’s iPhone", platform: "ios")

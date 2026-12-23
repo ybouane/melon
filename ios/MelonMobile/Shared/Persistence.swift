@@ -23,7 +23,12 @@ final class JSONFile<Value: Codable> {
         guard let data = try? Data(contentsOf: url) else { return nil }
         let d = JSONDecoder()
         d.dateDecodingStrategy = .secondsSince1970
-        return try? d.decode(Value.self, from: data)
+        if let value = try? d.decode(Value.self, from: data) { return value }
+        // Kept aside: the next save writes over a file that didn't read back.
+        let copy = url.appendingPathExtension("corrupt")
+        try? FileManager.default.removeItem(at: copy)
+        try? FileManager.default.copyItem(at: url, to: copy)
+        return nil
     }
 
     /// Saves after a short delay; a newer value replaces a pending one.

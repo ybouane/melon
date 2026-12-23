@@ -45,6 +45,12 @@ struct VaultInfo: Equatable, Sendable {
     var requests: [VaultKeyRequest]
     /// Who holds the current key, with each envelope's signed statement parts (only listed for holders).
     var holders: [VaultHolder]
+    /// No vault now, but the account had one.
+    var hadVault = false
+    /// Whether this phone's envelope lets it manage the vault (nil: an older service).
+    var trusted: Bool?
+    /// The registered authority public key (b64u).
+    var authority: String?
 
     init(epoch: Int?, envelope: VaultEnvelope?, hasRecovery: Bool = false, requests: [VaultKeyRequest] = [], holders: [VaultHolder] = []) {
         self.epoch = epoch
@@ -60,6 +66,9 @@ struct VaultInfo: Equatable, Sendable {
         hasRecovery = j["hasRecovery"]?.bool ?? false
         requests = (j["requests"]?.array ?? []).compactMap(VaultKeyRequest.init)
         holders = (j["holders"]?.array ?? []).compactMap(VaultHolder.init)
+        hadVault = j["hadVault"]?.bool ?? false
+        trusted = j["trusted"]?.bool
+        authority = j["authority"]?["publicKey"]?.string
     }
 }
 
@@ -127,6 +136,14 @@ struct VaultKeyRequest: Equatable, Sendable {
     var requestedAt: Double
     /// The requester's name and platform, HPKE-sealed by it to this device.
     var profile: String?
+    /// The requester's signature binding `encPublicKey` to it (nil: an older build).
+    var encSig: String?
+
+    /// false: a signature that doesn't check out. The request is then not shown and never approved.
+    func keysAuthentic(accountId: String) -> Bool {
+        guard let encSig else { return true }
+        return VaultSync.deviceKeySigned(accountId: accountId, deviceId: deviceId, publicKey: publicKey, encPublicKey: encPublicKey, encSig: encSig)
+    }
 
     init?(_ j: JSON) {
         guard let id = j["deviceId"]?.string else { return nil }
@@ -137,6 +154,7 @@ struct VaultKeyRequest: Equatable, Sendable {
         encPublicKey = j["encPublicKey"]?.string
         requestedAt = j["requestedAt"]?.number ?? 0
         profile = j["profile"]?.string
+        encSig = j["encSig"]?.string
     }
 
     /// With the name and platform from the profile sealed to this device (`to`), when it opens.
@@ -248,6 +266,40 @@ enum VaultSync {
         return k
     }
 
+    // MARK: Device keys
+
+    static func deviceKeySigned(accountId: String, deviceId: String, publicKey: String?, encPublicKey: String?, encSig: String) -> Bool {
+        guard let encPublicKey, let raw = publicKey.flatMap(MelonVault.B64U.decode),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
+              let sig = MelonVault.B64U.decode(encSig) else { return false }
+        return key.isValidSignature(sig, for: Vault.deviceKeyStatement(accountId: accountId, deviceId: deviceId, encPublicKey: encPublicKey))
+    }
+
+    /// The X25519 key a rotation may seal the new key to for one device of `GET /v1/account`, or nil: the key in its
+    /// profile sealed at the current epoch; else the one this phone approved or sealed to before (it mustn't have
+    /// changed); else the listed one, unless its signature is wrong.
+    static func rotationKey(accountId: String, device d: JSON, sealed: DeviceProfile?, pin: DevicePin?) -> String? {
+        if let enc = sealed?.encPub { return enc }
+        guard let id = d["id"]?.string, let enc = d["encPublicKey"]?.string, !enc.isEmpty else { return nil }
+        if let pin { return pin.enc == enc && pin.ed == d["publicKey"]?.string ? enc : nil }
+        if let sig = d["encSig"]?.string,
+           !deviceKeySigned(accountId: accountId, deviceId: id, publicKey: d["publicKey"]?.string, encPublicKey: enc, encSig: sig) { return nil }
+        return enc
+    }
+
+    // MARK: Record proofs
+
+    static func proof(_ k: Keyring, collection: String, id: String, hlc: String, data: JSON) -> JSON {
+        Vault.recordProof(k, collection: collection, id: id, hlc: hlc, data: data.vaultValue).map { JSON($0.jsonValue) } ?? .null
+    }
+
+    /// `record` as the service sent it (`collection`, `id`, `hlc`, `data`, `proof`).
+    static func checkProof(_ k: Keyring, _ record: JSON) -> RecordProofCheck {
+        guard let c = record["collection"]?.string, let id = record["id"]?.string, let hlc = record["hlc"]?.string else { return .none }
+        return Vault.checkRecordProof(k, collection: c, id: id, hlc: hlc, data: (record["data"] ?? .null).vaultValue,
+                                      proof: record["proof"].flatMap { RecordProof(json: $0.vaultValue) })
+    }
+
     // MARK: Verified holders
 
     /// `"melon-envelope/1\n" ‖ canon({ accountId, deviceId, epoch, sealedHash, issuer })`.
@@ -312,11 +364,20 @@ enum VaultSync {
     }
 }
 
+/// Another device's keys as this phone approved or sealed to them: a key that changes afterwards gets nothing.
+struct DevicePin: Codable, Equatable, Sendable {
+    var ed: String
+    var enc: String
+}
+
 enum VaultSyncError: Error, Equatable, LocalizedError {
     case badDeviceKey, unknownIssuer, badSignature, badEnvelope, refused, badRecovery, noRecovery
+    /// The key offered isn't the one this phone held (or a rotation of it). `id`: its anchor's.
+    case changed(id: String)
 
     var errorDescription: String? {
         switch self {
+        case .changed: "Sync was reset on another device."
         case .badDeviceKey: "That device's keys aren't registered."
         case .unknownIssuer: "The key came from a device that isn't on your account."
         case .badSignature: "The key's signature doesn't check out, so Melon didn't use it."
