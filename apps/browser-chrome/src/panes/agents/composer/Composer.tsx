@@ -155,8 +155,17 @@ function useMenus(props: Pick<ComposerProps, "slashCommands" | "searchFiles">) {
 
 function MenuView(props: { menu: MenuState; onPick: (i: number) => void; onHover: (i: number) => void }): ReactNode {
   const { menu } = props;
+  const list = useRef<HTMLDivElement>(null);
+  // The arrows move the highlight past what's visible: the list follows it. A row under the pointer is already in view.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    // The first row shows the group's label above it too.
+    if (menu.sel === 0) el.scrollTop = 0;
+    else el.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [menu.sel, menu.items]);
   return (
-    <div className="ag-suggest mln-pop" role="listbox" aria-label={menu.kind === "slash" ? "Commands" : "Files"}>
+    <div ref={list} className="ag-suggest mln-pop" role="listbox" aria-label={menu.kind === "slash" ? "Commands" : "Files"}>
       {menu.kind === "mention" && <div className="mln-pop__label">Files</div>}
       {menu.kind === "slash" &&
         menu.items.map((s, i) => (
@@ -165,7 +174,7 @@ function MenuView(props: { menu: MenuState; onPick: (i: number) => void; onHover
             role="option"
             aria-selected={i === menu.sel}
             className={`mln-pop__item ${i === menu.sel ? "is-active" : ""}`}
-            onMouseEnter={() => props.onHover(i)}
+            onMouseMove={() => i !== menu.sel && props.onHover(i)}
             onMouseDown={(e) => {
               e.preventDefault();
               props.onPick(i);
@@ -182,7 +191,7 @@ function MenuView(props: { menu: MenuState; onPick: (i: number) => void; onHover
             role="option"
             aria-selected={i === menu.sel}
             className={`mln-pop__item ${i === menu.sel ? "is-active" : ""}`}
-            onMouseEnter={() => props.onHover(i)}
+            onMouseMove={() => i !== menu.sel && props.onHover(i)}
             onMouseDown={(e) => {
               e.preventDefault();
               props.onPick(i);

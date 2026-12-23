@@ -178,6 +178,18 @@ describe("the composer component", () => {
     expect(history.browsing).toBe(true);
   });
 
+  it("the arrows scroll the / menu to the highlighted command", () => {
+    const seen: string[] = [];
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      seen.push(this.textContent ?? "");
+    };
+    const { ref, key } = mount({ slashCommands: [{ cmd: "/a" }, { cmd: "/b" }, { cmd: "/c" }] });
+    act(() => ref.current!.setMarkdown("/"));
+    key("ArrowDown");
+    key("ArrowDown");
+    expect(seen.at(-1)).toBe("/c");
+  });
+
   it("Esc goes to the parent when no menu is open", () => {
     const onEscape = vi.fn(() => true);
     const { key } = mount({ onEscape });
