@@ -11,7 +11,7 @@
  * process lifetime only, never written to the remote disk).
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ALG = "aes-256-gcm";
@@ -21,6 +21,10 @@ function keyFile(home: string): string {
 }
 function blobFile(home: string): string {
   return join(home, "secrets.json");
+}
+/** The store as last saved, for when the store itself can't be read (a crash or a full disk damaged it). */
+function backupFile(home: string): string {
+  return blobFile(home) + ".bak";
 }
 /** Which master key the store was written with (a hash, never the key). */
 function keyIdFile(home: string): string {
@@ -57,6 +61,7 @@ const keyId = (home: string): string => createHash("sha256").update(masterKey(ho
  */
 export function secretsLocked(home: string): boolean {
   if (freshKey) return false;
+  if (loadBlob(home) === "damaged") return true;
   let stored: string | null = null;
   try {
     stored = readFileSync(keyIdFile(home), "utf8").trim() || null;
@@ -120,20 +125,60 @@ function decrypt(home: string, packed: string): string | null {
   }
 }
 
-function readBlob(home: string): Record<string, string> {
+/** One file of `name → sealed value`: null when there is none, "damaged" when it's there and isn't that. */
+function parseBlob(file: string): Record<string, string> | null | "damaged" {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(blobFile(home), "utf8")) as Record<string, string>;
-  } catch {
-    return {};
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? null : "damaged";
   }
+  try {
+    const v: unknown = JSON.parse(text);
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((s) => typeof s === "string")) return v as Record<string, string>;
+  } catch {
+    /* not JSON */
+  }
+  return "damaged";
+}
+
+/** The store, from its copy when it is damaged. "damaged": neither can be read, which is not the same as empty. */
+function loadBlob(home: string): Record<string, string> | "damaged" {
+  const main = parseBlob(blobFile(home));
+  if (main !== "damaged") return main ?? {};
+  const copy = parseBlob(backupFile(home));
+  return copy && copy !== "damaged" ? copy : "damaged";
+}
+
+function readBlob(home: string): Record<string, string> {
+  const blob = loadBlob(home);
+  return blob === "damaged" ? {} : blob;
+}
+
+/** Replaces `file` in one step, once the new text is on the disk: a crash or power cut leaves the old or the new. */
+function replaceFile(file: string, text: string): void {
+  const tmp = file + ".tmp";
+  const fd = openSync(tmp, "w", 0o600);
+  try {
+    writeFileSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, file);
 }
 
 function writeBlob(home: string, blob: Record<string, string>): void {
+  const damaged = parseBlob(blobFile(home)) === "damaged";
+  if (!freshKey && loadBlob(home) === "damaged")
+    throw new Error(`Melon's saved secrets can't be read (${blobFile(home)} is damaged): nothing was changed. Restore that file from a backup, or move it away to start over.`);
   if (secretsLocked(home)) throw new Error("Melon's secrets were saved with another key: nothing was changed (open Melon itself, or reset the keychain item)");
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  const tmp = blobFile(home) + ".tmp";
-  writeFileSync(tmp, JSON.stringify(blob), { mode: 0o600 });
-  renameSync(tmp, blobFile(home)); // atomic: a crash mid-write can't truncate the store
+  // The damaged file is kept beside the new one: what's in it may still be worth something.
+  if (damaged) renameSync(blobFile(home), `${blobFile(home)}.damaged-${Date.now()}`);
+  const text = JSON.stringify(blob);
+  replaceFile(blobFile(home), text);
+  replaceFile(backupFile(home), text); // after it, so a deleted secret leaves the copy too
   writeFileSync(keyIdFile(home), keyId(home), { mode: 0o600 });
   try {
     chmodSync(blobFile(home), 0o600);
