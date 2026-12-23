@@ -334,7 +334,8 @@ describe("readFileBlob", () => {
     const r = await readFileBlob(client, "s", "big.mov");
     expect(r.size).toBe(file.length);
     expect(calls.length).toBe(3);
-    expect(new Uint8Array(await r.blob.arrayBuffer())).toEqual(file);
+    // (Not toEqual: it takes 25 s on this many elements.)
+    expect(Buffer.from(await r.blob.arrayBuffer()).equals(file)).toBe(true);
   });
   it("stops at a limit (a type check reads only the start)", async () => {
     calls.length = 0;
