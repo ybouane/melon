@@ -105,12 +105,13 @@ export function parsePorcelainStatus(raw: string): GitStatus {
   if (tokens[i]?.startsWith("## ")) {
     // A repo with no commit yet reports "## No commits yet on main" / "## Initial commit on main" (older git).
     const head = tokens[i]!.slice(3).replace(/^(?:No commits yet on|Initial commit on) /, "");
-    const m = /^([^.\s]+)(?:\.\.\.(\S+))?(?:\s\[(.*)\])?/.exec(head);
+    const m = /^(\S+)(?:\s\[(.*)\])?/.exec(head);
     if (m) {
-      const name = m[1] ?? "";
+      // A name can have dots in it (release/1.2), never two in a row: the three are git's.
+      const [name = "", upstream] = m[1]!.split("...");
       out.branch = name && !head.includes("(no branch)") ? name : "(detached)";
-      out.upstream = m[2] ?? undefined;
-      const ab = m[3] ?? "";
+      out.upstream = upstream;
+      const ab = m[2] ?? "";
       const ahead = /ahead (\d+)/.exec(ab);
       const behind = /behind (\d+)/.exec(ab);
       out.ahead = ahead ? Number(ahead[1]) : 0;
