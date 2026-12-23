@@ -23,12 +23,16 @@ export function isLoopbackHostHeader(host: string | undefined): boolean {
   return !!host && LOOPBACK.has(hostnameOf(host));
 }
 
-/** Origins a loopback dev page legitimately has: http(s)://localhost|127.0.0.1|[::1][:port], or melon://. */
+/** Vite's port, and the next ones it takes when that is busy; or the ones named in MELON_DEV_ORIGIN_PORTS. */
+const devPorts = (): string[] => (process.env.MELON_DEV_ORIGIN_PORTS ?? "5173,5174,5175,5176,8787").split(",").map((p) => p.trim());
+
+/** Origins Melon's own dev page has: a loopback host on one of its ports, or melon://. Not any page on this computer:
+ *  the dev server of whatever project is being worked on is one too. */
 export function isTrustedDevOrigin(origin: string): boolean {
   try {
     const u = new URL(origin);
     if (u.protocol === "melon:") return true;
-    return (u.protocol === "http:" || u.protocol === "https:") && LOOPBACK.has(u.hostname.toLowerCase());
+    return (u.protocol === "http:" || u.protocol === "https:") && LOOPBACK.has(u.hostname.toLowerCase()) && [...devPorts(), process.env.MELON_PORT].includes(u.port);
   } catch {
     return false;
   }
@@ -45,6 +49,9 @@ export function tcpDenial(headers: Record<string, string | string[] | undefined>
   const origin = headers["origin"];
   const o = Array.isArray(origin) ? origin[0] : origin;
   if (o !== undefined && !isTrustedDevOrigin(o)) return "origin not allowed";
+  // An image or script tag sends no Origin, but the browser says the page asking is another site's.
+  const site = headers["sec-fetch-site"];
+  if (o === undefined && (site === "cross-site" || site === "same-site") && headers["sec-fetch-mode"] !== "navigate") return "origin not allowed";
   return null;
 }
 
