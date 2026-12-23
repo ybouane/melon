@@ -28,6 +28,8 @@ interface Props {
   addressBar?: "top" | "sidebar";
   /** The sidebar is hidden but still owns the toolbar. */
   hidden?: boolean;
+  /** Only the Spaces column shows; the window owns the toolbar, as with the sidebar hidden. */
+  railOnly?: boolean;
   /** Hidden, but floating in over the page while the pointer is on it (MainWindowController.swift:2342-2398). */
   floating?: boolean;
   /** The floating sidebar's own menu and hide-sidebar buttons (the window's stay where they are, hidden under it). */
@@ -995,7 +997,7 @@ export function Sidebar(props: Props) {
 
   // Hidden or floating, the toolbar belongs to the window's top strip whatever the address setting (the Mac's pane header shows
   // itself then); a floating sidebar with the address in the sidebar keeps its own copy, as a second SidebarView does there.
-  const collapsedNow = !!props.hidden || !!props.floating;
+  const collapsedNow = !!props.hidden || !!props.floating || !!props.railOnly;
   const targetSlot = props.addressBar === "sidebar" && !collapsedNow ? inner : props.slot;
   const ownToolbar = props.addressBar === "sidebar" && !!props.floating ? inner : null;
   const favColumns = favorites.length <= 4 ? Math.max(1, favorites.length) : [5, 6, 9].includes(favorites.length) ? 3 : 4;
@@ -1009,7 +1011,7 @@ export function Sidebar(props: Props) {
     <nav
       ref={nav}
       aria-label="Tabs and Spaces"
-      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}`}
+      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}${props.railOnly ? " rail-only" : ""}`}
       // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
       onMouseDown={props.floating ? dragWindow : undefined}
       onPointerLeave={(e) => {
@@ -1379,6 +1381,7 @@ export function Sidebar(props: Props) {
         <div className="sw-rail">
           <SpaceSwitcher
             vertical
+            compact={props.railOnly}
             spaces={props.spaces}
             current={space?.id}
             orbs={orbs}

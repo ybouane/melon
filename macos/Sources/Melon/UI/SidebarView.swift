@@ -142,6 +142,8 @@ struct SidebarView: View {
     var openCommandBar: (CommandBarMode) -> Void
     var onNewSpace: () -> Void
     var onToggleSidebar: () -> Void = {}
+    /// The copy that slides in over the page: always the whole sidebar.
+    var floating = false
     /// Full screen has no traffic lights, so the toggle moves to the left edge.
     @ObservedObject var chrome = WindowChromeState()
 
@@ -159,21 +161,86 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if spaceRail {
-                // The Spaces as a column down the left edge, under the traffic-light strip.
-                SpaceSwitcher(
-                    model: model, accentHex: spaceAccent, vertical: true,
-                    select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
-                    onNew: onNewSpace,
-                    browser: browser,
-                    edit: { editSpace($0) }, rename: { sp in sp.id == model.activeSpaceId ? startSpaceRename() : promptRenameSpace(sp) }, delete: { confirmDeleteSpace($0) })
-                    .padding(.top, Theme.chromeCenterY + 14 + 8).padding(.leading, 4).padding(.bottom, 8)
-                    .zIndex(1)
-            }
-            sidebarColumn
+        Group {
+            if chrome.railOnly && !floating && spaceRail { railOnlyBody } else { fullBody }
         }
+        // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
+        // + grain for the whole window, so the sidebar shares it seamlessly.
         .ignoresSafeArea(.container, edges: .top)
+        .environment(\.spaceAccentHex, spaceAccent)   // rows auto-adapt text contrast (§11)
+        .environment(\.tabPillNamespace, tabPillNS)
+    }
+
+    /// The top strip spans the whole sidebar, Spaces column included, so the toggle lines up with its left edge.
+    private var fullBody: some View {
+        VStack(spacing: 0) {
+            titleStrip
+            HStack(spacing: 0) {
+                if spaceRail {
+                    rail.padding(.top, 8).padding(.leading, ChromeMetrics.railInset).padding(.bottom, 8).zIndex(1)
+                }
+                sidebarColumn
+            }
+        }
+        // Esc ends a selection of several tabs (the key still goes on to whatever has focus).
+        .background(EscapeKeyWatcher(active: !browser.sidebarSelection.isEmpty) { browser.clearSidebarSelection() })
+    }
+
+    /// The sidebar hidden but for its Spaces. The toggle is the window's own (beside the traffic lights).
+    private var railOnlyBody: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: stripHeight + 8).background(WindowDragArea())
+            rail.padding(.top, 8).padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The Spaces as a column down the left edge, under the traffic-light strip.
+    private var rail: some View {
+        SpaceSwitcher(
+            model: model, accentHex: spaceAccent, vertical: true, compact: chrome.railOnly && !floating,
+            select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
+            onNew: onNewSpace,
+            browser: browser,
+            edit: { editSpace($0) },
+            // With no header to type in, a rename is asked for in a sheet.
+            rename: { sp in sp.id == model.activeSpaceId && (floating || !chrome.railOnly) ? startSpaceRename() : promptRenameSpace(sp) },
+            delete: { confirmDeleteSpace($0) })
+    }
+
+    /// Ends right under the toggle (centered on the traffic lights' line), so the Favorites start 44 points from the top
+    /// of the window, as in Arc, instead of a full address-row height down.
+    private var stripHeight: CGFloat { Theme.chromeCenterY + ChromeMetrics.sidebarButton / 2 - 8 }
+
+    /// Where the toggle starts in full screen: centred over the Spaces column, else on the favicons' left edge.
+    static func fullScreenToggleX(rail: Bool) -> CGFloat {
+        rail ? ChromeMetrics.railInset + (ChromeMetrics.railColumn - ChromeMetrics.sidebarButton) / 2 : Theme.chromeLeading
+    }
+
+    /// Traffic-light strip: everything here sits on the same line as the traffic lights and the pane headers.
+    private var titleStrip: some View {
+        HStack(spacing: 0) {
+            if chrome.fullScreen { Spacer().frame(width: Self.fullScreenToggleX(rail: spaceRail) - ChromeMetrics.edge) }
+            else if addressInSidebar { Spacer().frame(width: 72) } else { Spacer() }
+            Button(action: onToggleSidebar) {
+                Image(systemName: "sidebar.left").font(.system(size: ChromeMetrics.icon, weight: .medium))
+                    .foregroundStyle(Theme.frameText(spaceAccent).opacity(0.75))
+                    .frame(width: ChromeMetrics.sidebarButton, height: ChromeMetrics.sidebarButton).contentShape(Rectangle())
+            }
+            .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
+            .help("Hide Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Hide Sidebar")
+            // Downloads, right beside the toggle (Windows / Linux put it on the toggle's left).
+            SidebarDownloadsButton(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
+            if chrome.fullScreen && !addressInSidebar { Spacer() }
+            if addressInSidebar {
+                Spacer(minLength: 0)
+                // Back/forward/reload are buttons, not title bar: a press on one, enabled or not, never moves the window.
+                SidebarNavCluster(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
+            }
+        }
+        .frame(height: stripHeight, alignment: .bottom)
+        .padding(.horizontal, ChromeMetrics.edge).padding(.top, 8)
+        .background(WindowDragArea())
     }
 
     /// The Space switcher is a left-edge column (the setting), not the bottom row; not in a private window (no Spaces).
@@ -185,32 +252,6 @@ struct SidebarView: View {
         // tab list. GeometryReader gives us the total height to cap the pinned zone at 50%.
         GeometryReader { geo in
             VStack(spacing: 0) {
-                // Traffic-light strip: everything here sits on the same line as the traffic lights and the pane headers.
-                HStack(spacing: 0) {
-                    if chrome.fullScreen { Spacer().frame(width: 8) }
-                    else if addressInSidebar { Spacer().frame(width: 72) } else { Spacer() }
-                    Button(action: onToggleSidebar) {
-                        Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Theme.frameText(spaceAccent).opacity(0.75))
-                            .frame(width: 28, height: 28).contentShape(Rectangle())
-                    }
-                    .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
-                    .help("Hide Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Hide Sidebar")
-                    // Downloads, right beside the toggle (Windows / Linux put it on the toggle's left).
-                    SidebarDownloadsButton(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
-                    if chrome.fullScreen && !addressInSidebar { Spacer() }
-                    if addressInSidebar {
-                        Spacer(minLength: 0)
-                        // Back/forward/reload are buttons, not title bar: a press on one, enabled or not, never moves the window.
-                        SidebarNavCluster(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
-                    }
-                }
-                // Ends right under the toggle (centered on the traffic lights' line), so the Favorites start 44 points
-                // from the top of the window, as in Arc, instead of a full address-row height down.
-                .frame(height: Theme.chromeCenterY + 14 - 8, alignment: .bottom)
-                .padding(.horizontal, 8).padding(.top, 8)
-                .background(WindowDragArea())
-
                 if addressInSidebar {
                     SidebarAddressField(browser: browser, accentHex: spaceAccent,
                                         open: { openCommandBar($0) })
@@ -240,13 +281,6 @@ struct SidebarView: View {
                 }
             }
         }
-        // Transparent: the SeamlessSplitView behind every pane paints ONE continuous space-color frame
-        // + grain for the whole window, so the sidebar shares it seamlessly.
-        .ignoresSafeArea(.container, edges: .top)
-        .environment(\.spaceAccentHex, spaceAccent)   // rows auto-adapt text contrast (§11)
-        .environment(\.tabPillNamespace, tabPillNS)
-        // Esc ends a selection of several tabs (the key still goes on to whatever has focus).
-        .background(EscapeKeyWatcher(active: !browser.sidebarSelection.isEmpty) { browser.clearSidebarSelection() })
         .frame(minWidth: 230)
     }
 
@@ -1511,6 +1545,8 @@ private struct SpaceSwitcher: View {
     var accentHex: String?
     /// A column down the sidebar's left edge instead of the row along its bottom.
     var vertical = false
+    /// The column is all the sidebar shows: no room beside a tile for the name bubble, so the system tooltip names it.
+    var compact = false
     var select: (String) -> Void
     var onNew: () -> Void
     @ObservedObject var browser: BrowserModel
@@ -1520,6 +1556,8 @@ private struct SpaceSwitcher: View {
     var delete: (Space) -> Void
 
     private let slot: CGFloat = 38
+    private static let railTile: CGFloat = 34
+    private static let railGap: CGFloat = 8
     /// With many Spaces the tiles shrink down to this before the row starts scrolling.
     private let minSlot: CGFloat = 30
     /// The least room between two tiles, so the row never looks packed (and a tile's badges have room).
@@ -1554,12 +1592,34 @@ private struct SpaceSwitcher: View {
     /// The left-edge column: tiles stacked top to bottom (scrolling when there are many), New Space under them.
     private var verticalBody: some View {
         VStack(spacing: 4) {
-            ScrollView(.vertical, showsIndicators: false) {
-                row(model.spaces, gap: 8, size: 34).padding(.vertical, 6).padding(.horizontal, 4)
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        row(model.spaces, gap: Self.railGap, size: Self.railTile)
+                            .padding(.vertical, 6).padding(.horizontal, 4)
+                            .frame(maxWidth: .infinity)
+                            .background(EnclosingScrollViewFinder { sv in
+                                scroller.vertical = true
+                                scroller.attach(sv) { start, end in
+                                    if start != atStart || end != atEnd {
+                                        Motion.with(.easeOut(duration: 0.15)) { atStart = start; atEnd = end }
+                                    }
+                                }
+                            })
+                    }
+                    // Past what fits, it fades at the cut edges and keeps the current Space in view, like the row.
+                    .mask(edgeFade(length: geo.size.height, leading: !atStart, trailing: !atEnd, axis: .vertical))
+                    .onAppear { proxy.scrollTo(model.activeSpaceId) }
+                    .onChange(of: model.activeSpaceId) { id in
+                        guard let i = model.spaces.firstIndex(where: { $0.id == id }) else { return }
+                        let center = 6 + CGFloat(i) * (Self.railTile + Self.railGap) + Self.railTile / 2
+                        if !scroller.glide(toCenter: center, animated: !A11y.reduceMotion) { proxy.scrollTo(id) }
+                    }
+                }
             }
-            newSpaceButton.frame(width: 34, height: 34)
+            newSpaceButton.frame(width: Self.railTile, height: Self.railTile)
         }
-        .frame(width: 46)
+        .frame(width: ChromeMetrics.railColumn)
         .background(PanelAnchorReader(anchor: archiveAnchor))
         .overlayPreferenceValue(SpaceTileAnchors.self) { anchors in
             GeometryReader { proxy in
@@ -1621,7 +1681,7 @@ private struct SpaceSwitcher: View {
                             }
                             .coordinateSpace(name: "spaceSwitcherScroll")
                             // Fade only the side that has more Spaces to scroll to.
-                            .mask(edgeFade(width: shown, left: !atStart, right: !atEnd))
+                            .mask(edgeFade(length: shown, leading: !atStart, trailing: !atEnd))
                             // The mask covers the room above and below the tiles too, so badges aren't cut off.
                             .padding(.vertical, -6)
 
@@ -1643,7 +1703,7 @@ private struct SpaceSwitcher: View {
                             .frame(width: full)
                             .padding(.vertical, 6)
                             .frame(width: shown, alignment: .leading)
-                            .mask(edgeFade(width: shown, left: false, right: switcherHovered))
+                            .mask(edgeFade(length: shown, leading: false, trailing: switcherHovered))
                             .padding(.vertical, -6)
                     }
                 }
@@ -1719,7 +1779,8 @@ private struct SpaceSwitcher: View {
                           remote: space.folder?.ssh != nil,
                           conn: model.remoteConn[space.id]?.state,
                           accentHex: accentHex,
-                          onHover: { hoverChanged(space.id, $0) })
+                          onHover: { if !compact { hoverChanged(space.id, $0) } })
+                    .help(compact ? space.name : "")
                     .id(space.id)
                     // A tile's badges stick out past its corner: keep them above the next tile.
                     .zIndex(!badges.badge(space: space.id).isEmpty || space.folder?.ssh != nil ? 1 : 0)
@@ -1784,13 +1845,13 @@ private struct SpaceSwitcher: View {
     }
 
     /// A mask that fades the row out over `fadeW` at a cut edge instead of clipping it hard.
-    private func edgeFade(width: CGFloat, left: Bool, right: Bool) -> some View {
-        let f = min(0.45, fadeW / max(width, 1))
-        return LinearGradient(stops: [.init(color: left ? .clear : .black, location: 0),
+    private func edgeFade(length: CGFloat, leading: Bool, trailing: Bool, axis: Axis = .horizontal) -> some View {
+        let f = min(0.45, fadeW / max(length, 1))
+        return LinearGradient(stops: [.init(color: leading ? .clear : .black, location: 0),
                                       .init(color: .black, location: f),
                                       .init(color: .black, location: 1 - f),
-                                      .init(color: right ? .clear : .black, location: 1)],
-                              startPoint: .leading, endPoint: .trailing)
+                                      .init(color: trailing ? .clear : .black, location: 1)],
+                              startPoint: axis == .horizontal ? .leading : .top, endPoint: axis == .horizontal ? .trailing : .bottom)
     }
 
     private func showArchive() {
@@ -3819,7 +3880,6 @@ private struct SplitFocusGlyph: View {
 private struct SidebarAddressField: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var browser: BrowserModel
-    @ObservedObject private var inset = ChromeInset.shared
     var accentHex: String?
     var open: (CommandBarMode) -> Void
     @State private var hover = false
@@ -4510,19 +4570,21 @@ enum SidebarDevRender {
 /** Scrolls the Space switcher's row with an animation: SwiftUI's ScrollViewReader jumps on macOS. */
 final class SwitcherScroller {
     weak var view: NSScrollView?
-    private var observer: NSObjectProtocol?
+    /// The rail's column rather than the bottom row.
+    var vertical = false
+    private var observers: [NSObjectProtocol] = []
     private var onEdges: ((Bool, Bool) -> Void)?
     private var wheelMonitor: Any?
 
     deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observers.forEach(NotificationCenter.default.removeObserver)
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
     }
 
     /// A vertical turn of the wheel (or vertical swipe) over the row scrolls it sideways; AppKit only does that with ⇧.
     /// Sideways scrolls are the scroll view's own.
     private func wheel(_ e: NSEvent) -> Bool {
-        guard let sv = view, let doc = sv.documentView, let window = sv.window, e.window === window,
+        guard !vertical, let sv = view, let doc = sv.documentView, let window = sv.window, e.window === window,
               !sv.isHiddenOrHasHiddenAncestor, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX),
               !e.modifierFlags.contains(.control),
               sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return false }
@@ -4548,20 +4610,34 @@ final class SwitcherScroller {
             }
         }
         if view !== sv {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observers.forEach(NotificationCenter.default.removeObserver)
             view = sv
             sv.contentView.postsBoundsChangedNotifications = true
-            observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: sv.contentView, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reportEdges() }
+            // The frames too: a window resize or a new Space changes what fits without any scrolling.
+            sv.contentView.postsFrameChangedNotifications = true
+            sv.documentView?.postsFrameChangedNotifications = true
+            let watched: [(NSNotification.Name, NSView?)] = [(NSView.boundsDidChangeNotification, sv.contentView),
+                                                            (NSView.frameDidChangeNotification, sv.contentView),
+                                                            (NSView.frameDidChangeNotification, sv.documentView)]
+            observers = watched.compactMap { name, object in
+                object.map { NotificationCenter.default.addObserver(forName: name, object: $0, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reportEdges() }
+                } }
             }
         }
-        reportEdges()
+        // After this layout pass: the report sets SwiftUI state.
+        DispatchQueue.main.async { [weak self] in self?.reportEdges() }
     }
 
     private func reportEdges() {
         guard let sv = view, let doc = sv.documentView else { return }
-        let x = sv.contentView.bounds.origin.x, w = sv.contentView.bounds.width
-        onEdges?(x <= 1, x + w >= doc.frame.width - 1)
+        let clip = sv.contentView.bounds
+        if vertical {
+            let y = doc.isFlipped ? clip.origin.y : doc.frame.height - clip.maxY
+            onEdges?(y <= 1, y + clip.height >= doc.frame.height - 1)
+        } else {
+            onEdges?(clip.origin.x <= 1, clip.maxX >= doc.frame.width - 1)
+        }
     }
 
     /// Bring `x` (in the row's content) to the middle of the visible part, gliding there. False when there's no scroll view.
@@ -4569,9 +4645,10 @@ final class SwitcherScroller {
     func glide(toCenter x: CGFloat, animated: Bool) -> Bool {
         guard let sv = view, let doc = sv.documentView else { return false }
         let clip = sv.contentView
-        let maxX = max(0, doc.frame.width - clip.bounds.width)
-        let target = NSPoint(x: min(max(0, x - clip.bounds.width / 2), maxX), y: clip.bounds.origin.y)
-        guard abs(target.x - clip.bounds.origin.x) > 0.5 else { return true }
+        let along = { (size: CGSize) in self.vertical ? size.height : size.width }
+        let to = min(max(0, x - along(clip.bounds.size) / 2), max(0, along(doc.frame.size) - along(clip.bounds.size)))
+        let target = vertical ? NSPoint(x: clip.bounds.origin.x, y: to) : NSPoint(x: to, y: clip.bounds.origin.y)
+        guard abs(target.x - clip.bounds.origin.x) > 0.5 || abs(target.y - clip.bounds.origin.y) > 0.5 else { return true }
         if !animated {
             clip.setBoundsOrigin(target)
             sv.reflectScrolledClipView(clip)

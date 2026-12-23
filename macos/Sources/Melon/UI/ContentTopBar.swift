@@ -5,23 +5,27 @@ import SwiftUI
 /// floating widget). Every pane has its own — so a 2-pane split shows two address bars. The focused
 /// pane also shows the action cluster (CWS add / extensions / split menu); a split pane also
 /// shows a close-pane control. Back/forward expose the full session history on right-click (§5).
-/// Extra leading space the left-most pane header reserves while the sidebar is hidden: the traffic lights and the
-/// "Show Sidebar" button then sit over the content area's top-left, and the nav cluster must start after them.
+/// What the window's sidebar leaves for the pane headers to work around, one per window. While the sidebar is hidden the
+/// traffic lights and the "Show Sidebar" button can sit over the content's top-left, and a header there starts after them.
 @MainActor
-final class ChromeInset: ObservableObject {
-    static let shared = ChromeInset()
-    @Published var leading: CGFloat = 0
+final class ChromeInset {
+    /// The sidebar isn't docked (only the Spaces column, or nothing), so the headers carry the controls.
+    var sidebarHidden = false
+    /// Where the overlaid toggle ends, in window points from the left; 0 while the sidebar is docked.
+    var toggleEnd: CGFloat = 0
 }
 
 struct PaneHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
-    @ObservedObject private var inset = ChromeInset.shared
     let tabId: UUID
     var openCommandBar: () -> Void
     /// Set by the hosting PaneView: true when this pane is one of 2+ in a split (shows the close-pane
     /// control + keeps the focus affordance meaningful).
     var split = false
+    /// Set by the hosting PaneView: the sidebar isn't docked, and the room to leave before the first control.
+    var sidebarHidden = false
+    var leadingInset: CGFloat = 0
 
     @State private var capsuleHover = false
 
@@ -29,7 +33,7 @@ struct PaneHeader: View {
     private var focused: Bool { browser.activeTabId == tabId }
     private var accent: String? { browser.accentHex }
     /// The sidebar carries back/forward/reload, unless it's hidden (the header then has to).
-    private var navInSidebar: Bool { Theme.look.address == .sidebar && inset.leading == 0 }
+    private var navInSidebar: Bool { Theme.look.address == .sidebar && !sidebarHidden }
     /// With the address in the sidebar, a split pane's header is only a label saying what's in the pane. The sidebar
     /// field follows the focused pane, so clicking an unfocused label focuses it first, and then the field speaks for it.
     private var labelOnly: Bool { navInSidebar }
@@ -43,9 +47,7 @@ struct PaneHeader: View {
                 // them into the control-center button (back/forward/reload move into its popover). The pill +
                 // controls button always stay.
                 let compact = geo.size.width < 322
-                // Only the pane touching the window's left edge needs to clear the traffic lights / sidebar toggle.
-                let leadingInset = geo.frame(in: .global).minX < 24 ? inset.leading : 0
-                HStack(spacing: 1) {
+                HStack(spacing: ChromeMetrics.spacing) {
                     if focused && !compact && !navInSidebar {
                         backForward(forward: false)
                         backForward(forward: true)
@@ -77,9 +79,12 @@ struct PaneHeader: View {
                     }
                     if split { splitPaneMenu }
                 }
-                .padding(.leading, 8 + leadingInset)
-                .padding(.trailing, 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, ChromeMetrics.edge + leadingInset)
+                .padding(.trailing, ChromeMetrics.edge)
+                // The header's own height, not the buttons': in the 26pt label row the 30pt split button would otherwise
+                // stretch the row and drop it below the traffic lights' line.
+                .frame(maxWidth: .infinity)
+                .frame(height: geo.size.height)
             }
         }
         .frame(maxHeight: .infinity)
@@ -278,14 +283,34 @@ struct PaneHeader: View {
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
-            Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium))
-                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accent).opacity(0.82))
-                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accent))
+            ChromeMenuLabel(icon: "square.split.2x2", size: ChromeMetrics.splitIcon, accentHex: accent)
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark).frame(width: 30)
+        .chromeMenu(accentHex: accent)
         .help("Split options")
         .accessibilityLabel("Split options")
+    }
+}
+
+/// A header menu's button face: the same box, glyph and hover plate as the plain buttons beside it.
+struct ChromeMenuLabel: View {
+    let icon: String
+    var size: CGFloat = ChromeMetrics.icon
+    var accentHex: String?
+    var body: some View {
+        Image(systemName: icon).font(.system(size: size, weight: .medium))
+            .frame(width: ChromeMetrics.button, height: ChromeMetrics.button)
+            .foregroundStyle(Theme.frameText(accentHex).opacity(0.82))
+            .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accentHex))
+    }
+}
+
+extension View {
+    /// A header `Menu` laid out as a plain button. The borderless menu style is a popup button, which sets its label off
+    /// centre, so its gaps never matched the buttons next to it.
+    func chromeMenu(accentHex: String?) -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .colorScheme(Theme.frameIsLight(accentHex) ? .light : .dark)
+            .fixedSize()
     }
 }
 
@@ -298,13 +323,9 @@ struct SplitMenuButton: View {
         Menu {
             directionalSplits(for: tabId, browser: browser)
         } label: {
-            Image(systemName: "rectangle.split.2x1").font(.system(size: 13))
-                .frame(width: 30, height: 30).foregroundStyle(Theme.frameText(accentHex).opacity(0.8))
-                .contentShape(Rectangle()).modifier(ChromeHover(accentHex: accentHex))
+            ChromeMenuLabel(icon: "rectangle.split.2x1", size: ChromeMetrics.splitIcon, accentHex: accentHex)
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .colorScheme(Theme.frameIsLight(accentHex) ? .light : .dark)   // a Menu label inks itself from the scheme, not foregroundStyle
-        .frame(width: 30)
+        .chromeMenu(accentHex: accentHex)
         .help("Split View")
         .accessibilityLabel("Split View")
     }
@@ -330,9 +351,10 @@ struct SplitMenuButton: View {
 struct ToolHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
-    @ObservedObject private var inset = ChromeInset.shared
     let tabId: UUID
     var split = false
+    var sidebarHidden = false
+    var leadingInset: CGFloat = 0
 
     private var info: TabInfo? { browser.info(tabId) }
     private var accent: String? { browser.accentHex }
@@ -346,15 +368,14 @@ struct ToolHeader: View {
         return (t.isEmpty || t == "Melon") ? (PaneHeader.toolName(for: info?.url ?? "") ?? kind.capitalized) : t
     }
     /// The sidebar field carries this pane's controls when it's focused, so the header stays a plain label.
-    private var labelOnly: Bool { Theme.look.address == .sidebar && inset.leading == 0 }
+    private var labelOnly: Bool { Theme.look.address == .sidebar && !sidebarHidden }
 
     private var focused: Bool { browser.activeTabId == tabId }
 
     var body: some View {
         // Just the tool title row — the window-drag strip is a separate band above it (owned by PaneView).
         GeometryReader { geo in
-            // Only the pane touching the window's left edge needs to clear the traffic lights / sidebar toggle.
-            toolRow.padding(.leading, geo.frame(in: .global).minX < 24 ? inset.leading : 0)
+            toolRow.padding(.leading, leadingInset).frame(height: geo.size.height)
         }
             .frame(maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .top)
@@ -370,18 +391,21 @@ struct ToolHeader: View {
             Text(title).font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(focused ? Theme.frameText(accent) : Theme.frameTextFaint(accent))
                 .lineLimit(1)
-            Spacer(minLength: 8)
-            if focused && !labelOnly {
-                // The editor's Save lives in this native title bar (the web pane has none) — calls the
-                // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
-                if toolKind == "editor" { EditorSaveButton(browser: browser, tabId: tabId, accentHex: accent) }
-                // Zoom + screenshot + record collapse into a control-center panel (matching the web-tab
-                // controls button), instead of crowding the title bar.
-                ToolControlsButton(browser: browser, tabId: tabId, accentHex: accent)
+            Spacer(minLength: 0)
+            // The buttons sit as close as a web pane header's.
+            HStack(spacing: ChromeMetrics.spacing) {
+                if focused && !labelOnly {
+                    // The editor's Save lives in this native title bar (the web pane has none) — calls the
+                    // page's window.__melonSave hook; highlighted while the document is dirty (title shows "•").
+                    if toolKind == "editor" { EditorSaveButton(browser: browser, tabId: tabId, accentHex: accent) }
+                    // Zoom + screenshot + record collapse into a control-center panel (matching the web-tab
+                    // controls button), instead of crowding the title bar.
+                    ToolControlsButton(browser: browser, tabId: tabId, accentHex: accent)
+                }
+                if split { toolSplitMenu }
             }
-            if split { toolSplitMenu }
         }
-        .padding(.horizontal, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, ChromeMetrics.edge).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var toolSplitMenu: some View {
@@ -391,11 +415,9 @@ struct ToolHeader: View {
             Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
             Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
         } label: {
-            Image(systemName: "square.split.2x2").font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                .foregroundStyle(Theme.frameText(accent).opacity(0.82)).contentShape(Rectangle())
+            ChromeMenuLabel(icon: "square.split.2x2", size: ChromeMetrics.splitIcon, accentHex: accent)
         }
-        .buttonStyle(.plain).menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .colorScheme(Theme.frameIsLight(accent) ? .light : .dark).frame(width: 30)
+        .chromeMenu(accentHex: accent)
         .help("Split options")
         .accessibilityLabel("Split options")
     }

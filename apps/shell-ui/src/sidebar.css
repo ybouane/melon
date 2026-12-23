@@ -1378,3 +1378,34 @@
 .sidebar .sw-new-v:not(:disabled):hover {
   background: var(--hover);
 }
+
+/* MARK: The sidebar toggle's middle state: only the Spaces column (MainWindowController.SidebarState.rail) */
+
+.sidebar.rail.rail-only {
+  width: 50px;
+  padding: 0;
+}
+.sidebar.rail-only > :not(.sw-rail) {
+  display: none;
+}
+.shell.collapsed.rail-only {
+  grid-template-columns: 50px 1fr;
+}
+.shell.collapsed.rail-only main {
+  grid-column: 2;
+  margin-left: 0;
+}
+/* The menu and sidebar buttons (8..70) reach past the column: the toolbar starts after them, as with nothing there. */
+.shell.collapsed.rail-only .titlebar {
+  grid-column: 2;
+  padding-left: 16px;
+}
+.shell.collapsed.rail-only.dl .titlebar {
+  padding-left: 48px;
+}
+.shell.collapsed.rail-only.wb-left .titlebar {
+  padding-left: calc(16px + var(--wb-left-w, 100px));
+}
+.shell.collapsed.rail-only.wb-left.dl .titlebar {
+  padding-left: calc(48px + var(--wb-left-w, 100px));
+}

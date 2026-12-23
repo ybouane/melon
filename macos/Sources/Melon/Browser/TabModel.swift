@@ -384,6 +384,9 @@ final class BrowserModel: ObservableObject {
     /// The tabs shown in the content area, in pane order (1…N). The focused
     /// pane is `activeTabId` (always one of these). Each pane has its OWN integrated header/address bar.
     @Published var paneOrder: [UUID] = []
+    /// The window's sidebar as the pane headers need it (set by MainWindowController).
+    let chromeInset = ChromeInset()
+
     /// Which way the panes are split: horizontal = side-by-side columns, vertical = stacked rows (Arc
     /// supports both, plus 3+ panes). Only meaningful when `paneOrder.count >= 2`.
     @Published var splitAxis: SplitAxis = .horizontal

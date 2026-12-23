@@ -3,6 +3,27 @@ import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
+/// The measurements every toolbar and sidebar-header control is laid out by, so the gaps between them match.
+enum ChromeMetrics {
+    /// The hit box of a pane header's icon button.
+    static let button: CGFloat = 30
+    /// The hit box of a button in the sidebar's top strip (narrower, so the row fits beside the traffic lights).
+    static let sidebarButton: CGFloat = 28
+    /// Between a header's neighbouring buttons, and between a button and the address field.
+    static let spacing: CGFloat = 1
+    /// The inset at either end of a header or sidebar strip.
+    static let edge: CGFloat = 8
+    static let icon: CGFloat = 13
+    /// The split glyph is much wider than the arrows at the same size; a point smaller, its gap to the address field
+    /// reads the same as Reload's on the other side.
+    static let splitIcon: CGFloat = 12
+    /// The Spaces column (Settings ▸ Appearance ▸ Switcher position ▸ Left): its width and its inset from the window edge.
+    static let railColumn: CGFloat = 46
+    static let railInset: CGFloat = 4
+    /// The sidebar's width when only that column shows.
+    static let railWidth: CGFloat = railColumn + railInset * 2
+}
+
 /// Shared visual language for the native chrome — tuned to match the Arc browser:
 /// a neutral near-black sidebar, very low-contrast text, soft translucent active pills, and a
 /// floating rounded content card.

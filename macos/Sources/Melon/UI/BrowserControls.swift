@@ -857,11 +857,9 @@ struct LegacyControlsMenu: View {
             Divider()
             Button("Developer Tools") { browser.hostView?.toggleDevTools(for: tabId) }
         } label: {
-            Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.frameText(accentHex).opacity(0.82))
+            ChromeMenuLabel(icon: "slider.horizontal.3", accentHex: accentHex)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .frame(width: 30, height: 30)
+        .chromeMenu(accentHex: accentHex)
         .help("Controls")
     }
 }

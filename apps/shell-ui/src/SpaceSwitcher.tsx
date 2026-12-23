@@ -18,6 +18,8 @@ import { accent2Of, accentOf, type Space } from "./spaces.js";
 /** The tile's full size, the least it shrinks to before scrolling, the least gap, New Space's width, the fade. */
 const SLOT = 38;
 const MIN_SLOT = 30;
+/** The column's gap between tiles (sidebar.css .sw-col). */
+const COLUMN_GAP = 8;
 const MIN_GAP = 6;
 const PLUS_W = 30;
 const FADE_W = 22;
@@ -39,6 +41,8 @@ interface Props {
   dropTab(tab: string, space: string): void;
   /** The order the switcher was dragged into (persisted by the caller). */
   reorder?(ids: string[]): void;
+  /** The column is all the sidebar shows: no room beside a tile for the name bubble, so the system tooltip names it. */
+  compact?: boolean;
 }
 
 const hasIcon = (s: Space) => !!s.icon && (!s.icon.startsWith("img:") || !!imageIconURL(s.icon));
@@ -71,7 +75,8 @@ export function SpaceSwitcher(props: Props) {
     const el = box.current!;
     const wheel = (e: WheelEvent) => {
       const s = scroller.current;
-      if (e.ctrlKey || !s) return;
+      // The column scrolls by itself.
+      if (e.ctrlKey || !s || props.vertical) return;
       const delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : SLOT);
       if (!delta) return;
       e.preventDefault();
@@ -86,7 +91,8 @@ export function SpaceSwitcher(props: Props) {
   const avail = Math.max(SLOT, full - 12);
   const size = props.vertical ? 34 : n > 0 ? Math.min(SLOT, Math.max(MIN_SLOT, (avail - Math.max(0, n - 1) * MIN_GAP) / n)) : SLOT;
   const gap = n > 1 ? Math.min(14, Math.max(MIN_GAP, (avail - n * size) / (n - 1))) : 0;
-  const overflows = n * size + Math.max(0, n - 1) * gap > avail + 0.5;
+  // The column's overflow is measured (readEnds); this is the row's.
+  const overflows = !props.vertical && n * size + Math.max(0, n - 1) * gap > avail + 0.5;
   const shown = full - (hovered ? PLUS_W : 0);
 
   // The scrolling row's ends: no fade on a side with nothing more to scroll to.
@@ -94,19 +100,32 @@ export function SpaceSwitcher(props: Props) {
   const readEnds = () => {
     const s = scroller.current;
     if (!s) return;
-    const next = { start: s.scrollLeft <= 0.5, end: s.scrollLeft + s.clientWidth >= s.scrollWidth - 0.5 };
+    const next = props.vertical
+      ? { start: s.scrollTop <= 0.5, end: s.scrollTop + s.clientHeight >= s.scrollHeight - 0.5 }
+      : { start: s.scrollLeft <= 0.5, end: s.scrollLeft + s.clientWidth >= s.scrollWidth - 0.5 };
     setEnds((old) => (old.start === next.start && old.end === next.end ? old : next));
   };
+  // The column's ends change with the window's height and the number of Spaces, not only by scrolling.
+  useLayoutEffect(() => {
+    const s = scroller.current;
+    if (!s || !props.vertical) return;
+    const ro = new ResizeObserver(readEnds);
+    ro.observe(s);
+    readEnds();
+    return () => ro.disconnect();
+  }, [props.vertical, n]);
+
   // The current Space glides to the centre of a scrolling row (0.38s, SidebarView.swift:4380-4398); at once on first show.
   const first = useRef(true);
   useEffect(() => {
     const s = scroller.current;
-    if (!s || !overflows) return;
+    if (!s || (!overflows && !props.vertical)) return;
     const i = spaces.findIndex((x) => x.id === props.current);
     if (i < 0) return;
-    const center = 6 + i * (size + MIN_GAP) + size / 2;
-    const to = Math.max(0, Math.min(s.scrollWidth - s.clientWidth, center - s.clientWidth / 2));
-    glide(s, to, first.current || reduceMotion() ? 0 : 380);
+    const center = 6 + i * (size + (props.vertical ? COLUMN_GAP : MIN_GAP)) + size / 2;
+    const room = props.vertical ? s.scrollHeight - s.clientHeight : s.scrollWidth - s.clientWidth;
+    const to = Math.max(0, Math.min(room, center - (props.vertical ? s.clientHeight : s.clientWidth) / 2));
+    glide(s, to, first.current || reduceMotion() ? 0 : 380, props.vertical);
     first.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.current, overflows]);
@@ -173,6 +192,8 @@ export function SpaceSwitcher(props: Props) {
     return `linear-gradient(to right, ${left ? "transparent" : "#000"} 0%, #000 ${f}%, #000 ${100 - f}%, ${right ? "transparent" : "#000"} 100%)`;
   };
 
+  const columnFade = `linear-gradient(to bottom, ${ends.start ? "#000" : "transparent"} 0, #000 ${FADE_W}px, #000 calc(100% - ${FADE_W}px), ${ends.end ? "#000" : "transparent"} 100%)`;
+
   const tiles = spaces.map((s) => {
     const active = s.id === props.current;
     const icon = hasIcon(s);
@@ -184,6 +205,7 @@ export function SpaceSwitcher(props: Props) {
         role="button"
         tabIndex={0}
         aria-label={s.name}
+        title={props.compact ? s.name : undefined}
         aria-current={active || undefined}
         data-space={s.id}
         className={`sw-tile${active ? " on" : ""}${orb ? " orbs" : ""}`}
@@ -228,7 +250,7 @@ export function SpaceSwitcher(props: Props) {
             props.dropTab(tab, s.id);
           }
         }}
-        onPointerEnter={() => tileEnter(s.id)}
+        onPointerEnter={() => !props.compact && tileEnter(s.id)}
         onPointerLeave={() => tileLeave(s.id)}
         onClick={() => {
           hideTip();
@@ -301,7 +323,10 @@ export function SpaceSwitcher(props: Props) {
         onDragOver={(e) => dragged.current && e.preventDefault()}
         onDrop={(e) => dragged.current && e.preventDefault()}
       >
-        <div className="sw-col">{tiles}</div>
+        {/* Past what fits, it fades at the cut edges, like the row. */}
+        <div ref={scroller} className="sw-col" onScroll={readEnds} style={{ WebkitMaskImage: columnFade, maskImage: columnFade }}>
+          {tiles}
+        </div>
         <button
           type="button"
           className="sw-new-v"
@@ -395,17 +420,18 @@ function BLANK() {
 export const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** An eased horizontal scroll (the Mac's SwitcherScroller glide, ease-in-out). */
-function glide(el: HTMLElement, to: number, ms: number) {
+function glide(el: HTMLElement, to: number, ms: number, vertical = false) {
+  const side = vertical ? "scrollTop" : "scrollLeft";
   if (ms <= 0) {
-    el.scrollLeft = to;
+    el[side] = to;
     return;
   }
-  const from = el.scrollLeft;
+  const from = el[side];
   const t0 = performance.now();
   const step = (now: number) => {
     const t = Math.min(1, (now - t0) / ms);
     const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-    el.scrollLeft = from + (to - from) * e;
+    el[side] = from + (to - from) * e;
     if (t < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);

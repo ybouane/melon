@@ -673,8 +673,9 @@ final class PaneView: NSView {
     }
     /// The header is JUST the address row — the window-drag strip is a SEPARATE band ABOVE it (owned by the
     /// pane, not the header) so dragging the header never moves the window.
+    private var sidebarHidden: Bool { browser?.chromeInset.sidebarHidden ?? false }
     private var headerH: CGFloat {
-        Theme.look.address == .sidebar && ChromeInset.shared.leading == 0 ? 26 : Theme.addressRowHeight
+        Theme.look.address == .sidebar && !sidebarHidden ? 26 : Theme.addressRowHeight
     }
     /// Internal tool views (terminal / screenshot / editor …) show a slim TOOL header (icon + name +
     /// zoom) instead of the address bar.
@@ -877,7 +878,7 @@ final class PaneView: NSView {
         // With the address in the sidebar, a lone pane has nothing to put up here. A split keeps per-pane headers, since
         // each pane has its own address; so does a hidden sidebar, or the page would have no controls at all.
         let headerHidden = self.headerHidden
-            || (Theme.look.address == .sidebar && !split && ChromeInset.shared.leading == 0)
+            || (Theme.look.address == .sidebar && !split && !sidebarHidden)
         headerHost.isHidden = toolMode || headerHidden
         toolHeaderHost.isHidden = !toolMode || headerHidden
         // Split panes use a HALF inset on every edge, so the visible gutter between two cards (and from the
@@ -897,6 +898,7 @@ final class PaneView: NSView {
         if !headerHidden {
             let activeHeader: NSView = toolMode ? toolHeaderHost : headerHost
             activeHeader.frame = NSRect(x: inset, y: h - hH - topMargin, width: max(0, w - inset * 2), height: hH)
+            updateHeaderChrome(headerX: inset)
         }
         let cardTop = h - hH - topMargin - gap
         card.frame = NSRect(x: inset, y: inset, width: max(0, w - inset * 2), height: max(0, cardTop - inset))
@@ -939,6 +941,23 @@ final class PaneView: NSView {
         outside.addPath(cardPath)
         shadowMask.path = outside
         CATransaction.commit()
+    }
+
+    /// Tells the headers whether they carry the sidebar's controls, and how far to stand off the overlaid toggle: only a
+    /// top-row pane that starts under it does.
+    private func updateHeaderChrome(headerX: CGFloat) {
+        let hidden = sidebarHidden
+        var leading: CGFloat = 0
+        if hidden, atWindowTop, let end = browser?.chromeInset.toggleEnd, end > 0, window != nil {
+            let x = convert(NSPoint(x: headerX, y: 0), to: nil).x
+            leading = max(0, end + ChromeMetrics.spacing - x - ChromeMetrics.edge)
+        }
+        if headerHost.rootView.sidebarHidden != hidden || headerHost.rootView.leadingInset != leading {
+            headerHost.rootView.sidebarHidden = hidden; headerHost.rootView.leadingInset = leading
+        }
+        if toolHeaderHost.rootView.sidebarHidden != hidden || toolHeaderHost.rootView.leadingInset != leading {
+            toolHeaderHost.rootView.sidebarHidden = hidden; toolHeaderHost.rootView.leadingInset = leading
+        }
     }
 
     // The pane never auto-moves the window from its background — only the explicit top strip below does, so

@@ -110,6 +110,15 @@ const FLAT_WHEN_MAXIMIZED_WINDOWS = false;
 const FLAT_WHEN_MAXIMIZED_LINUX = false;
 const WINDOW_BUTTONS = 3 * 36 + 8;
 
+/** The three states the sidebar toggle cycles through. "rail" (the sidebar gone, its Spaces column kept) exists only with
+ *  the Space switcher on the left (MainWindowController.SidebarState). */
+type SidebarState = "shown" | "rail" | "hidden";
+const SIDEBAR_STATE_KEY = "melon.sidebarState";
+function savedSidebarState(): SidebarState {
+  const s = IS_PRIVATE ? null : localStorage.getItem(SIDEBAR_STATE_KEY);
+  return s === "rail" || s === "hidden" ? s : "shown";
+}
+
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
 
@@ -204,7 +213,20 @@ export function App({ host }: { host: Host }) {
   const [showArchive, setShowArchive] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [bar, setBar] = useState<Bar>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [sidebarState, setSidebarState] = useState(savedSidebarState);
+  const hasRail = settings.spaceSwitcherPosition === "left" && !IS_PRIVATE;
+  const railOnly = sidebarState === "rail" && hasRail;
+  /** The sidebar isn't docked (only the Spaces column, or nothing): it floats in from the window's left edge. */
+  const collapsed = sidebarState !== "shown";
+  /** Shows or hides it, and remembers that for the next launch and new windows. */
+  const keepSidebar = (state: SidebarState) => {
+    setSidebarState(state);
+    if (!IS_PRIVATE) localStorage.setItem(SIDEBAR_STATE_KEY, state);
+  };
+  const afterShown: SidebarState = hasRail ? "rail" : "hidden";
+  const toggleSidebar = () => keepSidebar(!collapsed ? afterShown : railOnly ? "hidden" : "shown");
+  const hideSidebar = () => collapsed || keepSidebar(afterShown);
+  const toggleLabel = !collapsed ? "Hide sidebar" : railOnly ? "Hide Spaces" : "Show sidebar";
   // The hidden sidebar floats in over the page while the pointer is at the window's left edge (MainWindowController.swift:2312-2398).
   const [peek, setPeek] = useState(false);
   useEffect(() => { if (!collapsed) setPeek(false); }, [collapsed]);
@@ -252,7 +274,7 @@ export function App({ host }: { host: Host }) {
       sized.disconnect();
       window.removeEventListener("resize", report);
     };
-  }, [command, collapsed, peek, ownsLeftEdge, slot]);
+  }, [command, collapsed, railOnly, peek, ownsLeftEdge, slot]);
   const [dragTab, setDragTab] = useState(false);
   // The Space whose Delete asks first (the Space menu, Settings ▸ Spaces).
   const [askDelete, setAskDelete] = useState<string | null>(null);
@@ -427,6 +449,9 @@ const PAGE_RADIUS = settings.pageCorners;
   }, []);
 
   const split = layout.panes.length > 1;
+  /** Where a top-row pane header may start with the sidebar away: past the menu, sidebar and Downloads buttons (and the
+      window's own, when the desktop puts them on the left). */
+  const clearLeft = !collapsed ? 0 : 64 + (downloads.length ? 32 : 0) + (windowState?.platform === "linux" && buttonLayout(windowState.buttons).left.length ? 100 : 0);
   /** With the address in the sidebar a lone page has nothing to put above it, so it runs up the window (TabHostView
       headerHidden). The window's own buttons, when they are on the right, keep a strip their own height. */
   const headless = settings.addressBar === "sidebar" && !collapsed && !split && !welcome;
@@ -434,7 +459,7 @@ const PAGE_RADIUS = settings.pageCorners;
   /** A pane header narrower than 322 folds its navigation into the controls popover (ContentTopBar.swift:47-76). */
   const paneIsNarrow = (p: { x: number; y: number; width: number }) => {
     const top = p.y <= area.y;
-    const left = top && collapsed && p.x < 64 ? 64 : p.x;
+    const left = top && p.x < clearLeft ? clearLeft : p.x;
     const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
     return right - left - 16 < 322;
   };
@@ -728,7 +753,7 @@ const PAGE_RADIUS = settings.pageCorners;
     showArchive: () => setShowArchive(true),
     translate: translator.toggle,
     capture: (step) => activeId && setCapture(step),
-    toggleSidebar: () => setCollapsed((now) => !now),
+    toggleSidebar,
     find: (again) => {
       if (!activeId) return;
       const text = menus.lastFind.current;
@@ -748,7 +773,7 @@ const PAGE_RADIUS = settings.pageCorners;
     newFolder: () => {},
     editSpace: (id) => setBar({ target: "space", id }),
     deleteSpace: (id) => setAskDelete(id),
-    hideSidebar: () => setCollapsed(true),
+    hideSidebar,
     editPinned: (id) => setEditPinned(id),
     confirmClearHistory: () => setClearAsk(true),
     setConnected: (id, on) => void setSpaceConnected(host, id, on),
@@ -836,7 +861,7 @@ const PAGE_RADIUS = settings.pageCorners;
     const isBlank = WINDOW_ROLE === "secondary" && Date.now() - blank < 5000;
     if (isBlank) {
       localStorage.removeItem(BLANK_WINDOW_KEY);
-      setCollapsed(true);
+      setSidebarState("hidden");
     }
     if (IS_PRIVATE || isBlank) setTimeout(newTab, 300);
   }, [newTab]);
@@ -858,7 +883,7 @@ const PAGE_RADIUS = settings.pageCorners;
 
   return (
     <div
-      className={`shell${downloads.length ? " dl" : ""}${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${downloads.length ? " dl" : ""}${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${railOnly ? " rail-only" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
@@ -899,9 +924,9 @@ const PAGE_RADIUS = settings.pageCorners;
         <div className="toolbar" ref={setSlot} />
         <button
           className="toggle"
-          aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
-          title={withKeys(collapsed ? "Show sidebar" : "Hide sidebar", "toggleSidebar")}
-          onClick={() => setCollapsed(!collapsed)}
+          aria-label={toggleLabel}
+          title={withKeys(toggleLabel, "toggleSidebar")}
+          onClick={toggleSidebar}
         >
           <Icon name="sidebar.left" />
         </button>
@@ -929,10 +954,12 @@ const PAGE_RADIUS = settings.pageCorners;
         }}
       >
         <Sidebar
-          hideSidebar={() => setCollapsed(true)}
-          slot={settings.addressBar === "top" ? slot : undefined}
+          hideSidebar={hideSidebar}
+          // With the sidebar away the window's top strip carries the toolbar, wherever the address normally sits.
+          slot={settings.addressBar === "top" || collapsed ? slot : undefined}
           addressBar={settings.addressBar}
-          hidden={collapsed && !peek}
+          hidden={collapsed && !peek && !railOnly}
+          railOnly={railOnly && !peek}
           floating={collapsed && peek}
           floatButtons={
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
@@ -940,7 +967,7 @@ const PAGE_RADIUS = settings.pageCorners;
               <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
                 <MenuFace />
               </button>
-              <button className="toggle own" aria-label="Show sidebar" title={withKeys("Show sidebar", "toggleSidebar")} onClick={() => setCollapsed(false)}>
+              <button className="toggle own" aria-label="Show sidebar" title={withKeys("Show sidebar", "toggleSidebar")} onClick={() => keepSidebar("shown")}>
                 <Icon name="sidebar.left" />
               </button>
               <DownloadsToggle own downloads={downloads} show={() => setShowDownloads((open) => !open)} />
@@ -1060,7 +1087,7 @@ const PAGE_RADIUS = settings.pageCorners;
           // As on macOS, the top row's headers take the title strip (the toolbar goes away in a split); the others
           // sit just above their page.
           const top = p.y <= area.y;
-          const left = top && collapsed && p.x < 64 ? 64 : p.x;
+          const left = top && p.x < clearLeft ? clearLeft : p.x;
           const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
           const narrow = paneIsNarrow(p);
           return (

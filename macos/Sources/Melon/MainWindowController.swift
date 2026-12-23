@@ -829,6 +829,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if CommandLine.arguments.contains("--melon-test-split-dnd") { runSplitDnDTest() }
         // Dev: --melon-test-multi-select selects several tabs (⌘/⇧-click) and moves them together (MultiSelectTest.swift).
         if CommandLine.arguments.contains("--melon-test-multi-select") { runMultiSelectTest() }
+        // Dev: --melon-test-sidebar-states <dir> captures each sidebar state (docked, Spaces column, hidden, floating), in
+        // a window and with the full-screen chrome, then a split with the sidebar hidden.
+        if let dir = Self.argValue("--melon-test-sidebar-states") { runSidebarStatesTest(dir) }
         // Dev: --melon-test-vsplit stacks two tabs (A over B) to inspect the vertical gap + top spacing.
         if CommandLine.arguments.contains("--melon-test-vsplit") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
@@ -1220,8 +1223,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Plain item (not `sidebarWithViewController`): the SwiftUI view paints its own opaque
         // Arc-dark background — no system vibrancy (which also wouldn't snapshot for dev capture).
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = 210
-        sidebarItem.maximumThickness = 320
+        sidebarItem.minimumThickness = Self.sidebarMinWidth
+        sidebarItem.maximumThickness = Self.sidebarMaxWidth
         sidebarItem.canCollapse = true
         // High holding priority: the sidebar keeps its width; the content pane absorbs resizes.
         sidebarItem.holdingPriority = NSLayoutConstraint.Priority(260)
@@ -1232,7 +1235,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             browser: browser,
             openCommandBar: { [weak self] mode, id in self?.showCommandBar(mode, target: id) },
             openEditURL: { [weak self] in self?.showCommandBar(.editURL) },
-            toggleSidebar: { [weak self] in self?.toggleSidebarHidden() },
+            toggleSidebar: { [weak self] in self?.toggleSidebar() },
             toggleSplit: { [weak self] in self?.browser.toggleSplit() }
         )
         self.container = container
@@ -1304,6 +1307,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         splitVC.splitView.setPosition(width, ofDividerAt: 0)
         placeTrafficLights()
         rememberSidebarWidth()
+        // Then as it was left: shown, only the Spaces column, or hidden.
+        if !isPrivate, let state = AppDefaults.store.string(forKey: Self.sidebarStateKey).flatMap(SidebarState.init), state != .shown {
+            setSidebarState(state, persist: false)
+        }
     }
 
     static let sidebarWidthKey = "melon.sidebarWidth"
@@ -1317,7 +1324,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             forName: NSSplitView.didResizeSubviewsNotification, object: splitVC.splitView, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.sidebarItem.isCollapsed, !self.htmlFullscreenActive else { return }
+                guard let self, self.sidebarState == .shown, !self.sidebarItem.isCollapsed, !self.htmlFullscreenActive else { return }
                 let w = self.sidebarItem.viewController.view.frame.width
                 guard w >= self.sidebarItem.minimumThickness, w <= self.sidebarItem.maximumThickness else { return }
                 self.sidebarWidthSave?.cancel()
@@ -2307,6 +2314,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         htmlFullscreenTab = browser.activeTabId
         htmlFullscreenSidebarWasCollapsed = sidebarItem?.isCollapsed ?? false
         sidebarItem?.animator().isCollapsed = true
+        hideFloatingSidebar()
+        showSidebarBtn?.isHidden = true; edgeReveal?.isHidden = true   // the page has the whole screen
         // Make the page's content card fill the window edge-to-edge (no header/inset) so the fullscreen
         // ELEMENT fills the screen — not just the window switching to fullscreen with chrome still around it.
         browser.hostView?.setHTMLFullscreen(browser.activeTabId)
@@ -2328,6 +2337,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if htmlFullscreenOwnsWindow, window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
         htmlFullscreenOwnsWindow = false
         sidebarItem?.animator().isCollapsed = htmlFullscreenSidebarWasCollapsed
+        showSidebarBtn?.isHidden = false; edgeReveal?.isHidden = false
     }
 
     /// Perform an engine-relayed context-menu/renderer action (see setContextMenuObserver).
@@ -2423,11 +2433,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         NSLog("[Melon][selftest]\n%@", report)
     }
 
-    @objc func toggleSidebarCommand(_ sender: Any?) { toggleSidebarHidden() }
+    @objc func toggleSidebarCommand(_ sender: Any?) { toggleSidebar() }
 
     // MARK: - Sidebar hide / floating (Arc auto-hide)
 
-    private var sidebarHidden = false
+    /// The three states the toggle cycles through. `rail` (the sidebar gone, its Spaces column kept) exists only with
+    /// the Space switcher on the left; otherwise the toggle goes between `shown` and `hidden`.
+    enum SidebarState: String { case shown, rail, hidden }
+    private(set) var sidebarState: SidebarState = .shown
+    /// The sidebar isn't docked: it floats in from the window's left edge instead.
+    private var sidebarHidden: Bool { sidebarState != .shown }
     private var floatOverlay: NSView?
     /// The width the floating sidebar is shown at: the docked sidebar's, as it was when hidden or as dragged since.
     private var floatWidth: CGFloat = 240
@@ -2435,11 +2450,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var showSidebarBtn: NSHostingView<ShowSidebarButton>?
     /// Whether this window is (or is going) full screen, for the sidebar's toggle placement.
     let chromeState = WindowChromeState()
+    private static let sidebarMinWidth: CGFloat = 210
+    private static let sidebarMaxWidth: CGFloat = 320
+    static let sidebarStateKey = "melon.sidebarState"
+
+    private var railAvailable: Bool { !isPrivate && Theme.look.switcherPosition == .left }
 
     /// Where the Show Sidebar button goes: 10pt past the zoom button, wherever AppKit put it. Full screen has no
     /// traffic lights, so it goes where the sidebar's own toggle sits, at the left edge.
     private var showSidebarButtonX: CGFloat {
-        if chromeState.fullScreen { return 16 }
+        if chromeState.fullScreen { return SidebarView.fullScreenToggleX(rail: railAvailable) }
         let zoomEnd = window?.standardWindowButton(.zoomButton)?.frame.maxX ?? 70
         return zoomEnd + 10
     }
@@ -2448,62 +2468,152 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func setFullScreenChrome(_ on: Bool) {
         guard chromeState.fullScreen != on else { return }
         chromeState.fullScreen = on
-        guard sidebarHidden else { return }
-        ChromeInset.shared.leading = showSidebarButtonX + 28 + 2 - Theme.cardInset - 8
-        NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
-        if let btn = showSidebarBtn { btn.setFrameOrigin(NSPoint(x: showSidebarButtonX, y: btn.frame.minY)) }
+        placeHiddenSidebarChrome()
     }
 
-    private func makeSidebarRoot() -> SidebarView {
+    /// Put the Show Sidebar button where it belongs and have the pane headers stand clear of it.
+    private func placeHiddenSidebarChrome() {
+        let x = showSidebarButtonX
+        browser.chromeInset.sidebarHidden = sidebarHidden
+        browser.chromeInset.toggleEnd = sidebarHidden ? x + ChromeMetrics.sidebarButton : 0
+        if let btn = showSidebarBtn {
+            btn.setFrameOrigin(NSPoint(x: x, y: btn.frame.minY))
+            btn.rootView.label = sidebarState == .rail ? "Hide Spaces" : "Show Sidebar"
+        }
+        NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
+    }
+
+    private func makeSidebarRoot(floating: Bool = false) -> SidebarView {
         SidebarView(
             browser: browser, model: model,
             openCommandBar: { [weak self] mode in self?.showCommandBar(mode) },
             onNewSpace: { [weak self] in self?.promptNewSpace() },
-            onToggleSidebar: { [weak self] in self?.toggleSidebarHidden() },
+            // The floating sidebar's own toggle pins it.
+            onToggleSidebar: { [weak self] in floating ? self?.showSidebarPinned() : self?.toggleSidebar() },
+            floating: floating,
             chrome: chromeState
         )
     }
 
-    private func toggleSidebarHidden() { sidebarHidden ? showSidebarPinned() : hideSidebarToFloat() }
-
-    /// Hide the sidebar; it becomes floating — reveal it by moving the cursor to the left edge.
-    private func hideSidebarToFloat() {
-        guard !sidebarHidden, let cv = window?.contentView else { return }
-        let docked = sidebarItem.viewController.view.frame.width
-        if docked >= sidebarItem.minimumThickness, docked <= sidebarItem.maximumThickness { floatWidth = docked }
-        sidebarHidden = true
-        ChromeInset.shared.leading = showSidebarButtonX + 28 + 2 - Theme.cardInset - 8; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)   // clear the traffic lights + the Show Sidebar button
-        sidebarItem.animator().isCollapsed = true
-
-        let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
-        edge.autoresizingMask = [.height]
-        edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
-        cv.addSubview(edge)
-        edgeReveal = edge
-
-        // The same control the sidebar shows, one gap past the zoom button, on the line the traffic lights sit on.
-        let btn = NSHostingView(rootView: ShowSidebarButton(accentHex: lastAccentHex.flatMap { $0 }) { [weak self] in self?.showSidebarPinned() })
-        btn.frame = NSRect(x: showSidebarButtonX, y: cv.bounds.height - Theme.chromeCenterY - 14, width: 28, height: 28)
-        btn.autoresizingMask = [.minYMargin]
-        cv.addSubview(btn)
-        showSidebarBtn = btn
+    /// The toggle (button, shortcut, menu): shown → Spaces column only → nothing → shown.
+    private func toggleSidebar() {
+        switch sidebarState {
+        // Dragged shut by its divider: bring it back rather than stepping on.
+        case .shown where sidebarItem.isCollapsed: setSidebarState(.shown)
+        case .shown: setSidebarState(railAvailable ? .rail : .hidden)
+        case .rail: setSidebarState(.hidden)
+        case .hidden: setSidebarState(.shown)
+        }
     }
 
-    /// Pin the sidebar back open (stop floating).
-    private func showSidebarPinned() {
-        sidebarHidden = false
-        ChromeInset.shared.leading = 0; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
+    private func hideSidebarToFloat() { setSidebarState(.hidden) }
+    private func showSidebarPinned() { setSidebarState(.shown) }
+
+    /// `persist`: remember it for the next launch and new windows (not for a private window or a one-off blank one).
+    func setSidebarState(_ state: SidebarState, persist: Bool = true) {
+        guard let cv = window?.contentView else { return }
+        let state = state == .rail && !railAvailable ? .hidden : state
+        let was = sidebarState
+        if was == .shown, state != .shown {
+            let docked = sidebarItem.viewController.view.frame.width
+            if docked >= sidebarItem.minimumThickness, docked <= sidebarItem.maximumThickness { floatWidth = docked }
+        }
+        sidebarState = state
+        if persist, !isPrivate { AppDefaults.store.set(state.rawValue, forKey: Self.sidebarStateKey) }
         hideFloatingSidebar()
+
+        switch state {
+        case .shown:
+            removeHiddenSidebarChrome()
+            chromeState.railOnly = false
+            sidebarItem.maximumThickness = Self.sidebarMaxWidth
+            sidebarItem.minimumThickness = Self.sidebarMinWidth
+            sidebarItem.canCollapse = true
+            placeHiddenSidebarChrome()
+            // The split view opens the column as it was; a width dragged while floating is applied once it is open.
+            let width = floatWidth
+            if sidebarItem.isCollapsed {
+                NSAnimationContext.runAnimationGroup({ _ in sidebarItem.animator().isCollapsed = false }, completionHandler: { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.sidebarState == .shown, abs(self.sidebarItem.viewController.view.frame.width - width) > 0.5 else { return }
+                        self.splitVC.splitView.setPosition(width, ofDividerAt: 0)
+                    }
+                })
+            } else if was == .rail {
+                splitVC.splitView.layoutSubtreeIfNeeded()
+                splitVC.splitView.setPosition(width, ofDividerAt: 0)
+            }
+        case .rail:
+            chromeState.railOnly = true
+            sidebarItem.canCollapse = false
+            sidebarItem.minimumThickness = ChromeMetrics.railWidth
+            sidebarItem.maximumThickness = ChromeMetrics.railWidth
+            sidebarItem.isCollapsed = false
+            splitVC.splitView.setPosition(ChromeMetrics.railWidth, ofDividerAt: 0)
+            // SwiftUI drops the full sidebar's own minimum width a turn later.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.sidebarState == .rail else { return }
+                self.splitVC.splitView.setPosition(ChromeMetrics.railWidth, ofDividerAt: 0)
+            }
+        case .hidden:
+            sidebarItem.canCollapse = true
+            sidebarItem.animator().isCollapsed = true
+        }
+        guard state != .shown else { return }
+
+        if edgeReveal == nil {
+            let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
+            edge.autoresizingMask = [.height]
+            edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
+            cv.addSubview(edge)
+            edgeReveal = edge
+        }
+        if showSidebarBtn == nil {
+            // The same control the sidebar shows, one gap past the zoom button, on the line the traffic lights sit on.
+            let btn = NSHostingView(rootView: ShowSidebarButton(accentHex: lastAccentHex.flatMap { $0 }) { [weak self] in self?.toggleSidebar() })
+            let side = ChromeMetrics.sidebarButton
+            btn.frame = NSRect(x: showSidebarButtonX, y: cv.bounds.height - Theme.chromeCenterY - side / 2, width: side, height: side)
+            btn.autoresizingMask = [.minYMargin]
+            cv.addSubview(btn)
+            showSidebarBtn = btn
+        }
+        placeHiddenSidebarChrome()
+    }
+
+    private func runSidebarStatesTest(_ dir: String) {
+        let start = Double(ProcessInfo.processInfo.environment["MELON_TEST_DELAY"] ?? "") ?? 12
+        var steps: [(String, () -> Void)] = []
+        for full in [false, true] {
+            let tag = full ? "full" : "window"
+            steps.append(("", { [weak self] in self?.setFullScreenChrome(full); self?.setSidebarState(.shown, persist: false) }))
+            for i in 0..<3 {
+                steps.append(("\(tag)-\(i)", {}))
+                steps.append(("", { [weak self] in self?.toggleSidebar() }))
+            }
+            steps.append(("", { [weak self] in self?.toggleSidebar(); self?.revealFloatingSidebar() }))
+            steps.append(("\(tag)-float", { [weak self] in self?.hideFloatingSidebar() }))
+        }
+        steps.append(("", { [weak self] in self?.setFullScreenChrome(false); self?.browser.toggleSplit() }))
+        steps.append(("", { [weak self] in self?.setSidebarState(.hidden, persist: false) }))
+        steps.append(("split-hidden", { [weak self] in self?.setSidebarState(.rail, persist: false) }))
+        steps.append(("split-rail", { [weak self] in self?.setSidebarState(.shown, persist: false) }))
+        steps.append(("split-shown", { [weak self] in self?.toggleSidebar() }))
+        for (i, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + start + Double(i) * 1.5) { [weak self] in
+                guard let self else { return }
+                if !step.0.isEmpty {
+                    NSLog("[Melon] sidebar-states %@: %@ width %.0f collapsed %d", step.0, self.sidebarState.rawValue,
+                          self.sidebarItem.viewController.view.frame.width, self.sidebarItem.isCollapsed ? 1 : 0)
+                    WindowCapture.capture(to: "\(dir)/\(step.0).png")
+                }
+                step.1()
+            }
+        }
+    }
+
+    private func removeHiddenSidebarChrome() {
         edgeReveal?.removeFromSuperview(); edgeReveal = nil
         showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
-        // The split view opens the column as it was; a width dragged while floating is applied once it is open.
-        let width = floatWidth
-        NSAnimationContext.runAnimationGroup({ _ in sidebarItem.animator().isCollapsed = false }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, !self.sidebarHidden, abs(self.sidebarItem.viewController.view.frame.width - width) > 0.5 else { return }
-                self.splitVC.splitView.setPosition(width, ofDividerAt: 0)
-            }
-        })
     }
 
     private func revealFloatingSidebar() {
@@ -2539,7 +2649,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         surface.blurWithinWindow()
         surface.apply(hex: Theme.look.accentHex, hex2: Theme.look.accent2Hex, background: Theme.look.background, animated: false)
         clip.addSubview(surface)
-        let host = NSHostingView(rootView: makeSidebarRoot())
+        let host = NSHostingView(rootView: makeSidebarRoot(floating: true))
         host.frame = clip.bounds; host.autoresizingMask = [.width, .height]
         clip.addSubview(host)
         addFloatResizeHandle(to: container, above: clip)
@@ -2565,7 +2675,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             container.resizing = true
             let raw = (wanted ?? container.frame.width) + dx
             wanted = raw
-            self.floatWidth = min(max(raw, self.sidebarItem.minimumThickness), self.sidebarItem.maximumThickness)
+            self.floatWidth = min(max(raw, Self.sidebarMinWidth), Self.sidebarMaxWidth)
             container.setFrameSize(NSSize(width: self.floatWidth, height: container.frame.height))
         }
         handle.onDragEnded = { [weak self, weak container] in
@@ -2842,7 +2952,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private var a11yObserver: NSObjectProtocol?
-    @objc private func appearanceChanged() { applyAppearance() }
+    @objc private func appearanceChanged() {
+        applyAppearance()
+        // The switcher moved off the left edge: there is no column to keep.
+        if sidebarState == .rail, !railAvailable { setSidebarState(.hidden) }
+        else if sidebarHidden { placeHiddenSidebarChrome() }
+    }
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
     private func applyAppearance() {
@@ -3747,7 +3862,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         AppDelegate.extraWindows.append(wc)
         wc.showWindow(nil); wc.window?.makeKeyAndOrderFront(nil)
         wc.applyWindowLayout()
-        if wc.sidebarItem?.isCollapsed == false { wc.sidebarItem?.isCollapsed = true }
+        wc.setSidebarState(.hidden, persist: false)
         DispatchQueue.main.async { wc.showCommandBar(.editURL) }
     }
 
@@ -3854,21 +3969,24 @@ final class FloatHoverView: NSView {
 @MainActor
 final class WindowChromeState: ObservableObject {
     @Published var fullScreen = false
+    /// The docked sidebar shows only the Spaces column.
+    @Published var railOnly = false
 }
 
 /// The sidebar toggle shown in the title-bar line while the sidebar is hidden. It matches the sidebar's own toggle.
 struct ShowSidebarButton: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     var accentHex: String?
+    var label = "Show Sidebar"
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: "sidebar.left").font(.system(size: 13, weight: .medium))
+            Image(systemName: "sidebar.left").font(.system(size: ChromeMetrics.icon, weight: .medium))
                 .foregroundStyle(Theme.frameText(accentHex).opacity(0.75))
-                .frame(width: 28, height: 28).contentShape(Rectangle())
+                .frame(width: ChromeMetrics.sidebarButton, height: ChromeMetrics.sidebarButton).contentShape(Rectangle())
         }
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
-        .help("Show Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Show Sidebar")
+        .help(label + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel(label)
         .ignoresSafeArea()   // it sits in the title bar on purpose; the safe-area inset would push it below the traffic lights
     }
 }
