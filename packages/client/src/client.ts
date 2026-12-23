@@ -20,6 +20,8 @@ import {
 
 /** The downlink counts as dead after this long without a byte (the Core's heartbeat is every 25 s). */
 const STALL_MS = 70_000;
+/** Input sent to a terminal in one request, at most (characters): a big paste still goes in pieces. */
+const SEND_MAX = 64 * 1024;
 const STALL_TICK_MS = 5_000;
 
 type EventHandler<E extends CoreEventName> = (payload: CoreEventPayload<E>) => void;
@@ -52,6 +54,8 @@ export class MelonClient {
   private downlink: AbortController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   // Stream input (PTY keystrokes) must arrive in order; chain the POSTs so they never race/reorder.
+  /** Input not sent yet, oldest first; the next send takes the first. */
+  private toSend: { streamId: string; data: string }[] = [];
   private sendChain: Promise<unknown> = Promise.resolve();
 
   constructor(opts: ClientOptions = {}) {
@@ -146,13 +150,23 @@ export class MelonClient {
 
   /** Send raw input to a stream (e.g. PTY keystrokes). Ordered. */
   sendStream(streamId: string, data: string): void {
-    this.sendChain = this.sendChain.then(() =>
-      fetch(this.base + "/__melon/stream", {
+    // What is typed while a send is under way goes with the next one, together: fast typing, a paste or a mouse program
+    // made one request per key, each waiting for the one before.
+    const last = this.toSend.at(-1);
+    if (last?.streamId === streamId && last.data.length + data.length <= SEND_MAX) {
+      last.data += data;
+      return;
+    }
+    const next = { streamId, data };
+    this.toSend.push(next);
+    this.sendChain = this.sendChain.then(() => {
+      this.toSend.shift();
+      return fetch(this.base + "/__melon/stream", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ streamId, data }),
-      }).catch(() => {}),
-    );
+        body: JSON.stringify(next),
+      }).catch(() => {});
+    });
   }
 
   /// The long-lived downlink: read newline-delimited-JSON ServerFrames until it drops, then reconnect.
