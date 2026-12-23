@@ -215,6 +215,12 @@ export interface RpcMethods {
   "pty.kill": { params: { id: string }; result: void };
   "pty.list": { params: { spaceId: SpaceId }; result: TerminalSession[] };
 
+  // ── terminal launch (a tool's button starting a command in a new terminal; core/src/modules/terminalLaunch.ts) ──
+  /** Leave `command` for the terminal about to open; it takes it once, by the ticket. Always this computer's Core. */
+  "terminal.stageCommand": { params: { command: string; spaceId?: SpaceId }; result: { ticket: string } };
+  /** `null`: no such ticket (used, expired, made up) or it was for another Space. */
+  "terminal.takeCommand": { params: { ticket: string; spaceId?: SpaceId }; result: { command: string | null } };
+
   // ── ssh (remote spaces) ───────────────────────────────────────────────────
   "ssh.hosts": { params: Record<string, never>; result: SshHost[] };
   "ssh.check": { params: { host: string }; result: SshCheckResult };

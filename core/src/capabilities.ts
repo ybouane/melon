@@ -30,11 +30,11 @@ const COMMON: Cap[] = [
 ];
 
 const TOOL_CAPS: Record<string, Cap[]> = {
-  terminal: ["pty.create", "pty.resize", "pty.kill", "pty.list", "ssh.disconnect", "fs.read"],
+  terminal: ["pty.create", "pty.resize", "pty.kill", "pty.list", "terminal.takeCommand", "ssh.disconnect", "fs.read"],
   editor: [/^fs\./, /^lsp\./, /^search\./, /^git\./],
-  files: [/^fs\./, /^git\./, /^search\./, "pty.create"],
+  files: [/^fs\./, /^git\./, /^search\./, "pty.create", "terminal.stageCommand"],
   git: [/^git\./, /^fs\./],
-  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query"],
+  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query", "terminal.stageCommand"],
   notes: [/^notes\./, /^fs\./, /^search\./],
   tasks: [/^tasks\./],
   search: [/^search\./, /^fs\./],

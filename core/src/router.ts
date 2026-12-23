@@ -17,6 +17,7 @@ import { mcpAgentsModule } from "./agents/mcp/server.js";
 import type { CoreModule, Handlers } from "./modules/module.js";
 import { notesModule } from "./modules/notes.js";
 import { ptyModule } from "./modules/pty.js";
+import { terminalLaunchModule } from "./modules/terminalLaunch.js";
 import { searchModule } from "./modules/search.js";
 import { secretsModule } from "./modules/secrets.js";
 import { spacesModule, profilesModule } from "./modules/spaces.js";
@@ -44,6 +45,7 @@ export function buildModules(
     gitModule(ctx),
     lspModule(ctx),
     ptyModule(ctx),
+    terminalLaunchModule(ctx),
     agentsModule(ctx),
     searchModule(ctx),
     notesModule(ctx),

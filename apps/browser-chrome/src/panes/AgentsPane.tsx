@@ -17,6 +17,7 @@ import type { AgentDefaults, AgentEvent, AgentRun, AgentRunId, AgentState, Model
 import { paneParams } from "./util.js";
 import { keys } from "./keyHints.js";
 import { toolURL } from "../toolUrl.js";
+import { openTerminalWith } from "./terminalLaunch.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
 import { FolderChoice, folderChoiceCss } from "./agents/folderChoice.js";
@@ -1478,7 +1479,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const openInTerminal = (command: string) => {
     const dir = resumeCommand?.cwd ?? current?.cwd ?? thread.thread?.cwd;
     const quoted = dir ? `'${dir.replace(/'/g, `'\\''`)}'` : null;
-    window.open(toolURL("terminal", { spaceId: spaceId!, command: quoted ? `cd ${quoted} && ${command}` : command }), "_blank");
+    void openTerminalWith(client, quoted ? `cd ${quoted} && ${command}` : command, spaceId);
   };
   const subagents = useMemo(() => liveSubagents(thread), [thread]);
   const threadCwd = thread.thread?.cwd;
@@ -3055,9 +3056,8 @@ function SetupCard(props: {
 }): ReactNode {
   const pl = props.platform;
   const own = useProviderAction(props.spaceId, props.onRecheck);
-  const runInTerminal = (command: string) => {
-    window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
-  };
+  const client = useClient();
+  const runInTerminal = (command: string) => void openTerminalWith(client, command, props.spaceId);
   return (
     <div className="ag-setup">
       {!pl.available ? (
@@ -3076,7 +3076,7 @@ function SetupCard(props: {
           {pl.installHint && (
             <button
               className="mln-btn mln-btn--primary"
-              title={pl.authHint ? `Puts ${pl.installHint}, then ${pl.authHint} in a terminal: press Return to run it` : `Puts ${pl.installHint} in a terminal: press Return to run it`}
+              title={pl.authHint ? `Runs ${pl.installHint}, then ${pl.authHint}` : `Runs ${pl.installHint}`}
               onClick={() => runInTerminal(installAndSignIn(pl))}
             >
               {pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install in Terminal"}

@@ -62,7 +62,7 @@ interface FindResults {
 export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaces } = useApp();
-  const { spaceId, command, sid } = paneParams(props);
+  const { spaceId, command, run, sid } = paneParams(props);
   const space = spaces.find((s) => s.id === spaceId);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -507,8 +507,16 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           });
           // Don't type the launch command again when the session is being REVIVED (its output is already in the restored
           // buffer), only on the very first open.
-          // Typed, never run: the address may have come from a link (see typedCommand).
-          if (firstConnect && command && !restored) client.sendStream(created.id, typedCommand(command));
+          // One of Melon's own buttons left the command with the Core, and the ticket gets it once: it runs. One in the
+          // address is typed, never run: the address may have come from a link (see typedCommand).
+          if (firstConnect && run && !restored)
+            void client
+              .call("terminal.takeCommand", { ticket: run, spaceId })
+              .then(({ command: staged }) => {
+                if (staged && !disposed) client.sendStream(created.id, staged + "\n");
+              })
+              .catch(() => {});
+          else if (firstConnect && command && !restored) client.sendStream(created.id, typedCommand(command));
           firstConnect = false;
           // A silent shell must not leave the connecting state up. A remote one gets longer: ssh can take a while.
           liveTimer = setTimeout(markLive, remote ? 15000 : 3000);
@@ -629,7 +637,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (window.__melonTerm) delete window.__melonTerm;
       // Intentionally NOT killing the PTY: it survives the view (resource, §1.3).
     };
-  }, [client, spaceId, command, sid]);
+  }, [client, spaceId, command, run, sid]);
 
   const runFind = (text: string) => {
     const s = searchRef.current;

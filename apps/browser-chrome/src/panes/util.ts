@@ -9,7 +9,10 @@ export interface PaneParams {
   dir?: string;
   line?: number;
   url?: string;
+  /** A command the terminal types, for the person to run (it can come from a link). */
   command?: string;
+  /** The ticket of a command the terminal runs: one of Melon's own buttons left it with the Core. */
+  run?: string;
   resourceId?: string;
   /** Stable terminal session id — keys the persisted scrollback so history is revived on reopen. */
   sid?: string;
@@ -46,6 +49,8 @@ export function sanitizePaneParams(raw: unknown): PaneParams {
   // `sid` keys a file name on disk (terminal scrollback): restrict to a safe charset.
   const sid = str(r.sid);
   if (sid && /^[A-Za-z0-9_-]{1,128}$/.test(sid)) out.sid = sid;
+  const run = str(r.run);
+  if (run && /^[A-Za-z0-9_-]{1,64}$/.test(run)) out.run = run;
   const note = str(r.note);
   if (note && /^[A-Za-z0-9_-]{1,128}$/.test(note)) out.note = note;
   if (typeof r.line === "number" && Number.isInteger(r.line) && r.line >= 1 && r.line <= 10_000_000) out.line = r.line;

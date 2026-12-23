@@ -32,6 +32,8 @@ export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
   "local.listDir",
   "browser.next",
   "browser.respond",
+  "terminal.stageCommand",
+  "terminal.takeCommand",
   "vault.openEnvelope",
   "vault.openJoinProfile",
   "vault.signEnvelope",
