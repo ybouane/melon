@@ -105,6 +105,10 @@ export function sshExec(host: string, command: string, o: ExecOptions = {}): Pro
   );
 }
 
+/** The most one ssh command may print (what is kept of its errors is the end). */
+export const MAX_SSH_OUTPUT = 96 * 1024 * 1024;
+export const MAX_SSH_ERRORS = 64 * 1024;
+
 function sshExecOnce(host: string, command: string, o: ExecOptions): Promise<SshExecResult> {
   return new Promise((resolve, reject) => {
     if (!isSafeSshHost(host)) return reject(new RpcError("invalid_params", "invalid ssh host"));
@@ -113,8 +117,15 @@ function sshExecOnce(host: string, command: string, o: ExecOptions): Promise<Ssh
     let stderr = "";
     p.stdout.setEncoding("utf8");
     p.stderr.setEncoding("utf8");
-    p.stdout.on("data", (d) => (stdout += d));
-    p.stderr.on("data", (d) => (stderr += d));
+    // A host that never stops printing must not grow this process until it dies.
+    p.stdout.on("data", (d) => {
+      if (stdout.length + d.length > MAX_SSH_OUTPUT) {
+        p.kill("SIGKILL");
+        return reject(new RpcError("internal", `ssh ${host}: the command printed too much`));
+      }
+      stdout += d;
+    });
+    p.stderr.on("data", (d) => (stderr = (stderr + d).slice(-MAX_SSH_ERRORS)));
     const timer = setTimeout(() => {
       p.kill("SIGKILL");
       reject(new RpcError("deadline_exceeded", `ssh ${host}: command timed out`));

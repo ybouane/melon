@@ -16,6 +16,7 @@ import {
   type StreamFrame,
 } from "@melon/rpc-protocol";
 import type { DeviceIdentity } from "./device.js";
+import { serverIdOf } from "../secure/session.js";
 import { EnvironmentClient, probeHello, type LinkTarget } from "./connection.js";
 import type { CacheDiscovery, DiscoveryProvider } from "./discovery.js";
 import type { SignedServerEndpoint } from "./endpoint.js";
@@ -641,6 +642,9 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       throw new RpcError("unavailable", `could not enroll this device on ${this.rec.sshHost}: ${out.stderr.trim().slice(-200)}`);
     const j = JSON.parse(out.stdout.trim().split("\n").filter((x) => x.startsWith("{")).pop() ?? "{}");
     if (!j.serverId || !j.edPub || !j.id || !j.secret) throw new RpcError("unavailable", `${this.rec.sshHost} runs a Melon too old for this app`);
+    // A server's id is derived from its key: a host can't name one and hand over another.
+    if (serverIdOf(j.edPub) !== j.serverId || typeof j.environmentId !== "string" || !j.environmentId)
+      throw new RpcError("environment_mismatch", `${this.rec.sshHost} gave an identity that doesn't match its key`);
     return j;
   }
 

@@ -16,7 +16,7 @@
  */
 import { RpcError, type Scope } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
-import { confineCall, SPACE_PATCH_ALLOW } from "./spaceScope.js";
+import { confineCall, runSpace, SPACE_PATCH_ALLOW } from "./spaceScope.js";
 
 /** Calls that set up folders, import from this machine's other apps, admit devices or change how it can be reached. */
 const ONLY_HERE =
@@ -50,5 +50,9 @@ export async function authorizeAppHostCall(ctx: CoreContext, method: string, par
   if ((method === "agents.searchSessions" || method === "agents.importSession") && p.scope === "all") refuse();
   if (method === "agents.importSession" && p.moveHere === true) refuse();
   const anywhere = FILE_CALL.test(method) && (scopes.includes("pty") || scopes.includes("*"));
-  if (!anywhere && typeof p.spaceId === "string" && p.spaceId) await confineCall(ctx, p.spaceId, method, p);
+  // A message sent into a conversation names the conversation, not its Space; its attachments are held all the same.
+  // (`agents.readImage` shows images the agent saw outside the Space, and stays as it was.)
+  const conversation = method.startsWith("agents.") && method !== "agents.readImage" ? (p.threadId ?? p.runId) : undefined;
+  const spaceId = typeof p.spaceId === "string" && p.spaceId ? p.spaceId : typeof conversation === "string" ? runSpace(ctx, conversation) : undefined;
+  if (!anywhere && spaceId) await confineCall(ctx, spaceId, method, p);
 }

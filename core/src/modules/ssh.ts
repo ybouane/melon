@@ -15,7 +15,7 @@
  * - listDir: folders on the host, for choosing a Space's remote project folder.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -36,10 +36,10 @@ import {
 } from "../remote/sshAuth.js";
 
 /** Connect once without prompting and report the host's OS, or why it failed. */
-async function checkHost(host: string, acceptNewHostKey = false): Promise<SshCheckResult> {
+async function checkHost(host: string): Promise<SshCheckResult> {
   if (!isSafeSshHost(host)) return { ok: false, error: "That isn't a valid SSH host.", kind: "ssh" };
   try {
-    const r = await sshExec(host, "uname -sm", { connectTimeoutSec: 10, timeoutMs: 15_000, acceptNewHostKey });
+    const r = await sshExec(host, "uname -sm", { connectTimeoutSec: 10, timeoutMs: 15_000 });
     const signedIn = hasSshSecret(host);
     if (r.code === 0) return { ok: true, platform: r.stdout.trim().split("\n").pop() || undefined, signedIn };
     // Signed in (255 is ssh's own failure), but no POSIX shell there: a Windows server answers through cmd.
@@ -103,6 +103,11 @@ async function hostKeys(host: string): Promise<{ type: string; fingerprint: stri
   }
   // ssh-keyscan can't negotiate with newer servers (Windows' OpenSSH lacks their hybrid key exchange) and doesn't follow a
   // ProxyJump: let ssh itself learn the key into a scratch known_hosts file, which it writes once the key exchange is done.
+  return withLearnedKey(host, async (file) => parse((await run("ssh-keygen", ["-l", "-f", file])).stdout));
+}
+
+/** Let ssh write the key `host` presents into a scratch known_hosts file, and give that file to `use`. */
+async function withLearnedKey<T>(host: string, use: (file: string) => Promise<T>): Promise<T> {
   const dir = await mkdtemp(join(tmpdir(), "melon-hostkey-"));
   try {
     const file = join(dir, "known_hosts");
@@ -111,11 +116,37 @@ async function hostKeys(host: string): Promise<{ type: string; fingerprint: stri
       ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${file}`, "-o", "GlobalKnownHostsFile=none", "-o", "PreferredAuthentications=none", "--", host, "exit"],
       { timeoutMs: 15_000 },
     );
-    const fp = await run("ssh-keygen", ["-l", "-f", file]);
-    return parse(fp.stdout);
+    return await use(file);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * Trust a host seen for the first time, only with a key whose fingerprint the person was shown: the key is learnt again,
+ * compared, and exactly that line is added to known_hosts. Then a strict connection (a changed key still fails).
+ */
+async function trustHost(host: string, fingerprints: unknown): Promise<SshCheckResult> {
+  const refused = (error: string): SshCheckResult => ({ ok: false, error, kind: "ssh" });
+  if (!isSafeSshHost(host)) return refused("That isn't a valid SSH host.");
+  const shown = Array.isArray(fingerprints) ? fingerprints.filter((f): f is string => typeof f === "string" && f.length > 0) : [];
+  if (!shown.length) return refused("The server's key fingerprint wasn't shown, so it can't be trusted yet. Try again.");
+  const learnt = await withLearnedKey(host, async (file) => {
+    const lines = await readFile(file, "utf8").catch(() => "");
+    const found = (await run("ssh-keygen", ["-l", "-f", file])).stdout.split("\n").flatMap((l) => l.trim().split(/\s+/)[1] ?? []);
+    return { lines, matches: found.length > 0 && found.every((f) => shown.includes(f)) };
+  });
+  if (!learnt.lines.trim()) return checkHost(host); // unreachable, or no key to learn: say why
+  if (!learnt.matches) return refused(`${host} now presents a different key than the one shown. Nothing was trusted.`);
+  // The list is space-separated: a home folder with a space in it must not be cut there.
+  const listed = (await sshResolve(host)).userknownhostsfile ?? "";
+  const configured = [homedir(), homedir().replace(/\\/g, "/")].reduce((v, h) => v.split(h).join("~"), listed).split(" ")[0] || "~/.ssh/known_hosts";
+  if (configured === "none" || configured === "/dev/null") return refused("Your SSH settings keep no known_hosts file for this host.");
+  const file = /^~[\\/]/.test(configured) ? join(homedir(), configured.slice(2)) : configured;
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const before = await readFile(file, "utf8").catch(() => "");
+  await appendFile(file, `${before && !before.endsWith("\n") ? "\n" : ""}${learnt.lines.trimEnd()}\n`, { mode: 0o600 });
+  return checkHost(host);
 }
 
 /** Copy this Mac's public key to the host (making one first if there's none), answering ssh's password prompt from `password`. */
@@ -311,7 +342,7 @@ export const sshModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     "ssh.check": ({ host }) => checkHost(host),
     "ssh.hostKeys": ({ host }) => (isSafeSshHost(host) ? hostKeys(host) : []),
     /** Trust a host seen for the first time (after the person compared its fingerprint); a changed key still fails. */
-    "ssh.trust": ({ host }) => checkHost(host, true),
+    "ssh.trust": ({ host, fingerprints }) => trustHost(host, fingerprints),
     "ssh.setupKey": ({ host, password }) => setupKey(host, String(password ?? "")),
     "ssh.listDir": ({ host, path }) => {
       if (!isSafeSshHost(host)) throw new Error("invalid ssh host");

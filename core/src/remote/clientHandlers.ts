@@ -15,6 +15,6 @@ export interface RemoteClientHandlers {
   /** A device was removed from the account: revoke its key on every server this device manages. */
   accountDeviceRemoved?(edPub: string): Promise<unknown>;
   /** This device's identity (signs grants it issues). */
-  readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string; encPrivateKey?: () => Buffer };
+  readonly deviceIdentity?: { id: string; publicKey: string; encPublicKey: string; sign(m: string | Buffer): string; encPrivateKey?: () => Buffer };
   dispose(): void | Promise<void>;
 }

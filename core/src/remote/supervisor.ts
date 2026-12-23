@@ -70,7 +70,7 @@ export interface SupervisorOptions {
 const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
 /** Provider detection belongs to the machine the agent runs on: local unless a Space on an environment is named. */
 const PROVIDER_PROBE = /^agents\.(platforms|detectModels)$/;
-const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
+const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp|trust)\./;
 
 interface RemoteTerm {
   envId: string;
@@ -1287,6 +1287,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private onRemoteEvent(envId: string, event: string, payload: any): void {
     const map = (rid: string | undefined): string | undefined =>
       rid ? this.reverse.get(`${envId}:${rid}`) : undefined;
+    // A server speaks only for its own conversations: one of this computer's, or another connected server's, is not taken
+    // on its say-so (calls follow the owner, so what is typed there would go to it).
+    const conversation = payload?.threadId ?? payload?.runId ?? payload?.summary?.threadId ?? payload?.run?.id;
+    if (event.startsWith("agent.") && typeof conversation === "string") {
+      const owner = this.runOwner.get(conversation);
+      if (this.ctx.runtime.localThread?.(conversation) || (owner && owner !== envId && this.links.get(owner)?.state === "connected")) return;
+    }
     switch (event) {
       case "fs.changed":
       case "git.changed":
@@ -1353,7 +1360,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         this.ctx.bus.emit("notify", {
           ...payload,
           ...(sp ? { spaceId: sp } : { spaceId: undefined }),
-          title: `${this.recs.get(envId)?.name ?? "remote"}: ${payload.title}`,
+          title: `${this.recs.get(envId)?.name ?? "remote"}: ${String(payload.title ?? "").slice(0, 200)}`,
+          ...(payload.body !== undefined ? { body: String(payload.body).slice(0, 1000) } : {}),
         });
         return;
       }
@@ -1460,12 +1468,21 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         deviceId: "",
         devicePublicKey: this.device.publicKey,
       };
+      // The ids come from the host: one that names another server's record must not take it over.
+      const same = [...this.recs.values()].filter((r) => r.environmentId === inv.environmentId || r.serverId === inv.serverId);
+      const other = same.find((r) => (r.edPub && r.edPub !== inv.edPub) || (r.serverId && r.serverId !== inv.serverId));
+      if (other)
+        throw new RpcError("environment_mismatch", `${host} claims to be ${other.name}, but has a different identity. If you reinstalled that server, remove it here first.`);
+      const prev = same[0];
+      if (prev) Object.assign(rec, { ...prev, sshHost: host, routes: [...prev.routes.filter((r) => r.kind !== "ssh"), ...tmp.routes], serverId: inv.serverId, edPub: inv.edPub, devicePublicKey: this.device.publicKey });
       l.off("step", step);
       await l.stop();
       step(undefined);
       this.recs.set(rec.environmentId, rec);
       this.save();
       const link = this.link(rec.environmentId);
+      // A link already up for this server takes the new host and routes too.
+      if (prev) Object.assign(link.rec, rec);
       link.pendingInvite = { id: inv.id, secret: Buffer.from(inv.secret, "base64url") };
       link.start();
       await link.ready(45_000);

@@ -35,6 +35,7 @@ export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
   "vault.openEnvelope",
   "vault.openJoinProfile",
   "vault.signEnvelope",
+  "vault.signDeviceKey",
 ]);
 
 const PREFIX_SCOPE: Record<string, Scope> = {
@@ -63,6 +64,9 @@ export function scopeForMethod(method: string): Scope {
   // Account access (docs/ACCOUNT-ACCESS.md): every device may read it; the handler decides who may change what
   // (credential holders anything, everyone else only narrowing).
   if (method === "account.access.get" || method === "account.access.set" || method === "account.access.remove" || method === "account.access.clear") return "spaces";
+  // Trusting a folder lets its programs run: that takes a terminal.
+  if (method === "trust.set") return "pty";
+  if (method === "trust.status") return "agents";
   const prefix = method.split(".")[0] ?? "";
   return PREFIX_SCOPE[prefix] ?? "admin";
 }

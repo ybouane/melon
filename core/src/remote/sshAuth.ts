@@ -6,6 +6,7 @@
  * SSH_ASKPASS. It is never written to disk or put on a command line, and it is forgotten when it stops working or the
  * Core exits.
  */
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,10 @@ case "$1" in
   *yes/no*) echo no; exit 0 ;;
   *assphrase*) exit 1 ;;
 esac
+# A jump host's ssh inherits this helper: only a prompt that names the destination gets the password.
+if [ -n "$MELON_SSH_ONLY" ]; then
+  case "$1" in "$MELON_SSH_ONLY's "*|"($MELON_SSH_ONLY) "*) ;; *) exit 1 ;; esac
+fi
 if [ "\${MELON_SSH_SECRET+x}" = "x" ]; then printf '%s\\n' "$MELON_SSH_SECRET"; exit 0; fi
 exit 1
 `;
@@ -45,6 +50,8 @@ exit 1
 const ASKPASS_JS = `const q = process.argv.slice(2).join(" ");
 if (/yes\\/no/.test(q)) { process.stdout.write("no\\n"); process.exit(0); }
 if (/assphrase/.test(q)) process.exit(1);
+const only = process.env.MELON_SSH_ONLY;
+if (only && !q.startsWith(only + "'s ") && !q.startsWith("(" + only + ") ")) process.exit(1);
 const s = process.env.MELON_SSH_SECRET;
 if (s === undefined) process.exit(1);
 process.stdout.write(s + "\\n");
@@ -70,6 +77,25 @@ function askpassHelper(): string {
   return file;
 }
 
+const jumped = new Map<string, { at: number; only: string }>();
+
+/** `user@host` of the destination when another program (a jump's ssh, a proxy) asks over the same helper, else "". */
+function passwordOnlyFor(host: string): string {
+  const known = jumped.get(host);
+  if (known && Date.now() - known.at < 30_000) return known.only;
+  let only = "";
+  try {
+    const out = execFileSync(process.env.MELON_SSH_BIN || "ssh", ["-G", "--", host], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    const c = new Map(out.split("\n").map((l) => [l.slice(0, l.indexOf(" ")), l.slice(l.indexOf(" ") + 1).trim()] as const));
+    const via = c.get("proxyjump") || c.get("proxycommand");
+    if (via && via !== "none" && c.get("user") && c.get("hostname")) only = `${c.get("user")}@${c.get("hostname")!.toLowerCase()}`;
+  } catch (e) {
+    logDebug("ssh", `couldn't read ssh's settings for ${host}`, e);
+  }
+  jumped.set(host, { at: Date.now(), only });
+  return only;
+}
+
 /** The environment for an ssh process to `host`: the base one, plus the askpass helper and secret when signed in. */
 export function sshEnv(host: string, base: NodeJS.ProcessEnv = process.env, secret = secrets.get(host)): NodeJS.ProcessEnv {
   if (secret === undefined) return base;
@@ -79,6 +105,7 @@ export function sshEnv(host: string, base: NodeJS.ProcessEnv = process.env, secr
     SSH_ASKPASS_REQUIRE: "force",
     DISPLAY: base.DISPLAY || "melon",
     MELON_SSH_SECRET: secret,
+    MELON_SSH_ONLY: passwordOnlyFor(host),
   };
 }
 

@@ -25,7 +25,7 @@ import { selfUpdate } from "../remote/selfUpdate.js";
 import type { RemoteClientHandlers } from "../remote/clientHandlers.js";
 import { accountId as cloudAccountId, registerServer, setCloudBuild } from "../remote/cloud.js";
 import { seal } from "../secure/hpke.js";
-import { envelopeStatement, leaseKey, openEnvelope, openJoinProfile } from "../secure/vault.js";
+import { deviceKeyStatement, envelopeStatement, leaseKey, openEnvelope, openJoinProfile } from "../secure/vault.js";
 import { canon } from "../secure/session.js";
 import { fromB64u } from "../remote/crypto.js";
 import type { SignedServerEndpoint } from "../remote/endpoint.js";
@@ -271,6 +271,12 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
       return { profile: openJoinProfile(String(p.sealed ?? ""), dev.encPrivateKey(), String(p.accountId ?? ""), String(p.from ?? ""), String(p.to ?? "")) };
     },
     /** Sign an envelope statement as THIS device (the only thing this signs: a fixed-format statement it builds itself). */
+    /** This device's signature over its own encryption key, for the shell to register with the account. */
+    "vault.signDeviceKey": (p: { accountId: string; deviceId: string }) => {
+      const dev = client?.deviceIdentity;
+      if (!dev) throw new RpcError("unavailable", "no device identity");
+      return { encSig: dev.sign(Buffer.from(deviceKeyStatement(String(p.accountId), String(p.deviceId), dev.encPublicKey))) };
+    },
     "vault.signEnvelope": (p: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }) => {
       const dev = client?.deviceIdentity;
       if (!dev) throw new RpcError("unavailable", "no device identity");
@@ -316,13 +322,16 @@ export function remoteModule(ctx: CoreContext, runtime: RemoteRuntime | null, cl
 
     /** A pairing invitation (QR + link). Never pre-approved over the API: the new device always waits for approval. */
     "pairing.invite": async (p: { ttlSec?: number; scopes?: string[]; spaces?: string[]; label?: string } = {}) => {
-      const inv = need().invite({ ttlSec: p.ttlSec, scopes: capScopes(p, p.scopes as Scope[] | undefined), spaces: p.spaces, label: p.label, createdBy: actor(p) });
+      // The defaults are capped too: leaving `scopes` out must not mint a device with more than the caller holds.
+      const inv = need().invite({ ttlSec: p.ttlSec, scopes: capScopes(p, (p.scopes as Scope[] | undefined) ?? defaultScopes()), spaces: p.spaces, label: p.label, createdBy: actor(p) });
       const { secret: _secret, ...pub } = inv;
       return { ...pub, qrSvg: await QRCode.toString(inv.link, { type: "svg", margin: 1 }) };
     },
     "pairing.pending": () => need().authority.pendingRequests(),
-    "pairing.approve": (p: { requestId: string; scopes?: string[]; spaces?: string[] }) =>
-      need().authority.approve(p.requestId, actor(p), { scopes: capScopes(p, p.scopes as Scope[] | undefined), ...(p.spaces ? { spaces: p.spaces } : {}) }),
+    "pairing.approve": (p: { requestId: string; scopes?: string[]; spaces?: string[] }) => {
+      const offered = need().authority.pendingRequests().find((r) => r.requestId === p.requestId)?.scopes;
+      return need().authority.approve(p.requestId, actor(p), { scopes: capScopes(p, (p.scopes as Scope[] | undefined) ?? offered), ...(p.spaces ? { spaces: p.spaces } : {}) });
+    },
     "pairing.deny": (p: { requestId: string }) => need().authority.deny(p.requestId, actor(p)),
     "pairing.revokeInvitations": () => need().authority.revokeInvitations(),
   };

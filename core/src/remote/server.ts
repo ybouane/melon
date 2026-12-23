@@ -38,6 +38,7 @@ import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
 import { authorizeAppHostCall, heldToThisComputer } from "./appHost.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
+import { authorizeNoShellCall, withoutShell } from "./noShell.js";
 import { THREAD_EVENTS } from "../agents/subscriptions.js";
 import { logWarn } from "../log.js";
 import { selfUpdateEnabled } from "./selfUpdate.js";
@@ -126,6 +127,14 @@ const PTY_HIGH_WATER = 1024 * 1024;
 /** The largest app message sent: under the 16 MB a peer reassembles (secure/session.ts MAX_ASSEMBLED). */
 const MAX_APP_MESSAGE = 15 * 1024 * 1024;
 const PTY_LOW_WATER = 256 * 1024;
+/** Sockets the listener holds at once, and handshakes in progress: all together and from one address. */
+const MAX_SOCKETS = 512;
+const MAX_HANDSHAKES = 64;
+const MAX_HANDSHAKES_PER_SOURCE = 8;
+/** Calls one session may have unanswered. */
+const MAX_PENDING_CALLS = 256;
+/** A resume that would replay more than this is answered `gap`: the client reads afresh instead of being flooded. */
+const MAX_REPLAY_BYTES = 8 * 1024 * 1024;
 
 /** Normalize anything thrown by a module into a typed RpcError (no stack traces leak to remote peers). */
 export function toRpcError(err: unknown): RpcError {
@@ -296,6 +305,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {}, c.device.scopes);
     const held = heldToThisComputer(o.ctx, c.device);
     if (held) await authorizeAppHostCall(o.ctx, method, params ?? {}, c.device.scopes);
+    const shell = hasScope(c, "pty");
+    if (!shell) await authorizeNoShellCall(o.ctx, method, params, !!restricted || held);
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
     let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
@@ -306,7 +317,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       p = { ...(p as object), __client: `dev:${c.device.rowId}`, subscriberId: subId(c), ...(held ? { __held: true } : {}) };
       o.ctx.runtime.agentSubs.noteCall(subId(c), method, p as Record<string, unknown>);
     }
-    const work = Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
+    const dispatch = (): Promise<unknown> => Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
+    const work = shell ? dispatch() : withoutShell(dispatch);
     work.catch(() => {});
     const racers: Promise<unknown>[] = [work];
     let timer: NodeJS.Timeout | undefined;
@@ -386,7 +398,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       const now = o.authority.current(rowId);
       if (!now) dropConn(c, "revoked");
       else if (JSON.stringify(now.spaces ?? null) !== JSON.stringify(c.device.spaces ?? null)) dropConn(c, "access changed");
-      else c.device = now;
+      else {
+        c.device = now;
+        // Port forwards already open end with the permission for them.
+        if (!hasScope(c, "ports")) for (const s of c.forwards.values()) s.destroy();
+      }
     }
   };
   // Account access was re-keyed (a device left the account): account devices reconnect and prove the new key.
@@ -399,10 +415,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   o.authority.on("reauth", onReauth);
   // Belt and braces: a periodic re-check catches changes made by another process (the CLI) on the same database.
   const recheck = setInterval(() => {
-    for (const c of conns) {
-      const now = o.authority.current(c.device.rowId);
-      if (!now) dropConn(c, "revoked");
-    }
+    for (const rowId of new Set([...conns].map((c) => c.device.rowId))) changedNow(rowId);
   }, 5_000);
   recheck.unref();
 
@@ -417,7 +430,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (req.method === "GET" && path === "/v2/hello")
       // The public key too (it's public): lets a client that reached its server's HOST over SSH tell "this host now has a
       // different Melon Server identity" from "wrong address". Never trusted: the Noise handshake is what authenticates.
-      return send(res, 200, { melon: true, serverId: o.identity.serverId, edPub: o.identity.file.publicKey, protocol: [PROTOCOL_VERSION], name: o.identity.file.name });
+      // Not this computer's name: anyone who reaches the port can ask.
+      return send(res, 200, { melon: true, serverId: o.identity.serverId, edPub: o.identity.file.publicKey, protocol: [PROTOCOL_VERSION] });
     if (req.method === "GET" && path === "/v1/health")
       return send(res, 200, { ok: true, ready, uptimeSec: Math.round((Date.now() - started) / 1000), environmentId: o.identity.file.environmentId, serverId: o.identity.serverId });
     if (req.method === "GET" && path === "/v1/ready")
@@ -431,6 +445,10 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
   server.headersTimeout = 15_000;
   server.requestTimeout = 60_000;
+  server.maxConnections = MAX_SOCKETS;
+  /** Handshakes in progress, by where they come from. */
+  const handshaking = new Map<string, number>();
+  const handshakes = (): number => [...handshaking.values()].reduce((a, b) => a + b, 0);
 
   /** Behind a Cloudflare Quick Tunnel every request comes from loopback; the real client is in CF-Connecting-IP. */
   const sourceOf = (req: IncomingMessage): string => {
@@ -460,16 +478,22 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (new URL(req.url ?? "/", "http://x").pathname !== WS_PATH) return reject(404, "Not Found");
     const source = sourceOf(req);
     if (!upgradeLimiter.take(source)) return reject(429, "Too Many Requests");
+    if ((handshaking.get(source) ?? 0) >= MAX_HANDSHAKES_PER_SOURCE || handshakes() >= MAX_HANDSHAKES) return reject(429, "Too Many Requests");
     wss.handleUpgrade(req, socket, head, (ws) => void onSocket(ws, source));
   });
 
   async function onSocket(ws: WebSocket, source: string): Promise<void> {
     let hs;
+    handshaking.set(source, (handshaking.get(source) ?? 0) + 1);
     try {
       hs = await serverHandshake(ws, {
         identity: o.identity.session(),
         app: o.coreVersion,
         features: advertised(),
+      }).finally(() => {
+        const left = (handshaking.get(source) ?? 1) - 1;
+        if (left > 0) handshaking.set(source, left);
+        else handshaking.delete(source);
       });
     } catch (e) {
       if (!(e instanceof SessionError) || (e.code !== "closed" && e.code !== "timeout")) logWarn("remote", `handshake from ${source} failed: ${(e as Error).message}`);
@@ -542,7 +566,21 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         const resume = typeof m.resumeFromSeq === "number" ? m.resumeFromSeq : undefined;
         const sameEpoch = !m.epoch || m.epoch === epoch;
         const oldest = ring.length ? ring[0]!.seq : seq + 1;
-        const gap = resume !== undefined && (!sameEpoch || resume < oldest - 1);
+        let gap = resume !== undefined && (!sameEpoch || resume < oldest - 1);
+        const replay: string[] = [];
+        if (resume !== undefined && !gap) {
+          let bytes = 0;
+          for (const e of ring) {
+            if (e.seq <= resume || !allowedFor(c, e.event, lazySpace(e.event, e.payload))) continue;
+            const json = JSON.stringify({ t: "evt", event: e.event, payload: e.payload, seq: e.seq });
+            if ((bytes += Buffer.byteLength(json)) > MAX_REPLAY_BYTES) {
+              gap = true;
+              replay.length = 0;
+              break;
+            }
+            replay.push(json);
+          }
+        }
         sendApp(c, {
           t: "welcome",
           protocol: REMOTE_PROTOCOL_VERSION,
@@ -556,8 +594,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           platform: `${runtimeFacts().platform}/${runtimeFacts().arch}`,
         });
         conns.add(c);
-        if (resume !== undefined && !gap)
-          for (const e of ring) if (e.seq > resume && allowedFor(c, e.event, lazySpace(e.event, e.payload))) sendApp(c, { t: "evt", event: e.event, payload: e.payload, seq: e.seq });
+        for (const json of replay) if (c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, json);
         return;
       }
       switch (m.t) {
@@ -574,6 +611,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
           if (!streamAllowed(c, String(m.streamId))) return;
           return o.router.routeStreamClose(String(m.streamId));
         case "req": {
+          if (pending.size >= MAX_PENDING_CALLS)
+            return sendApp(c, { t: "res", id: m.id, ok: false, error: { message: "Too many calls are waiting for an answer.", code: "rate_limited", retryable: true } });
           const ac = new AbortController();
           pending.set(m.id, ac);
           invoke(c, m.method, m.params, typeof m.dl === "number" ? m.dl : undefined, ac.signal)
@@ -604,7 +643,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const fail = (why: string) => c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ closed: { code: why } }));
     if (spec.kind !== "tcp") return fail("unsupported");
     const port = Number(spec.port);
-    if (c.device.spaces || !hasScope(c, "ports")) return fail("permission_denied");
+    // As the device stands now: a permission taken away since the session began opens nothing.
+    const now = o.authority.current(c.device.rowId);
+    if (!now || now.spaces || !(now.scopes.includes("*") || now.scopes.includes("ports"))) return fail("permission_denied");
     if (!Number.isInteger(port) || port < 1 || port > 65535) return fail("invalid_params");
     // Never bridge back into this very server (a `ports` device must not reach anything trusting loopback through us).
     if (port === ownPort) return fail("permission_denied");

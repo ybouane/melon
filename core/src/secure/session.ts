@@ -98,6 +98,9 @@ const TAG = 16;
 export const MAX_BODY = MAX_MESSAGE - TAG - HEADER;
 /** Largest reassembled message (fragments) we accept. */
 const MAX_ASSEMBLED = 16 * 1024 * 1024;
+/** Unfinished messages a peer may hold open, and their bytes together (`send` finishes one before it starts the next). */
+const MAX_PARTIALS = 8;
+const MAX_PARTIAL_TOTAL = 2 * MAX_ASSEMBLED;
 
 export interface Frame {
   type: FrameType;
@@ -326,7 +329,10 @@ export class SecureChannel extends EventEmitter {
     const key = `${type}:${channel}`;
     if (!(flags & FIN)) {
       const size = (this.partialBytes.get(key) ?? 0) + body.length;
-      if (size > MAX_ASSEMBLED) return this.close(4413, "message too large");
+      let total = body.length;
+      for (const n of this.partialBytes.values()) total += n;
+      if (size > MAX_ASSEMBLED || total > MAX_PARTIAL_TOTAL || (!this.partialBytes.has(key) && this.partialBytes.size >= MAX_PARTIALS))
+        return this.close(4413, "message too large");
       this.partialBytes.set(key, size);
       (this.partial.get(key) ?? this.partial.set(key, []).get(key)!).push(Buffer.from(body));
       return;
@@ -354,7 +360,17 @@ export class SecureChannel extends EventEmitter {
         }
         return;
       }
-      if (msg.t === "close") return this.finish(msg.code ?? 1000, msg.reason ?? "");
+      if (msg.t === "close") {
+        // The socket goes too: a peer that only said so would otherwise leave it open with nothing watching it.
+        this.closing = true;
+        this.finish(typeof msg.code === "number" ? msg.code : 1000, typeof msg.reason === "string" ? msg.reason : "");
+        try {
+          this.ws.close(1000);
+        } catch {
+          /* already closing */
+        }
+        return;
+      }
     }
     this.emit("frame", { type, channel, body } satisfies Frame);
   }
