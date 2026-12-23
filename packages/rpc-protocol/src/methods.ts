@@ -110,8 +110,9 @@ export interface RpcMethods {
 
   // ── fs ────────────────────────────────────────────────────────────────────
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
-  "fs.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
-  "fs.readBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string } };
+  /** `forPage`: read for a preview of that HTML file, which isn't trusted: only what its page may use (core/src/modules/page-assets.ts). */
+  "fs.read": { params: { spaceId: SpaceId; path: string; forPage?: string }; result: { content: string } };
+  "fs.readBase64": { params: { spaceId: SpaceId; path: string; forPage?: string }; result: { dataBase64: string } };
   // Part of a file (at most 4 MB per call) and the file's size: downloads too big for one message.
   "fs.readRange": { params: { spaceId: SpaceId; path: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   // Archive a folder (recursively) and return it base64-encoded, for "Download" of a whole directory.

@@ -14,7 +14,7 @@ import { toolURL } from "../toolUrl.js";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
-import { HTML_PREVIEW_SANDBOX, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
+import { HTML_PREVIEW_SANDBOX, pageAssetPath, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -44,12 +44,13 @@ function readLocalImage(
   client: ReturnType<typeof useClient>,
   spaceId: string,
   path: string,
+  forPage?: string,
 ): Promise<string | null> {
-  const key = `${spaceId}\n${path}`;
+  const key = `${spaceId}\n${path}\n${forPage ?? ""}`;
   let hit = localImages.get(key);
   if (!hit) {
     hit = client
-      .call("fs.readBase64", { spaceId: spaceId as SpaceId, path })
+      .call("fs.readBase64", { spaceId: spaceId as SpaceId, path, forPage })
       .then((r) => `data:${mimeForExt(path)};base64,${r.dataBase64}`)
       .catch(() => {
         localImages.delete(key); // missing now, maybe there later: don't keep the failure
@@ -286,14 +287,14 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
       const assets: LocalAssets | undefined = spaceId
         ? {
             dataUrl: (ref) => {
-              const full = resolveFromFile(decodeRef(ref), path);
-              return full ? readLocalImage(client, spaceId, full) : Promise.resolve(null);
+              const full = pageAssetPath(resolveFromFile(decodeRef(ref), path), path);
+              return full ? readLocalImage(client, spaceId, full, path) : Promise.resolve(null);
             },
             text: (ref) => {
-              const full = resolveFromFile(decodeRef(ref), path);
+              const full = pageAssetPath(resolveFromFile(decodeRef(ref), path), path);
               if (!full) return Promise.resolve(null);
               return client
-                .call("fs.read", { spaceId: spaceId as SpaceId, path: full })
+                .call("fs.read", { spaceId: spaceId as SpaceId, path: full, forPage: path })
                 .then((r) => r.content)
                 .catch(() => null);
             },

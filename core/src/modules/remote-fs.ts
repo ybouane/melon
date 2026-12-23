@@ -12,6 +12,7 @@ import { logWarn } from "../log.js";
 import { baseArgs, classifySshError, isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshEnv, withSshPasswordThrowing } from "../remote/sshAuth.js";
 import { withRetry } from "../retry.js";
+import { remotePageAsset } from "./page-assets.js";
 
 export interface SshOpOptions {
   /** Safe to repeat (reads, `mkdir -p`, overwrite-writes). Only idempotent ops are retried. */
@@ -91,7 +92,7 @@ export async function sshExec(host: string, command: string, input?: string, o: 
   });
 }
 
-const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
+export const q = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** Quote a remote root for `cd`, keeping a leading `~` / `~/` expandable by the remote shell (never injectable). */
 export function rootArg(root: string): string {
@@ -118,8 +119,8 @@ export async function remoteTree(host: string, root: string, dir: string): Promi
   return entries;
 }
 
-export const remoteRead = (host: string, root: string, path: string): Promise<string> =>
-  sshExec(host, `cd ${rootArg(root)} && cat -- ${q(path)}`, undefined, { idempotent: true });
+export const remoteRead = async (host: string, root: string, path: string, forPage?: string): Promise<string> =>
+  sshExec(host, `cd ${rootArg(root)} && ${forPage ? `${remotePageAsset(forPage, path, q)} && cat -- "$f"` : `cat -- ${q(path)}`}`, undefined, { idempotent: true });
 
 /// Metadata for one remote path. GNU and BSD `stat` differ, so try both; every line after the kind is best effort.
 export async function remoteStat(
@@ -188,8 +189,8 @@ export const remoteResolve = async (
   parseRemoteResolve(await sshExec(host, remoteResolveCommand(root, path), undefined, { idempotent: true }));
 
 /// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
-export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
-  sshExec(host, `cd ${rootArg(root)} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>
+export const remoteReadBase64 = async (host: string, root: string, path: string, forPage?: string): Promise<string> =>
+  sshExec(host, `cd ${rootArg(root)} && ${forPage ? `${remotePageAsset(forPage, path, q)} && base64 < "$f"` : `base64 < ${q(path)}`}`, undefined, { idempotent: true }).then((s) =>
     s.replace(/\s+/g, ""),
   );
 

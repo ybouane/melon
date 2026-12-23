@@ -8,7 +8,9 @@
  *  - remote SCRIPTS are not loaded either (they could not call out, but the preview stays self-contained and predictable).
  *
  * Local files the page names (`./logo.png`, `style.css`, `app.js`) are read from the Space and inlined, so they work
- * though the iframe itself has no address to resolve them against.
+ * though the iframe itself has no address to resolve them against. The page's scripts can read what is inlined and send it
+ * out (in an image's address), so only its own project's styles, scripts and media are: the Core decides, with links
+ * followed (core/src/modules/page-assets.ts), and `pageAssetPath` keeps the obvious ones from being asked for at all.
  */
 
 export const HTML_PREVIEW_SANDBOX = "allow-scripts";
@@ -33,6 +35,18 @@ export function isLocalRef(ref: string | null | undefined): ref is string {
   const r = ref.trim();
   if (!r || r.startsWith("#") || r.startsWith("//")) return false;
   return !/^[a-z][a-z0-9+.-]*:/i.test(r) || /^file:/i.test(r);
+}
+
+const ASSET = /\.(?:css|m?js|png|jpe?g|gif|webp|bmp|ico|avif|apng|svg|woff2?|ttf|otf|mp4|m4v|webm|mov|mp3|m4a|wav|ogg)$/i;
+
+/** `file` when the page `page` may ask for it, else null. Paths as the tools write them: relative to the Space's folder
+ *  inside it, absolute outside. A server running an older Melon has only this check. */
+export function pageAssetPath(file: string, page: string | undefined): string | null {
+  if (!page || !ASSET.test(file)) return null;
+  const absolute = /^(?:[/~]|[a-z]:)/i;
+  const dir = absolute.test(page) ? page.slice(0, page.lastIndexOf("/") + 1) : "";
+  if (dir ? !file.startsWith(dir) : absolute.test(file)) return null;
+  return file.slice(dir.length).split("/").some((part) => part.startsWith(".")) ? null : file;
 }
 
 export interface LocalAssets {

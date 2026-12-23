@@ -34,6 +34,7 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { coalesceFsEvents, isBigTree, removePath } from "./fs-delete.js";
 import { logUnlessMissing } from "../log.js";
+import { pageAsset } from "./page-assets.js";
 import { freeName, pickFolder, registerDownloadLink } from "./fs-export.js";
 
 /** Folder archives made for a download (fs.archiveStart), by id, until fs.archiveDone or an hour has passed. */
@@ -59,6 +60,11 @@ const PICK_TTL_MS = 60 * 60 * 1000;
 export const __pick = (path: string): void => void pickedFolders.set(path, Date.now());
 
 export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
+  /** Where to read `path` from: for an HTML preview (`forPage`), only if that page may use it. */
+  const readable = async (space: Space, path: string, forPage?: string): Promise<string> => {
+    const abs = ctx.resolveInSpace(space, path);
+    return forPage ? pageAsset(ctx.spaceRoot(space), ctx.resolveInSpace(space, forPage), abs) : abs;
+  };
   /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
   const watchers = new Map<string, FSWatcher>();
   const roots = new Map<string, string>();
@@ -223,18 +229,18 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1));
         return out;
       },
-      "fs.read": async ({ spaceId, path }) => {
+      "fs.read": async ({ spaceId, path, forPage }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) return { content: await remoteRead(space.folder.ssh, space.folder.path ?? "~", path) };
-        const abs = ctx.resolveInSpace(space, path);
+        if (space.folder?.ssh) return { content: await remoteRead(space.folder.ssh, space.folder.path ?? "~", path, forPage) };
+        const abs = await readable(space, path, forPage);
         return { content: await readFile(abs, "utf8") };
       },
       // Binary-safe read as base64 — for previewing images / PDFs / media in the editor pane.
-      "fs.readBase64": async ({ spaceId, path }) => {
+      "fs.readBase64": async ({ spaceId, path, forPage }) => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh)
-          return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path) };
-        const abs = ctx.resolveInSpace(space, path);
+          return { dataBase64: await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path, forPage) };
+        const abs = await readable(space, path, forPage);
         return { dataBase64: (await readFile(abs)).toString("base64") };
       },
       // Part of a file, for downloads bigger than one session message (the phone fetches 512 KB chunks). At most 4 MB

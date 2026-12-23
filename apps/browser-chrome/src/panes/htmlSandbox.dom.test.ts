@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { HTML_PREVIEW_CSP, isLocalRef, sandboxedHtml } from "./htmlSandbox.js";
+import { HTML_PREVIEW_CSP, isLocalRef, pageAssetPath, sandboxedHtml } from "./htmlSandbox.js";
 
 describe("htmlSandbox", () => {
   it("puts the policy first and keeps connections shut", async () => {
@@ -29,6 +29,14 @@ describe("htmlSandbox", () => {
     expect(out).toContain("https://cdn.test/i.png");
     expect(out).toContain("1+1");
     expect(out).not.toContain('src="app.js"');
+  });
+  it("asks only for the page's own project's assets", () => {
+    for (const f of ["a.css", "docs/img/p.png", "assets/app.mjs"]) expect(pageAssetPath(f, "docs/index.html")).toBe(f);
+    for (const f of ["/Users/me/a.css", "~/a.css", "../a.css", ".git/a.js", "docs/.env.js", ".env", "id_rsa", "notes.txt", "C:/a.css"])
+      expect(pageAssetPath(f, "docs/index.html"), f).toBeNull();
+    expect(pageAssetPath("/tmp/x/img/p.png", "/tmp/x/index.html")).toBe("/tmp/x/img/p.png");
+    for (const f of ["/tmp/y/p.png", "/tmp/x/../y/p.png", "/tmp/x/.h/p.png"]) expect(pageAssetPath(f, "/tmp/x/index.html"), f).toBeNull();
+    expect(pageAssetPath("a.css", undefined)).toBeNull();
   });
   it("tells local references from URLs", () => {
     expect(isLocalRef("a/b.png")).toBe(true);
