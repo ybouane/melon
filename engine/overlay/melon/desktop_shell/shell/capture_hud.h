@@ -4,8 +4,10 @@
 #define MELON_DESKTOP_SHELL_SHELL_CAPTURE_HUD_H_
 
 #include <memory>
+#include <string>
 
 #include "base/functional/callback.h"
+#include "base/timer/timer.h"
 #include "ui/gfx/native_ui_types.h"
 
 namespace views {
@@ -24,6 +26,19 @@ class CaptureHud {
 
  private:
   std::unique_ptr<views::Widget> widget_;
+};
+
+// A line at the top of the screen for a few seconds: who is full screen and how to leave (macOS NoticeHUD).
+class NoticePill {
+ public:
+  NoticePill(gfx::NativeWindow over, const std::u16string& text);
+  NoticePill(const NoticePill&) = delete;
+  NoticePill& operator=(const NoticePill&) = delete;
+  ~NoticePill();
+
+ private:
+  std::unique_ptr<views::Widget> widget_;
+  base::OneShotTimer timer_;
 };
 
 }  // namespace melon

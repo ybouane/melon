@@ -130,6 +130,7 @@
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "ui/gfx/image/image.h"
 #include "url/origin.h"
+#include "components/url_formatter/url_formatter.h"
 #include "content/public/common/main_function_params.h"
 #include "third_party/blink/public/common/context_menu_data/edit_flags.h"
 #include "ui/base/cocoa/menu_utils.h"
@@ -236,6 +237,7 @@
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
 #include "extensions/browser/disable_reason.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/process_map.h"   // -diagnosticsForView:
 #include "net/base/load_states.h"             // -diagnosticsForView:
 #include "extensions/browser/crx_installer.h"
@@ -3327,6 +3329,10 @@ class MelonDownloadReporter : public content::DownloadManager::Observer,
         if (item->GetGuid() != guid) continue;
         if (action == "pause") item->Pause();
         else if (action == "resume") item->Resume(/*user_resume=*/true);
+        else if (action == "keep") {  // Chrome holds a risky file until the person asks for it
+          if (item->IsDangerous()) item->ValidateDangerousDownload();
+          if (item->IsInsecure()) item->ValidateInsecureDownload();
+        }
         else if (action == "cancel") item->Cancel(/*user_cancel=*/true);
         else if (action == "remove") item->Remove();
         else if (action == "retry") return Retry(entry.first, item);
@@ -3420,7 +3426,7 @@ class MelonDownloadReporter : public content::DownloadManager::Observer,
         @"timeRemaining" : @(left),
         @"canResume" : @(item->CanResume()),
         @"startTime" : @(item->GetStartTime().InSecondsFSinceUnixEpoch()),
-        @"dangerous" : @(item->IsDangerous()),
+        @"dangerous" : @(item->IsDangerous() || item->IsInsecure()),
       });
     }
   }
@@ -3509,6 +3515,28 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   }
 
   // content::WebContentsObserver:
+  // Web→native bridge: a Melon TOOL page (melon://files, …) asks for a native NSMenu, or for a URL to open as a split
+  // pane (editor breadcrumb ⌥-click), by logging a magic console line. Only the tab's own melon:// document counts: a
+  // frame inside it (the HTML preview runs an untrusted file) or a web page can't drive native UI.
+  void OnDidAddMessageToConsole(content::RenderFrameHost* source_frame,
+                                blink::mojom::ConsoleMessageLevel log_level,
+                                const std::u16string& message,
+                                int32_t line_no,
+                                const std::u16string& source_id,
+                                const std::optional<std::u16string>& untrusted_stack_trace) override {
+    content::WebContents* wc = web_contents();
+    if (!wc || source_frame != wc->GetPrimaryMainFrame() || !source_frame->GetLastCommittedURL().SchemeIs("melon")) {
+      return;
+    }
+    static const std::u16string kMenu = u"__MELON_NATIVE_MENU__";
+    static const std::u16string kSplit = u"__MELON_OPEN_SPLIT__";
+    if (message.size() > kMenu.size() && message.starts_with(kMenu)) {
+      MelonShowNativeToolMenu(wc, base::UTF16ToUTF8(message.substr(kMenu.size())));
+    } else if (message.size() > kSplit.size() && message.starts_with(kSplit)) {
+      MelonFireContextAction(@"opensplit",
+                             base::SysUTF8ToNSString(base::UTF16ToUTF8(message.substr(kSplit.size()))));
+    }
+  }
   void TitleWasSet(content::NavigationEntry* entry) override { Emit(); }
   void PrimaryPageChanged(content::Page& page) override {
     // A new primary page committed: the old favicon no longer applies. Clear it so the shell drops
@@ -4211,6 +4239,25 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   base::WeakPtrFactory<MelonWebStoreInstallObserver> weak_factory_{this};
 };
 
+// What an install prompt lists for `extension`.
+NSArray<NSString*>* MelonPermissionWarnings(const extensions::Extension* extension, Profile* profile) {
+  NSMutableArray<NSString*>* warnings = [NSMutableArray array];
+  std::unique_ptr<const extensions::PermissionSet> permissions =
+      extensions::util::GetInstallPromptPermissionSetForExtension(extension, profile);
+  if (permissions) {
+    extensions::InstallPromptPermissions shown;
+    shown.LoadFromPermissionSet(permissions.get(), extension->GetType());
+    for (size_t i = 0; i < shown.permissions.size(); ++i) {
+      NSString* line = base::SysUTF16ToNSString(shown.permissions[i]);
+      if (i < shown.details.size() && !shown.details[i].empty()) {
+        line = [NSString stringWithFormat:@"%@\n%@", line, base::SysUTF16ToNSString(shown.details[i])];
+      }
+      [warnings addObject:line];
+    }
+  }
+  return warnings;
+}
+
 // Asks the shell before CrxInstaller installs anything: it shows the extension's name, icon and
 // permission warnings and installs only if the user accepts. With no shell prompt it refuses.
 class MelonInstallPromptClient : public extensions::ExtensionInstallPromptClient {
@@ -4255,27 +4302,12 @@ class MelonInstallPromptClient : public extensions::ExtensionInstallPromptClient
  private:
   void Ask(DoneCallback done, scoped_refptr<const extensions::Extension> extension,
            const gfx::Image& icon) {
-    NSMutableArray<NSString*>* warnings = [NSMutableArray array];
-    std::unique_ptr<const extensions::PermissionSet> permissions =
-        extensions::util::GetInstallPromptPermissionSetForExtension(extension.get(), profile_);
-    if (permissions) {
-      extensions::InstallPromptPermissions shown;
-      shown.LoadFromPermissionSet(permissions.get(), extension->GetType());
-      for (size_t i = 0; i < shown.permissions.size(); ++i) {
-        NSString* line = base::SysUTF16ToNSString(shown.permissions[i]);
-        if (i < shown.details.size() && !shown.details[i].empty()) {
-          line = [NSString stringWithFormat:@"%@\n%@", line,
-                           base::SysUTF16ToNSString(shown.details[i])];
-        }
-        [warnings addObject:line];
-      }
-    }
     NSMutableDictionary<NSString*, id>* info = [@{
       @"kind" : @"install",
       @"source" : source_,
       @"id" : base::SysUTF8ToNSString(extension->id()),
       @"name" : base::SysUTF8ToNSString(extension->name()),
-      @"warnings" : warnings,
+      @"warnings" : MelonPermissionWarnings(extension.get(), profile_),
     } mutableCopy];
     if (!icon.IsEmpty()) {
       scoped_refptr<base::RefCountedMemory> png = icon.As1xPNGBytes();
@@ -4832,33 +4864,15 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     return true;  // We handled (showed) the menu.
   }
 
-  // Web→native context menu bridge: a Melon TOOL page (melon://files, …) asks for a NATIVE NSMenu by
-  // logging a magic console line ("\x01MELONMENU\x01" + JSON{id,x,y,items}); we show it and return the pick
-  // via window.__melonMenu.pick(id, action). Gated to melon:// pages — a web page can't drive native UI.
-  // Returning true suppresses that console line; everything else logs normally.
+  // The tool pages' console bridge (MelonWebContentsObserver acts on it, where the writing frame is known): only
+  // keep those lines out of the log.
   bool DidAddMessageToConsole(content::WebContents* source,
                               blink::mojom::ConsoleMessageLevel level,
                               const std::u16string& message,
                               int32_t line_no,
                               const std::u16string& source_id) override {
-    static const std::u16string kPrefix = u"__MELON_NATIVE_MENU__";
-    if (source && message.size() > kPrefix.size() &&
-        message.compare(0, kPrefix.size(), kPrefix) == 0 &&
-        source->GetLastCommittedURL().SchemeIs("melon")) {
-      MelonShowNativeToolMenu(source, base::UTF16ToUTF8(message.substr(kPrefix.size())));
-      return true;
-    }
-    // A Melon TOOL page asks the shell to open a URL as a SPLIT pane (editor breadcrumb ⌥-click). Routed
-    // through the context-action observer as "opensplit" → BrowserModel.openInSplitWithCurrent.
-    static const std::u16string kSplit = u"__MELON_OPEN_SPLIT__";
-    if (source && message.size() > kSplit.size() &&
-        message.compare(0, kSplit.size(), kSplit) == 0 &&
-        source->GetLastCommittedURL().SchemeIs("melon")) {
-      melon::MelonFireContextAction(
-          @"opensplit", base::SysUTF8ToNSString(base::UTF16ToUTF8(message.substr(kSplit.size()))));
-      return true;
-    }
-    return false;
+    return source && source->GetLastCommittedURL().SchemeIs("melon") &&
+           (message.starts_with(u"__MELON_NATIVE_MENU__") || message.starts_with(u"__MELON_OPEN_SPLIT__"));
   }
 
   // Renderer-asked navigation (e.g. our "Open Link in New Tab" routes here, or a target=_blank).
@@ -5838,6 +5852,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)initExtensionsForProfile:(Profile*)profile;
 - (void)removeExtension:(NSString*)extId fromProfile:(Profile*)profile;
 - (void)confirmWebRemovalOfExtension:(NSString*)extId profile:(Profile*)profile;
+- (void)confirmPermissionsOfExtension:(NSString*)extId profile:(Profile*)profile;
 - (void)fetchAndInstallCRXForId:(NSString*)extId
                 expectedVersion:(base::Version)expectedVersion
               suppressFailureUI:(BOOL)suppressFailureUI
@@ -7116,6 +7131,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 }
 
 // As -setPermissionObserver:, with the requesting tab's view as a 4th argument (nil if unknown).
+- (void)setCoreToken:(NSString*)token {
+  melon::SetCoreToken(base::SysNSStringToUTF8(token));
+}
+
 - (void)setPermissionViewObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds,
                                             NSView* view))handler {
   melon::g_permissionViewObserver = [handler copy];
@@ -8396,6 +8415,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // Page security + SSL certificate details for the visible entry (drives the Secure-button modal).
 // Keys: scheme, host, secure(BOOL), hasCert(BOOL); when hasCert: subject, org, issuer, validFrom,
 // validTo (epoch seconds, NSNumber). Empty dict if no view/entry.
+// Chromium's IDN policy: a name that could pass for another one stays as xn--.
+- (NSString*)displayHostForHost:(NSString*)host {
+  return base::SysUTF16ToNSString(url_formatter::IDNToUnicode(ToStd(host)));
+}
+
 - (NSDictionary<NSString*, id>*)securityInfoForView:(NSView*)view {
   NSMutableDictionary<NSString*, id>* d = [NSMutableDictionary dictionary];
   content::WebContents* wc = [self contentsForView:view];
@@ -8412,7 +8436,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   const content::SSLStatus& ssl = entry->GetSSL();
   const bool cryptographic = url.SchemeIsCryptographic();
   const bool certOK = ssl.certificate && !net::IsCertStatusError(ssl.cert_status);
-  d[@"secure"] = @(cryptographic && certOK);
+  // An https address alone says nothing: a clicked-through certificate error or insecure content on the page is not secure.
+  const bool mixed = ssl.content_status &
+                     (content::SSLStatus::DISPLAYED_INSECURE_CONTENT | content::SSLStatus::RAN_INSECURE_CONTENT |
+                      content::SSLStatus::DISPLAYED_CONTENT_WITH_CERT_ERRORS |
+                      content::SSLStatus::RAN_CONTENT_WITH_CERT_ERRORS);
+  d[@"secure"] = @(cryptographic && certOK && !mixed);
 
   // Connection (TLS) details — present whenever the page was fetched over a cryptographic transport,
   // independent of whether we can surface the full certificate. Mirrors Chrome's "Connection — secure
@@ -9169,6 +9198,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       dict[@"name"] = base::SysUTF8ToNSString(ext->name());
       dict[@"version"] = base::SysUTF8ToNSString(ext->VersionString());
       dict[@"enabled"] = @(enabled);
+      if (!enabled && extensions::ExtensionPrefs::Get([self extensionProfile])
+                          ->HasDisableReason(ext->id(),
+                                             extensions::disable_reason::DISABLE_PERMISSIONS_INCREASE)) {
+        dict[@"needsPermissions"] = @YES;
+      }
 
       // Largest declared icon, served from the extension's own chrome-extension:// origin.
       const std::string icon = extensions::IconsInfo::GetIconURL(
@@ -9201,6 +9235,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     return;
   }
   std::string id = ToStd(extId);
+  Profile* profile = [self extensionProfile];
+  if (enabled && extensions::ExtensionPrefs::Get(profile)->HasDisableReason(
+                     id, extensions::disable_reason::DISABLE_PERMISSIONS_INCREASE)) {
+    [self confirmPermissionsOfExtension:extId profile:profile];  // turns it on if they agree
+    return;
+  }
   if (enabled) {
     registrar->EnableExtension(id);
   } else {
@@ -9208,6 +9248,33 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
         id, {extensions::disable_reason::DISABLE_USER_ACTION});
   }
   [self notifyExtensionObservers];
+}
+
+// An update asked for more: on only once the person has seen what, and agreed.
+- (void)confirmPermissionsOfExtension:(NSString*)extId profile:(Profile*)profile {
+  const extensions::Extension* ext =
+      extensions::ExtensionRegistry::Get(profile)->GetInstalledExtension(ToStd(extId));
+  if (!ext || !_extensionPromptHandler) {
+    return;
+  }
+  __weak MelonEngine* weakSelf = self;
+  _extensionPromptHandler(
+      @{
+        @"kind" : @"permissions",
+        @"source" : @"shell",
+        @"id" : extId,
+        @"name" : base::SysUTF8ToNSString(ext->name()),
+        @"warnings" : melon::MelonPermissionWarnings(ext, profile),
+      },
+      ^(BOOL accept) {
+        MelonEngine* s = weakSelf;
+        const extensions::Extension* now =
+            accept && s ? extensions::ExtensionRegistry::Get(profile)->GetInstalledExtension(ToStd(extId)) : nullptr;
+        if (now) {
+          extensions::ExtensionRegistrar::Get(profile)->GrantPermissionsAndEnableExtension(*now);
+          [s notifyExtensionObservers];
+        }
+      });
 }
 
 - (void)removeExtension:(NSString*)extId {
@@ -9817,7 +9884,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
               installer = extensions::CrxInstaller::CreateSilent(install_profile);
               installer->set_allow_silent_install(true);
             }
-            installer->set_grant_permissions(true);
+            // An update is never granted more than the person agreed to: Chromium turns it off until
+            // they accept the new permissions (-setExtension:enabled:).
+            installer->set_grant_permissions(!expectedVer.IsValid());
             installer->set_is_gallery_install(true);
             installer->set_off_store_install_allow_reason(
                 extensions::CrxInstaller::OffStoreInstallAllowedInTest);

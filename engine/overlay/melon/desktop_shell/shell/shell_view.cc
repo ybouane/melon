@@ -137,6 +137,8 @@
 #include "components/input/native_web_keyboard_event.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/ssl_status.h"
+#include "net/cert/cert_status_flags.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
@@ -874,6 +876,7 @@ class Page : public content::WebContentsObserver,
     }
     shell_->SendEvent(EventOf("page.session").Set("page", id_).Set("entries", std::move(entries)).Set("index", current - first));
   }
+  void DidChangeVisibleSecurityState() override { SendState(); }
   void DidStartLoading() override { SendState(); }
   void DidStopLoading() override {
     progress_ = 1;
@@ -1036,6 +1039,21 @@ class Page : public content::WebContentsObserver,
     }
   }
 
+  // Https with a good certificate and nothing insecure on the page. While another page is still on its way there is no
+  // certificate to judge yet, so its scheme stands.
+  bool IsSecure(const GURL& url) {
+    content::NavigationEntry* entry = contents()->GetController().GetLastCommittedEntry();
+    if (!url.SchemeIs("https") || !entry || entry->GetVirtualURL() != url) {
+      return url.SchemeIs("https");
+    }
+    const content::SSLStatus& ssl = entry->GetSSL();
+    return ssl.certificate && !net::IsCertStatusError(ssl.cert_status) &&
+           !(ssl.content_status &
+             (content::SSLStatus::DISPLAYED_INSECURE_CONTENT | content::SSLStatus::RAN_INSECURE_CONTENT |
+              content::SSLStatus::DISPLAYED_CONTENT_WITH_CERT_ERRORS |
+              content::SSLStatus::RAN_CONTENT_WITH_CERT_ERRORS));
+  }
+
   void SendState() {
     content::NavigationController& history = contents()->GetController();
     base::DictValue event = EventOf("page.state");
@@ -1049,7 +1067,7 @@ class Page : public content::WebContentsObserver,
     const GURL& url = contents()->GetVisibleURL();
     if (url.is_valid()) {
       event.Set("url", url.spec());
-      event.Set("secure", url.SchemeIs("https"));
+      event.Set("secure", IsSecure(url));
     }
     MediaStreamCaptureIndicator* capture = CaptureIndicator();
     event.Set("capturing", base::DictValue()
@@ -3676,7 +3694,13 @@ void ShellView::OnPageFullscreen(content::WebContents* contents, bool on) {
     if (!window_was_fullscreen_) {
       widget->SetFullscreen(true);
     }
+    // The chrome is gone, so say who holds the screen and how to leave: a page can draw a browser of its own.
+    const std::string host(contents ? contents->GetLastCommittedURL().host() : std::string_view());
+    fullscreen_notice_ = std::make_unique<NoticePill>(
+        widget->GetNativeWindow(),
+        base::UTF8ToUTF16((host.empty() ? std::string("This page") : host) + " is full screen · Press Esc to exit"));
   } else {
+    fullscreen_notice_.reset();
     fullscreen_page_.clear();
     if (!window_was_fullscreen_ && widget->IsFullscreen()) {
       widget->SetFullscreen(false);

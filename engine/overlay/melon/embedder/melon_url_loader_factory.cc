@@ -198,6 +198,8 @@ class MelonURLLoader : public network::mojom::URLLoader {
                              : std::string();
     std::string h =
         base::StrCat({"{\"method\":\"", JsonEscape(request.method),
+                      // What tells the Core this is Melon itself (SetCoreToken).
+                      "\",\"token\":\"", JsonEscape(CoreToken()),
                       "\",\"url\":\"", JsonEscape(path_and_query),
                       "\",\"origin\":\"", JsonEscape(origin),
                       // The page's context (its Space, theme), from the shell: like the origin, out of the page's reach.
@@ -475,20 +477,23 @@ class MelonURLLoader : public network::mojom::URLLoader {
 
 // static
 mojo::PendingRemote<network::mojom::URLLoaderFactory>
-MelonURLLoaderFactory::Create(int64_t page_key) {
+MelonURLLoaderFactory::Create(int64_t page_key, std::optional<url::Origin> initiator) {
   mojo::PendingRemote<network::mojom::URLLoaderFactory> remote;
   auto receiver = remote.InitWithNewPipeAndPassReceiver();
   content::GetIOThreadTaskRunner({})->PostTask(
       FROM_HERE,
-      base::BindOnce(&MelonURLLoaderFactory::CreateOnIO, std::move(receiver), page_key));
+      base::BindOnce(&MelonURLLoaderFactory::CreateOnIO, std::move(receiver), page_key, std::move(initiator)));
   return remote;
 }
 
 // static
 void MelonURLLoaderFactory::CreateOnIO(
-    mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver, int64_t page_key) {
+    mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver, int64_t page_key,
+    std::optional<url::Origin> initiator) {
   // Self-owned: SelfDeletingURLLoaderFactory deletes itself when all receivers disconnect.
-  base::MakeSelfDeleting<MelonURLLoaderFactory>(std::move(receiver))->set_page_key(page_key);
+  auto* factory = base::MakeSelfDeleting<MelonURLLoaderFactory>(std::move(receiver));
+  factory->set_page_key(page_key);
+  factory->set_initiator(std::move(initiator));
 }
 
 MelonURLLoaderFactory::MelonURLLoaderFactory(
@@ -508,7 +513,11 @@ void MelonURLLoaderFactory::CreateLoaderAndStart(
     const network::ResourceRequest& request,
     mojo::PendingRemote<network::mojom::URLLoaderClient> client,
     const net::MutableNetworkTrafficAnnotationTag& /*traffic_annotation*/) {
-  if (socket_path_.empty()) {
+  // A factory made for one page's origin relays only what that origin asks for: the origin is what the Core trusts,
+  // and a compromised renderer may name another in its request.
+  const bool wrong_initiator = initiator_ && request.request_initiator &&
+                               !request.request_initiator->IsSameOriginWith(*initiator_);
+  if (socket_path_.empty() || wrong_initiator) {
     mojo::Remote<network::mojom::URLLoaderClient> c(std::move(client));
     c->OnComplete(network::URLLoaderCompletionStatus(net::ERR_FAILED));
     return;
@@ -516,6 +525,32 @@ void MelonURLLoaderFactory::CreateLoaderAndStart(
   // Read at request time: a page's context can change while it's open (its theme; a tab moved to another Space).
   MelonURLLoader::Start(socket_path_, request, std::move(loader),
                         std::move(client), PageContext(page_key_));
+}
+
+// ── The shell's token ──
+
+namespace {
+
+base::Lock& TokenLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+
+std::string& Token() {
+  static base::NoDestructor<std::string> token;
+  return *token;
+}
+
+}  // namespace
+
+void SetCoreToken(const std::string& token) {
+  base::AutoLock hold(TokenLock());
+  Token() = token;
+}
+
+std::string CoreToken() {
+  base::AutoLock hold(TokenLock());
+  return Token();
 }
 
 // ── Page context ──────────────────────────────────────────────────────────────────────────────────────

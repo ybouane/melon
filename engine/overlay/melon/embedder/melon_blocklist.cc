@@ -45,6 +45,7 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace melon {
 
@@ -788,6 +789,14 @@ class CrossSiteLinkThrottle : public content::NavigationThrottle {
     content::WebContents* contents = h->GetWebContents();
     const GURL& to = h->GetURL();
     const GURL& from = contents ? contents->GetLastCommittedURL() : GURL();
+    // The history and start pages' own action links (`melon://history?remove=…`): the shell carries them out, so they
+    // are offered to it too. Only from that same page.
+    if (to.SchemeIs("melon") && to.has_query() && (to.host() == "history" || to.host() == "start")) {
+      const std::optional<url::Origin>& by = h->GetInitiatorOrigin();
+      return by && by->scheme() == "melon" && by->host() == to.host() && g_cross_site_link_hook(contents, to)
+                 ? CANCEL_AND_IGNORE
+                 : PROCEED;
+    }
     if (!to.SchemeIsHTTPOrHTTPS() || !from.SchemeIsHTTPOrHTTPS()) return PROCEED;
     if (net::registry_controlled_domains::SameDomainOrHost(
             to, from, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES)) {

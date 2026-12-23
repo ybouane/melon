@@ -10,6 +10,7 @@ require_python
 raise_limits
 [ -f "$OUT/build.ninja" ] || { echo "Not configured: run ./build/26-configure-x64.sh"; exit 1; }
 NINJA=/opt/homebrew/bin/ninja
+./build/restore-quarantine.sh "$SRC"
 cd "$SRC"
 "$NINJA" -C "out/$OUT_NAME" chrome
 cd "$ENGINE"

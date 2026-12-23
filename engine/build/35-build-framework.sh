@@ -17,6 +17,7 @@ cd "$(dirname "$0")/.."
 source ./build/_common.sh
 
 [ -f "$OUT/build.ninja" ] || { echo "Not configured (no build.ninja) — run ./build/25-configure.sh first."; exit 1; }
+./build/restore-quarantine.sh "$SRC"   # trees prepared before it was part of 20-apply.sh
 
 # Keep the in-tree embedder sources in sync with the overlay, and TOUCH them so ninja rebuilds.
 # rsync -a preserves source mtimes; if the overlay file's mtime is older than the prior .o, ninja

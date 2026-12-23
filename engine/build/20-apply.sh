@@ -22,6 +22,7 @@ mkdir -p "$OUT"
 if [ "${MELON_STAGE:-all}" != "melon" ]; then
 python3 "$MAIN_REPO/utils/prune_binaries.py" "$SRC" "$MAIN_REPO/pruning.list"
 python3 "$MAIN_REPO/utils/patches.py" apply "$SRC" "$MAIN_REPO/patches" "$HM/patches"
+./build/restore-quarantine.sh "$SRC"
 python3 "$MAIN_REPO/utils/domain_substitution.py" apply -r "$MAIN_REPO/domain_regex.list" -f "$MAIN_REPO/domain_substitution.list" "$SRC"
 fi
 [ "${MELON_STAGE:-all}" = "melon" ] && MELON_INTEGRATE=1

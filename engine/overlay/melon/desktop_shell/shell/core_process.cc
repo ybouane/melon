@@ -190,6 +190,23 @@ base::Process Launch(const std::string& pipe) {
     return value;
 #endif
   };
+  // A release build (cloud.json beside the program) doesn't take over the environment variables that change what Melon
+  // trusts or runs; an empty value unsets one. A test copy says so with a `test-overrides` file beside the program.
+  // The same list as the Mac's (macos/Sources/Melon/Support/ReleaseOverrides.swift).
+  const bool release = base::PathExists(assets.AppendASCII("cloud.json")) &&
+                       !base::PathExists(assets.AppendASCII("test-overrides"));
+  if (release) {
+    for (const char* name :
+         {"MELON_UPDATE_URL", "MELON_RELEASE_PUBKEY", "MELON_CORE_VERSION",
+          "MELON_SECRET_KEY", "MELON_SECRET_KEY_FRESH", "MELON_CLOUD_URL",
+          "MELON_CLOUD_PUBKEY", "MELON_CLOUD_BUILD_KEY", "MELON_CLOUD_VERSION",
+          "MELON_CLOUD_ALLOW_UNSIGNED", "MELON_WEBAPP_DIR", "MELON_CLOUDFLARED",
+          "MELON_SSH_BIN", "MELON_RG_PATH", "MELON_ZSTD_BIN", "MELON_MCP_BRIDGE",
+          "MELON_CORE_BIN", "MELON_RUNTIME_SOURCE", "MELON_MODELS_BASE",
+          "NODE_OPTIONS", "NODE_PATH"}) {
+      set(name, text(""));
+    }
+  }
   set("MELON_SOCK", text(pipe));
   set("MELON_WEBAPP_DIR", assets.AppendASCII("webapp").value());
   set("MELON_APP_DIR", assets.value());
@@ -210,8 +227,9 @@ base::Process Launch(const std::string& pipe) {
   // has none, and the Core's cloud features stay off (its cloud.status says not configured).
   // Development: MELON_CLOUD_URL / _VERSION / _BUILD_KEY / _ALLOW_UNSIGNED / _PUBKEY in the program's own environment
   // reach the Core as they are (it inherits them, as on the Mac) and win over cloud.json. Without any of them a
-  // self-build stays cloud-off.
-  const bool cloud_from_env = base::Environment::Create()->HasVar("MELON_CLOUD_URL");
+  // self-build stays cloud-off. A release build ignores them (above).
+  const bool cloud_from_env =
+      !release && base::Environment::Create()->HasVar("MELON_CLOUD_URL");
   std::string cloud_text;
   if (!cloud_from_env && base::ReadFileToString(assets.AppendASCII("cloud.json"), &cloud_text)) {
     std::optional<base::DictValue> cloud = base::JSONReader::ReadDict(cloud_text, base::JSON_PARSE_RFC);
@@ -246,6 +264,8 @@ base::Process Launch(const std::string& pipe) {
       set("MELON_CRASH_DUMPS", database.value());
     }
   }
+  // The last run's log is kept beside it (core.log.1): a report made after a restart still says why the Core stopped.
+  base::Move(log, log.AddExtensionASCII("1"));
 #if BUILDFLAG(IS_WIN)
   SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
   base::win::ScopedHandle out(::CreateFileW(
@@ -278,6 +298,42 @@ base::Process Launch(const std::string& pipe) {
     if (std::optional<std::string> json = base::WriteJson(launch)) {
       set("MELON_LAUNCH_ARGS", text(*json));
     }
+  }
+#endif
+  // The socket token (core/src/sync/shellToken.ts) goes on the Core's stdin, never in its environment.
+  const std::string token_line = melon::CoreToken() + "\n";
+#if BUILDFLAG(IS_WIN)
+  base::win::ScopedHandle token_read;
+  {
+    SECURITY_ATTRIBUTES inheritable = {sizeof(inheritable), nullptr, TRUE};
+    HANDLE read = nullptr;
+    HANDLE write = nullptr;
+    if (::CreatePipe(&read, &write, &inheritable, 0)) {
+      token_read.Set(read);
+      base::win::ScopedHandle token_write(write);
+      ::SetHandleInformation(write, HANDLE_FLAG_INHERIT, 0);
+      DWORD written = 0;
+      ::WriteFile(write, token_line.data(), static_cast<DWORD>(token_line.size()), &written, nullptr);
+    }
+  }
+  if (token_read.is_valid()) {
+    options.stdin_handle = token_read.get();
+    // With one standard handle given, the other two have to be given as well.
+    if (!options.stdout_handle) {
+      options.stdout_handle = INVALID_HANDLE_VALUE;
+      options.stderr_handle = INVALID_HANDLE_VALUE;
+    }
+    options.handles_to_inherit.push_back(token_read.get());
+    set("MELON_SOCK_TOKEN_STDIN", text("1"));
+  }
+#else
+  base::ScopedFD token_read;
+  base::ScopedFD token_write;
+  if (base::CreatePipe(&token_read, &token_write) &&
+      base::WriteFileDescriptor(token_write.get(), token_line)) {
+    token_write.reset();
+    options.fds_to_remap.emplace_back(token_read.get(), STDIN_FILENO);
+    set("MELON_SOCK_TOKEN_STDIN", text("1"));
   }
 #endif
   base::Process process = base::LaunchProcess(command, options);
@@ -383,6 +439,8 @@ void StartCore() {
   if (!PipeName().empty()) {
     return;
   }
+  // Before anything asks for a melon:// page: the relay sends it with every request.
+  melon::SetCoreToken(base::HexEncode(base::RandBytesAsVector(32)));
   const std::string random = base::HexEncode(base::RandBytesAsVector(16));
 #if BUILDFLAG(IS_WIN)
   PipeName() = "\\\\.\\pipe\\melon-" + random;

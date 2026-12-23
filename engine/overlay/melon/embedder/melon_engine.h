@@ -24,7 +24,7 @@ NS_ASSUME_NONNULL_BEGIN
 // Mirrors macos/Sources/Melon/Browser/EngineBridge.swift's MelonEngineProtocol. We do NOT
 // import the Swift-generated header here; the shell looks this class up dynamically and the
 // selectors must match by ObjC name. Keep these signatures in sync with that protocol.
-// Answers an extension prompt; `info` has kind ("install"/"remove"), source ("web"/"shell"), id,
+// Answers an extension prompt; `info` has kind ("install"/"remove"/"permissions"), source ("web"/"shell"), id,
 // name and, for installs, warnings (strings) and icon (PNG data).
 typedef void (^MelonPromptReply)(BOOL accept);
 typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromptReply reply);
@@ -115,6 +115,10 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 // View Page Source, and Print. Pass nil to clear. Selector: setContextMenuObserver:.
 - (void)setContextMenuObserver:(nullable void (^)(NSString* action, NSString* url))handler
     NS_SWIFT_NAME(setContextMenuObserver(_:));
+
+// The secret shared with the Core the shell launched: every melon:// request relayed to it carries it. Set once,
+// before any page loads. Selector: setCoreToken:.
+- (void)setCoreToken:(NSString*)token;
 
 // A page's context, set by the shell (JSON: its Space id and theme). The engine relays it to the Core with every
 // melon:// request the page makes, where the page can't set or change it; a tool page learns its Space from it.
@@ -437,6 +441,8 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 // extensions::CrxInstaller into the engine's Profile. The selector matches the Swift shell's
 // `installExtension(fromWebStoreId:)` (ObjC name installExtensionFromWebStoreId:).
 - (void)installExtensionFromWebStoreId:(NSString*)extId;
+// A host name as Chromium shows it (IDN spoof checks).
+- (NSString*)displayHostForHost:(NSString*)host NS_SWIFT_NAME(displayHost(forHost:));
 // The shell's confirmation UI. Without one, installs that need consent are refused.
 - (void)setExtensionPromptObserver:(nullable MelonPromptHandler)handler;
 // Register a callback fired when the installed-extension set changes.

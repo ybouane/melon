@@ -41,9 +41,47 @@
 #include "base/process/process.h"
 #include "chrome/installer/util/shell_util.h"
 #endif
+#if BUILDFLAG(IS_LINUX)
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/process/launch.h"
+#include "chrome/common/chrome_paths_internal.h"
+#endif
 
 namespace melon {
 namespace {
+
+#if BUILDFLAG(IS_LINUX)
+// Where the key for cookies and saved passwords is kept. The desktop's keyring, when its Secret Service answers
+// within two seconds and is already unlocked; otherwise the "basic" store (a key kept in the profile), because a
+// locked keyring or one with no prompt never answers and no page loads. Once the keyring has been used the profile
+// stays with it: what it encrypted can't be read back through "basic".
+std::string PasswordStore(const base::CommandLine& line) {
+  base::FilePath dir = line.GetSwitchValuePath(switches::kUserDataDir);
+  if (dir.empty() && !chrome::GetDefaultUserDataDirectory(&dir)) {
+    return "basic";
+  }
+  const base::FilePath adopted = dir.Append("Melon Keyring");
+  if (base::PathExists(adopted)) {
+    return "gnome-libsecret";  // Chrome's name for the Secret Service, whoever provides it.
+  }
+  std::string out;
+  if (base::GetAppOutput(
+          {"gdbus", "call", "--session", "--timeout", "2", "--dest",
+           "org.freedesktop.secrets", "--object-path",
+           "/org/freedesktop/secrets/aliases/default", "--method",
+           "org.freedesktop.DBus.Properties.Get",
+           "org.freedesktop.Secret.Collection", "Locked"},
+          &out) &&
+      out.find("false") != std::string::npos && base::CreateDirectory(dir) &&
+      base::WriteFile(adopted, "1")) {
+    return "gnome-libsecret";
+  }
+  LOG(WARNING) << "[Melon] no unlocked keyring: saved passwords and cookies "
+                  "are kept without one";
+  return "basic";
+}
+#endif
 
 // `--melon-stock-ui` leaves Chrome as it is, to tell a fault of the shell from one of the build.
 bool StockUI() {
@@ -197,12 +235,9 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
                            : base::StrCat({disabled, ",", kMelonDisabledFeatures}));
     }
 #if BUILDFLAG(IS_LINUX)
-    // Chrome asks the desktop's keyring (Secret Service / KWallet) for the key that encrypts cookies and saved
-    // passwords, and every request waits for the answer: on a session whose keyring is locked or has no prompt it never
-    // comes and no page loads. Melon's own secrets live in the Core's store; the browser's data uses the "basic" store
-    // (a key kept in the profile) unless one is asked for.
+    // Chrome asks the desktop's keyring for the key that encrypts cookies and saved passwords (see PasswordStore).
     if (!line->HasSwitch("password-store")) {
-      line->AppendSwitchASCII("password-store", "basic");
+      line->AppendSwitchASCII("password-store", PasswordStore(*line));
     }
     // The name of Melon's desktop entry (the .deb's melon.desktop): without it Chrome checks and sets
     // "chromium-browser.desktop", so Settings never saw Melon as the default and Make Default did nothing.

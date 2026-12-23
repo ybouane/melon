@@ -13,6 +13,7 @@
 #define MELON_EMBEDDER_MELON_URL_LOADER_FACTORY_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -20,6 +21,7 @@
 #include "services/network/public/cpp/self_deleting_url_loader_factory.h"
 #include "base/memory/self_deleting.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "url/origin.h"
 
 namespace content {
 class WebContents;
@@ -31,13 +33,16 @@ class MelonURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
  public:
   // Builds a self-owned factory bound on the IO thread and returns a remote usable on any thread.
   // `page_key` names the page the requests come from (PageKeyFor), 0 for none: its context goes with each request.
-  static mojo::PendingRemote<network::mojom::URLLoaderFactory> Create(int64_t page_key = 0);
+  // `initiator`: the origin this factory is for; a request naming another one fails. None for the browser's own.
+  static mojo::PendingRemote<network::mojom::URLLoaderFactory> Create(
+      int64_t page_key = 0, std::optional<url::Origin> initiator = std::nullopt);
 
   // Public so base::MakeSelfDeleting can construct it; the pass key makes it unusable elsewhere.
   MelonURLLoaderFactory(
       mojo::PendingReceiver<network::mojom::URLLoaderFactory> factory_receiver,
       base::SelfDeletingPassKey key);
   void set_page_key(int64_t k) { page_key_ = k; }
+  void set_initiator(std::optional<url::Origin> origin) { initiator_ = std::move(origin); }
   MelonURLLoaderFactory(const MelonURLLoaderFactory&) = delete;
   MelonURLLoaderFactory& operator=(const MelonURLLoaderFactory&) = delete;
 
@@ -56,11 +61,17 @@ class MelonURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
 
   // Bound on the IO thread by Create().
   static void CreateOnIO(
-      mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver, int64_t page_key);
+      mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver, int64_t page_key,
+      std::optional<url::Origin> initiator);
 
   std::string socket_path_;  // $MELON_SOCK
   int64_t page_key_ = 0;
+  std::optional<url::Origin> initiator_;
 };
+
+// The secret the shell shares with the Core it launched (core/src/sync/shellToken.ts): every relayed request carries it.
+void SetCoreToken(const std::string& token);
+std::string CoreToken();
 
 // A page's context, set by the shell (its Space and theme, as JSON): relayed to the Core with every melon:// request
 // the page makes, as a top-level head field the page can't set or change. A tool page learns its Space from it, never

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "base/environment.h"
+#include "base/functional/bind.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
@@ -155,6 +156,23 @@ class HudView : public views::View {
   base::RepeatingTimer timer_;
 };
 
+class NoticeView : public views::View {
+ public:
+  explicit NoticeView(std::u16string text) : text_(std::move(text)) {}
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    cc::PaintFlags fill;
+    fill.setAntiAlias(true);
+    fill.setColor(SkColorSetA(SK_ColorBLACK, 0.82 * 255));
+    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), height() / 2.f, fill);
+    canvas->DrawStringRectWithFlags(text_, gfx::FontList(), SK_ColorWHITE, GetLocalBounds(),
+                                    gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+
+ private:
+  const std::u16string text_;
+};
+
 }  // namespace
 
 CaptureHud::CaptureHud(gfx::NativeWindow over, base::RepeatingClosure stop) {
@@ -180,5 +198,26 @@ CaptureHud::CaptureHud(gfx::NativeWindow over, base::RepeatingClosure stop) {
 }
 
 CaptureHud::~CaptureHud() = default;
+
+NoticePill::NoticePill(gfx::NativeWindow over, const std::u16string& text) {
+  const gfx::Rect work = display::Screen::Get()->GetDisplayNearestWindow(over).work_area();
+  const int width = gfx::GetStringWidth(text, gfx::FontList()) + 48;
+  widget_ = std::make_unique<views::Widget>();
+  views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET,
+                                   views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
+  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
+  params.z_order = ui::ZOrderLevel::kFloatingUIElement;
+  params.activatable = views::Widget::InitParams::Activatable::kNo;
+  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
+  params.accept_events = false;
+  params.name = "MelonNotice";
+  params.bounds = gfx::Rect(work.CenterPoint().x() - width / 2, work.y() + 24, width, 36);
+  widget_->Init(std::move(params));
+  widget_->SetContentsView(std::make_unique<NoticeView>(text));
+  widget_->ShowInactive();
+  timer_.Start(FROM_HERE, base::Seconds(4), base::BindOnce(&views::Widget::Hide, base::Unretained(widget_.get())));
+}
+
+NoticePill::~NoticePill() = default;
 
 }  // namespace melon

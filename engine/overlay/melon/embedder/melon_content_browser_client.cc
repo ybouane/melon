@@ -50,7 +50,8 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
   if (!request_initiator_origin || request_initiator_origin->scheme() == kMelonScheme) {
     content::RenderFrameHost* rfh = content::RenderFrameHost::FromID(render_process_id, render_frame_id);
     factories->emplace(kMelonScheme,
-                       MelonURLLoaderFactory::Create(PageKeyFor(rfh ? content::WebContents::FromRenderFrameHost(rfh) : nullptr)));
+                       MelonURLLoaderFactory::Create(PageKeyFor(rfh ? content::WebContents::FromRenderFrameHost(rfh) : nullptr),
+                                                     request_initiator_origin));
   }
 }
 

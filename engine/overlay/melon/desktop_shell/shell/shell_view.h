@@ -5,6 +5,7 @@
 #include <map>
 #include "melon/desktop_shell/shell/devtools_dock.h"
 #include "melon/desktop_shell/shell/capture.h"
+#include "melon/desktop_shell/shell/capture_hud.h"
 #include <memory>
 #include <optional>
 #include <set>
@@ -330,6 +331,7 @@ class ShellView : public views::View,
   base::TimeTicks last_both_at_;
   base::CancelableTaskTracker history_tracker_;
   bool launch_sent_ = false;
+  std::unique_ptr<NoticePill> fullscreen_notice_;
   // The page shown edge to edge (a video in full screen), and whether the window was full screen before it.
   std::string fullscreen_page_;
   // The Spaces Little Melon's Open in Space menu lists (id, name), as the UI last sent them.

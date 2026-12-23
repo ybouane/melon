@@ -479,7 +479,7 @@ void DownloadWatcher::Report(download::DownloadItem* item) {
                 .Set("state", StateOf(item))
                 .Set("received", static_cast<double>(item->GetReceivedBytes()))
                 .Set("total", static_cast<double>(item->GetTotalBytes()))
-                .Set("dangerous", item->IsDangerous())
+                .Set("dangerous", item->IsDangerous() || item->IsInsecure())
                 .Set("source", item->GetTabUrl().spec())
                 .Set("missing", item->GetState() == download::DownloadItem::COMPLETE &&
                                     item->GetFileExternallyRemoved()));
@@ -503,7 +503,15 @@ void DownloadWatcher::Act(const std::string& guid,
   if (!item) {
     return;
   }
-  if (action == "cancel") {
+  if (action == "keep") {
+    // Chrome holds a risky file until the person asks for it.
+    if (item->IsDangerous()) {
+      item->ValidateDangerousDownload();
+    }
+    if (item->IsInsecure()) {
+      item->ValidateInsecureDownload();
+    }
+  } else if (action == "cancel") {
     item->Cancel(true);
   } else if (action == "pause") {
     item->Pause();
