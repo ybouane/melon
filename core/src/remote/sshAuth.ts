@@ -37,7 +37,12 @@ case "$1" in
   *yes/no*) echo no; exit 0 ;;
   *assphrase*) exit 1 ;;
 esac
-# A jump host's ssh inherits this helper: only a prompt that names the destination gets the password.
+# A jump host's ssh inherits this helper: a jump host that was signed in to gets its own password, never another's.
+for i in 1 2 3 4; do
+  eval "who=\\\${MELON_SSH_JUMP_$i:-}"
+  if [ -n "$who" ]; then case "$1" in "$who's "*|"($who) "*) eval "printf '%s\\\\n' \\"\\\$MELON_SSH_JUMP_SECRET_$i\\""; exit 0 ;; esac; fi
+done
+# Only a prompt that names the destination gets the destination's password.
 if [ -n "$MELON_SSH_ONLY" ]; then
   case "$1" in "$MELON_SSH_ONLY's "*|"($MELON_SSH_ONLY) "*) ;; *) exit 1 ;; esac
 fi
@@ -50,8 +55,13 @@ exit 1
 const ASKPASS_JS = `const q = process.argv.slice(2).join(" ");
 if (/yes\\/no/.test(q)) { process.stdout.write("no\\n"); process.exit(0); }
 if (/assphrase/.test(q)) process.exit(1);
+const asks = (who) => q.startsWith(who + "'s ") || q.startsWith("(" + who + ") ");
+for (let i = 1; i <= 4; i++) {
+  const who = process.env["MELON_SSH_JUMP_" + i];
+  if (who && asks(who)) { process.stdout.write((process.env["MELON_SSH_JUMP_SECRET_" + i] ?? "") + "\\n"); process.exit(0); }
+}
 const only = process.env.MELON_SSH_ONLY;
-if (only && !q.startsWith(only + "'s ") && !q.startsWith("(" + only + ") ")) process.exit(1);
+if (only && !asks(only)) process.exit(1);
 const s = process.env.MELON_SSH_SECRET;
 if (s === undefined) process.exit(1);
 process.stdout.write(s + "\\n");
@@ -77,40 +87,74 @@ function askpassHelper(): string {
   return file;
 }
 
-const jumped = new Map<string, { at: number; only: string }>();
+interface Route {
+  /** `user@host` of the destination when another program (a jump's ssh, a proxy) asks over the same helper, else "". */
+  only: string;
+  /** The jump hosts on the way: what their password is kept under, and how their prompt names them. */
+  jumps: { host: string; who: string }[];
+}
+const routes = new Map<string, Route & { at: number }>();
 
-/** `user@host` of the destination when another program (a jump's ssh, a proxy) asks over the same helper, else "". */
-function passwordOnlyFor(host: string): string {
-  const known = jumped.get(host);
-  if (known && Date.now() - known.at < 30_000) return known.only;
-  let only = "";
+/** ssh's effective settings for `args` (`ssh -G`). */
+function sshSettings(args: string[]): Map<string, string> {
+  const out = execFileSync(process.env.MELON_SSH_BIN || "ssh", ["-G", ...args], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+  return new Map(out.split("\n").map((l) => [l.slice(0, l.indexOf(" ")), l.slice(l.indexOf(" ") + 1).trim()] as const));
+}
+const whoOf = (c: Map<string, string>): string => (c.get("user") && c.get("hostname") ? `${c.get("user")}@${c.get("hostname")!.toLowerCase()}` : "");
+
+function routeTo(host: string): Route {
+  const known = routes.get(host);
+  if (known && Date.now() - known.at < 30_000) return known;
+  const route: Route = { only: "", jumps: [] };
   try {
-    const out = execFileSync(process.env.MELON_SSH_BIN || "ssh", ["-G", "--", host], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
-    const c = new Map(out.split("\n").map((l) => [l.slice(0, l.indexOf(" ")), l.slice(l.indexOf(" ") + 1).trim()] as const));
-    const via = c.get("proxyjump") || c.get("proxycommand");
-    if (via && via !== "none" && c.get("user") && c.get("hostname")) only = `${c.get("user")}@${c.get("hostname")!.toLowerCase()}`;
+    const c = sshSettings(["--", host]);
+    const jump = c.get("proxyjump");
+    const via = jump || c.get("proxycommand");
+    if (via && via !== "none") route.only = whoOf(c);
+    if (jump && jump !== "none") {
+      for (const spec of jump.split(",").slice(0, 4)) {
+        // [ssh://][user@]host[:port]
+        const m = /^(?:ssh:\/\/)?((?:[^@]+@)?(?:\[[^\]]+\]|[^:/\[\]]+))(?::(\d+))?\/?$/.exec(spec.trim());
+        if (!m || m[1]!.startsWith("-")) continue;
+        const name = m[1]!.replace(/[\[\]]/g, "");
+        const who = whoOf(sshSettings([...(m[2] ? ["-p", m[2]] : []), "--", name]));
+        if (who && who !== route.only) route.jumps.push({ host: name, who });
+      }
+    }
   } catch (e) {
     logDebug("ssh", `couldn't read ssh's settings for ${host}`, e);
   }
-  jumped.set(host, { at: Date.now(), only });
-  return only;
+  routes.set(host, { ...route, at: Date.now() });
+  return route;
 }
 
-/** The environment for an ssh process to `host`: the base one, plus the askpass helper and secret when signed in. */
+/** A password is held for a jump host on the way to `host`. */
+const jumpSignedIn = (host: string): boolean => secrets.size > 0 && routeTo(host).jumps.some((j) => secrets.has(j.host));
+
+/** The environment for an ssh process to `host`: the base one, plus the askpass helper and secrets when signed in. */
 export function sshEnv(host: string, base: NodeJS.ProcessEnv = process.env, secret = secrets.get(host)): NodeJS.ProcessEnv {
-  if (secret === undefined) return base;
-  return {
+  if (secret === undefined && !jumpSignedIn(host)) return base;
+  const route = routeTo(host);
+  const env: NodeJS.ProcessEnv = {
     ...base,
     SSH_ASKPASS: askpassHelper(),
     SSH_ASKPASS_REQUIRE: "force",
     DISPLAY: base.DISPLAY || "melon",
-    MELON_SSH_SECRET: secret,
-    MELON_SSH_ONLY: passwordOnlyFor(host),
+    MELON_SSH_ONLY: route.only,
   };
+  if (secret === undefined) delete env.MELON_SSH_SECRET;
+  else env.MELON_SSH_SECRET = secret;
+  route.jumps.forEach((j, i) => {
+    const password = secrets.get(j.host);
+    if (password === undefined) return;
+    env[`MELON_SSH_JUMP_${i + 1}`] = j.who;
+    env[`MELON_SSH_JUMP_SECRET_${i + 1}`] = password;
+  });
+  return env;
 }
 
 /** Options that replace `BatchMode=yes` for a signed-in host: prompts go to the helper, once, and never to a TTY. */
-export function sshAuthArgs(host: string, signedIn = secrets.has(host)): string[] {
+export function sshAuthArgs(host: string, signedIn = secrets.has(host) || jumpSignedIn(host)): string[] {
   return signedIn
     ? ["-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1", "-o", "KbdInteractiveAuthentication=yes"]
     : ["-o", "BatchMode=yes"];
@@ -192,10 +236,17 @@ export function requestSshPassword(host: string, attempt: number, reason?: strin
   return ask;
 }
 
+/** The jump host whose refusal `stderr` reports, when it is one on the way to `host`. */
+function refusingJump(host: string, stderr: string): { host: string; who: string } | undefined {
+  const who = /(\S+@\S+): Permission denied \(/i.exec(stderr)?.[1]?.toLowerCase();
+  return who ? routeTo(host).jumps.find((j) => j.who.toLowerCase() === who) : undefined;
+}
+
 /**
  * Run an ssh operation for `host`, signing in with a password when that is what it takes: on a refusal that a password
- * could fix, the stored password (if any) is dropped, the person is asked (twice at most, as T3 Code does) and the
- * operation is run again with the answer. Any other failure, or a refusal nobody answers, is returned unchanged.
+ * could fix, the stored password (if any) is dropped, the person is asked (twice at most for each server on the way, as
+ * T3 Code does) and the operation is run again with the answer. A jump host's password is asked for and kept as its own.
+ * Any other failure, or a refusal nobody answers, is returned unchanged.
  */
 export async function withSshPassword<T>(
   host: string,
@@ -204,11 +255,18 @@ export async function withSshPassword<T>(
   reason?: string,
 ): Promise<T> {
   let r = await op();
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  const tries = new Map<string, number>();
+  for (;;) {
     const stderr = refused(r);
-    if (stderr === null || !passwordWouldHelp(stderr)) return r;
-    forgetSshSecret(host);
-    if ((await requestSshPassword(host, attempt, reason)) === null) return r;
+    if (stderr === null || !passwordWouldHelp(stderr)) break;
+    const jump = refusingJump(host, stderr);
+    const asked = jump?.host ?? host;
+    const attempt = (tries.get(asked) ?? 0) + 1;
+    forgetSshSecret(asked);
+    if (attempt > 2) return r;
+    tries.set(asked, attempt);
+    const why = jump ? `${asked} is the jump host on the way to ${host}.` : reason;
+    if ((await requestSshPassword(asked, attempt, why)) === null) return r;
     r = await op();
   }
   if (refused(r) !== null) forgetSshSecret(host);
