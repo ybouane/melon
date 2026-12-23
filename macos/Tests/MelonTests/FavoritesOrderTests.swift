@@ -343,24 +343,27 @@ final class FavoritesOrderTests: XCTestCase {
     // MARK: Persistence
 
     /// The order after a drop survives a relaunch (session.json in tab-list order), for both Spaces, Today included.
-    func testOrderSurvivesRestart() {
+    func testOrderSurvivesRestart() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("order-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
         let (a, favs, _) = mixedBrowser()
-        a.session = SessionStore()
+        a.session = SessionStore(directory: dir)
         a.setFavoritesOrder([favs[4], favs[2], favs[0], favs[5], favs[1], favs[3]])
         a.persistSession()
         let want1 = favorites(a), want2 = favorites(a, "s2"), today1 = today(a), today2 = today(a, "s2")
 
         let b = BrowserModel()
-        b.session = SessionStore()
+        b.session = SessionStore(directory: dir)
         XCTAssertTrue(b.restoreSession())
         XCTAssertEqual(favorites(b), want1)
         XCTAssertEqual(favorites(b, "s2"), want2)
         XCTAssertEqual(today(b), today1)
         XCTAssertEqual(today(b, "s2"), today2)
         // Saved again without a change: the same tabs in the same order.
-        let saved = SessionStore().load().map { "\($0.id ?? "")|\($0.pinned)|\($0.spaceId ?? "")" }
+        let saved = SessionStore(directory: dir).load().map { "\($0.id ?? "")|\($0.pinned)|\($0.spaceId ?? "")" }
         b.persistSession()
-        XCTAssertEqual(SessionStore().load().map { "\($0.id ?? "")|\($0.pinned)|\($0.spaceId ?? "")" }, saved)
+        XCTAssertEqual(SessionStore(directory: dir).load().map { "\($0.id ?? "")|\($0.pinned)|\($0.spaceId ?? "")" }, saved)
         XCTAssertEqual(saved.count, a.tabs.count)
     }
 
