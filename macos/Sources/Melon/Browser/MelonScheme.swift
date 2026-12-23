@@ -6,7 +6,7 @@ import WebKit
 /// error). Pages: melon://start, melon://history, melon://settings.
 ///
 /// History is a premium, searchable, date-grouped page. Row management (delete / clear)
-/// rides the URL — clicking an action navigates to `melon://history?remove=<url>` / `?clear=1`, which the
+/// rides the URL — clicking an action navigates to `melon://history?key=…&remove=<url>` / `&clear=1`, which the
 /// BrowserModel intercepts (applyAction) to mutate the store, then reloads the clean page. This works in
 /// BOTH the Chromium engine and the WebKit fallback without a per-engine JS bridge.
 @MainActor
@@ -31,6 +31,10 @@ enum MelonScheme {
         }
     }
 
+    /// Goes with every action link of the pages Melon makes, new each run: a `melon://history?clear=1` from anywhere else (a
+    /// web page, a message, the address bar) does nothing.
+    private static let actionKey = UUID().uuidString
+
     /// Perform any `?remove=`/`?clear=1` management action encoded in the URL, then return the CLEAN page
     /// URL to load. Called by BrowserModel.navigate before rendering an internal page.
     /// `history`: the window's own store. (Deleting from another left the entry in the window's, which wrote it back at the
@@ -44,6 +48,7 @@ enum MelonScheme {
         }
         guard host == "history" else { return url }
         let clean = URL(string: "melon://\(host)")!
+        guard q.contains(where: { $0.name == "key" && $0.value == actionKey }) else { return clean }
         if q.contains(where: { $0.name == "clear" }) {
             (history ?? HistoryStore()).clear()
             return clean
@@ -97,7 +102,7 @@ enum MelonScheme {
           <h1>\(title)</h1>
           <div class='hd-r'>
             <input id='q' class='search' placeholder='Search \(title.lowercased())…' autofocus>
-            <a class='clearbtn' href='melon://\(kind)?clear=1' id='clear'>Clear all</a>
+            <a class='clearbtn' href='melon://\(kind)?clear=1&amp;key=\(actionKey)' id='clear'>Clear all</a>
           </div>
         </div>
         <div id='list'></div>
@@ -122,7 +127,7 @@ enum MelonScheme {
             const a=document.createElement('div'); a.className='row';
             const fav=/^https?:/i.test(r.faviconURL||'')?`<img src='${esc(r.faviconURL)}'>`:`<span class='g'>🌐</span>`;
             const tm = KIND==='history' ? `<span class='tm'>${new Date(r.date*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>`:'';
-            a.innerHTML = `${fav}<a class='t'${/^https?:/i.test(r.url)?` href='${esc(r.url)}'`:''}>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?remove=${esc(encodeURIComponent(r.url))}'>✕</a>`;
+            a.innerHTML = `${fav}<a class='t'${/^https?:/i.test(r.url)?` href='${esc(r.url)}'`:''}>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?key=\(actionKey)&amp;remove=${esc(encodeURIComponent(r.url))}'>✕</a>`;
             list.appendChild(a);
           }
         }
