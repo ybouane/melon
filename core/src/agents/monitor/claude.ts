@@ -5,7 +5,7 @@
  * (a reused pid doesn't count), minus Melon's own processes. Older CLIs write no sessions folder: then a session whose
  * file changed in the last 30 s and doesn't end with a turn end counts as running (heuristic).
  */
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Holder } from "@melon/types";
@@ -98,7 +98,16 @@ export function claudeHolders(files: ClaudeSessionFile[], procs: ProcTable, own:
 
 /** The jsonl of a Claude session (Claude names its project folder after the cwd). */
 export function claudeLogPath(cwd: string, sessionId: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(claudeDir(env), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+  const at = (dir: string): string => join(claudeDir(env), "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+  const direct = at(cwd);
+  if (existsSync(direct)) return direct;
+  // Claude Code names the folder by the resolved path (/private/tmp, not /tmp).
+  try {
+    const real = at(realpathSync(cwd));
+    return existsSync(real) ? real : direct;
+  } catch {
+    return direct;
+  }
 }
 
 /** The last complete record of a jsonl (reads at most the last 64 KB). */

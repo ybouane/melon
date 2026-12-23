@@ -225,6 +225,12 @@ export class NativeReconciler {
     return next;
   }
 
+  /** The thread's session file on this machine (a plain-SSH thread's: its mirror, brought up to date). */
+  async fileOf(threadId: string): Promise<string | null> {
+    const t = this.d.store.getThread(threadId);
+    return t ? this.pathOf(t) : null;
+  }
+
   private async pathOf(t: ThreadRow): Promise<string | null> {
     const ref = this.d.store.getRef(t.threadId);
     if (!ref?.nativeId) return null;

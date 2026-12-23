@@ -396,7 +396,7 @@ private struct AgentConversationView: View {
                             .disabled(model.isBusy)
                     }
                 }
-                if model.client.supportsHandoff {
+                if model.canFork {
                     ToolbarItem(placement: .secondaryAction) {
                         Button("Fork Session", systemImage: "arrow.triangle.branch") { Task { await model.perform(.forkNow) } }
                     }

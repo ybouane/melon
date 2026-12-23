@@ -10,7 +10,7 @@
  * projection (core/src/agents/legacy.ts).
  */
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { cp, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, posix } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -72,6 +72,7 @@ import { ATTENDED_TTL_MS } from "../agents/stream.js";
 import { withMelonMcp } from "../agents/mcp/server.js";
 import { LegacyAdapterRuntime, type RuntimeFactory } from "../agents/runtimes.js";
 import { openCodexRuntime } from "../agents/codexRuntime.js";
+import { claudeForkRecord, forkPoint, requireForkable } from "../agents/fork.js";
 import { openClaudeRuntime } from "../agents/claudeRuntime.js";
 import { CONTINUE_PROMPT, publicThread, type Caller } from "../agents/model.js";
 import { claudeLogPath } from "../agents/monitor/claude.js";
@@ -332,7 +333,11 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     if (mode === "start" && spec.chosenId && t.provider === "claude" && !ssh && existsSync(claudeLogPath(t.cwd, spec.chosenId))) mode = "resume";
     const resumeId = mode === "resume" ? (spec.resumeId ?? spec.chosenId) : mode === "fork" ? spec.resumeId : undefined;
     if (t.provider === "claude" && !ssh && spec.chosenId && mode !== "resume") extra.sessionId = spec.chosenId;
-    if (mode === "fork") extra.fork = true;
+    if (mode === "fork") {
+      extra.fork = true;
+      // The older adapters' names for the fork point (Claude over plain SSH; Codex with MELON_CODEX_LEGACY).
+      if (spec.atNativeId) extra[t.provider === "codex" ? "lastTurnId" : "resumeSessionAt"] = spec.atNativeId;
+    }
     if (mode === "resume" && spec.resumeInterrupted && t.provider === "claude")
       extra.env = { ...(extra.env as Record<string, string>), CLAUDE_CODE_RESUME_INTERRUPTED_TURN: "1", CLAUDE_CODE_RESUME_REASON: "user_resume" };
     const request: Omit<AgentRequest, "prompt"> = {
@@ -584,6 +589,20 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       },
       caller,
     );
+  }
+
+  /** Claude's `resumeSessionAt` for a fork of `threadId` at `atItemId` (from its session file). */
+  async function claudeForkAt(threadId: string, atItemId?: string): Promise<string | undefined> {
+    const t = service.store.getThread(threadId);
+    if (!t) return undefined;
+    const p = forkPoint(service.store, threadId, atItemId);
+    const ref = service.store.getRef(threadId);
+    const pending = ref?.strength === "strong" ? undefined : t.internal?.forkFrom;
+    // A fork not written to yet: its end is the end it was forked at; earlier replies are in the original's file.
+    if (pending && !p.next) return pending.atNativeId;
+    const path = await service.native.fileOf(pending?.threadId ?? threadId);
+    if (!path) return undefined;
+    return (await claudeForkRecord(path, p)) ?? (p.next ? undefined : native.claudeLastUuid(path));
   }
 
   /** A thread that ran turns but never saved its provider session can't carry on (it would silently start over). */
@@ -870,6 +889,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const forkFrom = request.extra?.["forkFromRunId"];
         let fork: { threadId: string; nativeId: string } | undefined;
         if (typeof forkFrom === "string") {
+          requireForkable(harness);
           const src = service.store.getRef(forkFrom);
           const nativeId = src?.nativeId ?? service.legacy.agentStore?.providerSession(forkFrom) ?? undefined;
           if (!nativeId) throw new Error("That session has no saved provider session to fork from.");
@@ -1298,7 +1318,12 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const dir = join(ctx.config.spacesDir, src.spaceId, "agents", newId);
         await mkdir(dir, { recursive: true });
         const chosen = src.provider === "claude" && !space?.folder?.ssh ? randomUUID() : undefined;
-        return service.orch.execute(
+        requireForkable(src.provider);
+        service.ensureFolded(threadId);
+        // Turns added outside Melon are part of the conversation being forked.
+        await service.native.beforeResume(threadId);
+        const atNativeId = src.provider === "claude" ? await claudeForkAt(threadId, params.atItemId) : undefined;
+        const result = await service.orch.execute(
           {
             type: "thread.fork",
             commandId: commandIdOf(params, true),
@@ -1308,9 +1333,13 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
             ...(params.atItemId ? { atItemId: params.atItemId } : {}),
             ...(params.title ? { title: params.title } : {}),
             ...(chosen ? { nativeId: chosen } : {}),
+            ...(atNativeId ? { atNativeId } : {}),
           },
           callerOf(params),
         );
+        // The copied messages' images and full outputs are read through the fork's own id.
+        if (!result.duplicate && existsSync(mediaDir(threadId))) await cp(mediaDir(threadId), mediaDir(newId), { recursive: true }).catch((e: unknown) => logWarn("agents", `could not copy the media of ${threadId}`, e));
+        return result;
       },
       "agents.stopTask": (params) =>
         service.orch.execute({ type: "thread.stopTask", commandId: commandIdOf(params, true), threadId: threadIdOf(params), itemId: params.itemId }, callerOf(params)),

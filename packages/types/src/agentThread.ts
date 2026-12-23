@@ -305,7 +305,7 @@ export interface ItemPayload {
   /** checkpoint from a live provider diff (Codex `turn/diff/updated`), replaced by the final one. */
   live?: boolean;
   /** divider */
-  divider?: "external" | "restart" | "compaction" | "import" | "release";
+  divider?: "external" | "restart" | "compaction" | "import" | "release" | "fork";
   /** user_message: the attachments sent with it; a steer's uuid and status. */
   attachments?: TurnAttachment[];
   steer?: { uuid: string; status: Steer["status"] };

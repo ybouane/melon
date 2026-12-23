@@ -26,6 +26,7 @@ import {
   settle,
   startTurn,
 } from "./ops.js";
+import { codexForkTurn, copyHistory, forkPoint, forkSource, requireForkable } from "./fork.js";
 import { applyProviderEvents, requestIdFor, resolveRequestItem, resumeAfterRequest } from "./reduce.js";
 import type { Tx } from "./store.js";
 import { applyNative } from "./native/apply.js";
@@ -540,10 +541,13 @@ function takeOver(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.takeOver" }
 // ── fork ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 function fork(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.fork" }>, caller: Caller): Decision {
   const src = requireThread(tx, cmd.threadId);
-  const ref = tx.ref(src.threadId);
-  if (!ref?.nativeId) throw new RpcError("unavailable", "That session has no saved provider session to fork from.");
-  const at = cmd.atItemId ? tx.item(cmd.atItemId) : undefined;
-  if (cmd.atItemId && (!at || at.threadId !== src.threadId)) throw new RpcError("not_found", "That message isn't in this session.");
+  requireForkable(src.provider);
+  if (src.importProgress) throw new RpcError("busy", "This session's history is still being read. Try again in a moment.");
+  const nativeId = forkSource(src, tx.ref(src.threadId));
+  const { point, kept, next } = forkPoint(tx.store, src.threadId, cmd.atItemId);
+  // Pin the point: the provider forks at the fork's first message, and the original may have gone on by then.
+  const atNativeId = src.provider === "codex" ? codexForkTurn(kept) : cmd.atNativeId;
+  if (!atNativeId && next) throw new RpcError("unavailable", "The provider can't fork at that message. Fork from the latest reply instead.");
   const d = createThread(
     tx,
     {
@@ -553,7 +557,7 @@ function fork(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.fork" }>, calle
         threadId: cmd.newThreadId,
         spaceId: src.spaceId,
         provider: src.provider,
-        title: cmd.title ?? `${src.title} (fork)`,
+        title: cmd.title ?? (src.title.endsWith(" (fork)") ? src.title : `${src.title} (fork)`),
         cwd: src.cwd,
         ...(src.model ? { model: src.model } : {}),
         ...(src.effort ? { effort: src.effort } : {}),
@@ -563,11 +567,18 @@ function fork(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.fork" }>, calle
         ...(src.internal?.host ? { host: src.internal.host } : {}),
         ...(cmd.nativeId ? { nativeRef: { nativeId: cmd.nativeId, strength: "weak" as const } } : {}),
         ...(cmd.transcriptPath ? { transcriptPath: cmd.transcriptPath } : {}),
-        forkFrom: { threadId: src.threadId, nativeId: ref.nativeId, ...(at?.nativeId ? { atNativeId: at.nativeId } : {}) },
+        forkFrom: { threadId: src.threadId, nativeId, ...(atNativeId ? { atNativeId } : {}) },
       },
     },
     caller,
   );
+  const copy = requireThread(tx, d.threadId!);
+  copyHistory(tx, src, copy, kept);
+  const last = tx.lastSettledOrRunningTurn(copy.threadId)!;
+  addItem(tx, last, "divider", { divider: "fork", text: `Forked from “${src.title}”` }, { itemId: `${last.turnId}:sys-fork` });
+  copy.lastTurnStatus = point.status;
+  recount(tx, copy);
+  tx.putThread(copy);
   return { ...d, outcome: "forked" };
 }
 

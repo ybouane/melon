@@ -35,6 +35,7 @@ export async function openCodexRuntime(t: ThreadRow, spec: SpawnSpec, deps: Code
     rt = await CodexRuntime.open({
       mode,
       ...(resumeId ? { resumeId } : {}),
+      ...(mode === "fork" && spec.atNativeId ? { lastTurnId: spec.atNativeId } : {}),
       cwd: t.cwd,
       ...(deps.modelArg ? { model: deps.modelArg } : {}),
       ...(t.effort ? { effort: t.effort } : {}),

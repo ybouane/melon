@@ -1286,14 +1286,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       run = await client.call("agents.start", {
         spaceId,
         model: draftModel,
-        request: { cwd: draftCwd, prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
+        request: { cwd: draftCwd, prompt, extra: { permissionMode: shownPerm, effort, thinking } },
       });
     } catch (e) {
       // Keep the draft so nothing typed is lost; say why the session didn't start.
       setAttachError(`Couldn't start the session: ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
-    setForkFrom(null);
     setDraftCwd(".");
     promptHistory.push(firstPrompt);
     clearDraft(draftKey(null, spaceId));
@@ -1468,12 +1467,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           return null;
         })
       : Promise.resolve(null);
-  const forkNow = () =>
-    void handoff("agents.fork").then((r) => {
-      if (!r?.threadId) return;
-      refreshRuns();
-      setActiveRun(r.threadId as AgentRunId);
-    });
+  // Only Claude and Codex fork natively; the others are offered nothing.
+  const canFork = v2 && (current?.adapter === "claude" || current?.adapter === "codex");
+  const forking = useRef(false);
+  const forkNow = (atItemId?: string) => {
+    if (forking.current) return;
+    forking.current = true;
+    void handoff("agents.fork", atItemId ? { atItemId } : {})
+      .then((r) => {
+        if (!r?.threadId) return;
+        refreshRuns();
+        setActiveRun(r.threadId as AgentRunId);
+        setTimeout(() => composerRef.current?.focus(), 0);
+      })
+      .finally(() => {
+        forking.current = false;
+      });
+  };
   /** Carry the session on in Melon's terminal: `cd` to where it ran, then the CLI's resume command. */
   const openInTerminal = (command: string) => {
     const dir = resumeCommand?.cwd ?? current?.cwd ?? thread.thread?.cwd;
@@ -1483,8 +1493,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const subagents = useMemo(() => liveSubagents(thread), [thread]);
   const threadCwd = thread.thread?.cwd;
   const nowLine = useMemo(() => threadNowLine(thread), [thread]);
-  const latest = useRef({ respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask });
-  latest.current = { respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask };
+  const latest = useRef({ respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask, forkNow });
+  latest.current = { respond, revertTurn: (i: number, tree?: string) => revertTurn(i, tree), stopTask, forkNow };
   const timelineCtx = useMemo(
     () => ({
       cwd: current?.cwd ?? threadCwd,
@@ -1501,6 +1511,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         setChangesOpen(true);
       },
       onRevert: (i: number, tree?: string) => latest.current.revertTurn(i, tree),
+      onFork: canFork ? (itemId: string) => latest.current.forkNow(itemId) : undefined,
       canRevert: (i: number) => !busy && (revertedFromRef.current == null || i < revertedFromRef.current),
       reverted: (i: number) => revertedFromRef.current != null && i >= revertedFromRef.current,
       subscribeOutput: v2 ? sub.subscribeOutput : undefined,
@@ -1509,7 +1520,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     }),
     // The callbacks go through `latest`; what changes what rows show is listed. The thread itself isn't: rows that
     // read it subscribe to `threadStore`.
-    [current?.cwd, threadCwd, busy, v2, sub.subscribeOutput, openFile, activeRun, revertedFrom, threadStore],
+    [current?.cwd, threadCwd, busy, v2, canFork, sub.subscribeOutput, openFile, activeRun, revertedFrom, threadStore],
   );
 
   const [moreModels, setMoreModels] = useState(false);
@@ -1561,10 +1572,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setPermMode(mode);
     if (activeRun && !creating) void client.call("agents.setPermission", { runId: activeRun, mode }).catch(() => {});
   };
-  const [forkFrom, setForkFrom] = useState<string | null>(null);
   const newSession = () => {
     pickedNew.current = false;
-    setForkFrom(null);
     setCreating(true);
     setActiveRun(null);
     setChangesOpen(false);
@@ -1917,7 +1926,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
           availability,
           v2
             ? {
-                forkNow,
+                ...(canFork ? { forkNow: () => forkNow() } : {}),
                 takeBack: () => void handoff("agents.takeOver", { arm: true }),
                 openInTerminal,
               }
@@ -2469,20 +2478,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   >
                     New session
                   </button>
-                  <button
-                    className="mln-pop__item"
-                    disabled={busy}
-                    title="Continue from this conversation in a new session; the original stays as it is"
-                    onClick={() => {
-                      setMenuOpen(null);
-                      if (!activeRun) return;
-                      const from = activeRun;
-                      newSession();
-                      setForkFrom(from);
-                    }}
-                  >
-                    Fork this session
-                  </button>
+                  {canFork && (
+                    <button
+                      className="mln-pop__item"
+                      disabled={!thread.thread?.lastTurnStatus}
+                      title="A new session with the conversation up to the last finished reply; this one stays as it is"
+                      onClick={() => {
+                        setMenuOpen(null);
+                        forkNow();
+                      }}
+                    >
+                      Fork this session
+                    </button>
+                  )}
                   {canCompact && (
                     <button
                       className="mln-pop__item"
@@ -2592,7 +2600,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {creating ? (
           <div className="ag-welcome">
             <div className="ag-welcome__inner">
-              <h1 className="ag-welcome__title">{forkFrom ? "Continue in a fork" : "What should we work on?"}</h1>
+              <h1 className="ag-welcome__title">What should we work on?</h1>
               {needsSetup && activePlatform && (
                 <SetupCard
                   platform={activePlatform}
@@ -2609,7 +2617,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   onKeyChanged={() => detectFor(draftPlatform, true)}
                 />
               )}
-              {!forkFrom && spaceId && <FolderChoice spaceId={spaceId} value={draftCwd} onChange={setDraftCwd} />}
+              {spaceId && <FolderChoice spaceId={spaceId} value={draftCwd} onChange={setDraftCwd} />}
               {composerCard}
               {contextBar}
               {runs.length > 0 && (

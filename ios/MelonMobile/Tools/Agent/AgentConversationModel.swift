@@ -149,6 +149,10 @@ final class AgentConversationModel {
             AgentPresentation.retryBanner(v.live),
             AgentPresentation.pausedBanner(v.thread, queued: queue.count),
         ].compactMap { $0 }
+        // A provider that can't fork isn't offered it.
+        if let p = v.thread?.provider, p != "claude", p != "codex" {
+            for i in s.banners.indices { s.banners[i].buttons.removeAll { $0.action == .forkNow } }
+        }
         if s != status { status = s }
         // Open in another app: tail its file so what happens there shows here; sending still works (T3).
         let external = v.thread?.availability?.isExternal ?? false
@@ -319,16 +323,23 @@ final class AgentConversationModel {
         case .follow: await client.follow(true)
         case .stopFollowing: await client.follow(false)
         case .queueWhenFree: break   // the composer queues while another app holds the session; the view focuses it
-        case .forkNow:
-            do {
-                if let id = try await client.fork() { openThread(id) }
-            } catch { note = "Couldn't fork: \(error.localizedDescription)" }
+        case .forkNow: await fork()
         case .takeOver: await run { try await self.client.takeOver(arm: true) }
         case .cancelTakeOver: await run { try await self.client.takeOver(arm: false) }
         case .takeBack: await run { try await self.client.takeOver(arm: true) }
         case .copyCommand(let c): UIPasteboard.general.string = c
         case .resumeQueue: await resumeQueue()
         }
+    }
+
+    /// Only Claude and Codex fork natively.
+    var canFork: Bool { client.supportsHandoff && (provider == "claude" || provider == "codex") }
+
+    /// A new session with the conversation up to one reply (the last finished one without `atItemId`), opened here.
+    func fork(atItemId: String? = nil) async {
+        do {
+            if let id = try await client.fork(atItemId: atItemId) { openThread(id) }
+        } catch { note = "Couldn't fork: \(error.localizedDescription)" }
     }
 
     func release() async { await run { try await self.client.release() } }

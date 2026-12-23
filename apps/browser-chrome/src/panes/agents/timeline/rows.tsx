@@ -35,6 +35,8 @@ export interface TimelineContext {
   /** One turn's own changes, opened beside the conversation (a file in it, or its list). */
   onReviewTurn?: (turnId: string, path: string | null) => void;
   onRevert: (turnIndex: number, tree?: string) => void;
+  /** A new session from the conversation up to this reply; absent where the provider can't fork. */
+  onFork?: (itemId: string) => void;
   canRevert: (turnIndex: number) => boolean;
   reverted: (turnIndex: number) => boolean;
   /** Live command output (§11.3); absent on a Core without the side channel. */
@@ -886,7 +888,19 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
       return row.at ? (
         <div className="ag-answer">
           <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} imageThumbs />
-          <Stamp at={row.at} align="start" />
+          <div className="ag-answer__foot">
+            {ctx.onFork && (
+              <button
+                className="ag-answer__fork"
+                aria-label="Fork from here"
+                title="Fork from here: a new session with the conversation up to this reply"
+                onClick={() => ctx.onFork?.(row.item.itemId)}
+              >
+                <LineIcon name="branch" size={14} />
+              </button>
+            )}
+            <Stamp at={row.at} align="start" />
+          </div>
         </div>
       ) : (
         <AssistantText text={row.text} streaming={row.streaming} onOpen={ctx.onOpen} imageThumbs />

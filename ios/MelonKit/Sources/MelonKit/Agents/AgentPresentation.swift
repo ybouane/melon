@@ -580,7 +580,8 @@ extension AgentPresentation {
                     rows.append(.init(id: key, kind: .question(item: it, request: r)))
                 case "compaction":
                     rows.append(.init(id: key, kind: .divider(item: it, text: compactionLabel(it))))
-                case "divider":
+                // "Forked from …" closes the copied conversation: after the turn's files (below).
+                case "divider" where it.payload.divider != "fork":
                     rows.append(.init(id: key, kind: .divider(item: it, text: dividerText(it))))
                 case "error":
                     rows.append(.init(id: key, kind: .notice(item: it)))
@@ -631,6 +632,9 @@ extension AgentPresentation {
                         : AgentTimelineRow.LiveThought(lines: thoughtTail(thoughtText), startedAt: thinking?.startedAt, live: thinking?.isActive ?? false)
                     rows.append(.init(id: "\(turn.turnId):live", kind: .live(action: action, thought: thought)))
                 }
+            }
+            if let forked = items.first(where: { $0.type == "divider" && $0.payload.divider == "fork" }) {
+                rows.append(.init(id: "item:\(forked.itemId)", kind: .divider(item: forked, text: dividerText(forked))))
             }
         }
         if let lastActive {

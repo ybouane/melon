@@ -126,7 +126,7 @@ export type AgentCommand =
   | { type: "thread.takeOver"; commandId: string; threadId: string; arm: boolean }
   | { type: "thread.compact"; commandId: string; threadId: string }
   | { type: "thread.stopTask"; commandId: string; threadId: string; itemId: string }
-  | { type: "thread.fork"; commandId: string; threadId: string; atItemId?: string; title?: string; newThreadId?: string; nativeId?: string; transcriptPath?: string }
+  | { type: "thread.fork"; commandId: string; threadId: string; atItemId?: string; atNativeId?: string; title?: string; newThreadId?: string; nativeId?: string; transcriptPath?: string }
   | { type: "thread.revertNote"; commandId: string; threadId: string; text: string }
   | { type: "thread.touch"; commandId: string; threadId: string; patch: Partial<Pick<Thread, "title" | "model" | "effort" | "permissionMode">> }
   /** Provider events of one runtime, batched for 50 ms (§5). */

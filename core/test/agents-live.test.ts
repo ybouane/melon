@@ -242,3 +242,49 @@ test("claude (native runtime): prompt-uuid turn ids, live Bash output, a steer d
   assert.ok(done.thread.context?.tokens, "context meter filled");
   await router.dispatch("agents.interrupt", { runId: run.id });
 });
+
+for (const [harness, model] of [
+  ["claude", CLAUDE_MODEL],
+  ["codex", CODEX_MODEL],
+] as const) {
+  test(`${harness}: a fork from the first reply knows only what came before it, and the original goes on unchanged`, { skip: !live, timeout: 240_000 }, async () => {
+    const { router } = await startCore();
+    const repo = await mkdtemp(join(tmpdir(), `melon-live-fork-${harness}-`));
+    const space = await router.dispatch("spaces.create", { name: `fork-${harness}`, folder: { path: repo } });
+    const answer = async (threadId: string, turnId?: string): Promise<string> => {
+      for (let i = 0; i < 4; i++) {
+        const r = (await router.dispatch("agents.wait", { threadId, ...(turnId ? { turnId } : {}), until: "settled" })) as WaitResult;
+        if (!r.timedOut) {
+          assert.equal(r.status, "completed", r.turn?.failure?.message);
+          return r.lastAssistantText ?? "";
+        }
+      }
+      throw new Error("timeout");
+    };
+    const say = async (threadId: string, text: string): Promise<string> => {
+      const r = (await router.dispatch("agents.dispatch", { commandId: `say-${Math.random()}`, threadId, text, mode: "auto" })) as { turnId?: string };
+      return answer(threadId, r.turnId);
+    };
+    const run = (await router.dispatch("agents.start", {
+      spaceId: space.id,
+      model,
+      request: { cwd: repo, prompt: "Remember the word MANGO. Reply with just: ok", extra: { effort: "low" } },
+    })) as AgentRun;
+    await answer(run.id);
+    await say(run.id, "Also remember the word KIWI. Reply with just: ok");
+    const snap = (await router.dispatch("agents.subscribe", { threadId: run.id })) as ThreadSubscribeResult & { items: Array<{ itemId: string; type: string }> };
+    const firstReply = snap.items.find((i) => i.type === "assistant_message")!;
+    const fork = (await router.dispatch("agents.fork", { commandId: "fork-1", threadId: run.id, atItemId: firstReply.itemId })) as { threadId: string };
+    // The original goes on before the fork's first message: none of it may reach the fork.
+    await say(run.id, "Also remember the word PAPAYA. Reply with just: ok");
+    const inFork = await say(fork.threadId, "List every word I asked you to remember, nothing else. No tools.");
+    assert.match(inFork, /mango/i);
+    assert.doesNotMatch(inFork, /kiwi|papaya/i);
+    const inSource = await say(run.id, "List every word I asked you to remember, nothing else. No tools.");
+    assert.match(inSource, /mango/i);
+    assert.match(inSource, /kiwi/i);
+    assert.match(inSource, /papaya/i);
+    // A second turn resumes the fork's own session.
+    assert.match(await say(fork.threadId, "Which word did I ask you to remember? No tools."), /mango/i);
+  });
+}

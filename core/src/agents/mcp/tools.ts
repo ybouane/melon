@@ -725,7 +725,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "melon_thread_fork",
     title: "Fork a session",
-    description: "A new session that continues from this one's history (optionally from an item). It starts on its first message (melon_thread_send).",
+    description: "A new session with this one's history, up to the reply that holds `atItemId` (default: the last finished one). Claude and Codex sessions only. It starts on its first message (melon_thread_send).",
     inputSchema: obj({ threadId: S.threadId, atItemId: { type: "string" }, title: { type: "string" }, commandId: S.commandId }, ["threadId"]),
     readOnly: false,
     async run(a, env, access) {

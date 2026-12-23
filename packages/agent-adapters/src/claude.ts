@@ -358,7 +358,12 @@ export class ClaudeAdapter implements AgentAdapter {
           toolConfig: { askUserQuestion: { previewFormat: "markdown" } },
           ...(binary ? { pathToClaudeCodeExecutable: binary } : {}),
           ...(extraEnv ? { env: { ...process.env, ...extraEnv } } : {}),
-          ...(req.resumeSessionId ? { resume: req.resumeSessionId, ...(req.extra?.["fork"] ? { forkSession: true } : {}) } : {}),
+          ...(req.resumeSessionId
+            ? {
+                resume: req.resumeSessionId,
+                ...(req.extra?.["fork"] ? { forkSession: true, ...(typeof req.extra["resumeSessionAt"] === "string" ? { resumeSessionAt: req.extra["resumeSessionAt"] } : {}) } : {}),
+              }
+            : {}),
         };
         // The session id Melon chose for a new (or forked) session, so the thread is linked to its native session before
         // the first byte is written (docs/AGENT-SESSIONS.md §6). Local only: an SSH host may run an older CLI.

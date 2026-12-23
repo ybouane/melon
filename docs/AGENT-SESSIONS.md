@@ -267,8 +267,11 @@ This replaces the blunt 50 k cap.
   `thread/started` or the `thread/start` response. Since Melon picks Claude's session id itself, the native session is
   linked before the first byte is written.
 - **Imports** get a deterministic thread id `imp-<provider>-<nativeId>`, made URL-safe. A re-import is then a no-op.
-- **Forks** get a new thread and a new native id: Claude `forkSession: true` (plus `resumeSessionAt` for fork-from-message),
-  Codex `thread/fork`. The parent is recorded in `parent_thread_id`.
+- **Forks** get a new thread and a new native id: Claude `forkSession: true` + `resumeSessionAt`, Codex `thread/fork` +
+  `lastTurnId`. The parent is recorded in `parent_thread_id`. A fork is per turn ("Fork from here" on a reply, or the whole
+  conversation up to the last finished one): its history is copied into the new thread (without checkpoints) and the native
+  point is pinned then, though the provider forks only at the fork's first message. Grok Build and Antigravity have no
+  native fork and are not offered it (`core/src/agents/fork.ts`).
 - **Resume keeps the id.** Claude `resume` without `forkSession` keeps the same session id and appends to the same jsonl
  . Codex `thread/resume` keeps the thread id.
 - **Claude's cwd rule.** Claude finds a session only from the folder it ran in (verified on CLI 2.1.177). A thread whose
@@ -736,7 +739,7 @@ once. Otherwise an in-memory waiter wakes on the matching committed event. MCP u
 |---|---|
 | `agents.respond {commandId, requestId, decision}` | Approvals, answers, plan review (Build / Build, ask first / Keep planning). The first answer wins; a later one gets `conflict` and every client's panel closes |
 | `agents.configure {commandId, threadId, model?, effort?, permissionMode?}` | Live on a running runtime when supported. Otherwise stored and applied at the next acquire |
-| `agents.compact`, `agents.revert`, `agents.fork {threadId, atItemId?}` | `fork` with `atItemId` uses Claude `resumeSessionAt` (that record uuid) or Codex fork + rollback |
+| `agents.compact`, `agents.revert`, `agents.fork {threadId, atItemId?}` | `fork` cuts after the turn of `atItemId`: Claude `resumeSessionAt` (that turn's last record), Codex `thread/fork` `lastTurnId` |
 | `agents.release`, `agents.takeOver {arm: boolean}`, `agents.follow` | §8 |
 | `agents.stopTask {threadId, itemId}` | Claude `stopTask` for a subagent or background Bash |
 

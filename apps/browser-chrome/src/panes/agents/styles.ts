@@ -39,6 +39,13 @@ ${COMPOSER_CSS}
 .ag-loading:not(.is-error){flex-direction:row}
 .ag-loading__why{font-size:12px;color:var(--text-faint);max-width:52ch;overflow-wrap:anywhere}
 .ag-answer{display:flex;flex-direction:column;gap:4px}
+.ag-answer__foot{display:flex;align-items:center;gap:4px;min-height:26px}
+.ag-answer__fork{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;margin-left:-6px;border:0;border-radius:6px;background:none;color:var(--text-muted);opacity:0;transition:opacity .14s var(--ease),background .14s var(--ease)}
+.ag-answer:hover .ag-answer__fork,.ag-answer:focus-within .ag-answer__fork{opacity:1}
+.ag-answer__fork:hover{background:var(--bg-sunken);color:var(--text)}
+.ag-answer__fork:active{transform:scale(.94)}
+.ag-answer__fork:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (hover:none){.ag-answer__fork{opacity:.85}}
 .ag-stamp{font-size:11px;line-height:14px;color:var(--text-faint,var(--text-muted));font-variant-numeric:tabular-nums;opacity:0;transition:opacity .14s var(--ease)}
 .ag-userrow:hover .ag-stamp,.ag-answer:hover .ag-stamp,.ag-userrow:focus-within .ag-stamp,.ag-answer:focus-within .ag-stamp{opacity:.85}
 .ag-stamp.is-end{align-self:flex-end}

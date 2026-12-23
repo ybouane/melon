@@ -81,7 +81,7 @@ struct AgentRowView: View, Equatable {
             UserBubble(turn: turn, raw: text, model: model, cwd: cwd)
         case let .steer(_, text, status, first):
             SteerBubble(raw: text, status: status, first: first, model: model, cwd: cwd)
-        case let .assistant(_, text, streaming):
+        case let .assistant(item, text, streaming):
             VStack(alignment: .leading, spacing: 4) {
                 MarkdownText(text)
                 if streaming { TypingDots() }
@@ -95,6 +95,15 @@ struct AgentRowView: View, Equatable {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .contextMenu {
+                if !streaming {
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                    if model.canFork {
+                        Button("Fork from Here", systemImage: "arrow.triangle.branch") { Task { await model.fork(atItemId: item.itemId) } }
+                    }
+                }
+            }
         case let .work(_, items, summary, live, failed, tookMs, folded):
             WorkGroupView(items: items, summary: summary, live: live, failed: failed, tookMs: tookMs, folded: folded, cwd: cwd, model: model, openOutput: openOutput)
         case .todo(let item):
@@ -582,6 +591,7 @@ private struct DividerRow: View {
         case "external": "rectangle.portrait.and.arrow.right"
         case "restart": "arrow.clockwise"
         case "release": "terminal"
+        case "fork": "arrow.triangle.branch"
         case "import": "square.and.arrow.down"
         default: "arrow.triangle.2.circlepath"
         }

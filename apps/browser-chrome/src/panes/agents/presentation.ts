@@ -785,7 +785,8 @@ function turnRows(
         rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: compactionLabel(it) });
         break;
       case "divider":
-        if (!isExternalDivider(it))
+        // "Forked from …" closes the copied conversation: after the turn's files (below).
+        if (!isExternalDivider(it) && it.payload.divider !== "fork")
           rows.push({ kind: "divider", key: `item:${it.itemId}`, item: it, text: it.payload.text ?? "" });
         break;
       case "error":
@@ -897,6 +898,8 @@ function turnRows(
       });
     }
   }
+  const forked = items.find((i) => i.type === "divider" && i.payload.divider === "fork");
+  if (forked) rows.push({ kind: "divider", key: `item:${forked.itemId}`, item: forked, text: forked.payload.text ?? "" });
 }
 
 /**

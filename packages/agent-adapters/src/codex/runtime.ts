@@ -62,6 +62,8 @@ export function localCodexLauncher(bin?: string): CodexLauncher {
 export interface CodexRuntimeOptions {
   /** start: a new thread; resume: `resumeId`; fork: a new thread from `resumeId`. */
   mode: "start" | "resume" | "fork";
+  /** Fork: keep the turns up to and including this one (`thread/fork` `lastTurnId`). */
+  lastTurnId?: string;
   resumeId?: string;
   cwd: string;
   model?: string;
@@ -162,7 +164,7 @@ export class CodexRuntime {
       if (o.mode === "start") res = await client.request<Obj>("thread/start", params, timeout);
       else {
         if (!o.resumeId) throw new Error("No Codex thread to resume.");
-        res = await client.request<Obj>(o.mode === "fork" ? "thread/fork" : "thread/resume", { ...params, threadId: o.resumeId, excludeTurns: o.excludeTurns ?? true }, timeout);
+        res = await client.request<Obj>(o.mode === "fork" ? "thread/fork" : "thread/resume", { ...params, threadId: o.resumeId, excludeTurns: o.excludeTurns ?? true, ...(o.mode === "fork" && o.lastTurnId ? { lastTurnId: o.lastTurnId } : {}) }, timeout);
       }
       const thread = obj(res.thread);
       this.threadId = str(thread.id) ?? (o.mode === "resume" ? o.resumeId : undefined);
