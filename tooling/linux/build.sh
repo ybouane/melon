@@ -23,6 +23,12 @@ MAC_CREATOR_CODE=Cr24
 MAC_TEAM_ID="
 [ "$(cat "$SRC/chrome/app/theme/chromium/BRANDING")" = "$BRANDING" ] || printf '%s\n' "$BRANDING" > "$SRC/chrome/app/theme/chromium/BRANDING"
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$LIN_TOOLS/args.gn" > "$OUT/args.gn"
+# Output folders made before the setting existed.
+grep -q '^v8_use_host_cpu_arm_features' "$OUT/args.gn" || echo 'v8_use_host_cpu_arm_features = false' >> "$OUT/args.gn"
+# The profile folder: Linux takes its name from the source, not from the branding file.
+PATHS="$SRC/chrome/common/chrome_paths_linux.cc"
+if grep -q 'data_dir_basename = "chromium";' "$PATHS"; then sed -i '' -e 's/data_dir_basename = "chromium";/data_dir_basename = "melon";/' "$PATHS"; fi
+grep -q 'data_dir_basename = "melon";' "$PATHS" || die "the profile folder name moved in $PATHS"
 # Chromium's Debian bullseye sysroot for the target (setup.sh's hooks fetch arm64's; x64 is amd64's).
 SYSROOT_ARCH=arm64; [ "$ARCH" = x64 ] && SYSROOT_ARCH=amd64
 [ -d "$SRC/build/linux/debian_bullseye_$SYSROOT_ARCH-sysroot/usr" ] || (cd "$SRC" && python3 build/linux/sysroot_scripts/install-sysroot.py --arch="$SYSROOT_ARCH")

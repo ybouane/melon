@@ -42,6 +42,9 @@
 #include "chrome/installer/util/shell_util.h"
 #endif
 #if BUILDFLAG(IS_LINUX)
+#include <sys/stat.h>
+
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/process/launch.h"
@@ -52,6 +55,50 @@ namespace melon {
 namespace {
 
 #if BUILDFLAG(IS_LINUX)
+// Copies a profile folder, without what belongs to a running program (locks and sockets).
+bool CopyProfile(const base::FilePath& from, const base::FilePath& to) {
+  if (!base::CreateDirectory(to)) {
+    return false;
+  }
+  base::FileEnumerator entries(
+      from, /*recursive=*/true,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES |
+          base::FileEnumerator::SHOW_SYM_LINKS);
+  for (base::FilePath path = entries.Next(); !path.empty(); path = entries.Next()) {
+    const mode_t mode = entries.GetInfo().stat().st_mode;
+    base::FilePath dest = to;
+    if (!from.AppendRelativePath(path, &dest) || S_ISLNK(mode) || S_ISSOCK(mode)) {
+      continue;
+    }
+    if (S_ISDIR(mode) ? !base::CreateDirectory(dest) : S_ISREG(mode) && !base::CopyFile(path, dest)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Until 1.0.19 the Linux builds kept their profile in Chromium's own folder. It is copied to Melon's once; the old one
+// stays, as a Chromium on this computer may be using it. A copy that fails leaves Melon on the old folder.
+void AdoptOldProfile(base::CommandLine& line) {
+  base::FilePath dir;
+  if (line.HasSwitch(switches::kUserDataDir) ||
+      base::Environment::Create()->HasVar("CHROME_USER_DATA_DIR") ||
+      !chrome::GetDefaultUserDataDirectory(&dir)) {
+    return;
+  }
+  const base::FilePath old = dir.DirName().Append("chromium");
+  if (base::PathExists(dir) || !base::PathExists(old.Append("melon-window.json"))) {
+    return;
+  }
+  const base::FilePath staged = dir.AddExtensionASCII("adopting");
+  base::DeletePathRecursively(staged);
+  if (!CopyProfile(old, staged) || !base::Move(staged, dir)) {
+    LOG(ERROR) << "[Melon] couldn't copy the profile to " << dir << ": staying in " << old;
+    base::DeletePathRecursively(staged);
+    line.AppendSwitchPath(switches::kUserDataDir, old);
+  }
+}
+
 // Where the key for cookies and saved passwords is kept. The desktop's keyring, when its Secret Service answers
 // within two seconds and is already unlocked; otherwise the "basic" store (a key kept in the profile), because a
 // locked keyring or one with no prompt never answers and no page loads. Once the keyring has been used the profile
@@ -235,6 +282,7 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
                            : base::StrCat({disabled, ",", kMelonDisabledFeatures}));
     }
 #if BUILDFLAG(IS_LINUX)
+    AdoptOldProfile(*line);
     // Chrome asks the desktop's keyring for the key that encrypts cookies and saved passwords (see PasswordStore).
     if (!line->HasSwitch("password-store")) {
       line->AppendSwitchASCII("password-store", PasswordStore(*line));
