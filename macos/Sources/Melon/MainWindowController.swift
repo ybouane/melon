@@ -1240,6 +1240,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         )
         self.container = container
         browser.hostView = container.tabHost
+        container.tabHost.tabMenu = { [weak self] id in self?.paneHeaderMenu(id) ?? AnyView(EmptyView()) }
         let contentVC = NSViewController()
         contentVC.view = container
         let contentItem = NSSplitViewItem(viewController: contentVC)
@@ -2482,6 +2483,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
     }
+
+    /// A tab's sidebar menu, for a right-click on its pane header.
+    private func paneHeaderMenu(_ id: UUID) -> AnyView { AnyView(makeSidebarRoot().headerMenu(id)) }
 
     private func makeSidebarRoot(floating: Bool = false) -> SidebarView {
         SidebarView(

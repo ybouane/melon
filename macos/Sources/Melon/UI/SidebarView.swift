@@ -1209,10 +1209,28 @@ struct SidebarView: View {
         return p
     }
 
-    @ViewBuilder private func tabRow(_ tab: TabInfo, depth: Int) -> some View {
+    /// A pane header's right-click menu: what right-clicking its tab in the sidebar gives.
+    @ViewBuilder func headerMenu(_ id: UUID) -> some View {
+        if let tab = browser.info(id) {
+            if browser.sidebarSelection.contains(id) {
+                selectionMenu()
+            } else if let gid = tab.splitId {
+                let members = browser.splitGroupTabs(gid).compactMap { browser.info($0) }
+                splitMenu(gid: gid, tree: browser.paneTreeForGroup(gid, members: members.map(\.id)), members: members,
+                          inPinned: members.contains { $0.listPinned || $0.folderId != nil })
+            } else if tab.pinned {
+                favoriteMenu(tab)
+            } else {
+                // The row's own menu; with no row to type in, a rename is asked for in a sheet.
+                tabRow(tab, depth: 0).menuItems(onRename: { promptRenameTab(tab) })
+            }
+        }
+    }
+
+    private func tabRow(_ tab: TabInfo, depth: Int) -> TabRow {
         let inPinned = tab.listPinned || tab.folderId != nil
         let selected = browser.sidebarSelection.contains(tab.id)
-        TabRow(tab: tab, active: tab.id == browser.activeTabId, depth: depth, inPinnedSection: inPinned,
+        return TabRow(tab: tab, active: tab.id == browser.activeTabId, depth: depth, inPinnedSection: inPinned,
                canMoveUp: browser.canMoveTab(tab.id, by: -1),
                canMoveDown: browser.canMoveTab(tab.id, by: 1),
                folders: browser.visibleFolders,
@@ -1347,14 +1365,7 @@ struct SidebarView: View {
         }
         Button("Reload") { browser.reload(tab.id) }.disabled(!browser.awakeTabs.contains(tab.id))
         Divider()
-        Button("Rename…") {
-            let start = tab.customTitle ?? tab.displayTitle
-            // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
-            if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", start),
-               name.trimmingCharacters(in: .whitespacesAndNewlines) != start.trimmingCharacters(in: .whitespacesAndNewlines) {
-                browser.renameTab(tab.id, to: name)
-            }
-        }
+        Button("Rename…") { promptRenameTab(tab) }
         if tab.kind == .web && !browser.isPrivateWindow {
             Toggle("Show in All Spaces", isOn: Binding(get: { tab.everywhere }, set: { browser.setEverywhere(tab.id, $0) }))
         }
@@ -1374,6 +1385,15 @@ struct SidebarView: View {
         Button("Close Tab") { browser.requestCloseTab(tab.id) }
         Button("Remove from Sidebar", role: .destructive) { browser.requestCloseTab(tab.id, force: true) }
         Button("Close Other Tabs") { browser.closeOthers(tab.id) }
+    }
+
+    private func promptRenameTab(_ tab: TabInfo) {
+        let start = tab.customTitle ?? tab.displayTitle
+        // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
+        if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", start),
+           name.trimmingCharacters(in: .whitespacesAndNewlines) != start.trimmingCharacters(in: .whitespacesAndNewlines) {
+            browser.renameTab(tab.id, to: name)
+        }
     }
 
     private func textPrompt(_ title: String, _ info: String, _ initial: String) -> String? {
@@ -2811,9 +2831,16 @@ private struct TabRow: View {
         }
         .onDrop(of: TabDropDelegate.allTypes, delegate: TabDropDelegate(rowHeight: rowHeight, rowWidth: rowWidth, targetId: tab.id, drop: drop, springOpen: select))
         .contextMenu {
-          if selected, let selectionMenu {
-            selectionMenu()
-          } else {
+            if selected, let selectionMenu {
+                selectionMenu()
+            } else {
+                menuItems(onRename: startRename)
+            }
+        }
+    }
+
+    /// The row's right-click menu (its tab's pane header shows it too).
+    @ViewBuilder func menuItems(onRename: @escaping () -> Void) -> some View {
             if inPinnedSection && tab.pinnedURL != nil {
                 if away {
                     Button("Back to Pinned URL", action: backToPinned)
@@ -2832,7 +2859,7 @@ private struct TabRow: View {
             }
             Button("Reload") { reload?() }.disabled(reload == nil)
             Divider()
-            Button("Rename…") { startRename() }
+            Button("Rename…", action: onRename)
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
             Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
             if let everywhere, !tab.everywhere { Button("Add to Favorites in All Spaces", action: everywhere) }
@@ -2868,8 +2895,6 @@ private struct TabRow: View {
                 Button("Close Tab", action: close)
             }
             Button("Close Other Tabs", action: closeOthers)
-          }
-        }
     }
 
     /// The drag payload for a sidebar tab: the UUID string under the CUSTOM `surf.melon.tab` type only

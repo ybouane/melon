@@ -79,6 +79,10 @@ interface Props {
   menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
   /** What the context menus run (menus/contextMenus.ts); the sidebar adds its own rename and new-folder rows. */
   menus: MenuContext;
+  /** Filled in by the sidebar: opens a tab's menu as its row does (a right-click on its pane header). */
+  tabMenuRef?: { current: ((id: string, e: React.MouseEvent) => void) | null };
+  /** Brings a hidden sidebar into view, for a menu row that is typed into it (Rename…). */
+  reveal?(): void;
 }
 
 /** The host in full colour, the path dimmed, like the macOS address bar. */
@@ -301,7 +305,10 @@ export function Sidebar(props: Props) {
 
   // MARK: Rename a tab (click the active row again, or Rename…)
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
-  const startRename = (id: string) => setRenamingTab(id);
+  const startRename = (id: string) => {
+    if (props.hidden || props.railOnly) props.reveal?.();
+    setRenamingTab(id);
+  };
   /**
    * A row reachable with the keyboard (a11yKeyboard): Tab moves to it, Enter and Space do what a click does, Up and Down
    * (where given) go to the neighbouring tab. Keys typed in the row's own buttons and rename field stay theirs.
@@ -347,6 +354,12 @@ export function Sidebar(props: Props) {
     if (selection.has(tab.id)) return props.menu(e, selectionMenu(menus, selectedInOrder(picks, units), clearSelection));
     props.menu(e, splitHolding(tabs, tab.id) ? splitMenu(menus, tab.id) : tab.favorite ? favoriteMenu(menus, tab) : tabMenu(menus, tab));
   };
+
+  if (props.tabMenuRef)
+    props.tabMenuRef.current = (id, e) => {
+      const tab = tabs.tabs.find((t) => t.id === id);
+      if (tab) openMenu(tab)(e);
+    };
 
   // Camera / microphone / screen in use: a small red icon that stays under the pointer (SidebarView.swift:2525-2531).
   const capture = (id: string) => {
@@ -990,8 +1003,14 @@ export function Sidebar(props: Props) {
     renameTab: startRename,
     renameFolder: setRenaming,
     renameSpace: () => space && props.renameSpace && setRenamingSpace(true),
-    renameSplit: (member) => setSplitEdit({ member, what: "name" }),
-    splitIcon: (member) => setSplitEdit({ member, what: "icon" }),
+    renameSplit: (member) => {
+      if (props.hidden || props.railOnly) props.reveal?.();
+      setSplitEdit({ member, what: "name" });
+    },
+    splitIcon: (member) => {
+      if (props.hidden || props.railOnly) props.reveal?.();
+      setSplitEdit({ member, what: "icon" });
+    },
     newFolder: ({ tab, parent } = {}) => newFolder(tab, parent),
   };
 

@@ -9,6 +9,8 @@ import SwiftUI
 final class TabHostView: NSView {
     weak var browser: BrowserModel?
     var openCommandBar: ((CommandBarMode, UUID) -> Void)?
+    /// What right-clicking a pane's header shows: its tab's sidebar menu.
+    var tabMenu: ((UUID) -> AnyView)?
     var toggleSplit: (() -> Void)?
 
     private var panes: [UUID: PaneView] = [:]
@@ -216,7 +218,8 @@ final class TabHostView: NSView {
         for (id, content) in newPanes {
             let pv = panes[id] ?? {
                 let p = PaneView(browser: browser, tabId: id,
-                                 openCommandBar: { [weak self] in self?.openCommandBar?(.editURL, id) })
+                                 openCommandBar: { [weak self] in self?.openCommandBar?(.editURL, id) },
+                                 menu: { [weak self] in self?.tabMenu?(id) ?? AnyView(EmptyView()) })
                 panes[id] = p; addSubview(p); return p
             }()
             pv.isHidden = false
@@ -698,12 +701,12 @@ final class PaneView: NSView {
         needsLayout = true
     }
 
-    init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void) {
+    init(browser: BrowserModel, tabId: UUID, openCommandBar: @escaping () -> Void, menu: @escaping () -> AnyView) {
         self.tabId = tabId
         self.browser = browser
         self.headerHost = DragHostingView(rootView: PaneHeader(
-            browser: browser, tabId: tabId, openCommandBar: openCommandBar))
-        self.toolHeaderHost = DragHostingView(rootView: ToolHeader(browser: browser, tabId: tabId))
+            browser: browser, tabId: tabId, openCommandBar: openCommandBar, menu: menu))
+        self.toolHeaderHost = DragHostingView(rootView: ToolHeader(browser: browser, tabId: tabId, menu: menu))
         super.init(frame: .zero)
         wantsLayer = true
         // Soft drop shadow so the card floats (Arc). The shadow lives on a layer under the rounded card; its path and

@@ -20,6 +20,8 @@ struct PaneHeader: View {
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     let tabId: UUID
     var openCommandBar: () -> Void
+    /// The right-click menu: the tab's, as in the sidebar.
+    var menu: () -> AnyView
     /// Set by the hosting PaneView: true when this pane is one of 2+ in a split (shows the close-pane
     /// control + keeps the focus affordance meaningful).
     var split = false
@@ -88,6 +90,8 @@ struct PaneHeader: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .contextMenu { menu() }
         // Ignore the title-bar safe-area inset (as the sidebar does) so the address bar keeps its height on
         // the top pane instead of being pushed down onto the card.
         .ignoresSafeArea(.container, edges: .top)
@@ -352,6 +356,7 @@ struct ToolHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
     let tabId: UUID
+    var menu: () -> AnyView
     var split = false
     var sidebarHidden = false
     var leadingInset: CGFloat = 0
@@ -378,6 +383,8 @@ struct ToolHeader: View {
             toolRow.padding(.leading, leadingInset).frame(height: geo.size.height)
         }
             .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .contextMenu { menu() }
             .ignoresSafeArea(.container, edges: .top)
     }
 

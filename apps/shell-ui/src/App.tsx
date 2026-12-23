@@ -849,6 +849,7 @@ const PAGE_RADIUS = settings.pageCorners;
   });
   // Back / Forward's history list on the pane headers' buttons too (right-click or a long press).
   const paneHistory = useHistoryMenu(menus.ctx.backForwardMenu);
+  const tabMenuRef = useRef<((id: string, e: React.MouseEvent) => void) | null>(null);
   const openMenu = (e: React.MouseEvent<HTMLElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     void menus.openMainMenu({ clientX: r.left, clientY: r.bottom + 4 });
@@ -954,6 +955,8 @@ const PAGE_RADIUS = settings.pageCorners;
         }}
       >
         <Sidebar
+          tabMenuRef={tabMenuRef}
+          reveal={() => setPeek(true)}
           hideSidebar={hideSidebar}
           // With the sidebar away the window's top strip carries the toolbar, wherever the address normally sits.
           slot={settings.addressBar === "top" || collapsed ? slot : undefined}
@@ -1097,6 +1100,11 @@ const PAGE_RADIUS = settings.pageCorners;
               // Hidden, not removed, while a tab is dragged: the header that started the drag must still get its end.
               style={{ left: left + 8, top: top ? 7 : p.y, width: Math.max(0, right - left - 16), height: HEADER, visibility: dragTab ? "hidden" : undefined }}
               onPointerDown={() => dispatch({ type: "select", id: p.tab })}
+              // Right-click: the tab's menu, as on its row in the sidebar. A button or the address with a menu of its
+              // own has taken the click already.
+              onContextMenu={(e) => {
+                if (!e.defaultPrevented) tabMenuRef.current?.(p.tab, e);
+              }}
               // Dragging a pane's header moves the pane to an edge of another (TabHostView pane-header drag).
               draggable
               onDragStart={(e) => {

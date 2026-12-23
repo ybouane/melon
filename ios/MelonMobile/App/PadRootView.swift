@@ -325,6 +325,21 @@ private struct PadContent: View {
         .padding(.horizontal, 12)
         .frame(height: 28)
         .background(Color(uiColor: .secondarySystemBackground))
+        .contentShape(.rect)
+        .contextMenu { paneMenu(route) }
+    }
+
+    /// The menu the pane's tab has on its sidebar row.
+    @ViewBuilder private func paneMenu(_ route: Route?) -> some View {
+        switch route {
+        case .web(.synced(let id))?, .tool(let id)?:
+            if let tab = model.directory.tab(id: id) { SyncedTabMenu(tab: tab) }
+        case .web(.phone(let id))?:
+            if let tab = model.phone.tabs.first(where: { $0.id == id }) { PhoneTabMenu(tab: tab) }
+        case .web(.privateTab(let id))?:
+            if let tab = model.privateTabs.first(where: { $0.id == id }) { PhoneTabMenu(tab: tab) }
+        case .notes?, nil: EmptyView()
+        }
     }
 
     private func paneTitle(_ route: Route?) -> String {

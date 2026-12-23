@@ -701,25 +701,12 @@ private struct SyncedTabRow: View {
         }
         .buttonStyle(.plain)
         .sidebarDragSource()
-        .contextMenu {
-            if let url = tab.webURL {
-                ShareLink(item: url)
-                Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
-                PlacementMenu(tab: tab)
-                EverywhereToggle(tab: tab)
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
-            } else {
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { closeTool() }
-            }
-        }
+        .contextMenu { SyncedTabMenu(tab: tab) }
         .accessibilityHint(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun), not synced" : "")
     }
 
-    /// A tool tab: a synced one closes on every device, like a web tab; one kept on the phone closes here only.
     private func closeTool() {
-        let showing = model.route == .tool(tabId: tab.id)
-        model.close(.synced(tab.id))
-        if showing { model.goHome() }
+        closeSyncedTool(tab, in: model)
     }
 
     private var isSelected: Bool {
@@ -731,6 +718,31 @@ private struct SyncedTabRow: View {
         // Phone-only tool tabs sit with the synced ones: say so, or a phone Terminal reads as a duplicate of the Mac's.
         if tab.isPhoneOnly { return "Opened on this \(ThisDevice.noun)" }
         return nil
+    }
+}
+
+/// A tool tab: a synced one closes on every device, like a web tab; one kept on the phone closes here only.
+@MainActor private func closeSyncedTool(_ tab: SyncedTab, in model: AppModel) {
+    let showing = model.route == .tool(tabId: tab.id)
+    model.close(.synced(tab.id))
+    if showing { model.goHome() }
+}
+
+/// A synced tab's long-press menu: on its sidebar row, and on the title strip of the iPad pane showing it.
+struct SyncedTabMenu: View {
+    var tab: SyncedTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let url = tab.webURL {
+            ShareLink(item: url)
+            Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+            PlacementMenu(tab: tab)
+            EverywhereToggle(tab: tab)
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
+        } else {
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { closeSyncedTool(tab, in: model) }
+        }
     }
 }
 
