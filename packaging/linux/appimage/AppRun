@@ -56,17 +56,59 @@ DESKTOP_END
 esac
 
 # The sandbox needs unprivileged user namespaces: some systems switch them off, and Ubuntu 23.10+ allows them only to
-# programs with an AppArmor profile (which an AppImage can't bring along). Without them Melon still runs, unsandboxed,
-# and says so once.
+# programs with an AppArmor profile (which an AppImage can't bring along). Chromium's sandbox is what keeps a bad page
+# away from this account's files, so Melon never goes without it on its own: it offers to turn it on, and runs without
+# only when that is what the person chose (kept in $ALLOWED) or MELON_ALLOW_NO_SANDBOX=1 is set.
+ALLOWED="$STATE/appimage-allow-no-sandbox"
+SELF="${APPIMAGE:-$0}"
+APPARMOR_USERNS="${MELON_TEST_USERNS_FILE:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}"
+
+sandbox_missing() {
+  { [ "$(cat "$APPARMOR_USERNS" 2>/dev/null)" = 1 ] && [ ! -f "$PROFILE" ]; } && return 0
+  command -v unshare >/dev/null 2>&1 && ! unshare --user --map-root-user true 2>/dev/null
+}
+
+# Asks in a window: 0 turn it on, 1 run without, 2 neither, 3 no way to ask.
+ask() {
+  text="This system doesn't let an AppImage use Chromium's sandbox, which keeps bad web pages away from your files. Melon can turn it on (your password is needed once)."
+  [ -n "$DISPLAY$WAYLAND_DISPLAY" ] || return 3
+  if command -v zenity >/dev/null 2>&1; then
+    out="$(zenity --question --title=Melon --width=420 --text="$text" --ok-label="Turn On Sandbox" --cancel-label="Quit" --extra-button="Run Without It" 2>/dev/null)" && return 0
+    [ "$out" = "Run Without It" ] && return 1
+    return 2
+  fi
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title Melon --yes-label "Turn On Sandbox" --no-label "Run Without It" --cancel-label "Quit" --yesnocancel "$text" 2>/dev/null
+    return $?
+  fi
+  return 3
+}
+
 flags=""
-restricted="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
-if { [ "$restricted" = 1 ] && [ ! -f "$PROFILE" ]; } || { command -v unshare >/dev/null 2>&1 && ! unshare --user --map-root-user true 2>/dev/null; }; then
-  flags="--no-sandbox"
-  if [ ! -f "$STATE/appimage-sandbox-notified" ]; then
-    mkdir -p "$STATE" && : > "$STATE/appimage-sandbox-notified"
-    msg="Melon is running without Chromium's sandbox because this system doesn't allow it for an AppImage. To turn it on once: \"$APPIMAGE\" --melon-install-sandbox-profile (or install the .deb or .rpm package)."
-    echo "$msg" >&2
-    command -v notify-send >/dev/null 2>&1 && notify-send -a Melon "Melon is running without its sandbox" "$msg" 2>/dev/null
+if sandbox_missing; then
+  if [ "$MELON_ALLOW_NO_SANDBOX" = 1 ] || [ -f "$ALLOWED" ]; then
+    flags="--no-sandbox"
+  else
+    ask; choice=$?
+    if [ $choice = 0 ]; then
+      "$0" --melon-install-sandbox-profile
+      if sandbox_missing; then
+        msg="The sandbox couldn't be turned on. Install the .deb or .rpm package of Melon, or start it with MELON_ALLOW_NO_SANDBOX=1."
+        echo "$msg" >&2
+        command -v notify-send >/dev/null 2>&1 && notify-send -a Melon "Melon didn't start" "$msg" 2>/dev/null
+        exit 1
+      fi
+    elif [ $choice = 1 ]; then
+      mkdir -p "$STATE" && : > "$ALLOWED"
+      flags="--no-sandbox"
+    elif [ $choice = 2 ]; then
+      exit 0
+    else
+      msg="This system doesn't let an AppImage use Chromium's sandbox. Turn it on once: \"$SELF\" --melon-install-sandbox-profile (or install the .deb or .rpm package). To run without it: MELON_ALLOW_NO_SANDBOX=1 \"$SELF\""
+      echo "$msg" >&2
+      command -v notify-send >/dev/null 2>&1 && notify-send -a Melon "Melon didn't start" "$msg" 2>/dev/null
+      exit 1
+    fi
   fi
 fi
 
