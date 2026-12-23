@@ -6,14 +6,14 @@
  * microphone: that voice-over plays in the preview and is mixed into the export (on the camera's clock, so it stays
  * aligned with the camera offset and the trim), even when the bubble is hidden.
  *
- * Preview and export are the same VideoFlow scene (videoScene → vfLayers): the preview plays it live in the stage
- * (renderer-dom), the export renders it offline, frame-exact, to MP4 (renderer-browser: WebCodecs + MediaBunny) —
- * much faster than real time, with a progress card and Cancel. A glass window recording (alpha=stacked) is
+ * Preview and export draw the same scene with the same code (videoScene → videoDraw): the preview plays the clips in
+ * <video> elements (videoPlayer), the export renders it offline, frame-exact, to MP4 (videoExport: WebCodecs +
+ * MediaBunny) — much faster than real time, with a progress card and Cancel. A glass window recording (alpha=stacked) is
  * composited with real transparency, over the background blurred beneath it and the window's tint. When nothing
  * would change the video (no framing, whole clip, no camera or voice, no annotations), Save writes the original
  * file as is.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
@@ -34,12 +34,9 @@ import {
   initialSegs,
   kept,
   keptDuration,
-  outTimeAll,
   setCut,
   setSpeed,
   splitAt,
-  srcTimeAll,
-  totalDurationAll,
   trimBounds,
   starts,
   trimEnd,
@@ -87,20 +84,19 @@ import {
   snapCameraAt,
   parseFps,
   parseTint,
-  sceneFrames,
   SQUIRCLE_RADIUS,
   type CamStyle,
   type Rect,
 } from "./videoScene.js";
 import { squircleSvg } from "./squircle.js";
-import type { ClipInfo, ScenePreview } from "./vfRender.js";
+import { ScenePlayer } from "./videoPlayer.js";
+import type { Plates } from "./videoDraw.js";
+import type { ClipInfo } from "./videoExport.js";
 
-// VideoFlow (renderers, MediaBunny, our layers) is big: load it with the studio, not with every tool page.
-type VF = typeof import("./vfRender.js");
-let vfModule: Promise<VF> | null = null;
-const loadVf = (): Promise<VF> => (vfModule ??= import("./vfRender.js"));
-let VF_: VF | null = null; // set once loaded (everything that needs it runs after the clip loaded through it)
-const vf = (): VF => VF_!;
+// MediaBunny (probing and the export) is big: load it with the studio, not with every tool page.
+type Exporter = typeof import("./videoExport.js");
+let exporterModule: Promise<Exporter> | null = null;
+const loadExporter = (): Promise<Exporter> => (exporterModule ??= import("./videoExport.js"));
 
 type Tool = "none" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 const TOOLS: ToolDef<Tool>[] = [
@@ -115,13 +111,6 @@ const VIDEO_MAX_LONG = 3840;
 // The live preview renders at most this long side (the stage is smaller than that anyway); export is full size.
 const PREVIEW_MAX_LONG = 1920;
 
-/** The scene's static canvases for one render size: plate, glass, annotations + watermark. */
-interface StaticParts {
-  bg: HTMLCanvasElement | null;
-  glass: HTMLCanvasElement | null;
-  overlay: HTMLCanvasElement | null;
-}
-
 function partCanvas(w: number, h: number, k: number, draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = w;
@@ -132,27 +121,15 @@ function partCanvas(w: number, h: number, k: number, draw: (ctx: CanvasRendering
   return c;
 }
 
-/** Paint the static layers at `size` (project pixels). `always` keeps empty ones (the preview's layer set stays
- *  stable, so edits patch it in place instead of reloading). */
-function paintStatic(
-  size: { w: number; h: number },
-  g: Geo,
-  o: FrameOpts,
-  mw: number,
-  mh: number,
-  annotations: Annotation[],
-  always: boolean,
-): StaticParts {
+/** Paint the scene's static canvases at `size` (project pixels): plate, glass, annotations + watermark. */
+function paintStatic(size: { w: number; h: number }, g: Geo, o: FrameOpts, mw: number, mh: number, annotations: Annotation[]): Plates {
   const k = size.w / g.w;
   const hasMark = g.framed && o.style.watermark.trim() !== "";
   return {
-    bg: always || g.framed ? partCanvas(size.w, size.h, k, (c) => paintPlate(c, g, o, mw, mh, k)) : null,
-    glass:
-      o.glass && (always || hasGlassBackdrop(g, o) || o.glass.tint)
-        ? partCanvas(size.w, size.h, k, (c) => paintGlass(c, g, o, mw, mh, k))
-        : null,
+    bg: g.framed ? partCanvas(size.w, size.h, k, (c) => paintPlate(c, g, o, mw, mh, k)) : null,
+    glass: o.glass && (hasGlassBackdrop(g, o) || o.glass.tint) ? partCanvas(size.w, size.h, k, (c) => paintGlass(c, g, o, mw, mh, k)) : null,
     overlay:
-      always || annotations.length || hasMark
+      annotations.length || hasMark
         ? partCanvas(size.w, size.h, k, (c) => {
             paintAnnotations(c, { geo: g, mediaW: mw, mediaH: mh, crop: null, annotations, draft: null });
             paintWatermark(c, g, o, k);
@@ -200,10 +177,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const camCutoutId = q.get("camCutout");
   const cutoutUrl = camId && camCutoutId ? `/clip/${camCutoutId}` : null;
 
-  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<HTMLCanvasElement>(null); // the preview
   const canvasRef = useRef<HTMLCanvasElement>(null); // the annotation being drawn, over the player
   const wrapRef = useRef<HTMLDivElement>(null);
-  const previewRef = useRef<ScenePreview | null>(null);
+  const playerRef = useRef<ScenePlayer | null>(null);
 
   const [clip, setClip] = useState<ClipInfo | null>(null);
   const [cam, setCam] = useState<ClipInfo | null>(null);
@@ -310,21 +287,20 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (t === "highlight") update({ annColor: "#ffd60a" });
   };
 
-  // Load (fetch once into VideoFlow's media cache) and probe the recording and the camera clip.
+  // Load (fetch once) and probe the recording and the camera clip.
   useEffect(() => {
     if (!clipUrl) return;
     let alive = true;
+    let held: ClipInfo | null = null;
     setClip(null);
     setFirstFrame(false);
     setLoadError(false);
-    loadVf()
-      .then((m) => {
-        VF_ = m;
-        return m.probeClip(clipUrl, stacked);
-      })
+    loadExporter()
+      .then((m) => m.probeClip(clipUrl, stacked).then((c) => ({ m, c })))
       .then(
-        (c) => {
-          if (!alive) return vf().releaseClip(clipUrl);
+        ({ m, c }) => {
+          if (!alive) return m.releaseClip(c);
+          held = c;
           setClip(c);
           setSegs(initialSegs(c.duration));
           setSelT(null);
@@ -333,22 +309,25 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       );
     return () => {
       alive = false;
-      void loadVf().then((m) => m.releaseClip(clipUrl));
+      const c = held;
+      if (c) void loadExporter().then((m) => m.releaseClip(c));
     };
   }, [clipUrl, stacked, loadTick]);
   useEffect(() => {
     if (!camUrl) return;
     let alive = true;
+    let held: ClipInfo | null = null;
     // One more try before giving up (a Core still finishing the file, a slow first read), and then say so: a camera that was
     // recorded but silently isn't in the editor looks like it was never recorded.
     const probe = (left: number): void => {
-      void loadVf()
-        .then((m) => {
-          VF_ = m;
-          return m.probeClip(camUrl, false);
-        })
+      void loadExporter()
+        .then((m) => m.probeClip(camUrl, false).then((c) => ({ m, c })))
         .then(
-          (c) => (alive ? setCam(c) : vf().releaseClip(camUrl)),
+          ({ m, c }) => {
+            if (!alive) return m.releaseClip(c);
+            held = c;
+            setCam(c);
+          },
           (e) => {
             if (!alive) return;
             console.warn("[Melon] the camera recording couldn't be loaded", camUrl, e);
@@ -361,14 +340,15 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return () => {
       alive = false;
       setCam(null);
-      void loadVf().then((m) => m.releaseClip(camUrl));
+      const c = held;
+      if (c) void loadExporter().then((m) => m.releaseClip(c));
     };
   }, [camUrl]);
   // The cutout is made after the recording stops: ask for it until it's there (or give up after a while).
   useEffect(() => {
     if (!cutoutUrl) return;
     let alive = true;
-    let loaded = false;
+    let held: ClipInfo | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     // It takes about as long as the recording; an empty file (nothing to send: 416) says it couldn't be made.
     const giveUpAt = Date.now() + 2 * 60 * 60_000;
@@ -377,16 +357,15 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       try {
         const r = await fetch(cutoutUrl, { headers: { range: "bytes=0-0" }, cache: "no-store" });
         if (r.ok) {
-          const m = await loadVf();
-          VF_ = m;
+          const m = await loadExporter();
           let info: ClipInfo;
           try {
             info = await m.probeClip(cutoutUrl, true);
           } catch {
             return alive && setCutout("none"); // there, but not a video we can play
           }
-          if (!alive) return m.releaseClip(cutoutUrl);
-          loaded = true;
+          if (!alive) return m.releaseClip(info);
+          held = info;
           setCutout(info);
           return;
         }
@@ -401,7 +380,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return () => {
       alive = false;
       if (timer) clearTimeout(timer);
-      if (loaded) void loadVf().then((m) => m.releaseClip(cutoutUrl));
+      const c = held;
+      if (c) void loadExporter().then((m) => m.releaseClip(c));
     };
   }, [cutoutUrl]);
 
@@ -489,25 +469,15 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   );
   const geo = useMemo(() => computeGeo(sw, sh, frameOpts), [sw, sh, frameOpts]);
   const out = exportSize(geo.w, geo.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true });
-  const pv = previewSize(out);
 
-  /** The scene at a render size: the recording placed + rounded as the card, the camera, the static canvases. */
+  /** The scene at a render size: the recording placed + rounded as the card, the camera, the sound. */
   const sceneFor = useCallback(
-    (
-      size: { w: number; h: number },
-      g: Geo,
-      parts: { bg: string | null; glass: string | null; overlay: string | null },
-      range: [number, number],
-      background: string,
-      segments?: Seg[],
-    ) => {
+    (size: { w: number; h: number }, g: Geo, segments: Seg[]) => {
       const k = size.w / g.w;
       return buildScene({
         width: size.w,
         height: size.h,
         fps,
-        background,
-        range,
         segments,
         hides,
         captions: caps.length ? { items: caps, look: capLook } : null,
@@ -527,11 +497,15 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                 voice: withVoice,
               }
             : null,
-        canvases: parts,
       });
     },
     [fps, clipUrl, duration, stacked, hides, caps, capLook, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
   );
+  /** The bytes of a clip the scene names. */
+  const clipOf = (url: string): ClipInfo | null =>
+    url === clipUrl ? clip : url === camUrl ? cam : url === cutoutUrl && typeof cutout === "object" ? cutout : null;
+  const clipOfRef = useRef(clipOf);
+  clipOfRef.current = clipOf;
 
   // ── Live preview ──────────────────────────────────────────────────────────────────────────────────────
   // Fit the frame to the stage.
@@ -550,171 +524,65 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     return () => ro.disconnect();
   }, [ready, geo]);
 
-  // The player, once per recording.
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host || !ready) return;
-    const p = new (vf().ScenePreview)(host);
-    previewRef.current = p;
-    return () => {
-      previewRef.current = null;
-      p.destroy();
-      setPlaying(false);
-      for (const k of ["p:bg", "p:glass", "p:overlay"]) vf().deleteSceneCanvas(k);
-    };
-  }, [ready, loadTick]);
-
-  // The static canvases (repainted only when what they show changes), then the scene: patched in place, or
-  // reloaded when the project's size changed. Serialised, and coalesced to the latest state.
-  const statics = useMemo(
-    () => (ready ? paintStatic(pv, geo, frameOpts, sw, sh, annotations, true) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ready, pv.w, pv.h, geo, frameOpts, sw, sh, annotations],
-  );
-  const showChain = useRef<Promise<void>>(Promise.resolve());
-  const showSeq = useRef(0);
-  const [shownAnnotations, setShownAnnotations] = useState<Annotation[]>([]);
-  useEffect(() => {
-    const p = previewRef.current;
-    if (!p || !statics) return;
-    const seq = ++showSeq.current;
-    const anns = annotations;
-    const json = sceneFor(
-      pv,
-      geo,
-      { bg: "p:bg", glass: statics.glass ? "p:glass" : null, overlay: "p:overlay" },
-      [0, duration],
-      "transparent",
-      segs.length ? segs : undefined,
-    );
-    showChain.current = showChain.current.then(async () => {
-      if (seq !== showSeq.current || previewRef.current !== p) return; // superseded
-      const m = vf();
-      m.setSceneCanvas("p:bg", statics.bg!);
-      if (statics.glass) m.setSceneCanvas("p:glass", statics.glass);
-      m.setSceneCanvas("p:overlay", statics.overlay!);
-      try {
-        await p.show(json);
-        if (segsRef.current.length) await p.dom.seek(frameAtSrc(curRef.current));
-        setFirstFrame(true);
-        setShownAnnotations(anns);
-      } catch {
-        setLoadError(true);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statics, sceneFor, pv.w, pv.h, duration, loadTick, segs]);
-
-  // The preview plays every piece back to back at its own speed (a cut piece too, so it can still be looked at); frames
-  // and source seconds convert through the pieces. Playback skips the cut ones and loops over the kept stretch.
-  const frameAtSrc = (t: number) => {
-    const list = segsRef.current;
-    const total = totalDurationAll(list) || duration;
-    return Math.max(0, Math.min(sceneFrames(total, fps) - 1, Math.round(outTimeAll(list, t) * fps)));
-  };
-  /** Where playback should resume from `t`: itself, or the next kept piece when `t` is cut or past the end. */
-  const playableFrom = (t: number): number => {
-    const list = segsRef.current;
-    const [a, b] = trimBounds(list);
-    if (t < a || t >= b - 1 / fps) return a;
-    const i = indexAt(list, t);
-    if (list[i]?.cut) return list.slice(i + 1).find((x) => !x.cut)?.a ?? a;
-    return t;
-  };
   const setPlayhead = (t: number) => {
     curRef.current = t;
     setCur(t);
   };
-  useEffect(() => {
-    const p = previewRef.current;
-    if (!p) return;
-    let lastUi = 0;
-    p.dom.onFrame = (f) => {
-      const now = performance.now();
-      const t = srcTimeAll(segsRef.current, f / fps);
-      if (p.dom.playing) {
-        const next = playableFrom(t);
-        if (Math.abs(next - t) > 1e-6) {
-          // Jump over a cut piece (or back to the start) without the player or its button ever looking stopped: seek()
-          // stops and restarts playback, and the play() that was running reports "not playing" in between.
-          if (!skipping.current) {
-            skipping.current = true;
-            // What seek() does while playing (stop, draw the frame, play again), but after this frame's own drawing has
-            // finished (stopping in the middle of it let playback restart from the old frame and jump again at once),
-            // and without waiting for the play() that only returns when playback ends.
-            const gen = skipGen.current;
-            window.setTimeout(() => {
-              if (gen !== skipGen.current) return; // stopped meanwhile
-              p.dom.stop();
-              void p.dom
-                .renderFrame(frameAtSrc(next), true)
-                .then(() => {
-                  if (gen !== skipGen.current) return;
-                  void p.dom.play();
-                  skipping.current = false;
-                  setPlaying(true);
-                })
-                .catch(() => {
-                  skipping.current = false;
-                  setPlaying(false);
-                });
-            }, 0);
-          }
-          return;
-        }
-        if (now - lastUi < 66) return;
-      }
-      lastUi = now;
-      setPlayhead(t);
-    };
-    return () => {
-      p.dom.onFrame = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, fps, firstFrame, duration]);
 
-  const skipping = useRef(false);
-  const skipGen = useRef(0);
-  const stopPlayback = () => {
-    skipGen.current++;
-    skipping.current = false;
-    const p = previewRef.current;
-    if (p?.dom.playing) {
-      p.dom.stop();
-      void p.dom.renderFrame(Math.max(0, p.dom.currentFrame), true);
-    }
-    setPlaying(false);
-  };
-  const togglePlay = () => {
-    const p = previewRef.current;
-    if (!p || exporting || !firstFrame) return;
-    if (p.dom.playing) {
-      stopPlayback();
-      return;
-    }
-    const t = curRef.current;
-    const start = async () => {
-      const from = playableFrom(t);
-      if (from !== t) await p.dom.seek(frameAtSrc(from));
-      setPlaying(true);
-      await p.dom.play();
-      // A jump over a cut piece restarts playback inside; its own handler sets the state when it has.
-      if (!skipping.current) setPlaying(p.dom.playing);
+  // The player, once per recording.
+  useEffect(() => {
+    const canvas = viewRef.current;
+    if (!canvas || !ready) return;
+    const p = new ScenePlayer(canvas, (url) => clipOfRef.current(url)?.objectUrl ?? null);
+    p.onTime = setPlayhead;
+    p.onPlaying = setPlaying;
+    p.onReady = () => setFirstFrame(true);
+    playerRef.current = p;
+    // A hidden page stops drawing: stop the sound with it.
+    const hidden = () => document.hidden && p.pause();
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      playerRef.current = null;
+      p.destroy();
+      setPlaying(false);
     };
-    void start();
+  }, [ready, loadTick]);
+
+  // The static canvases, repainted only when what they show changes (a dragged slider paints as fast as it can and
+  // skips the values in between).
+  const paintOpts = useDeferredValue(frameOpts);
+  const statics = useMemo(() => {
+    if (!ready) return null;
+    const g = computeGeo(sw, sh, paintOpts);
+    const o = exportSize(g.w, g.h, aspectById(paintOpts.style.aspect), { maxLong: VIDEO_MAX_LONG, even: true });
+    const size = previewSize(o);
+    return { size, geo: g, plates: paintStatic(size, g, paintOpts, sw, sh, annotations) };
+  }, [ready, sw, sh, paintOpts, annotations]);
+  // The preview shows every piece back to back (a cut one too, so it can still be looked at); playback skips those.
+  useEffect(() => {
+    const p = playerRef.current;
+    if (!p || !statics || !segs.length) return;
+    p.set(sceneFor(statics.size, statics.geo, segs), segs, statics.plates);
+  }, [statics, sceneFor, segs, loadTick, cam, cutout]);
+
+  const togglePlay = () => {
+    const p = playerRef.current;
+    if (!p || exporting || !firstFrame) return;
+    if (p.playing) p.pause();
+    else p.play();
   };
   const seek = (t: number) => {
-    const p = previewRef.current;
+    const p = playerRef.current;
     if (!p) return;
-    if (p.dom.playing) stopPlayback();
+    p.pause();
     setPlayhead(t);
-    void p.dom.seek(frameAtSrc(t));
+    p.seek(t);
   };
 
-  // Editing the pieces. Playback stops first (the preview scene is rebuilt from the pieces).
+  // Editing the pieces. The preview takes them as they come, playing or not.
   const edit = (next: Seg[], pick?: number | null) => {
     if (next === segsRef.current) return;
-    stopPlayback();
     segsRef.current = next;
     setSegs(next);
     if (pick !== undefined) setSelT(pick);
@@ -736,14 +604,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const [, b] = trimBounds(segsRef.current);
     if (curRef.current > b) seek(b);
   };
-  // A voice toggle mid-playback: restart so the new mix plays.
-  useEffect(() => {
-    const p = previewRef.current;
-    if (p?.dom.playing) void p.dom.seek(Math.max(0, p.dom.currentFrame));
-  }, [withVoice, withSystem, sysGain]);
 
-  // The annotation being drawn (and, until the overlay layer has it, the one just committed) over the player.
-  const pendingAnn = annotations.length > shownAnnotations.length ? annotations[annotations.length - 1]! : null;
+  // The annotation being drawn, over the player.
   useEffect(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -757,7 +619,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       sel && tool === "hide"
         ? { kind: "hide", mode: sel.mode, a: { x: sel.x * sw, y: sel.y * sh }, b: { x: (sel.x + sel.w) * sw, y: (sel.y + sel.h) * sh } }
         : null;
-    const shown = [pendingAnn, draft, selOutline].filter((a): a is Annotation => a != null);
+    const shown = [draft, selOutline].filter((a): a is Annotation => a != null);
     if (!shown.length && !capUi) return;
     ctx.scale(view.scale * dpr, view.scale * dpr);
     if (capUi) {
@@ -786,7 +648,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       ctx.restore();
     }
     if (shown.length) paintAnnotations(ctx, { geo, mediaW: sw, mediaH: sh, crop: null, annotations: shown, draft: null });
-  }, [draft, pendingAnn, view, geo, sw, sh, hides, hideSel, tool, capUi]);
+  }, [draft, view, geo, sw, sh, hides, hideSel, tool, capUi]);
 
   // Annotation drawing (coords in VIDEO-pixel space, offset by the video's placement in the frame).
   const toImg = (e: React.PointerEvent): Pt => {
@@ -925,10 +787,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [vfExport, setVfExport] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
-    void loadVf()
+    void loadExporter()
       .then(async (m) => {
         const fit = await m.fitEncodableSize(out.w, out.h);
-        return m.canExportWithVideoFlow(fit.w, fit.h);
+        return m.canExport(fit.w, fit.h);
       })
       .then((ok) => alive && setVfExport(ok));
     return () => {
@@ -961,38 +823,23 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       flash("Video downloaded");
       return;
     }
-    const useVf = vfExport !== false;
-    const fallback = useVf ? null : pickMime(withVoice || withSystem);
+    const fallback = vfExport !== false ? null : pickMime(withVoice || withSystem);
     const filename = `Melon Recording ${stamp}.${fallback?.ext ?? "mp4"}`;
-    stopPlayback();
+    playerRef.current?.pause();
     const ac = new AbortController();
     cancelRef.current = () => ac.abort();
     setProgress({ fraction: 0, elapsedSec: 0, remainingSec: null });
-    const keys = ["x:bg", "x:glass", "x:overlay"];
     try {
       // The title must be drawn in the chosen face: wait for it (re-measuring the text if it only just loaded).
       const late = await ensureStyleFonts(style);
       const g = late ? computeGeo(sw, sh, frameOpts) : geo;
-      const m = vf();
+      const m = await loadExporter();
       // Scaled to what the GPU encoder accepts: a 4K+ recording would otherwise be encoded in software, or in real time.
       const wanted = late ? exportSize(g.w, g.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true }) : out;
       const o = await m.fitEncodableSize(wanted.w, wanted.h);
-      const parts = paintStatic(o, g, frameOpts, sw, sh, annotations, false);
-      if (parts.bg) m.setSceneCanvas("x:bg", parts.bg);
-      if (parts.glass) m.setSceneCanvas("x:glass", parts.glass);
-      if (parts.overlay) m.setSceneCanvas("x:overlay", parts.overlay);
-      const json = sceneFor(
-        o,
-        g,
-        {
-          bg: parts.bg ? "x:bg" : null,
-          glass: parts.glass ? "x:glass" : null,
-          overlay: parts.overlay ? "x:overlay" : null,
-        },
-        [trim[0], Math.max(trim[1], trim[0] + 1 / fps)],
-        "#000000",
-        kept(segsRef.current),
-      );
+      const plates = paintStatic(o, g, frameOpts, sw, sh, annotations);
+      const scene = sceneFor(o, g, kept(segsRef.current));
+      const blobOf = (url: string) => clipOfRef.current(url)!.blob;
       const t0 = performance.now();
       const eta = createEtaTracker();
       let lastUi = 0;
@@ -1003,17 +850,19 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         setProgress(eta(f, now));
       };
       const blob = fallback
-        ? await m.recordSceneRealtime(json, fallback.mime, { signal: ac.signal, onProgress })
-        : await m.exportScene(json, { signal: ac.signal, onProgress });
+        ? await m.recordSceneRealtime(scene, plates, blobOf, fallback.mime, { signal: ac.signal, onProgress })
+        : await m.exportScene(scene, plates, blobOf, { signal: ac.signal, onProgress });
       if (ac.signal.aborted) throw new DOMException("Render aborted", "AbortError");
       setProgress(eta(1, performance.now()));
       downloadBlob(blob, filename);
       flash("Video downloaded");
-    } catch {
+    } catch (e) {
       if (ac.signal.aborted) flash("Export canceled", "info");
-      else flash("Export failed", "error");
+      else {
+        console.warn("[Melon] export failed", e);
+        flash("Export failed", "error");
+      }
     } finally {
-      keys.forEach((k) => vf().deleteSceneCanvas(k));
       cancelRef.current = null;
       setProgress(null);
     }
@@ -1111,7 +960,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             className={`sx-frame${clear ? " is-clear" : ""}`}
             style={{ width: view.w, height: view.h, visibility: showSkeleton ? "hidden" : undefined }}
           >
-            <div ref={hostRef} className="vx-player" />
+            <canvas ref={viewRef} className="vx-player" />
             <BrushCursor
               target={canvasRef}
               active={(tool === "pen" || tool === "highlight") && !exporting && !camCursor}
@@ -1473,8 +1322,8 @@ const VIDEO_CSS = `
 .vx-hide-span{flex:1;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .vx-hide-x{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer}
 .vx-hide-x:hover{background:var(--bg-hover);color:var(--text)}
-/* The player (VideoFlow's DOM renderer) and the drawing layer over it */
-.vx-player{position:absolute;inset:0;border-radius:inherit;overflow:hidden}
+/* The preview and the drawing layer over it */
+.vx-player{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit}
 .vx-draw{position:absolute;inset:0}
 
 /* Camera style picker */

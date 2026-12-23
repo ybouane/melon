@@ -15,10 +15,10 @@ export function fmtMs(t: number): string {
   return `${m}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 }
 export const fmtShort = (t: number): string => {
-  t = Math.max(0, t);
+  t = Math.round(Math.max(0, t) * 10) / 10; // rounded first: 59.96 s is 1:00, not 0:60.0
   const m = Math.floor(t / 60);
   const s = t - m * 60;
-  return `${m}:${s < 10 ? "0" : ""}${s.toFixed(s % 1 ? 1 : 0)}`;
+  return `${m}:${s < 10 ? "0" : ""}${s.toFixed(Math.abs(s - Math.round(s)) > 0.05 ? 1 : 0)}`;
 };
 export const fmtSpeed = (s: number): string => `${Number.isInteger(s) ? s : +s.toFixed(2)}×`;
 
