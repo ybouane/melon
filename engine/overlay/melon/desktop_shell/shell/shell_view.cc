@@ -876,6 +876,23 @@ class Page : public content::WebContentsObserver,
     }
     shell_->SendEvent(EventOf("page.session").Set("page", id_).Set("entries", std::move(entries)).Set("index", current - first));
   }
+  // The renderer died (crash, out of memory, killed). Melon's window has no "Aw, snap" page, so the page is loaded
+  // again, once a minute at most: one that dies on every load is left for the reload button.
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override {
+    if (status == base::TERMINATION_STATUS_NORMAL_TERMINATION || status == base::TERMINATION_STATUS_STILL_RUNNING ||
+        (!reloaded_after_crash_.is_null() && base::TimeTicks::Now() - reloaded_after_crash_ < base::Minutes(1))) {
+      return;
+    }
+    reloaded_after_crash_ = base::TimeTicks::Now();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+                       [](base::WeakPtr<content::WebContents> contents) {
+                         if (contents && contents->IsCrashed()) {
+                           contents->GetController().Reload(content::ReloadType::NORMAL, false);
+                         }
+                       },
+                       web_contents()->GetWeakPtr()));
+  }
   void DidChangeVisibleSecurityState() override { SendState(); }
   void DidStartLoading() override { SendState(); }
   void DidStopLoading() override {
@@ -1107,6 +1124,7 @@ class Page : public content::WebContentsObserver,
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
   std::unique_ptr<WebStoreHook> webstore_;
+  base::TimeTicks reloaded_after_crash_;
   double progress_ = 1;
   base::WeakPtrFactory<Page> weak_factory_{this};
 };
@@ -1414,9 +1432,13 @@ void ShellView::OnPermissionRequest(const std::string& id,
                                     content::WebContents* contents,
                                     const std::string& origin,
                                     const std::string& kinds) {
+  const std::string page = IdOf(contents);
+  if (page.empty()) {
+    return;  // a page in Little Melon: asked once it is a tab (AdoptPeek)
+  }
   SendEvent(EventOf("permission.request")
                 .Set("id", id)
-                .Set("page", IdOf(contents))
+                .Set("page", page)
                 .Set("origin", origin)
                 .Set("kinds", kinds)
                 .Set("canAllowOnce", PermissionCanAllowOnce(id)));
@@ -1761,6 +1783,8 @@ void ShellView::Peek(Profile* profile,
   if (!context.empty()) {
     SetPageContext(contents, context);
   }
+  // Before it loads: a page left on Chrome's own permission bubble, which Melon's window can't hold, quit the app.
+  InstallPermissionPrompts(contents);
   contents->GetController().LoadURL(url, content::Referrer(), ui::PAGE_TRANSITION_LINK, std::string());
   PeekOptions options;
   options.can_split = !page.empty();
@@ -1863,6 +1887,8 @@ void ShellView::AdoptPeek(content::WebContents* contents, const std::string& ope
   SendEvent(std::move(event));
   // The page is already loaded and titled, so nothing would say so again: the tab shows its title, not its address.
   SendEvent(EventOf("page.state").Set("page", id).Set("title", base::Value(contents->GetTitle())));
+  // What it asked for while it was in Little Melon.
+  AskPendingPermissions(contents);
 }
 
 void ShellView::CheckPasswordPrompts() {
@@ -1880,7 +1906,10 @@ void ShellView::CheckPasswordPrompts() {
     const bool update =
         state == password_manager::ui::PENDING_PASSWORD_UPDATE_STATE;
     if (state != password_manager::ui::PENDING_PASSWORD_STATE && !update) {
-      password_asked_.erase(id);
+      // The page moved on: the bar's question no longer stands.
+      if (password_asked_.erase(id)) {
+        SendEvent(EventOf("password.gone").Set("page", id));
+      }
       continue;
     }
     const password_manager::PasswordForm& form = controller->GetPendingPassword();
@@ -1908,10 +1937,16 @@ void ShellView::PasswordAction(const base::DictValue& command) {
     return;
   }
   const std::string action = String(command, "action");
+  // The click can arrive after the page has moved on, and Chromium then has no password to save or refuse (a CHECK).
+  const password_manager::ui::State state = controller->GetState();
+  if (state != password_manager::ui::PENDING_PASSWORD_STATE &&
+      state != password_manager::ui::PENDING_PASSWORD_UPDATE_STATE) {
+    return;
+  }
   if (action == "save") {
     const password_manager::PasswordForm& form = controller->GetPendingPassword();
     controller->SavePassword(form.username_value, form.password_value);
-  } else if (action == "never") {
+  } else if (action == "never" && state == password_manager::ui::PENDING_PASSWORD_STATE) {
     controller->NeverSavePassword();
   } else {
     controller->OnNoInteraction();

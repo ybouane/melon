@@ -57,21 +57,31 @@ class PromptBase : public permissions::PermissionPrompt {
   }
 };
 
+std::string KindsOf(const permissions::PermissionPrompt::Delegate& delegate) {
+  std::string kinds;
+  for (const auto& request : const_cast<permissions::PermissionPrompt::Delegate&>(delegate).Requests()) {
+    if (!kinds.empty()) {
+      kinds += ",";
+    }
+    kinds += permissions::PermissionKeyForRequestType(request->request_type());
+  }
+  return kinds;
+}
+
+// Which page each pending request came from.
+std::map<std::string, base::WeakPtr<content::WebContents>>& Askers() {
+  static base::NoDestructor<std::map<std::string, base::WeakPtr<content::WebContents>>> askers;
+  return *askers;
+}
+
 class ShellPrompt : public PromptBase {
  public:
   ShellPrompt(content::WebContents* contents, Delegate* delegate)
       : id_("perm-" + base::NumberToString(++g_counter)) {
     Pending()[id_] = delegate->GetWeakPtr();
-    std::string kinds;
-    for (const auto& request : delegate->Requests()) {
-      if (!kinds.empty()) {
-        kinds += ",";
-      }
-      kinds += permissions::PermissionKeyForRequestType(request->request_type());
-    }
+    Askers()[id_] = contents->GetWeakPtr();
     if (g_observer) {
-      g_observer->OnPermissionRequest(
-          id_, contents, delegate->GetRequestingOrigin().spec(), kinds);
+      g_observer->OnPermissionRequest(id_, contents, delegate->GetRequestingOrigin().spec(), KindsOf(*delegate));
     } else if (auto weak = delegate->GetWeakPtr()) {
       // Nobody to ask: answer, so the page's promise settles.
       Pending().erase(id_);
@@ -81,6 +91,7 @@ class ShellPrompt : public PromptBase {
 
   ~ShellPrompt() override {
     // Still pending: the page left or the tab closed without an answer.
+    Askers().erase(id_);
     if (Pending().erase(id_) && g_observer) {
       g_observer->OnPermissionCanceled(id_);
     }
@@ -130,6 +141,15 @@ void InstallPermissionPrompts(content::WebContents* contents) {
   if (auto* manager =
           permissions::PermissionRequestManager::FromWebContents(contents)) {
     manager->set_view_factory_for_testing(base::BindRepeating(&Create));
+  }
+}
+
+void AskPendingPermissions(content::WebContents* contents) {
+  for (const auto& [id, asker] : Askers()) {
+    auto it = Pending().find(id);
+    if (g_observer && asker.get() == contents && it != Pending().end() && it->second) {
+      g_observer->OnPermissionRequest(id, contents, it->second->GetRequestingOrigin().spec(), KindsOf(*it->second));
+    }
   }
 }
 

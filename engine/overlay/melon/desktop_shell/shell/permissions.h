@@ -32,6 +32,9 @@ void SetPermissionObserver(PermissionObserver* observer);
 // Makes `contents` ask through the observer. Pages of Melon's own origin (the tools) are trusted and accepted.
 void InstallPermissionPrompts(content::WebContents* contents);
 
+// Sends again what `contents` is still waiting on, for a page that has just become a tab.
+void AskPendingPermissions(content::WebContents* contents);
+
 // Whether a pending request can be allowed for this visit only (Chrome's "Allow this time").
 bool PermissionCanAllowOnce(const std::string& id);
 

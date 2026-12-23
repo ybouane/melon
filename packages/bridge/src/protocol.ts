@@ -362,6 +362,7 @@ export type Event =
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string; canAllowOnce?: boolean }
   /** The request is gone: the page left or the tab closed. */
   | { type: "permission.canceled"; id: string }
+  | { type: "password.gone"; page: string }
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
   /** A Favorite's or pinned tab that Memory Saver unloaded is about to show again. */
   | { type: "page.discarded"; page: PageId }

@@ -1,0 +1,16 @@
+diff --git a/chrome/browser/ui/sad_tab_controller.cc b/chrome/browser/ui/sad_tab_controller.cc
+--- a/chrome/browser/ui/sad_tab_controller.cc
++++ b/chrome/browser/ui/sad_tab_controller.cc
+@@ -29,7 +29,11 @@
+     return nullptr;
+   }
+   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
+-  CHECK(browser_view, base::NotFatalUntil::M162);
++  // Melon: its pages sit in a host Browser that has no BrowserView, so there is nowhere to put the sad tab. Melon
++  // shows the crash itself; going on read through a null view and quit the app.
++  if (!browser_view) {
++    return nullptr;
++  }
+ 
+   for (auto* contents_view : browser_view->GetAllVisibleContentsWebViews()) {
+     if (contents_view->web_contents() == web_contents) {

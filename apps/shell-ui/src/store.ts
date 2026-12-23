@@ -414,6 +414,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
         } else if (event.type === "password.save") {
           const { type: _, ...ask } = event;
           setPasswords((all) => [...all.filter((p) => p.page !== ask.page), ask]);
+        } else if (event.type === "password.gone") {
+          setPasswords((all) => all.filter((p) => p.page !== event.page));
         } else if (event.type === "permission.canceled") {
           setPermissions((all) => all.filter((p) => p.id !== event.id));
         } else if (event.type === "window.state") {
