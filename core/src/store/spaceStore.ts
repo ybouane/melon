@@ -75,19 +75,22 @@ export class SpaceStore {
     });
   }
 
-  /** Persist a new Space order (drag-reorder). Writes `order` = position for each listed id. */
-  async reorderSpaces(orderedIds: string[]): Promise<void> {
-    await Promise.all(
+  /** Persist a new Space order (drag-reorder): `order` = position in the list. Returns the Spaces whose place changed. */
+  async reorderSpaces(orderedIds: string[]): Promise<Space[]> {
+    const moved = await Promise.all(
       orderedIds.map(async (id, i) => {
         const space = await this.getSpace(asSpaceId(id));
-        if (space) {
+        if (space && space.order !== i) {
           space.order = i;
           const { layout, ...rest } = space;
           void layout;
           await this.writeSpace(rest as Space);
+          return space;
         }
+        return null;
       }),
     );
+    return moved.filter((s) => s !== null);
   }
 
   async getSpace(id: SpaceId): Promise<Space | null> {

@@ -215,10 +215,19 @@ final class AppModel: ObservableObject {
     /// Last ambient state we notified per run, so we ping once per transition (not per event).
     private var lastAgentState: [String: String] = [:]
 
+    private var reloadQueued = false
+
     private func handleEvent(_ event: String, _ payload: Data) {
         switch event {
         case "space.updated", "space.removed":
-            Task { await refresh() }
+            // Changes often come together (a reorder says so for every Space it moved): one reload covers them.
+            guard !reloadQueued else { break }
+            reloadQueued = true
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                self?.reloadQueued = false
+                await self?.refresh()
+            }
         case "activity.updated":
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let snap = obj["snapshot"] as? [String: Any] {

@@ -745,10 +745,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     };
     this.load();
     // "Available on all my devices" changed (here, or synced in from another device): apply it to the servers.
+    let following = false;
     this.unsubBus = ctx.bus.subscribe((event) => {
       if (event !== "space.updated" && event !== "space.removed") return;
       this.scheduleAccountAccess();
-      void this.followSharing().catch((e) => logDebug("supervisor", "following sharing", e));
+      // Once for a batch (a reorder says so for every Space it moved).
+      if (following) return;
+      following = true;
+      setImmediate(() => {
+        following = false;
+        void this.followSharing().catch((e) => logDebug("supervisor", "following sharing", e));
+      });
     });
   }
 

@@ -28,9 +28,8 @@ export const spacesModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
       ctx.bus.emit("space.removed", { id });
     },
     "spaces.reorder": async ({ order }) => {
-      await ctx.store.reorderSpaces(order);
-      // Another window of the app reloads its list on this.
-      for (const space of await ctx.store.listSpaces()) ctx.bus.emit("space.updated", { space });
+      // Another window of the app reloads its list on this (once, however many come together).
+      for (const space of await ctx.store.reorderSpaces(order)) ctx.bus.emit("space.updated", { space });
       return true;
     },
     "spaces.open": async ({ id }) => {

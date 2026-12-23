@@ -3,7 +3,7 @@
  * active Space (= active project), and per-Space tabs. Domain data lives in the Core; this is
  * just view state. Everything is a tab: web page · file (editor) · tool.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { PaneKind } from "@melon/layout";
 import type { Space, SpaceId } from "@melon/types";
@@ -51,9 +51,15 @@ export function AppProvider(props: { children: ReactNode }): ReactNode {
     if (connected) void refreshSpaces();
   }, [connected, refreshSpaces]);
 
+  // Changes often come together (a reorder says so for every Space it moved): one reload covers them.
+  const reload = useRef<ReturnType<typeof setTimeout> | null>(null);
   useCoreEvent("space.updated", () => {
-    void refreshSpaces();
+    reload.current ??= setTimeout(() => {
+      reload.current = null;
+      void refreshSpaces().catch(() => {});
+    }, 50);
   });
+  useEffect(() => () => clearTimeout(reload.current ?? undefined), []);
 
   const createSpace = useCallback(
     async (name: string, folderPath?: string) => {
