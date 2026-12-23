@@ -6,7 +6,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [react()],
   server: { port: 5173, strictPort: false },
-  build: { outDir: "dist", target: "es2022", sourcemap: true },
+  build: { outDir: "dist", target: "es2022", sourcemap: process.env.MELON_SOURCEMAPS === "1" },
   // Monaco ships big worker chunks; let Vite handle them.
   worker: { format: "es" },
 });
