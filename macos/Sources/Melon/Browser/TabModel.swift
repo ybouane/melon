@@ -568,7 +568,7 @@ final class BrowserModel: ObservableObject {
         }
         if url.scheme == "melon", let h = url.host, Self.nativePages.contains(h) {
             // Perform any history management action (?remove/?clear) and render the clean page.
-            let clean = MelonScheme.applyAction(url)
+            let clean = MelonScheme.applyAction(url, history: history)
             host.loadHTML(MelonScheme.html(for: clean), baseURL: clean)
         } else {
             // chrome:// pages (settings/history/downloads/version/flags/…) load IN this tab like any page:

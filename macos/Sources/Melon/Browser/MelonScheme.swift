@@ -33,7 +33,9 @@ enum MelonScheme {
 
     /// Perform any `?remove=`/`?clear=1` management action encoded in the URL, then return the CLEAN page
     /// URL to load. Called by BrowserModel.navigate before rendering an internal page.
-    @MainActor static func applyAction(_ url: URL) -> URL {
+    /// `history`: the window's own store. (Deleting from another left the entry in the window's, which wrote it back at the
+    /// next page visit.)
+    @MainActor static func applyAction(_ url: URL, history: HistoryStore? = nil) -> URL {
         guard let host = url.host, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         let q = comps.queryItems ?? []
         if host == "start", let id = q.first(where: { $0.name == "dismiss" })?.value {
@@ -43,11 +45,11 @@ enum MelonScheme {
         guard host == "history" else { return url }
         let clean = URL(string: "melon://\(host)")!
         if q.contains(where: { $0.name == "clear" }) {
-            HistoryStore().clear()
+            (history ?? HistoryStore()).clear()
             return clean
         }
         if let target = q.first(where: { $0.name == "remove" })?.value {
-            let s = HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) }
+            let s = history ?? HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) }
             return clean
         }
         return url
@@ -65,7 +67,8 @@ enum MelonScheme {
             return r
         }.filter { $0.url.count <= 4096 }
         func encoded(_ list: ArraySlice<LinkEntry>) -> String {
-            (try? String(data: JSONEncoder().encode(Array(list)), encoding: .utf8)) ?? "[]"
+            // A title may hold "</script>", which would end the page's script (JSONEncoder happens to write "<\/").
+            ((try? String(data: JSONEncoder().encode(Array(list)), encoding: .utf8)) ?? "[]").replacingOccurrences(of: "<", with: "\\u003c")
         }
         func size(_ s: String) -> Int {
             s.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)?.utf8.count ?? s.utf8.count * 3
@@ -88,19 +91,21 @@ enum MelonScheme {
     private static func listPage(_ title: String, kind: String, rows: [LinkEntry]) -> String {
         // Embed the rows as JSON; the page renders + searches + groups them client-side.
         let json = embeddedRows(rows)
+        let nonce = UUID().uuidString
         let inner = """
         <div class='hd'>
           <h1>\(title)</h1>
           <div class='hd-r'>
             <input id='q' class='search' placeholder='Search \(title.lowercased())…' autofocus>
-            <a class='clearbtn' href='melon://\(kind)?clear=1' onclick="return confirm('Clear all \(title.lowercased())?')">Clear all</a>
+            <a class='clearbtn' href='melon://\(kind)?clear=1' id='clear'>Clear all</a>
           </div>
         </div>
         <div id='list'></div>
         <p id='empty' class='empty' hidden>No matches.</p>
-        <script>
+        <script nonce='\(nonce)'>
+        document.getElementById('clear').addEventListener('click', e=>{ if(!confirm('Clear all \(title.lowercased())?')) e.preventDefault(); });
         const ROWS = \(json), KIND = '\(kind)';
-        const esc = s => (s||'').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+        const esc = s => (s||'').replace(/[&<>\"']/g, c => '&#'+c.charCodeAt(0)+';');
         const dayLabel = d => { const t=new Date(), x=new Date(d*1000);
           const sameDay=(a,b)=>a.toDateString()===b.toDateString();
           if(sameDay(t,x))return 'Today'; const y=new Date(t); y.setDate(t.getDate()-1);
@@ -115,9 +120,9 @@ enum MelonScheme {
           for(const r of shown){
             if(KIND==='history'){ const dl=dayLabel(r.date); if(dl!==lastDay){ lastDay=dl; const h=document.createElement('div'); h.className='daygroup'; h.textContent=dl; list.appendChild(h); } }
             const a=document.createElement('div'); a.className='row';
-            const fav=r.faviconURL?`<img src='${esc(r.faviconURL)}'>`:`<span class='g'>🌐</span>`;
+            const fav=/^https?:/i.test(r.faviconURL||'')?`<img src='${esc(r.faviconURL)}'>`:`<span class='g'>🌐</span>`;
             const tm = KIND==='history' ? `<span class='tm'>${new Date(r.date*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>`:'';
-            a.innerHTML = `${fav}<a class='t' href='${esc(r.url)}'>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?remove=${encodeURIComponent(r.url)}'>✕</a>`;
+            a.innerHTML = `${fav}<a class='t'${/^https?:/i.test(r.url)?` href='${esc(r.url)}'`:''}>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?remove=${esc(encodeURIComponent(r.url))}'>✕</a>`;
             list.appendChild(a);
           }
         }
@@ -125,7 +130,7 @@ enum MelonScheme {
         render('');
         </script>
         """
-        return shell(title, inner)
+        return shell(title, inner, nonce: nonce)
     }
 
     private static func settingsPage() -> String {
@@ -135,9 +140,9 @@ enum MelonScheme {
     /// A notice for a Chrome WebUI page that isn't safe to render in Melon's Mode-B engine (no Browser
     /// object — pages like chrome://settings deref a null Browser and crash). Shows which built-in pages DO
     /// work. Returned by BrowserModel.navigate for non-allowlisted chrome:// hosts.
-    static func chromePageUnavailable(_ host: String) -> String {
+    @MainActor static func chromePageUnavailable(_ host: String) -> String {
         shell("Not available", """
-        <h1>chrome://\(host)</h1>
+        <h1>chrome://\(StartPage.esc(host))</h1>
         <p class='empty'>This Chrome page needs Chromium's browser window, which Melon doesn't use, so it
         isn't available here.</p>
         <p class='empty'>Built-in pages that do work: <a href='chrome://version'>chrome://version</a> ·
@@ -147,9 +152,10 @@ enum MelonScheme {
         """)
     }
 
-    private static func shell(_ title: String, _ inner: String) -> String {
+    /// Only the page's own script runs (`nonce`), and it reaches nothing but icons.
+    private static func shell(_ title: String, _ inner: String, nonce: String = UUID().uuidString) -> String {
         """
-        <!doctype html><html><head><meta charset='utf-8'><title>\(title)</title><style>
+        <!doctype html><html><head><meta charset='utf-8'><meta http-equiv='Content-Security-Policy' content="default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; img-src http: https: data:; base-uri 'none'; form-action 'none'"><title>\(title)</title><style>
         :root{color-scheme:dark}*{margin:0;box-sizing:border-box}
         body{font:13px -apple-system,system-ui,sans-serif;background:radial-gradient(120% 90% at 50% 0%,#16171d 0%,#0f0f12 60%);color:#ececef;padding:40px 0;min-height:100vh}
         .wrap{max-width:820px;margin:0 auto;padding:0 24px}
