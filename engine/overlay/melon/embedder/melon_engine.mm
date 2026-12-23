@@ -545,8 +545,10 @@ constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscar
 // HttpsFirstDialogUi: "this site doesn't support HTTPS" as a tab-scoped dialog, which needs a Browser window to host it
 // (CHECK in TabDialogManager::CreateTabScopedDialog: opening such a site quit Melon). Off, Chromium shows the same
 // warning as a full-page interstitial. Windows and Linux turn it off in melon_desktop_delegate.cc.
+// FedCm: the browser's own "Sign in with …" dialog hangs off a Views window, which Melon's Mac window isn't, so a site
+// that asked for it quit Melon. Off, sites use their ordinary sign-in pop-up.
 inline std::string DisabledFeatures() {
-  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers,HttpsFirstDialogUi";
+  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers,HttpsFirstDialogUi,FedCm";
   if (const char* c = getenv("MELON_CAST"); c && std::string(c) == "0") {
     f += ",MediaRouter";
   }
