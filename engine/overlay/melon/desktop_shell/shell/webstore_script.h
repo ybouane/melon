@@ -93,9 +93,14 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
     var fs = document.querySelectorAll('iframe');
     for (var i=0;i<fs.length;i++){
       try {
-        var fr = fs[i].getBoundingClientRect();
-        if (fr.width > 150 && fr.width < 560 && fr.height > 60 && fr.height < 360 && fr.top < 260 && fr.right > window.innerWidth - 640)
+        // Its wrapper is as big as the frame and takes the clicks even once the frame is gone, so it goes with it.
+        var box = fs[i].parentElement;
+        var wrap = box && box !== document.body && box.children.length === 1 && !(box.textContent||'').trim();
+        var fr = (wrap ? box : fs[i]).getBoundingClientRect();
+        if (fr.width > 150 && fr.width < 560 && fr.height > 60 && fr.height < 360 && fr.top < 260 && fr.right > window.innerWidth - 640) {
           fs[i].style.setProperty('display','none','important');
+          if (wrap) box.style.setProperty('display','none','important');
+        }
       } catch(e){}
     }
   }
