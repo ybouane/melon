@@ -42,6 +42,21 @@ let d = md('<form action="//app/__melon/rpc" method="post" enctype="text/plain">
 check("forms, maps, styles, frames", !d.querySelector("form,map,area,style,iframe,base,meta,object,embed,script,[formaction],[usemap],[style]"));
 d = dom(sanitizeHtml('<input type="submit" form="f" formaction="//app/"><img src=x onerror="1">'));
 check("no form attributes or handlers", !d.querySelector("[form],[formaction],[onerror]"));
+// Inline styles: the harmless part stays, computed by the real CSS parser.
+const styled = (css, tag = "p") => dom(sanitizeHtml("<" + tag + ' style="' + css + '">x</' + tag + ">")).querySelector(tag);
+const live = (el) => (document.body.append(el), getComputedStyle(el));
+{
+  const c = live(styled("color:#ff0000;background:#eee;padding:8px 12px;border:1px solid rgb(0,0,255);border-radius:6px;text-align:center;font-size:20px;font-weight:bold;margin:0 auto;display:inline-block;width:50%"));
+  check("a styled README box keeps its look", [c.color, c.backgroundColor, c.paddingLeft, c.borderTopWidth, c.borderTopColor, c.borderTopLeftRadius, c.textAlign, c.fontSize, c.fontWeight, c.display].join() === "rgb(255, 0, 0),rgb(238, 238, 238),12px,1px,rgb(0, 0, 255),6px,center,20px,700,inline-block");
+}
+check("a border stays thin", parseFloat(live(styled("border:500px solid red")).borderTopWidth) <= 8);
+check("an image keeps its size", styled("width:120px;height:40px", "img").style.height === "40px");
+const plain = getComputedStyle(document.body.appendChild(document.createElement("p")));
+for (const css of ["position:fixed;inset:0;z-index:9", "position:absolute;top:-50px", "transform:translateY(-90px)", "translate:0 -90px", "margin-top:-90px", "margin:-90px", "height:0", "max-height:0", "line-height:0", "float:left", "background:url(https://e.example/x)", "background-image:url(//app/)", "box-shadow:0 0 0 999px red", "outline:999px solid red", "padding:900px", "font-size:900px", "display:none", "opacity:0", "visibility:hidden", "--x:-90px;margin-top:var(--x)", "margin-top:calc(0px - 90px)", "all:unset", "animation:x 1s", "position:fix\\65 d", "content:url(//app/)", "cursor:url(//app/),auto", "clip-path:inset(0)", "text-indent:-90px", "letter-spacing:-9px", "font-size:900em", "inset:0;position:sticky"]) {
+  const c = live(styled(css));
+  const off = ["position", "top", "transform", "translate", "marginTop", "maxHeight", "lineHeight", "float", "backgroundImage", "boxShadow", "outlineStyle", "paddingTop", "fontSize", "borderTopWidth", "display", "opacity", "visibility", "animationName", "content", "cursor", "clipPath", "textIndent", "letterSpacing", "zIndex"].filter((k) => c[k] !== plain[k]);
+  check("style refused: " + css + " " + off, !off.length);
+}
 d = md("- [x] done\n\n[a](https://e.example/) [f](docs/a.md#L3) [h](#top)\n\n| a |\n|---|\n| b |\n\n<b>hi</b>");
 check("ordinary Markdown", d.querySelector("input[type=checkbox]") && d.querySelector("table td") && d.querySelector("b"));
 check("link targets", [...d.querySelectorAll("a")].map((a) => a.getAttribute("href") + "|" + linkHref(a)).join() === "https://e.example/|https://e.example/,#|docs/a.md#L3,#top|#top");
