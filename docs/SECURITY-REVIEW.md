@@ -95,7 +95,7 @@ cross-user access only).
   (`remote/noShell.ts`): no `mcp.connect`, no changes under `.git`, no git hooks, and no repository around a restricted
   device's Space.
 - **Remaining:** such a device with `fs` can still write a file that runs later (a package script, a shell startup file in
-  a Space that covers it, a trusted folder's own TypeScript). Withhold `fs` from a device that mustn't run anything.
+  a Space that covers it, the folder's own TypeScript). Withhold `fs` from a device that mustn't run anything.
 - **Accepted risk:** a forwarded preview port listens on 127.0.0.1 on the client, reachable by anything local (as
   `ssh -L`).
 - **Fixed:** the static web server resolves the requested path under the web root and refuses escapes.

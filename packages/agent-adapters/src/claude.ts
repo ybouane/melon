@@ -352,7 +352,7 @@ export class ClaudeAdapter implements AgentAdapter {
           abortController: this.abort,
           permissionMode,
           // Behave like the CLI in this folder: the user's/project's CLAUDE.md, skills, hooks and settings apply.
-          settingSources: req.extra?.["userSettingsOnly"] ? ["user"] : ["user", "project", "local"],
+          settingSources: ["user", "project", "local"],
           systemPrompt: { type: "preset", preset: "claude_code" },
           // Declares that this host can ask the user questions (renders them inline), which enables AskUserQuestion.
           toolConfig: { askUserQuestion: { previewFormat: "markdown" } },

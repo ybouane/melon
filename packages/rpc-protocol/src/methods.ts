@@ -523,11 +523,6 @@ export interface RpcMethods {
   "mcp.connect": { params: { spaceId: SpaceId; name: string }; result: McpServerInfo };
   "mcp.disconnect": { params: { spaceId: SpaceId; name: string }; result: void };
 
-  // ── Folder trust: a project's files can name programs; they run only once the person trusts its folder ───────────
-  /** `risks`: the project files that could run programs (empty once trusted). */
-  "trust.status": { params: { spaceId: SpaceId }; result: { trusted: boolean; risks: string[] } };
-  "trust.set": { params: { spaceId: SpaceId; trusted: boolean }; result: { trusted: boolean } };
-
   // ── Melon's own MCP server (docs/AGENT-SESSIONS.md §14): its clients, pairing, how to connect ──────────────────
   // Trusted callers only (the shell's Settings): no web tool may mint or revoke MCP tokens.
   "agentMcp.clients": { params: { includeRevoked?: boolean }; result: McpClientInfo[] };

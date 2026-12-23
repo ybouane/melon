@@ -30,8 +30,6 @@ import { gitGuardArgs } from "../remote/noShell.js";
 import { logDebug } from "../log.js";
 import { refreshWindowsPath } from "../platform.js";
 import { programPath } from "../programs.js";
-import { isTrustedFolder } from "../trust.js";
-import { gitOverrides } from "./gitSafe.js";
 
 /** Refs/paths handed to git positionally must not be parseable as options (`--upload-pack=…`, `-f`) or contain NUL/newlines. */
 export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string {
@@ -41,27 +39,9 @@ export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string 
 
 export const GIT_MISSING = "Git isn't installed on this computer";
 
-/** Melon's data folder (holds the trusted-folder list), set when the module is made. */
-let trustHome = "";
-
-/** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. A folder that
- *  isn't trusted can't make git run its programs (gitSafe.ts). */
-async function gitRaw(space: Space, argv: string[], input?: string): Promise<string> {
-  const guarded = [...gitGuardArgs(), ...argv]; // a device without a terminal never makes git run a program
-  const ssh = space.folder?.ssh;
-  const root = ssh ? (space.folder?.path ?? "~") : space.folder?.path;
-  if (!root) return gitExec(space, guarded, input);
-  const overrides = await gitOverrides({
-    run: (a) => gitExec(space, a),
-    key: `${ssh ?? ""}\0${root}`,
-    ...(ssh ? {} : { root }),
-    trusted: isTrustedFolder(trustHome, root, ssh),
-    args: guarded,
-  });
-  return gitExec(space, [...overrides, ...guarded], input);
-}
-
-function gitExec(space: Space, args: string[], input?: string): Promise<string> {
+/** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
+function gitRaw(space: Space, argv: string[], input?: string): Promise<string> {
+  const args = [...gitGuardArgs(), ...argv]; // a device without a terminal never makes git run a program
   if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
   const root = space.folder?.path;
   if (!root) return Promise.reject(new Error(`space ${space.id} has no folder (browse space)`));
@@ -335,12 +315,11 @@ export function parseDiffDetail(patch: string): GitFileDiff[] {
 }
 
 /** Stable output for parseDiffDetail whatever the user's diff.* config says. */
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
 
 const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
 
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  trustHome = ctx.config.home;
   async function readStatus(space: Space): Promise<GitStatus> {
     const raw = await gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]);
     return parsePorcelainStatus(raw);
@@ -390,7 +369,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "git.status": async ({ spaceId, repo  }) => readStatus(await at(spaceId, repo)),
       "git.diff": async ({ spaceId, repo, path, staged  }) => {
         const space = await at(spaceId, repo);
-        const args = ["diff", "--no-ext-diff", "--no-textconv", ...(staged ? ["--cached"] : [])];
+        const args = ["diff", ...(staged ? ["--cached"] : [])];
         if (path) args.push("--", path);
         return parseUnifiedDiff(await gitRaw(space, args));
       },

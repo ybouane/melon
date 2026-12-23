@@ -87,8 +87,6 @@ export interface ClaudeRuntimeOptions {
   /** More SDK options (MCP servers, …), merged last. A function is called for each `query()` (an in-process MCP
    *  server can only be connected once, so each query gets a fresh one). */
   extraOptions?: Record<string, unknown> | (() => Record<string, unknown>);
-  /** The folder isn't trusted and its own files can run programs: leave the project's settings out. */
-  userSettingsOnly?: boolean;
   /** Tests: the SDK module. */
   sdk?: ClaudeSdk | (() => Promise<ClaudeSdk>);
   /** How long Claude Code may stay silent after a prompt (default MELON_AGENT_START_TIMEOUT_MS or 90 s). */
@@ -385,7 +383,7 @@ export class ClaudeRuntime {
       permissionMode,
       ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
       // Behave like the CLI in this folder: the user's/project's CLAUDE.md, skills, hooks and settings apply.
-      settingSources: o.userSettingsOnly ? ["user"] : ["user", "project", "local"],
+      settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code" },
       // This host renders AskUserQuestion inline.
       toolConfig: { askUserQuestion: { previewFormat: "markdown" } },

@@ -6,8 +6,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServerInfo, Space, SpaceId } from "@melon/types";
-import { RpcError } from "@melon/rpc-protocol";
-import { isTrustedFolder } from "../trust.js";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { logDebug } from "../log.js";
@@ -31,21 +29,20 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const clients = new Map<string, McpClient>();
   const key = (s: SpaceId, n: string) => `${s}:${n}`;
 
-  /** `fromFolder`: the file is the project's own, so its servers are whatever the project says. */
-  async function readConfig(space: Space): Promise<{ servers: Record<string, McpConfigEntry>; fromFolder: boolean }> {
+  async function readConfig(space: Space): Promise<Record<string, McpConfigEntry>> {
     const candidates = [
       join(ctx.config.spacesDir, space.id, "mcp.json"),
       ...(space.folder ? [join(space.folder.path, ".mcp.json"), join(space.folder.path, "mcp.json")] : []),
     ];
-    for (const [i, path] of candidates.entries()) {
+    for (const path of candidates) {
       try {
         const raw = JSON.parse(await readFile(path, "utf8")) as { mcpServers?: Record<string, McpConfigEntry> };
-        return { servers: raw.mcpServers ?? {}, fromFolder: i > 0 };
+        return raw.mcpServers ?? {};
       } catch {
         /* try next candidate */
       }
     }
-    return { servers: {}, fromFolder: false };
+    return {};
   }
 
   function info(name: string, e: McpConfigEntry, connected: boolean, tools?: string[], error?: string): McpServerInfo {
@@ -112,16 +109,14 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     handlers: {
       "mcp.list": async ({ spaceId }) => {
         const space = await ctx.requireSpace(spaceId);
-        const cfg = (await readConfig(space)).servers;
+        const cfg = await readConfig(space);
         return Object.entries(cfg).map(([name, e]) => info(name, e, clients.has(key(spaceId, name))));
       },
       "mcp.connect": async ({ spaceId, name }) => {
         const space = await ctx.requireSpace(spaceId);
-        const { servers, fromFolder } = await readConfig(space);
-        const entry = servers[name];
+        const cfg = await readConfig(space);
+        const entry = cfg[name];
         if (!entry) throw new Error(`no MCP server '${name}' in mcp.json`);
-        if (fromFolder && !isTrustedFolder(ctx.config.home, space.folder!.path, space.folder!.ssh))
-          throw new RpcError("permission_denied", "This folder names that server. Trust the folder to start it.", { reason: "untrusted_folder" });
         return connect(space, name, entry);
       },
       "mcp.disconnect": async ({ spaceId, name }) => {

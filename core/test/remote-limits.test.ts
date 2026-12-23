@@ -19,7 +19,6 @@ import { RemoteRuntime } from "../src/remote/runtime.js";
 import { sshEnv } from "../src/remote/sshAuth.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
-import { setTrustedFolder } from "../src/trust.js";
 
 let runtime: RemoteRuntime;
 let router: Router;
@@ -48,8 +47,6 @@ before(async () => {
   execFileSync("git", ["config", "user.name", "t"], { cwd: repo });
   await mkdir(join(repo, "sub"));
   await writeFile(join(repo, "a.txt"), "one\n");
-  // Trusted, so its hooks would run for someone at this computer.
-  setTrustedFolder(home, repo, undefined, true);
   space = await router.dispatch("spaces.create", { name: "Repo", folder: { path: repo } });
   inner = await router.dispatch("spaces.create", { name: "Sub", folder: { path: join(repo, "sub") } });
 });

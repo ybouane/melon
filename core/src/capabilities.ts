@@ -37,9 +37,9 @@ const TOOL_CAPS: Record<string, Cap[]> = {
   ],
   // Manages files; reads git state and stages a command in a terminal, but runs neither itself.
   files: [/^fs\./, /^search\./, "git.status", "git.repoOf", "git.ignored", "pty.stageCommand"],
-  git: [/^git\./, /^trust\./],
+  git: [/^git\./],
   agents: [
-    /^agents\./, /^trust\./, "secrets.list", "secrets.set", "secrets.delete",
+    /^agents\./, "secrets.list", "secrets.set", "secrets.delete",
     "fs.readBase64", "fs.tree", "fs.upload", "fs.uploadChunk",
     "git.status", "git.diffDetail", "git.log", "git.commit", "git.push", "git.prCreate",
     "search.files", "pty.stageCommand",
@@ -113,7 +113,6 @@ const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [
   [/^git\./, "git.status"],
   [/^lsp\./, "lsp.open"],
   [/^(agent|agentMcp)\./, "agents.list"],
-  [/^trust\./, "trust.status"],
   // A terminal that gave up reconnecting starts again when its Space's connection comes back.
   [/^remote\.status$/, ["agents.list", "pty.create"]],
   [/^task\./, "tasks.list"],

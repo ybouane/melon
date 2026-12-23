@@ -28,8 +28,6 @@ import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { SSH_NETWORK_EXIT } from "./remote-pty.js";
 import { findProgram, programPath } from "../programs.js";
-import { isTrustedFolder } from "../trust.js";
-import { untrustedServerOptions } from "./lsp-trust.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 /** languageId (Monaco's id) → server binary + args. One binary may serve several language ids. */
@@ -80,8 +78,6 @@ class LspServer {
     args: string[],
     ssh: string | undefined,
     onDiagnostics: (uri: string, diags: LspDiagnostic[]) => void,
-    /** Initialization options (also what `workspace/configuration` answers for the server's own section). */
-    readonly options: Record<string, unknown>,
     /** Called when the ssh transport itself died (exit 255) and we didn't dispose it. */
     onTransportDrop?: () => void,
   ) {
@@ -129,9 +125,7 @@ class LspServer {
       new StreamMessageWriter(this.proc.stdin!),
     );
     // Server→client requests we must answer so the server doesn't block (pyright/tsserver use these).
-    this.conn.onRequest("workspace/configuration", (p: { items?: { section?: string }[] }) =>
-      (p.items ?? []).map((item) => (item.section === "rust-analyzer" ? this.options : {})),
-    );
+    this.conn.onRequest("workspace/configuration", (p: { items?: unknown[] }) => (p.items ?? []).map(() => ({})));
     this.conn.onRequest("client/registerCapability", () => null);
     this.conn.onRequest("client/unregisterCapability", () => null);
     this.conn.onRequest("window/workDoneProgress/create", () => null);
@@ -154,7 +148,6 @@ class LspServer {
     const result = (await this.conn.sendRequest("initialize", {
       processId: process.pid,
       rootUri: this.rootUri,
-      initializationOptions: this.options,
       workspaceFolders: [{ uri: this.rootUri, name: "workspace" }],
       capabilities: {
         textDocument: {
@@ -336,13 +329,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const reconnecting = new Map<string, Promise<LspServer | null>>();
   let unsubscribe: (() => void) | null = null;
 
-  /** Null = this server doesn't run in this folder until it is trusted. */
-  async function optionsFor(space: Space, bin: string): Promise<Record<string, unknown> | null> {
-    if (isTrustedFolder(ctx.config.home, root(space), space.folder?.ssh)) return {};
-    return untrustedServerOptions(bin, root(space), space.folder?.ssh);
-  }
-
-  function create(space: Space, reg: { bin: string; args: string[] }, key: string, options: Record<string, unknown>): LspServer {
+  function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
     const srv: LspServer = new LspServer(
       rootUri(space),
       reg.bin,
@@ -351,7 +338,6 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       (uri, diags) => {
         ctx.bus.emit("lsp.diagnostics", { spaceId: space.id, path: relFor(space, uri), diagnostics: diags });
       },
-      options,
       space.folder?.ssh
         ? () => {
             // Only reconnect the instance we still track (not one already replaced/disposed).
@@ -391,7 +377,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         ev("reconnecting", attempt, { delayMs });
         await new Promise((r) => setTimeout(r, delayMs));
         if (servers.get(key) !== old) return null;
-        const next = create(space, reg, key, old.options);
+        const next = create(space, reg, key);
         if (await next.capabilities()) {
           for (const [uri, d] of old.docs) await next.didOpen(uri, d.languageId, d.text);
           servers.set(key, next);
@@ -426,28 +412,9 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     }
     if (srv) return srv;
     if (!(await available(space, reg.bin))) return null;
-    const options = await optionsFor(space, reg.bin);
-    if (!options) return null;
-    srv = servers.get(key) ?? create(space, reg, key, options);
+    srv = create(space, reg, key);
     servers.set(key, srv);
     return srv;
-  }
-
-  /** Trust changed: start a Space's servers again with what they may take from the folder now. */
-  async function restart(spaceId: string): Promise<void> {
-    const space = await ctx.requireSpace(spaceId as Space["id"]);
-    for (const [key, old] of [...servers]) {
-      if (!key.startsWith(`${spaceId}::`)) continue;
-      const bin = key.slice(spaceId.length + 2);
-      const reg = Object.values(SERVERS).find((r) => r.bin === bin)!;
-      servers.delete(key);
-      old.dispose();
-      const options = await optionsFor(space, bin);
-      if (!options) continue;
-      const next = create(space, reg, key, options);
-      servers.set(key, next);
-      for (const [uri, d] of old.docs) await next.didOpen(uri, d.languageId, d.text);
-    }
   }
 
   return {
@@ -487,7 +454,6 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     init() {
       // A deleted Space's language servers have no editor left to serve.
       unsubscribe = ctx.bus.subscribe((event, payload) => {
-        if (event === "trust.changed") return void restart((payload as { spaceId: string }).spaceId);
         if (event !== "space.removed") return;
         const prefix = `${(payload as { id: string }).id}::`;
         for (const [key, srv] of servers) {

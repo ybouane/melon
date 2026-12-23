@@ -5,7 +5,7 @@ import { isAllowed } from "../src/capabilities.js";
 
 test("tools don't reach what their pane never calls", () => {
   const denied: Record<string, string[]> = {
-    editor: ["fs.delete", "git.commit", "pty.create", "secrets.get", "trust.set"],
+    editor: ["fs.delete", "git.commit", "pty.create", "secrets.get"],
     files: ["git.commit", "git.checkout", "pty.create"],
     git: ["fs.read", "fs.write"],
     agents: ["secrets.get", "mcp.connect", "fs.write", "fs.delete", "git.checkout"],
@@ -18,6 +18,6 @@ test("tools don't reach what their pane never calls", () => {
   };
   for (const [tool, methods] of Object.entries(denied))
     for (const m of methods) assert.equal(isAllowed(tool, m), false, `${tool} ${m}`);
-  for (const [tool, m] of [["terminal", "pty.attach"], ["editor", "fs.write"], ["git", "trust.set"], ["agents", "trust.status"], ["files", "fs.delete"]] as const)
+  for (const [tool, m] of [["terminal", "pty.attach"], ["editor", "fs.write"], ["git", "git.commit"], ["agents", "agents.start"],["files", "fs.delete"]] as const)
     assert.equal(isAllowed(tool, m), true, `${tool} ${m}`);
 });

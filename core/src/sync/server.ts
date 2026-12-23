@@ -32,7 +32,6 @@ import {
   type ServerFrame,
 } from "@melon/rpc-protocol";
 import { eventAllowed, streamAllowed, toolFromOrigin } from "../capabilities.js";
-import { authorizeOutsideWrite } from "../outsideWrites.js";
 import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
@@ -588,8 +587,6 @@ export async function startSyncServer(
               }
             }
           }
-          // A tool page changing a file outside its Space: the person says, per file (outsideWrites.ts).
-          await authorizeOutsideWrite(ctx, callerTool, String(rpcMethod), p);
           const result = await router.dispatch(rpcMethod, p as never);
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: true, result })));

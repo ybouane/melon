@@ -73,7 +73,6 @@ import { withMelonMcp } from "../agents/mcp/server.js";
 import { LegacyAdapterRuntime, type RuntimeFactory } from "../agents/runtimes.js";
 import { openCodexRuntime } from "../agents/codexRuntime.js";
 import { openClaudeRuntime } from "../agents/claudeRuntime.js";
-import { skipProjectSettings } from "./folderTrust.js";
 import { CONTINUE_PROMPT, publicThread, type Caller } from "../agents/model.js";
 import { claudeLogPath } from "../agents/monitor/claude.js";
 import { MAX_WAIT_MS } from "../agents/orchestrator.js";
@@ -297,7 +296,6 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     if (mock && !process.env.MELON_ENABLE_MOCK_AGENT) throw new RpcError("unavailable", "The mock agent isn't enabled.");
     const model = resolveModel(t.model ?? "");
     const harness = mock ? "mock" : t.provider;
-    const userSettingsOnly = !mock && (await skipProjectSettings(ctx.config.home, space, t.cwd));
     // Grok Build and Antigravity: native runtimes only, on the machine that owns the Space.
     if (t.provider === "cursor" || t.provider === "antigravity") {
       if (ssh) throw new RpcError("unavailable", `${t.provider === "cursor" ? "Grok Build" : "Antigravity"} can't run on a plain-SSH host. Pick a Claude or GPT model for this Space.`);
@@ -308,7 +306,6 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       return openNativeProviderRuntime(t, spec, {
         ...(model.modelArg ? { modelArg: model.modelArg } : {}),
         env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
-        userSettingsOnly,
         keyTypes,
         onLegacy: (e) => onRaw(t.threadId, e),
       });
@@ -326,8 +323,6 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       permissionMode: t.permissionMode ?? "auto",
       ...(t.effort ? { effort: t.effort } : {}),
       ...(ssh ? { ssh, remotePath: t.cwd } : {}),
-      // Always set, so a start request can't say otherwise.
-      userSettingsOnly,
       // Melon's MCP server for this process (docs/AGENT-SESSIONS.md §14.1): the adapter registers it as `melon`.
       ...(spec.mcp ? { melonMcp: spec.mcp } : {}),
     };
@@ -354,7 +349,6 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
       return openClaudeRuntime(t, { ...spec, mode, ...(resumeId ? { resumeId } : {}) }, {
         env: extra.env as Record<string, string>,
-        userSettingsOnly,
         ...(extra.thinking === false ? { thinking: false } : {}),
         mediaDir: mediaDir(t.threadId),
         ...(process.env.MELON_RECORD_AGENT === "1" ? { recordDir: join(ctx.config.home, "agent-records") } : {}),

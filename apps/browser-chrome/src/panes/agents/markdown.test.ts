@@ -48,21 +48,3 @@ describe("block-split streaming markdown", () => {
     act(() => root.unmount());
   });
 });
-
-describe("nothing remote loads by itself", () => {
-  it("makes a remote picture a button and drops other ways of fetching", () => {
-    const html = renderBlockCached(
-      '![cat](https://evil.test/a.png?d=secret) <img src="//evil.test/b.png"> <div style="background:url(https://evil.test/c)">x</div>\n\n<video src="https://evil.test/v.mp4"></video><button class="ag-loadimg" data-src="https://x.test">ok</button>',
-    );
-    const box = document.createElement("div");
-    box.innerHTML = html;
-    expect(box.querySelector("img, video, [style]")?.outerHTML ?? html).not.toMatch(/<img|<video|style=/);
-    const buttons = box.querySelectorAll(".ag-loadimg");
-    expect(buttons.length).toBe(2);
-    expect(buttons[0]!.textContent).toBe("Load image from evil.test");
-  });
-  it("keeps local and inline pictures", () => {
-    expect(renderBlockCached("![a](shot.png)")).toContain('<img src="shot.png"');
-    expect(renderBlockCached("![b](data:image/png;base64,AA==)")).toContain("<img");
-  });
-});

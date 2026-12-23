@@ -70,7 +70,7 @@ export interface SupervisorOptions {
 const LOCAL_ONLY = /^(spaces\.|profiles\.|ssh\.|secrets\.|activity\.|remote\.)|^agents\.models$/;
 /** Provider detection belongs to the machine the agent runs on: local unless a Space on an environment is named. */
 const PROVIDER_PROBE = /^agents\.(platforms|detectModels)$/;
-const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp|trust)\./;
+const REMOTE_KEYED = /^(fs|git|pty|agents|search|notes|tasks|mcp|lsp)\./;
 
 interface RemoteTerm {
   envId: string;

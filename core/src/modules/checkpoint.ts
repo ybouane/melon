@@ -10,24 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultHome } from "../platform.js";
 import { programPath } from "../programs.js";
-import { isTrustedFolder } from "../trust.js";
-import { gitOverrides } from "./gitSafe.js";
 
 const MAX_DIFF = 400_000;
 
-async function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
-  // A snapshot or a restore never runs the repository's hooks, and its filters only in a trusted folder (gitSafe.ts).
-  // Asked for as a `diff`, which never needs trust: a checkpoint is taken either way.
-  const overrides = await gitOverrides({
-    run: (a) => exec(cwd, a, env),
-    key: `checkpoint\0${env.GIT_DIR ?? cwd}`,
-    trusted: isTrustedFolder(process.env.MELON_HOME ?? defaultHome(), cwd),
-    args: ["diff"],
-  });
-  return exec(cwd, [...overrides, ...args], env);
-}
-
-function exec(cwd: string, args: string[], env: NodeJS.ProcessEnv): Promise<string> {
+function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
   return new Promise((resolve, reject) => {
     // A checkpoint stores and restores bytes as they are: Git for Windows' line-ending conversion would rewrite the
     // person's files when a turn is undone.
@@ -93,7 +79,7 @@ export async function diffSince(cwd: string, before: string): Promise<string> {
   if (!after || after === before) return "";
   try {
     const c = await context(cwd);
-    const out = await git(c.top, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", before, after], c.env);
+    const out = await git(c.top, ["diff", "--no-color", "--no-ext-diff", "-M", before, after], c.env);
     return out.length > MAX_DIFF ? out.slice(0, MAX_DIFF) + "\n… diff truncated …\n" : out;
   } catch {
     return "";
