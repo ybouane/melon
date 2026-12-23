@@ -1,7 +1,7 @@
 /** Melon's own update on Windows: a signed release is looked up, downloaded, verified and unpacked beside the program. */
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign as edSign } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -173,6 +173,26 @@ test("Linux: an AppImage is replaced as one file: downloaded beside itself, veri
   const job = readFileSync(launched[0]![1], "utf8");
   assert.match(job, /^TARGET='[^']*Melon\.AppImage'$/m);
   assert.match(APPLY_APPIMAGE_SH, /mv -f "\$STAGE" "\$TARGET"/);
+  assert.match(job, new RegExp(`^SHA256='${r.sha256}'$`, "m"));
+});
+
+test("Linux: an AppImage that changed while it waited is not installed", (t) => {
+  if (process.platform === "win32" || spawnSync("sha256sum", ["--version"]).error) return t.skip("no sha256sum");
+  const root = mkdtempSync(join(work, "lin-swap-"));
+  const script = join(root, "apply.sh");
+  writeFileSync(script, APPLY_APPIMAGE_SH);
+  const swap = (staged: string) => {
+    const [stage, target, job] = ["stage", "Melon.AppImage", "job.sh"].map((n) => join(root, n)) as [string, string, string];
+    writeFileSync(target, "old");
+    writeFileSync(stage, staged, { mode: 0o755 });
+    const sha256 = createHash("sha256").update("checked").digest("hex");
+    writeFileSync(job, shellJob({ PARENT: "999999", APP: join(root, "none"), STAGE: stage, FLAG: join(root, "flag"), VERSION: "1", TARGET: target, SHA256: sha256 }, []));
+    execFileSync("bash", [script, job], { stdio: "ignore" });
+    return readFileSync(target, "utf8");
+  };
+  assert.equal(swap("tampered"), "old");
+  assert.equal(existsSync(join(root, "stage")), false);
+  assert.equal(swap("checked"), "checked");
 });
 
 test("Linux: an rpm-owned install is told to use dnf", () => {

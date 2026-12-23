@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { verifyMessage } from "../remote/crypto.js";
-import { compareVersions, isReleaseVersion, RELEASE_PUBKEY } from "../remote/updater.js";
+import { compareVersions, isReleaseVersion, isSecureFeedUrl, RELEASE_PUBKEY } from "../remote/updater.js";
 
 const exec = promisify(execFile);
 
@@ -69,8 +69,6 @@ export interface UpdaterOptions {
   launch?: (script: string, job: string) => void;
   onChange?: (s: UpdateStatus) => void;
 }
-
-const okUrl = (u: string) => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u);
 
 const isWindows = () => process.platform === "win32";
 /** The program's file name in a release: chrome.exe, or chrome on Linux. */
@@ -152,7 +150,7 @@ export class Updater {
   }
 
   private unavailable(current: string): string | null {
-    if (!this.o.feed || !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)/.test(this.o.feed)) return "This build of Melon isn't set up for updates.";
+    if (!this.o.feed || !isSecureFeedUrl(this.o.feed)) return "This build of Melon isn't set up for updates.";
     if (!this.o.pubkey) return "This build has no release key.";
     if (!isReleaseVersion(current)) return "This build has no version.";
     return null;
@@ -232,7 +230,7 @@ export class Updater {
   /** Downloads, verifies and unpacks `release` beside the program. */
   async download(r: Release): Promise<void> {
     if (this.status.managed) throw new Error(this.status.managed);
-    if (!okUrl(r.url)) throw new Error("The update link isn't secure.");
+    if (!isSecureFeedUrl(r.url)) throw new Error("The update link isn't secure.");
     if (!r.sig || !verifyMessage(this.o.pubkey, releaseMessage(r, this.o.os, this.o.arch), r.sig)) {
       throw new Error(`Melon ${r.version} isn't signed with Melon's release key, so it wasn't downloaded.`);
     }
@@ -318,7 +316,7 @@ export class Updater {
       if (hash.digest("hex") !== r.sha256.toLowerCase()) throw new Error(`The download of Melon ${r.version} was damaged. It will be fetched again.`);
       chmodSync(part, 0o755);
       this.set({ phase: "ready" });
-      this.armSwap(part, false, target);
+      this.armSwap(part, false, target, r.sha256.toLowerCase());
     } catch (e) {
       rmSync(part, { force: true });
       throw e;
@@ -328,7 +326,7 @@ export class Updater {
   private swapFlag?: string;
 
   /** Starts the helper that waits for Melon to quit and then swaps the folders; `restart` also reopens Melon. */
-  private armSwap(stage: string, restart: boolean, appImage?: string): void {
+  private armSwap(stage: string, restart: boolean, appImage?: string, sha256?: string): void {
     mkdirSync(this.o.home, { recursive: true });
     this.swapFlag = join(this.o.home, "update-restart.flag");
     rmSync(this.swapFlag, { force: true });
@@ -355,7 +353,7 @@ export class Updater {
     } catch {
       /* not readable: it reopens with no arguments */
     }
-    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version, ...(appImage ? { TARGET: appImage } : {}) }, argv));
+    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version, ...(appImage ? { TARGET: appImage, SHA256: sha256 ?? "" } : {}) }, argv));
     (this.o.launch ?? launchDetachedLinux)(script, job);
   }
 
@@ -458,8 +456,14 @@ while true; do
   sleep 1
 done
 [ -x "$STAGE" ] || { note "staged update is gone"; exit 1; }
-mv -f "$STAGE" "$TARGET" || { note "could not replace the AppImage"; exit 1; }
-note "installed $VERSION"
+# It has waited beside the AppImage since it was checked: the same checksum again before it replaces the program.
+if [ "$(sha256sum < "$STAGE" | cut -d' ' -f1)" = "$SHA256" ]; then
+  mv -f "$STAGE" "$TARGET" || { note "could not replace the AppImage"; exit 1; }
+  note "installed $VERSION"
+else
+  note "the staged update changed since it was checked: not installed"
+  rm -f "$STAGE"
+fi
 if [ -f "$FLAG" ]; then
   rm -f "$FLAG"
   cd "$(dirname "$TARGET")" && nohup "$TARGET" "\${ARGS[@]}" >/dev/null 2>&1 </dev/null &

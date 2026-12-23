@@ -22,7 +22,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { lookup } from "node:dns/promises";
 import { connect } from "node:net";
 import { arch, platform } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logDebug, logWarn } from "../log.js";
 import { probeHello } from "./connection.js";
@@ -105,21 +105,31 @@ export async function ensureCloudflared(home: string, allowDownload = true): Pro
 }
 
 /** Download the pinned release for `target` (`<platform>-<arch>`) into `dir`, verified; returns the binary's path. */
-export async function downloadCloudflared(target: string, dir: string): Promise<string> {
+export async function downloadCloudflared(target: string, dir: string, keep?: string): Promise<string> {
   const os = target.split("-")[0]!;
   // Cloudflare ships no Windows ARM64 build; the x64 one runs under Windows' own emulation there.
   const asset = ASSETS[target] ?? (os === "win32" ? ASSETS["win32-x64"] : undefined);
   if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${target}; install it from https://github.com/cloudflare/cloudflared/releases`);
   const url = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset.name}`;
-  logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
-  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) }).catch((e: Error) => {
-    const cause = (e.cause as { code?: string } | undefined)?.code ?? e.message;
-    throw new CloudflaredUnavailableError(`couldn't download cloudflared from github.com (${cause}); check the internet connection or install cloudflared`);
-  });
-  if (!res.ok) throw new CloudflaredUnavailableError(`couldn't download cloudflared (HTTP ${res.status})`);
-  const body = Buffer.from(await res.arrayBuffer());
-  const digest = createHash("sha256").update(body).digest("hex");
-  if (digest !== asset.sha256) throw new CloudflaredUnavailableError(`cloudflared download failed verification (sha256 ${digest})`);
+  const hashOf = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+  // A build keeps the release file between runs and checks it against the pinned digest every time it is used.
+  const cached = keep && existsSync(keep) ? readFileSync(keep) : null;
+  let body = cached && hashOf(cached) === asset.sha256 ? cached : null;
+  if (!body) {
+    logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
+    const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) }).catch((e: Error) => {
+      const cause = (e.cause as { code?: string } | undefined)?.code ?? e.message;
+      throw new CloudflaredUnavailableError(`couldn't download cloudflared from github.com (${cause}); check the internet connection or install cloudflared`);
+    });
+    if (!res.ok) throw new CloudflaredUnavailableError(`couldn't download cloudflared (HTTP ${res.status})`);
+    body = Buffer.from(await res.arrayBuffer());
+    const digest = hashOf(body);
+    if (digest !== asset.sha256) throw new CloudflaredUnavailableError(`cloudflared download failed verification (sha256 ${digest})`);
+    if (keep) {
+      mkdirSync(dirname(keep), { recursive: true });
+      writeFileSync(keep, body);
+    }
+  }
   const name = os === "win32" ? "cloudflared.exe" : "cloudflared";
   const local = join(dir, name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

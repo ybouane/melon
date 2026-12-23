@@ -39,6 +39,14 @@ before(async () => {
 });
 after(() => server.close());
 
+test("only https and this machine's own loopback make a feed or download address", async () => {
+  const { isSecureFeedUrl } = await import("../src/remote/updater.js");
+  for (const ok of ["https://melon.surf/x", "http://127.0.0.1:8098/a", "http://localhost", "http://localhost/a"]) assert.ok(isSecureFeedUrl(ok), ok);
+  for (const no of ["http://localhost.example.com/a", "http://127.0.0.1.example.com", "http://localhost@example.com", "http://localhost:1@example.com", "http://example.com"]) {
+    assert.equal(isSecureFeedUrl(no), false, no);
+  }
+});
+
 test("Melon versions order by Chromium version, then suffix (none < a < z < aa)", () => {
   const sorted = ["156.0.8078.47-aa", "156.0.8078.47-b", "155.9.9999.99", "156.0.8078.47", "156.0.8078.47-a", "156.0.8078.48"];
   sorted.sort(compareVersions);
@@ -79,6 +87,10 @@ test("a released runtime is returned only with a valid release signature", async
   await assert.rejects(() => releasedRuntime(v, "darwin", "arm64"), /incomplete/);
   served[`/v1/updates/melon-service/${v}?darwin/x64`] = { ...entry, url: "http://evil.example/x.tgz", sig: sign(v, "darwin", "x64") };
   await assert.rejects(() => releasedRuntime(v, "darwin", "x64"), /incomplete/, "only https downloads");
+
+  // A validly signed release is still refused when it isn't the version asked for.
+  served[`/v1/updates/melon-service/156.0.8078.48?linux/x64`] = { ...entry, sig: sign(v, "linux", "x64") };
+  await assert.rejects(() => releasedRuntime("156.0.8078.48", "linux", "x64"));
 
   assert.equal(await releasedRuntime("156.0.8078.99", "linux", "x64"), null, "unreleased version");
   assert.equal(await releasedRuntime("0.0.0-dev", "linux", "x64"), null, "dev versions are never looked up");

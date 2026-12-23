@@ -34,9 +34,14 @@ export interface IndexEntry {
 }
 
 /** The release-signing public key (Ed25519, raw base64url). Its private half stays offline with the maintainers.
- *  MELON_RELEASE_PUBKEY overrides it (a private fork's own key, or "" to test unsigned builds). */
+ *  MELON_RELEASE_PUBKEY overrides it (a private fork's or a test's own key; an empty value is ignored, so it can't turn
+ *  signature checks off). The desktop shells drop the override in release builds. */
 export const DEFAULT_RELEASE_PUBKEY = "X4pBbNhlyvgYtzdjDWs0MtItXlrACrDGPdeGZ_C7ndM";
-export const RELEASE_PUBKEY = process.env.MELON_RELEASE_PUBKEY ?? DEFAULT_RELEASE_PUBKEY;
+export const RELEASE_PUBKEY = process.env.MELON_RELEASE_PUBKEY || DEFAULT_RELEASE_PUBKEY;
+
+/** An address an update may come from: https, or plain http on this machine (a development feed). The host has to end
+ *  there, so `http://localhost.example.com` is not loopback. */
+export const isSecureFeedUrl = (u: string): boolean => /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?([/?#]|$)/.test(u);
 
 /**
  * Melon versions. Each product has its own MAJOR.MINOR.PATCH (Melon Server `0.9.0`); the Mac app puts the Chromium version

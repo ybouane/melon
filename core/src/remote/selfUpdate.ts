@@ -19,7 +19,7 @@ import { RpcError } from "@melon/rpc-protocol";
 import { CORE_VERSION } from "../version.js";
 import { isBun } from "../host-runtime.js";
 import { compareVersions, downloadRuntime, isReleaseVersion, latestRuntime, releasedRuntime, type ReleasedRuntime } from "./releases.js";
-import { installArtifact } from "./updater.js";
+import { installArtifact, isSecureFeedUrl } from "./updater.js";
 import { parseChannel, updateChannel } from "./channel.js";
 import { baseArch, flavorOf, flavoredArch } from "./target.js";
 
@@ -79,7 +79,7 @@ export interface InstalledRelease {
  */
 export async function installRelease(
   root: string,
-  o: { version?: string; channel?: string; feed?: string; onProgress?: (m: string) => void } = {},
+  o: { version?: string; channel?: string; feed?: string; notBelow?: string; onProgress?: (m: string) => void } = {},
 ): Promise<InstalledRelease> {
   const os = platform() === "win32" ? "windows" : platform();
   const log = o.onProgress ?? (() => {});
@@ -91,6 +91,8 @@ export async function installRelease(
   // release exists any more.
   if (!r && flavorOf(target) === "node") r = await find((target = baseArch(target)));
   if (!r) throw new RpcError("not_found", o.version ? `melon-service ${o.version} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
+  if (o.notBelow && isReleaseVersion(o.notBelow) && compareVersions(r.version, o.notBelow) < 0)
+    throw new RpcError("conflict", `melon-service ${r.version} is older than ${o.notBelow}; not installing it`);
   log(`downloading melon-service ${r.version} (${os}/${r.arch})`);
   let done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
   log("checking that it runs here");
@@ -141,7 +143,7 @@ export const selfUpdateEnabled = (): boolean => process.env.MELON_SELF_UPDATE !=
 /** Validate a client-supplied feed origin: https, or plain http on loopback (development). */
 const okFeed = (f: unknown): string | undefined => {
   if (typeof f !== "string" || !f) return undefined;
-  if (!/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(f)) throw new RpcError("invalid_params", "feed must be an https URL");
+  if (!isSecureFeedUrl(f)) throw new RpcError("invalid_params", "feed must be an https URL");
   return f.replace(/\/+$/, "");
 };
 
@@ -173,7 +175,8 @@ export function selfUpdate(
       if (latest && isReleaseVersion(CORE_VERSION) && compareVersions(CORE_VERSION, latest.version) >= 0)
         return { state: "current", version: CORE_VERSION, running: CORE_VERSION };
     }
-    const got = await installRelease(root, { version, channel, feed, onProgress: o.log });
+    // A client never takes a server back to an older release, whatever the feed it names answers.
+    const got = await installRelease(root, { version, channel, feed, notBelow: CORE_VERSION, onProgress: o.log });
     const busy = o.busy();
     if (a.managed === "foreground") return { state: "manual", version: got.version, running: CORE_VERSION };
     const bin = join(root, "current", "bin", "melon-service");

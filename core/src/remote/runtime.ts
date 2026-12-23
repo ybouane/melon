@@ -29,6 +29,7 @@ import { PortMapper, type PortMapState } from "./portmap.js";
 import { networkSignature } from "./routes.js";
 import { startRemoteServer, type RemoteServer } from "./server.js";
 import { QuickTunnel, wsBase, type TunnelStatus } from "./tunnel.js";
+import { isSecureFeedUrl } from "./updater.js";
 
 export interface ListenOptions {
   host?: string;
@@ -459,7 +460,7 @@ export class RemoteRuntime {
   async setCloudDiscovery(cloud: CloudDiscoveryConfig | null): Promise<string[]> {
     if (cloud) {
       if (typeof cloud.url !== "string" || typeof cloud.serverToken !== "string" || !cloud.serverToken) throw new RpcError("invalid_params", "cloud.url and cloud.serverToken required");
-      if (!/^https:\/\//.test(cloud.url) && !/^http:\/\/(127\.0\.0\.1|localhost)/.test(cloud.url)) throw new RpcError("invalid_params", "cloud url must be https");
+      if (!isSecureFeedUrl(cloud.url)) throw new RpcError("invalid_params", "cloud url must be https");
       const cfg: CloudDiscoveryConfig = {
         url: cloud.url,
         serverToken: cloud.serverToken,

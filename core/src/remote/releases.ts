@@ -10,7 +10,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync,
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { isReleaseVersion, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
+import { isReleaseVersion, isSecureFeedUrl, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
 
 export { compareVersions, isReleaseVersion, melonPart } from "./updater.js";
 
@@ -23,11 +23,8 @@ export interface ReleasedRuntime extends IndexEntry {
 /** Where releases are looked up: MELON_UPDATE_URL, else the Melon Cloud this build talks to. */
 export const releaseFeed = (): string | null => {
   const u = process.env.MELON_UPDATE_URL || process.env.MELON_CLOUD_URL || "";
-  return /^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?/.test(u) ? u.replace(/\/+$/, "") : null;
+  return isSecureFeedUrl(u) ? u.replace(/\/+$/, "") : null;
 };
-
-/** A release URL a host may download: https, or plain http on loopback (a development feed). */
-const okUrl = (u: string): boolean => /^https:\/\//.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u);
 
 async function lookup(path: string, os: string, arch: string, extra: Record<string, string> = {}, feedOverride?: string): Promise<ReleasedRuntime | null> {
   const feed = feedOverride ?? releaseFeed();
@@ -40,7 +37,7 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`release lookup failed (HTTP ${res.status})`);
   const r = (await res.json()) as Partial<ReleasedRuntime>;
-  if (!r.version || !r.url || !r.sha256 || !r.sig || !okUrl(r.url) || !/^[0-9a-f]{64}$/.test(r.sha256))
+  if (!r.version || !r.url || !r.sha256 || !r.sig || !isSecureFeedUrl(r.url) || !/^[0-9a-f]{64}$/.test(r.sha256))
     throw new Error("the release feed returned an incomplete entry");
   const entry: ReleasedRuntime = {
     version: r.version,
@@ -58,7 +55,13 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
 
 /** The runtime released with exactly `version` (what a client pins its hosts to). */
 export const releasedRuntime = (version: string, os: string, arch: string, feed?: string): Promise<ReleasedRuntime | null> =>
-  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch, {}, feed) : Promise.resolve(null);
+  isReleaseVersion(version)
+    ? lookup(encodeURIComponent(version), os, arch, {}, feed).then((r) => {
+        // Signed is not enough: an older release is signed too.
+        if (r && r.version !== version) throw new Error(`the release feed answered with ${r.version} when asked for ${version}`);
+        return r;
+      })
+    : Promise.resolve(null);
 
 /** The newest released runtime on a channel (`melon-service update --latest` on a headless host). */
 export const latestRuntime = (os: string, arch: string, channel = "stable", feed?: string): Promise<ReleasedRuntime | null> =>
