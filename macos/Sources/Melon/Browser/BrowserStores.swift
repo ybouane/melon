@@ -35,9 +35,15 @@ enum TestIsolation {
 
 /// Melon's app-data dir — bookmarks/history live here, not in any repo.
 enum AppPaths {
+    /// Unit tests run without `main.swift`, so nothing isolated them: one that forgot to name its own folder wrote over the
+    /// owner's open tabs. Under XCTest there is no way to reach the real folder.
+    private static let testFolder: URL? = NSClassFromString("XCTestCase") == nil ? nil
+        : FileManager.default.temporaryDirectory.appendingPathComponent("melon-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+
     static var support: URL {
         // MELON_APP_SUPPORT redirects every per-user store (tests/smoke runs must never touch real user data).
         let base = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? testFolder
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Melon", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -138,41 +144,17 @@ final class SessionStore: ObservableObject {
         pinnedOrderFile = directory.appendingPathComponent("pinned-order.json")
     }
 
-    func save(_ tabs: [SavedTab]) {
-        Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(tabs).write(to: file, options: .atomic) }
-    }
-    func load() -> [SavedTab] {
-        guard let data = try? Data(contentsOf: file),
-              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([SavedTab].self, from: data) }) else { return [] }
-        return list
-    }
-    func saveFolders(_ folders: [SavedFolder]) {
-        Log.attempt("save \(foldersFile.lastPathComponent)") { try JSONEncoder().encode(folders).write(to: foldersFile, options: .atomic) }
-    }
-    func loadFolders() -> [SavedFolder] {
-        guard let data = try? Data(contentsOf: foldersFile),
-              let list = Log.attempt("decode \(foldersFile.lastPathComponent)", { try JSONDecoder().decode([SavedFolder].self, from: data) }) else { return [] }
-        return list
-    }
+    func save(_ tabs: [SavedTab]) { StoreFile.save(tabs, to: file) }
+    func load() -> [SavedTab] { StoreFile.list(SavedTab.self, from: file) ?? [] }
+    func saveFolders(_ folders: [SavedFolder]) { StoreFile.save(folders, to: foldersFile) }
+    func loadFolders() -> [SavedFolder] { StoreFile.list(SavedFolder.self, from: foldersFile) ?? [] }
     /// The order of folders and tabs among their siblings in the Pinned section.
-    func savePinnedOrder(_ ids: [UUID]) {
-        Log.attempt("save \(pinnedOrderFile.lastPathComponent)") { try JSONEncoder().encode(ids.map(\.uuidString)).write(to: pinnedOrderFile, options: .atomic) }
-    }
-    func loadPinnedOrder() -> [UUID] {
-        guard let data = try? Data(contentsOf: pinnedOrderFile),
-              let list = Log.attempt("decode \(pinnedOrderFile.lastPathComponent)", { try JSONDecoder().decode([String].self, from: data) }) else { return [] }
-        return list.compactMap(UUID.init(uuidString:))
-    }
+    func savePinnedOrder(_ ids: [UUID]) { StoreFile.save(ids.map(\.uuidString), to: pinnedOrderFile) }
+    func loadPinnedOrder() -> [UUID] { (StoreFile.list(String.self, from: pinnedOrderFile) ?? []).compactMap(UUID.init(uuidString:)) }
     /// Per-split-group layout (sizes + axis), keyed by the group's splitId string, so a restored split
     /// comes back with the same pane sizes and orientation.
-    func saveSplits(_ m: [String: SavedSplitLayout]) {
-        Log.attempt("save \(splitsFile.lastPathComponent)") { try JSONEncoder().encode(m).write(to: splitsFile, options: .atomic) }
-    }
-    func loadSplits() -> [String: SavedSplitLayout] {
-        guard let data = try? Data(contentsOf: splitsFile),
-              let m = Log.attempt("decode \(splitsFile.lastPathComponent)", { try JSONDecoder().decode([String: SavedSplitLayout].self, from: data) }) else { return [:] }
-        return m
-    }
+    func saveSplits(_ m: [String: SavedSplitLayout]) { StoreFile.save(m, to: splitsFile) }
+    func loadSplits() -> [String: SavedSplitLayout] { StoreFile.value([String: SavedSplitLayout].self, from: splitsFile) ?? [:] }
 }
 
 /// Persisted browsing history. Deduped by URL (keeps most-recent visit on top), capped.
@@ -193,11 +175,13 @@ final class HistoryStore: ObservableObject {
     }
 
     /// Deleting history deletes what the omnibar learned from it too (OmniIntentStore).
-    func clear() { items = []; save(); OmniIntentStore.shared.clear() }
+    func clear() { items = []; save(); StoreFile.forgetCopies(of: file); OmniIntentStore.shared.clear() }
     /// `forgetIntent: false` for housekeeping that isn't the user deleting a visit (a placeholder entry replaced by the real one).
     func remove(_ entry: LinkEntry, forgetIntent: Bool = true) {
         items.removeAll { $0.id == entry.id }; save()
-        if forgetIntent { OmniIntentStore.shared.forget(urls: [entry.url]) }
+        guard forgetIntent else { return }
+        StoreFile.forgetCopies(of: file)   // deleted means deleted: not kept in the copy either
+        OmniIntentStore.shared.forget(urls: [entry.url])
     }
 
     /// Merge imported history (dedupe on URL: keep the newest visit time, the larger visit count and a
@@ -231,8 +215,7 @@ final class HistoryStore: ObservableObject {
     func recent(_ n: Int) -> [LinkEntry] { Array(items.prefix(n)) }
 
     private func load() {
-        guard let data = try? Data(contentsOf: file),
-              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
+        guard let list = StoreFile.list(LinkEntry.self, from: file) else { return }
         // Older versions stored Google favicon-service links; drop them so no page loads icons from there.
         items = list.map { e in
             var e = e
@@ -240,7 +223,7 @@ final class HistoryStore: ObservableObject {
             return e
         }
     }
-    private func save() { Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(items).write(to: file, options: .atomic) } }
+    private func save() { StoreFile.save(items, to: file) }
 }
 
 
