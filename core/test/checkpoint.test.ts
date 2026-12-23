@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -74,4 +74,33 @@ test("restoreTree undoes a turn: removes new files, restores edits and deletions
   await assert.rejects(stat(join(repo, "new.ts")));
   assert.equal(await readFile(join(repo, "ignored.log"), "utf8"), "mine");
   assert.equal(await diffSince(repo, before), "", "back to the checkpoint");
+});
+
+test("a snapshot that starts from the last one is the same as one that starts from nothing", async () => {
+  process.env.MELON_HOME = await mkdtemp(join(tmpdir(), "melon-home-"));
+  const repo = await mkdtemp(join(tmpdir(), "melon-ckpt-kept-"));
+  const g = (...a: string[]) => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
+  g("init", "-q");
+  await mkdir(join(repo, "d"));
+  await writeFile(join(repo, "a.txt"), "one\n");
+  await writeFile(join(repo, "d", "b.txt"), "two\n");
+  await writeFile(join(repo, "local.env"), "x\n");
+  const kept = join(process.env.MELON_HOME, "checkpoints", "index");
+  const both = async (what: string): Promise<void> => {
+    const warm = await snapshotTree(repo);
+    await rm(kept, { recursive: true, force: true });
+    assert.equal(warm, await snapshotTree(repo), what);
+  };
+  assert.ok(await snapshotTree(repo));
+  assert.equal((await readdir(kept)).length, 1, "it left its index");
+  await writeFile(join(repo, "a.txt"), "ONE\n"); // same size, same instant
+  await both("an edit");
+  await rm(join(repo, "d"), { recursive: true });
+  await writeFile(join(repo, "d"), "now a file\n");
+  await both("a folder that became a file");
+  await writeFile(join(repo, ".gitignore"), "local.env\n");
+  await both("a file ignored since");
+  // git cleaned up the objects the kept index names.
+  g("prune", "--expire=now");
+  await both("objects gone");
 });

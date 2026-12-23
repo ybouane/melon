@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultHome } from "../platform.js";
@@ -57,14 +57,58 @@ async function context(cwd: string): Promise<Ctx> {
   }
 }
 
-/** Tree id of the working tree right now (tracked + untracked, minus ignored), or null if `cwd` isn't a git repo. */
+const indexDir = (): string => join(process.env.MELON_HOME ?? defaultHome(), "checkpoints", "index");
+
+/** Copies an index with its time: git trusts a file's recorded size and time only when they are older than the index, so
+ *  a copy that looked newer would hide a change made in the same instant. */
+async function copyIndex(from: string, to: string): Promise<void> {
+  const { mtimeMs } = await stat(from);
+  await copyFile(from, to);
+  const t = Math.floor(mtimeMs) / 1000;
+  await utimes(to, t, t);
+}
+
+/**
+ * Tree id of the working tree right now (tracked + untracked, minus ignored), or null if `cwd` isn't a git repo.
+ *
+ * An index remembers each file's size and time, so git reads only the files that changed since it was written. Each
+ * snapshot leaves its own for the next one: from an empty index git read and hashed every file, twice a turn (seconds in
+ * a large repository). A kept index can name objects git has since cleaned up; then the snapshot starts from empty.
+ */
 export async function snapshotTree(cwd: string): Promise<string | null> {
   const dir = await mkdtemp(join(tmpdir(), "melon-ckpt-"));
   try {
     const c = await context(cwd);
-    const env = { ...c.env, GIT_INDEX_FILE: join(dir, "index") };
-    await git(c.top, ["add", "-A", "--", "."], env);
-    return (await git(c.top, ["write-tree"], env)).trim();
+    const index = join(dir, "index");
+    const env = { ...c.env, GIT_INDEX_FILE: index };
+    // `add` covers the folder it runs in, so an index is only for snapshots of the same one.
+    const kept = join(indexDir(), createHash("sha1").update(c.top).digest("hex").slice(0, 16));
+    const take = async (): Promise<string> => {
+      await git(c.top, ["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "add", "-A", "--", "."], env);
+      return (await git(c.top, ["write-tree"], env)).trim();
+    };
+    let tree: string | null = null;
+    try {
+      await copyIndex(kept, index);
+      // A file that has been ignored since is left out, as it would be from an empty index.
+      const ignored = (await git(c.top, ["ls-files", "-z", "-ci", "--exclude-standard"], env)).split("\0").filter(Boolean);
+      for (let i = 0; i < ignored.length; i += 500)
+        await git(c.top, ["update-index", "--force-remove", "--", ...ignored.slice(i, i + 500)], env);
+      tree = await take();
+    } catch {
+      await rm(index, { force: true });
+      await rm(index + ".lock", { force: true });
+    }
+    tree ??= await take();
+    try {
+      await mkdir(indexDir(), { recursive: true, mode: 0o700 });
+      const next = `${kept}.${process.pid}.${dir.slice(-6)}`;
+      await copyIndex(index, next);
+      await rename(next, kept);
+    } catch {
+      // the next snapshot is slower, not wrong
+    }
+    return tree;
   } catch {
     return null;
   } finally {
