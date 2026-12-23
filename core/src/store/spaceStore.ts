@@ -15,8 +15,11 @@ import {
   type Space,
   type SpaceId,
 } from "@melon/types";
+import { RpcError } from "@melon/rpc-protocol";
 import type { Config } from "../config.js";
 import { logUnlessMissing } from "../log.js";
+
+const isSpaceId = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_][\w.-]{0,127}$/.test(id);
 
 export class SpaceStore {
   constructor(private config: Config) {}
@@ -50,7 +53,9 @@ export class SpaceStore {
     await writeFile(marker, "1");
   }
 
+  /** The Space's folder. An id is one plain name: `../x`, or nothing, would name a folder that isn't a Space's. */
   private spaceDir(id: string): string {
+    if (!isSpaceId(id)) throw new RpcError("invalid_params", "invalid Space id");
     return join(this.config.spacesDir, id);
   }
 
@@ -64,6 +69,7 @@ export class SpaceStore {
     }
     const spaces: Space[] = [];
     for (const id of ids) {
+      if (!isSpaceId(id)) continue;
       const space = await this.getSpace(asSpaceId(id));
       if (space) spaces.push(space);
     }
