@@ -67,7 +67,7 @@ Example: a `bookmarksx` tool. The notes and tasks tools are the simplest referen
 7. Write `apps/browser-chrome/src/panes/BookmarksxPane.tsx`. Read params with `paneParams(props)`, call the Core with
    `useClient()`, subscribe with `useCoreEvent()`, and use the shared empty/error/skeleton components from
    `panes/WebPanes.tsx`. Follow [docs/TOOLS-DESIGN.md](../TOOLS-DESIGN.md).
-8. Register it in `PANE_COMPONENTS` (`apps/browser-chrome/src/panes/index.ts`).
+8. Register it in `PANE_COMPONENTS` (`apps/browser-chrome/src/panes/index.tsx`).
 9. Add the kind to `TOOL_KINDS` (`apps/browser-chrome/src/toolUrl.ts`) and a title to `TOOL_TITLE`
    (`apps/browser-chrome/src/SinglePane.tsx`). New URL params also go in `PARAM_KEYS` there and in
    `PaneParams`/`sanitizePaneParams` (`panes/util.ts`).

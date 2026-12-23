@@ -13,7 +13,7 @@ All tools live in one React + Vite app, `apps/browser-chrome/`:
 | `src/main.tsx` | Entry. Applies the theme, wraps everything in `ClientProvider` (RPC client) and `AppProvider` (Space state), then renders `SinglePane` for a tool URL or `App` (the full dev-host layout) otherwise. |
 | `src/SinglePane.tsx` | Renders one tool full-bleed. Reads the tool kind and query params, sets `document.title` and the Space accent (`--accent`). |
 | `src/toolUrl.ts` | `TOOL_KINDS`, `toolURL(kind, params)`, `currentTool()`. |
-| `src/panes/index.ts` | `PANE_COMPONENTS`: tool kind to React component. |
+| `src/panes/index.tsx` | `PANE_COMPONENTS`: tool kind to React component. |
 | `src/panes/*Pane.tsx` | The tools. Shared helpers in `panes/util.ts`, `panes/WebPanes.tsx` (empty/error/skeleton components), `nativeMenu.ts`. |
 | `src/store.tsx` | `useApp()`: Spaces, active Space, `openTab`. |
 | `packages/layout/src/model.ts` | `PANE`, the list of pane kinds (the type `PaneKind`). |

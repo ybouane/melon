@@ -9,6 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
@@ -96,7 +97,7 @@ class FakeRuntime implements ProviderRuntime {
 
 // ── the test Core ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const root = mkdtempSync(join("/Volumes/ExternalSSD/tmp", "mcpt-"));
+const root = mkdtempSync(join(tmpdir(), "mcpt-"));
 const home = join(root, "home");
 const sock = join(root, "c.sock");
 let ctx: CoreContext;
