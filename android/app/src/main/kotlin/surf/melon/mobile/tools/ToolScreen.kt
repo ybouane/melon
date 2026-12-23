@@ -1,0 +1,145 @@
+package surf.melon.mobile.tools
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FilterNone
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.Serializable
+import surf.melon.mobile.core.AppState
+import surf.melon.mobile.core.Melon
+import surf.melon.mobile.core.RouteState
+import surf.melon.mobile.core.params
+import surf.melon.mobile.tools.agent.AgentTool
+import surf.melon.mobile.tools.files.FilesTool
+import surf.melon.mobile.tools.git.GitTool
+import surf.melon.mobile.tools.terminal.TerminalTool
+import surf.melon.mobile.notes.NotesScreen
+import surf.melon.mobile.ui.StateView
+
+@Serializable
+data class ToolState(
+    val exists: Boolean,
+    val kind: String,
+    val title: String,
+    val spaceId: String,
+    val computer: String,
+    val ready: Boolean,
+    val state: Message? = null,
+    val banner: String? = null,
+    val reconnecting: Boolean,
+    val editorPath: String? = null,
+) {
+    @Serializable
+    data class Message(val symbol: String, val title: String, val message: String? = null, val progress: Boolean = false, val action: String? = null, val actionTitle: String? = null)
+}
+
+/** A synced Space's tool tab, full screen with its own top bar (iOS's ToolScreen and ToolShell). */
+@Composable
+fun ToolScreen(app: AppState, route: RouteState) {
+    val tabId = route.tabId ?: return
+    val tool = Melon.topic<ToolState>("tool", params("tabId" to tabId)) ?: return
+    if (tool.ready) {
+        when (tool.kind) {
+            "agents" -> AgentTool(app, tabId, tool)
+            "terminal" -> TerminalTool(app, tabId, tool)
+            "files", "editor" -> FilesTool(app, tabId, tool)
+            "git" -> GitTool(app, tabId, tool)
+            "notes" -> NotesScreen(app, tool.spaceId)
+        }
+        return
+    }
+    ToolScaffold(app, tool) {
+        val state = tool.state ?: return@ToolScaffold
+        StateView(state.symbol, state.title, state.message, state.progress, state.actionTitle) {
+            when (state.action) {
+                "retry" -> Melon.send("tool.retry", params("tabId" to tabId))
+                "spaces" -> Melon.send("app.drawer", params("on" to true))
+                "settings" -> Melon.send("app.sheet", params("kind" to "settings"))
+                "pair" -> Melon.send("app.sheet", params("kind" to "pair"))
+            }
+        }
+    }
+}
+
+/** The Spaces button every tool's bar carries: one tap opens the drawer, two a new tab on this device. */
+@Composable
+fun SpacesButton() {
+    Box(
+        Modifier.padding(horizontal = 4.dp).size(44.dp).clip(CircleShape)
+            .combinedClickable(onDoubleClick = { Melon.send("app.quickTab") }, onClick = { Melon.send("app.drawer", params("on" to true)) })
+            .semantics { contentDescription = "Spaces and tabs" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Outlined.FilterNone, null) }
+}
+
+/**
+ * The frame of a tool's screen: title, the Spaces button (or [navigation], for a pushed page), [actions], and the
+ * banner when the connection has dropped.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolScaffold(
+    app: AppState,
+    tool: ToolState,
+    title: String = tool.title,
+    navigation: @Composable () -> Unit = { SpacesButton() },
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = navigation,
+                actions = actions,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+        bottomBar = bottomBar,
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            tool.banner?.let { text ->
+                Surface(
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp).clip(CircleShape)
+                        .clickable { Melon.send("tool.retry", params("tabId" to (app.route?.tabId ?: ""))) },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape,
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (tool.reconnecting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.WifiOff, null, Modifier.size(16.dp))
+                        Text(text, Modifier.padding(start = 8.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+            content()
+        }
+    }
+}

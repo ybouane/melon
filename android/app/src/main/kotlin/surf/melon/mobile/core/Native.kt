@@ -1,4 +1,4 @@
-package surf.melon.mobile
+package surf.melon.mobile.core
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -10,22 +10,22 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
-/** The Swift library (MelonKit behind CBridge) and the sockets it borrows from OkHttp. */
+/** The Swift library (MelonKit and the app's models behind CBridge) and the sockets it borrows from OkHttp. */
 object Native {
     init { System.loadLibrary("MelonAndroid") }
 
     /** Call once, on the UI thread: Swift's MainActor runs there. */
-    external fun start(filesDir: String)
-    external fun command(json: ByteArray)
+    external fun start(options: String)
+    external fun command(kind: Int, id: Int, name: String, payload: ByteArray)
     external fun socketOpened(id: Int)
     external fun socketFailed(id: Int, message: String)
     external fun socketData(id: Int, data: ByteArray, text: Boolean)
     external fun socketClosed(id: Int, code: Int, reason: String)
 
     /** Events arrive on the UI thread (they're emitted from the MainActor). */
-    var listener: ((String, ByteArray) -> Unit)? = null
+    @JvmStatic fun onEvent(kind: Int, id: Int, name: String, payload: ByteArray) = Melon.receive(kind, id, name, payload)
 
-    @JvmStatic fun onEvent(kind: String, payload: ByteArray) { listener?.invoke(kind, payload) }
+    @JvmStatic fun onSync(name: String, payload: ByteArray): ByteArray? = Host.sync(name, payload)
 
     private val client = OkHttpClient()
     private val sockets = ConcurrentHashMap<Int, WebSocket>()

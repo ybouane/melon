@@ -13,7 +13,7 @@ export SWIFTLY_HOME_DIR="$HOME/.swiftly" SWIFTLY_BIN_DIR="$HOME/.swiftly/bin" ME
 CONFIG="${CONFIG:-release}"
 
 "$SWIFTLY_BIN_DIR/swiftly" run swift build --package-path "$DIR/native" --swift-sdk "$SDK_NAME" \
-  --triple "$ARCH-unknown-linux-android28" -c "$CONFIG" --scratch-path "$SCRATCH" "+$SWIFT_VERSION"
+  --triple "$ARCH-unknown-linux-android28" -c "$CONFIG" --scratch-path "$SCRATCH" ${SWIFT_FLAGS:-} "+$SWIFT_VERSION"
 
 LIB="$(find "$SCRATCH/out/Products" -maxdepth 2 -name libMelonAndroid.so -ipath "*$CONFIG-android*$ARCH*" | head -1)"
 [ -n "$LIB" ] || { echo "libMelonAndroid.so not found" >&2; exit 1; }

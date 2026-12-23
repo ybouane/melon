@@ -1,38 +1,77 @@
 package surf.melon.mobile
 
+import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
-import android.system.Os
-import android.util.Log
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import surf.melon.mobile.app.Root
+import surf.melon.mobile.core.Host
+import surf.melon.mobile.core.Melon
+import surf.melon.mobile.core.Native
+import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.MelonTheme
 
-/** The trial app: pair with a Melon Server, stream a terminal and an agent conversation. */
-class MainActivity : ComponentActivity() {
+/** The one activity. FragmentActivity because the biometric prompt needs one. */
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Demo and test switches, as the iPhone app reads them from its environment.
-        intent.extras?.keySet()?.filter { it.startsWith("MELON_") }?.forEach { Os.setenv(it, intent.extras?.get(it).toString(), true) }
+        Host.activity = this
         if (!started) {
             started = true
-            Native.start(filesDir.absolutePath)
-            Native.listener = { kind, payload -> state.receive(kind, payload) }
-            intent.getStringExtra("link")?.let { state.link = it; state.autoRun = intent.getStringExtra("run"); state.autoInput = intent.getStringExtra("input"); state.pair() }
-            if (intent.getStringExtra("run") == "demoAgent") state.demoAgent()
+            start()
         }
-        Log.i("MelonTrial", "up")
-        setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) { Trial(state) }
-        }
+        Melon.send("app.system", params("on" to dark(resources.configuration)))
+        handle(intent)
+        setContent { MelonTheme { Root() } }
     }
 
-    companion object {
-        private var started = false
-        val state = TrialState()
+    private fun start() {
+        Host.context = applicationContext
+        installHosts(applicationContext)
+        // Demo and test switches, as the iPhone app reads them from its environment (debug builds only).
+        val env = if (BuildConfig.DEBUG) intent.extras?.keySet().orEmpty().filter { it.startsWith("MELON_") }
+            .associateWith { intent.extras?.getString(it).orEmpty() } else emptyMap()
+        Native.start(
+            params(
+                "filesDir" to filesDir.absolutePath, "cacheDir" to cacheDir.absolutePath, "env" to env,
+                "tablet" to (resources.configuration.smallestScreenWidthDp >= 600), "dark" to dark(resources.configuration),
+            ).toString(),
+        )
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) = Melon.send("app.foreground")
+            override fun onStop(owner: LifecycleOwner) = Melon.send("app.background")
+        })
     }
+
+    private fun dark(config: Configuration) = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        Melon.send("app.system", params("on" to dark(newConfig)))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /** Links from other apps, and pairing links. */
+    private fun handle(intent: Intent) {
+        val url = intent.dataString ?: return
+        if (intent.action == Intent.ACTION_VIEW) Melon.send("app.openURL", params("url" to url))
+        intent.data = null
+    }
+
+    override fun onDestroy() {
+        if (Host.activity === this) Host.activity = null
+        super.onDestroy()
+    }
+
+    private companion object { var started = false }
 }

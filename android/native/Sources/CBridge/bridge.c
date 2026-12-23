@@ -1,4 +1,4 @@
-// JNI for surf.melon.mobile.Native, and the main-queue drain. The Swift entry points are plain C functions.
+// JNI for surf.melon.mobile.core.Native, and the main-queue drain. The Swift entry points are plain C functions.
 #include <android/looper.h>
 #include <jni.h>
 #include <stdlib.h>
@@ -7,7 +7,7 @@
 #include "CBridge.h"
 
 extern void melon_start(const char *files_dir);
-extern void melon_command(const uint8_t *json, int32_t length);
+extern void melon_command(int32_t kind, int32_t id, const char *name, const uint8_t *bytes, int32_t length);
 extern void melon_socket_opened(int32_t id);
 extern void melon_socket_failed(int32_t id, const char *message);
 extern void melon_socket_data(int32_t id, const uint8_t *bytes, int32_t length, bool text);
@@ -15,20 +15,21 @@ extern void melon_socket_closed(int32_t id, int32_t code, const char *reason);
 
 static JavaVM *vm;
 static jclass native_class;
-static jmethodID on_event, socket_open, socket_send, socket_shut;
+static jmethodID on_event, on_sync, socket_open, socket_send, socket_shut;
 
 jint JNI_OnLoad(JavaVM *jvm, void *reserved) {
   vm = jvm;
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
-  jclass local = (*env)->FindClass(env, "surf/melon/mobile/Native");
+  jclass local = (*env)->FindClass(env, "surf/melon/mobile/core/Native");
   if (!local) return JNI_ERR;
   native_class = (*env)->NewGlobalRef(env, local);
-  on_event = (*env)->GetStaticMethodID(env, native_class, "onEvent", "(Ljava/lang/String;[B)V");
+  on_event = (*env)->GetStaticMethodID(env, native_class, "onEvent", "(IILjava/lang/String;[B)V");
+  on_sync = (*env)->GetStaticMethodID(env, native_class, "onSync", "(Ljava/lang/String;[B)[B");
   socket_open = (*env)->GetStaticMethodID(env, native_class, "socketOpen", "(ILjava/lang/String;Ljava/lang/String;I)V");
   socket_send = (*env)->GetStaticMethodID(env, native_class, "socketSend", "(I[B)Z");
   socket_shut = (*env)->GetStaticMethodID(env, native_class, "socketShut", "(IILjava/lang/String;)V");
-  return on_event && socket_open && socket_send && socket_shut ? JNI_VERSION_1_6 : JNI_ERR;
+  return on_event && on_sync && socket_open && socket_send && socket_shut ? JNI_VERSION_1_6 : JNI_ERR;
 }
 
 static JNIEnv *jni(void) {
@@ -47,14 +48,34 @@ static void clear_exception(JNIEnv *env) {
   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionDescribe(env); (*env)->ExceptionClear(env); }
 }
 
-void melon_host_event(const char *kind, const uint8_t *bytes, int32_t length) {
+void melon_host_event(int32_t kind, int32_t id, const char *name, const uint8_t *bytes, int32_t length) {
   JNIEnv *env = jni();
-  jstring k = (*env)->NewStringUTF(env, kind);
+  jstring n = (*env)->NewStringUTF(env, name);
   jbyteArray b = bytes_of(env, bytes, length);
-  (*env)->CallStaticVoidMethod(env, native_class, on_event, k, b);
+  (*env)->CallStaticVoidMethod(env, native_class, on_event, kind, id, n, b);
   clear_exception(env);
-  (*env)->DeleteLocalRef(env, k);
+  (*env)->DeleteLocalRef(env, n);
   (*env)->DeleteLocalRef(env, b);
+}
+
+uint8_t *melon_host_sync(const char *name, const uint8_t *bytes, int32_t length, int32_t *out_length) {
+  JNIEnv *env = jni();
+  jstring n = (*env)->NewStringUTF(env, name);
+  jbyteArray b = bytes_of(env, bytes, length);
+  jbyteArray answer = (jbyteArray)(*env)->CallStaticObjectMethod(env, native_class, on_sync, n, b);
+  clear_exception(env);
+  uint8_t *out = NULL;
+  *out_length = 0;
+  if (answer) {
+    jsize count = (*env)->GetArrayLength(env, answer);
+    out = malloc(count ? count : 1);
+    (*env)->GetByteArrayRegion(env, answer, 0, count, (jbyte *)out);
+    *out_length = count;
+    (*env)->DeleteLocalRef(env, answer);
+  }
+  (*env)->DeleteLocalRef(env, n);
+  (*env)->DeleteLocalRef(env, b);
+  return out;
 }
 
 void melon_host_socket_open(int32_t id, const char *url, const char *protocol, int32_t timeout_ms) {
@@ -109,7 +130,7 @@ static char *copy_string(JNIEnv *env, jstring s) {
   return copy;
 }
 
-#define JNI(name) Java_surf_melon_mobile_Native_##name
+#define JNI(name) Java_surf_melon_mobile_core_Native_##name
 
 JNIEXPORT void JNICALL JNI(start)(JNIEnv *env, jclass c, jstring files_dir) {
   char *dir = copy_string(env, files_dir);
@@ -117,11 +138,13 @@ JNIEXPORT void JNICALL JNI(start)(JNIEnv *env, jclass c, jstring files_dir) {
   free(dir);
 }
 
-JNIEXPORT void JNICALL JNI(command)(JNIEnv *env, jclass c, jbyteArray json) {
-  jsize length = (*env)->GetArrayLength(env, json);
-  jbyte *bytes = (*env)->GetByteArrayElements(env, json, NULL);
-  melon_command((const uint8_t *)bytes, length);
-  (*env)->ReleaseByteArrayElements(env, json, bytes, JNI_ABORT);
+JNIEXPORT void JNICALL JNI(command)(JNIEnv *env, jclass c, jint kind, jint id, jstring name, jbyteArray payload) {
+  char *n = copy_string(env, name);
+  jsize length = (*env)->GetArrayLength(env, payload);
+  jbyte *bytes = (*env)->GetByteArrayElements(env, payload, NULL);
+  melon_command(kind, id, n, (const uint8_t *)bytes, length);
+  (*env)->ReleaseByteArrayElements(env, payload, bytes, JNI_ABORT);
+  free(n);
 }
 
 JNIEXPORT void JNICALL JNI(socketOpened)(JNIEnv *env, jclass c, jint id) { melon_socket_opened(id); }
