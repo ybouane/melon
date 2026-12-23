@@ -213,6 +213,7 @@
 #include "melon/embedder/melon_logo_data.h"   // embedded Melon logo for chrome:// page branding
 #include "melon/embedder/melon_stub_browser_window.h"
 #include "melon/embedder/melon_webapps.h"
+#include "melon/embedder/melon_webstore_request.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/focused_node_details.h"
@@ -3853,12 +3854,7 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
 
   // Is `url` a Chrome Web Store page we should hook? (the new store host; the legacy host kept too).
   static bool IsWebStoreURL(const GURL& url) {
-    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
-      return false;
-    }
-    const std::string_view host = url.host();
-    return host == "chromewebstore.google.com" ||
-           host == "chrome.google.com";  // legacy /webstore path.
+    return url.is_valid() && IsWebStorePage(url.scheme(), url.host(), url.path());
   }
 
   void DocumentOnLoadCompletedInPrimaryMainFrame() override {
@@ -3907,30 +3903,23 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     if (!wc) {
       return;
     }
+    content::RenderFrameHost* main = wc->GetPrimaryMainFrame();
+    if (!main) {
+      return;
+    }
+    // Any page can set such a title: melon_webstore_request.h says which ones count.
+    const GURL& url = main->GetLastCommittedURL();
     const std::u16string title = wc->GetTitle();
-    constexpr std::u16string_view kInstall = u"__MELON_INSTALL__";
-    constexpr std::u16string_view kRemove = u"__MELON_REMOVE__";
-    std::u16string_view t(title);
-    bool remove = false;
-    std::string id;
-    if (t.size() > kInstall.size() && t.substr(0, kInstall.size()) == kInstall) {
-      id = base::UTF16ToUTF8(title.substr(kInstall.size()));
-    } else if (t.size() > kRemove.size() && t.substr(0, kRemove.size()) == kRemove) {
-      id = base::UTF16ToUTF8(title.substr(kRemove.size()));
-      remove = true;
-    } else {
+    const std::optional<WebStoreRequest> request = WebStoreRequestFromTitle(
+        title, url.scheme(), url.host(), url.path(), main->HasTransientUserActivation());
+    if (!request) {
       return;
     }
-    // Extension ids are 32 lowercase a–p chars; validate defensively before acting.
-    if (!IsValidExtensionId(id)) {
-      NSLog(@"[MelonEngine] WEBSTORE: ignoring malformed id from page sentinel ('%s')", id.c_str());
-      return;
-    }
-    NSLog(@"[MelonEngine] WEBSTORE bridge: page requested %s of %s", remove ? "REMOVE" : "install",
-          id.c_str());
-    auto& cb = remove ? on_remove_ : on_install_;
+    NSLog(@"[MelonEngine] WEBSTORE bridge: page requested %s of %s", request->remove ? "REMOVE" : "install",
+          request->id.c_str());
+    auto& cb = request->remove ? on_remove_ : on_install_;
     if (cb) {
-      cb.Run(base::SysUTF8ToNSString(id));
+      cb.Run(base::SysUTF8ToNSString(request->id));
     }
   }
 
@@ -3971,18 +3960,6 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     return *kOverride;
   }
 
-  static bool IsValidExtensionId(const std::string& id) {
-    if (id.size() != 32) {
-      return false;
-    }
-    for (char c : id) {
-      if (c < 'a' || c > 'p') {
-        return false;
-      }
-    }
-    return true;
-  }
-
   void MaybeInject() {
     content::WebContents* wc = web_contents();
     if (!wc) {
@@ -3998,7 +3975,7 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
     }
     // Tell the injected script whether the extension on this detail page is already installed, so its
     // button reads "Remove extension" (click → uninstall) instead of "Add to Melon" (click → install).
-    std::string detailId = ExtensionIdFromStoreURL(committed);
+    std::string detailId = ExtensionIdInStorePath(committed.path());
     bool installed = !detailId.empty() && is_installed_ && is_installed_.Run(detailId);
     std::u16string prelude =
         base::UTF8ToUTF16(std::string("window.__melonExtInstalled=") + (installed ? "true" : "false") + ";");
@@ -4159,22 +4136,6 @@ class MelonWebStoreInstallObserver : public content::WebContentsObserver {
   // separately on the blink side and never flow through this content API, so there is no collision:
   // ISOLATED_WORLD_ID_CONTENT_END (the first embedder slot) is the correct, safe choice.
   static constexpr int32_t kMelonWebStoreWorldId = content::ISOLATED_WORLD_ID_CONTENT_END;  // == 1
-
-  // Parse the 32-char [a-p] extension id from a /detail/<name>/<id> store URL (else "").
-  static std::string ExtensionIdFromStoreURL(const GURL& url) {
-    const std::string path{std::string(url.path())};
-    // Find a 32-run of [a-p].
-    int run = 0; size_t start = 0;
-    for (size_t i = 0; i < path.size(); ++i) {
-      char c = path[i];
-      if (c >= 'a' && c <= 'p') { if (run == 0) start = i; ++run; if (run == 32) {
-        // Must be bounded by non-[a-p] (avoid catching a longer run's middle).
-        bool endOk = (i + 1 >= path.size()) || !(path[i+1] >= 'a' && path[i+1] <= 'p');
-        if (endOk) return path.substr(start, 32);
-      } } else { run = 0; }
-    }
-    return std::string();
-  }
 
   base::RepeatingCallback<void(NSString*)> on_install_;
   base::RepeatingCallback<void(NSString*)> on_remove_;

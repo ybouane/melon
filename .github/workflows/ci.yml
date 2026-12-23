@@ -27,6 +27,8 @@ jobs:
         run: pnpm lint
       - name: Format check
         run: pnpm format:check
+      - name: Web Store request rules (engine)
+        run: tooling/test-webstore-request.sh
       - name: Build workspace packages
         run: pnpm build:packages
       - name: Shell model tests

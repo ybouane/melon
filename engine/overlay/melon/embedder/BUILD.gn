@@ -49,6 +49,7 @@ source_set("melon_embedder") {
     "melon_url_loader_factory.cc",
     "melon_settings_brand.h",
     "melon_url_loader_factory.h",
+    "melon_webstore_request.h",
   ]
   if (is_win) {
     sources += [

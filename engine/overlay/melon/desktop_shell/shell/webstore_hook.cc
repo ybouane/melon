@@ -1,5 +1,6 @@
 #include "melon/desktop_shell/shell/webstore_hook.h"
 
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -14,6 +15,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "melon/desktop_shell/shell/webstore_script.h"
+#include "melon/embedder/melon_webstore_request.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "url/gurl.h"
 
@@ -25,47 +27,7 @@ namespace {
 constexpr int32_t kWorldId = content::ISOLATED_WORLD_ID_CONTENT_END;
 
 bool IsWebStoreURL(const GURL& url) {
-  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
-    return false;
-  }
-  const std::string_view host = url.host();
-  return host == "chromewebstore.google.com" || host == "chrome.google.com";
-}
-
-bool IsValidExtensionId(const std::string& id) {
-  if (id.size() != 32) {
-    return false;
-  }
-  for (char c : id) {
-    if (c < 'a' || c > 'p') {
-      return false;
-    }
-  }
-  return true;
-}
-
-// The 32-letter [a-p] extension id in a /detail/<name>/<id> address, or "".
-std::string ExtensionIdFromStoreURL(const GURL& url) {
-  const std::string path(url.path());
-  size_t run = 0;
-  size_t start = 0;
-  for (size_t i = 0; i < path.size(); ++i) {
-    const char c = path[i];
-    if (c >= 'a' && c <= 'p') {
-      if (run == 0) {
-        start = i;
-      }
-      if (++run == 32) {
-        const bool end_ok = i + 1 >= path.size() || !(path[i + 1] >= 'a' && path[i + 1] <= 'p');
-        if (end_ok) {
-          return path.substr(start, 32);
-        }
-      }
-    } else {
-      run = 0;
-    }
-  }
-  return std::string();
+  return url.is_valid() && IsWebStorePage(url.scheme(), url.host(), url.path());
 }
 
 // A UA override that advertises the "Google Chrome" brand (UA string, Sec-CH-UA and navigator.userAgentData), which is
@@ -152,26 +114,21 @@ void WebStoreHook::TitleWasSet(content::NavigationEntry* entry) {
   if (!wc) {
     return;
   }
+  content::RenderFrameHost* main = wc->GetPrimaryMainFrame();
+  if (!main) {
+    return;
+  }
+  // Any page can set such a title: melon_webstore_request.h says which ones count.
+  const GURL& url = main->GetLastCommittedURL();
   const std::u16string title = wc->GetTitle();
-  constexpr std::u16string_view kInstall = u"__MELON_INSTALL__";
-  constexpr std::u16string_view kRemove = u"__MELON_REMOVE__";
-  const std::u16string_view t(title);
-  bool remove = false;
-  std::string id;
-  if (t.size() > kInstall.size() && t.substr(0, kInstall.size()) == kInstall) {
-    id = base::UTF16ToUTF8(title.substr(kInstall.size()));
-  } else if (t.size() > kRemove.size() && t.substr(0, kRemove.size()) == kRemove) {
-    id = base::UTF16ToUTF8(title.substr(kRemove.size()));
-    remove = true;
-  } else {
+  const std::optional<WebStoreRequest> request = WebStoreRequestFromTitle(
+      title, url.scheme(), url.host(), url.path(), main->HasTransientUserActivation());
+  if (!request) {
     return;
   }
-  if (!IsValidExtensionId(id)) {
-    return;
-  }
-  auto& cb = remove ? on_remove_ : on_install_;
+  auto& cb = request->remove ? on_remove_ : on_install_;
   if (cb) {
-    cb.Run(id);
+    cb.Run(request->id);
   }
 }
 
@@ -190,7 +147,7 @@ void WebStoreHook::MaybeInject() {
   }
   // Whether the extension on this page is installed: the button reads "Remove extension" (click uninstalls) or
   // "Add to Melon" (click installs).
-  const std::string id = ExtensionIdFromStoreURL(committed);
+  const std::string id = ExtensionIdInStorePath(committed.path());
   const bool installed = !id.empty() && is_installed_ && is_installed_.Run(id);
   main->ExecuteJavaScriptInIsolatedWorld(
       base::UTF8ToUTF16(std::string("window.__melonExtInstalled=") + (installed ? "true" : "false") + ";"),
