@@ -216,7 +216,7 @@ enum StartPage {
     static func recentSites(limit: Int) -> [Site] {
         var seen = Set<String>()
         var out: [Site] = []
-        for e in HistoryStore().items.sorted(by: { $0.date > $1.date }) {
+        for e in HistoryStore.shared.items.sorted(by: { $0.date > $1.date }) {
             guard let u = URL(string: e.url), u.scheme == "http" || u.scheme == "https", var host = u.host, !host.isEmpty else { continue }
             if host.hasPrefix("www.") { host.removeFirst(4) }
             guard seen.insert(host).inserted else { continue }

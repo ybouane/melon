@@ -27,6 +27,8 @@ final class CloudSync: ObservableObject {
 
     enum Status: Equatable { case off, syncing, synced(Date), offline, failed(String), locked }
     @Published private(set) var status: Status = .off
+    /// Deletions from another device waiting for the person's answer (0: none).
+    @Published private(set) var heldDeletes = 0
     @Published var enabled: Bool = AppDefaults.store.object(forKey: "melon.cloud.syncEnabled") as? Bool ?? true {
         didSet { AppDefaults.store.set(enabled, forKey: "melon.cloud.syncEnabled"); accountChanged() }
     }
@@ -85,6 +87,28 @@ final class CloudSync: ObservableObject {
         /// Tool tabs and splits this installation has had on screen. Only one of these can have been closed here: a new or
         /// restored install lacks records its device id wrote earlier, and that is no deletion.
         var held: Set<String>? = nil
+        /// Deletions no key holder vouched for, not yet applied: a few are at the end of the pull, a mass of them waits
+        /// for the person.
+        var heldDeletes: [String: HeldDelete]? = nil
+        /// `heldDeletes` is large enough that the person is being asked.
+        var holding: Bool? = nil
+        /// Writes the service refused for now (clock, quota): queued again, with a new clock, at the next round.
+        var refused: [String: Refused]? = nil
+    }
+    struct HeldDelete: Codable, Equatable { var hlc: String; var deviceId: String }
+    struct Refused: Codable, Equatable { var data: String?; var hlc: String; var error: String }
+    /// What a mass deletion is measured over, and when it is one.
+    nonisolated static let guardedCollections: Set<String> = ["tabs", "folders", "spaces", "tooltabs", "passwords", "extensions"]
+    nonisolated static func isMassDeletion(held: Int, live: Int) -> Bool { held > 20 && Double(held) > Double(live) * 0.3 }
+    /// In bytes: what still seals within the service's limit per record (`Vault.padMax`).
+    nonisolated static let maxRecordBytes = Vault.padMax
+    nonisolated static let maxPushBytes = 1_500_000
+    /// How far ahead of our own time another device's clock may move ours.
+    nonisolated static let maxAheadMs: Int64 = 24 * 60 * 60 * 1000
+    /// A web address another device may send into a tab or the history.
+    nonisolated static func isSyncableURL(_ s: String) -> Bool {
+        let t = s.lowercased()
+        return t.hasPrefix("https://") || t.hasPrefix("http://") || t == "about:blank" || t == "melon://start"
     }
     struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
     /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
@@ -93,6 +117,11 @@ final class CloudSync: ObservableObject {
 
     private func load() {
         if let d = try? Data(contentsOf: stateFile), let s = try? JSONDecoder().decode(SyncState.self, from: d) { state = s }
+        publishHeld()
+    }
+    private func publishHeld() {
+        let n = state.holding == true ? state.heldDeletes?.count ?? 0 : 0
+        if heldDeletes != n { heldDeletes = n }
     }
     private func save() {
         try? FileManager.default.createDirectory(at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -143,7 +172,7 @@ final class CloudSync: ObservableObject {
             stopLive(); poll?.invalidate(); poll = nil
             if session == nil, state.accountId != nil {   // signed out: forget the account's sync state and keyring
                 CloudVault.shared.accountChanged(signedOutOf: state.accountId)
-                state = SyncState(); save()
+                state = SyncState(); save(); publishHeld()
             }
             status = .off
             Task { await updateCloudSession() }       // the Core stops cloud discovery and publishing
@@ -152,6 +181,7 @@ final class CloudSync: ObservableObject {
         if state.accountId != session.accountId {
             CloudVault.shared.accountChanged(signedOutOf: state.accountId)
             state = SyncState(); state.accountId = session.accountId; save()           // a different account starts fresh
+            publishHeld()
         }
         if poll == nil {
             poll = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor in self?.syncSoon() } }
@@ -177,6 +207,7 @@ final class CloudSync: ObservableObject {
             switch try await CloudVault.shared.gate() {
             case .locked:
                 status = .locked
+                CloudVault.shared.offerSetup()     // does nothing unless an account that had a vault has none now
                 return
             case .legacy:
                 // No vault yet: merge what the cloud still has readable (from before end-to-end encryption, incl. passwords
@@ -194,13 +225,20 @@ final class CloudSync: ObservableObject {
                 state.rebasePull = nil
                 save()
             }
+            requeueRefused()
             scan()
             try await push()
             try await pull()
             reencryptOldEpochs()
             if !state.outbox.isEmpty { try await push() }
             try await syncShares()
-            status = .synced(Date())
+            if let refused = state.refused, !refused.isEmpty {
+                status = .failed(refused.values.contains { $0.error == "quota_exceeded" }
+                    ? "your Melon Cloud storage is full, so some changes aren't synced."
+                    : "some changes aren't synced. Check this Mac's date and time.")
+            } else {
+                status = .synced(Date())
+            }
         } catch let e as CloudError where e.code == "encryption_required" {
             CloudVault.shared.recheck()    // re-check the vault next round
             status = .failed(e.localizedDescription)
@@ -222,11 +260,21 @@ final class CloudSync: ObservableObject {
     private func push() async throws {
         guard let keyring else { return }                  // never without the key (nothing leaves this Mac readable)
         while !state.outbox.isEmpty {
-            let batch = Array(state.outbox.prefix(500))
-            let ops: [[String: Any]] = try batch.map { key, rec in
+            var batch: [(key: String, value: Rec)] = []
+            var ops: [[String: Any]] = []
+            var bytes = 0
+            for (key, rec) in state.outbox {
                 let (col, id) = Self.split(key)
-                return ["collection": col, "id": id, "hlc": rec.hlc,
-                        "data": try VaultLogic.outgoing(keyring, collection: col, id: id, data: rec.data)]
+                let data = try VaultLogic.outgoing(keyring, collection: col, id: id, data: rec.data)
+                var op: [String: Any] = ["collection": col, "id": id, "hlc": rec.hlc, "data": data]
+                if let proof = Vault.recordProof(keyring, collection: col, id: id, hlc: rec.hlc,
+                                                 data: data is NSNull ? .null : VaultLogic.json(data) ?? .null) {
+                    op["proof"] = ["e": proof.e, "m": proof.m] as [String: Any]
+                }
+                bytes += SafeJSON.data(op)?.count ?? 0
+                if !batch.isEmpty, bytes > Self.maxPushBytes || batch.count >= 500 { break }
+                batch.append((key, rec))
+                ops.append(op)
             }
             let r = try await CloudClient.shared.json("POST", "/v1/sync/push", body: ["ops": ops], auth: true)
             var incoming: [[String: Any]] = []
@@ -236,6 +284,15 @@ final class CloudSync: ObservableObject {
                 let key = "\(col)/\(id)"
                 let sent = batch.first { $0.key == key }?.value
                 if state.outbox[key] == sent { state.outbox[key] = nil }
+                let refusal = res["accepted"] as? Bool == false ? res["error"] as? String : nil
+                if let sent, let refusal, refusal == "clock_skew" || refusal == "quota_exceeded" {
+                    var all = state.refused ?? [:]
+                    all[key] = Refused(data: sent.data, hlc: sent.hlc, error: refusal)
+                    state.refused = all
+                } else {
+                    state.refused?[key] = nil
+                }
+                if refusal == "record_too_large" { NSLog("%@", "[Melon] sync: \(col) record \(id) is too large for Melon Cloud; not synced") }
                 if res["accepted"] as? Bool != false { epochs[key] = sent?.data == nil ? nil : keyring.epoch }
                 // Refused: someone wrote this record later than we did. Take theirs.
                 if res["accepted"] as? Bool == false, let cur = res["current"] as? [String: Any] { incoming.append(cur) }
@@ -245,6 +302,67 @@ final class CloudSync: ObservableObject {
             save()
             if batch.allSatisfy({ state.outbox[$0.key] == $0.value }) { break }   // nothing acknowledged: don't spin
         }
+    }
+
+    /// Refused writes that are still this Mac's latest word go out again, stamped now.
+    private func requeueRefused() {
+        for (key, r) in state.refused ?? [:] {
+            if let b = state.base[key], b.hlc == r.hlc, state.outbox[key] == nil {
+                let hlc = tick()
+                state.base[key] = Rec(data: b.data, hlc: hlc)
+                state.outbox[key] = Rec(data: r.data, hlc: hlc)
+            }
+            state.refused?[key] = nil       // the push puts it back if it is refused again
+        }
+    }
+
+    // MARK: Mass deletions
+
+    /// Held deletions, when a pull has ended: applied if few, else kept for the person to decide.
+    private func settleDeletes() {
+        let held = state.heldDeletes?.count ?? 0
+        if held == 0 { state.holding = nil; publishHeld(); return }
+        if state.holding == true { publishHeld(); return }
+        let live = state.base.filter { $0.value.data != nil && Self.guardedCollections.contains(Self.split($0.key).0) }.count
+        guard Self.isMassDeletion(held: held, live: live) else { applyHeld(); return }
+        state.holding = true
+        save()
+        publishHeld()
+        Notifier.post(title: "Another device deleted \(held) synced items",
+                      body: "Nothing was removed here. Open Settings ▸ Account to delete them on this Mac too, or keep them.")
+    }
+
+    private func applyHeld() {
+        let held = state.heldDeletes ?? [:]
+        state.heldDeletes = nil
+        state.holding = nil
+        apply(held.map { key, h in
+            let (c, i) = Self.split(key)
+            return ["collection": c, "id": i, "data": NSNull(), "hlc": h.hlc, "deviceId": h.deviceId, "proven": true]
+        })
+        save()
+        publishHeld()
+    }
+
+    /// The person's answer about held deletions: delete them here too, or keep them (and put them back everywhere).
+    func answerHeldDeletes(delete: Bool) {
+        guard state.holding == true else { return }
+        if delete {
+            applyHeld()
+        } else {
+            // Forgetting what was agreed makes the next scan send each one again, newer than its deletion.
+            for key in state.heldDeletes?.keys.map({ $0 }) ?? [] {
+                state.base[key] = nil
+                state.outbox[key] = nil
+                keptAfterApply[key] = nil
+            }
+            state.heldDeletes = nil
+            state.holding = nil
+            save()
+            publishHeld()
+            scan()
+        }
+        syncSoon()
     }
 
     /// `legacy`: no vault exists yet, records are still readable as they are (this Mac merges them once before it sets
@@ -284,6 +402,7 @@ final class CloudSync: ObservableObject {
             })
             save()
         }
+        settleDeletes()   // only after a whole pull: part of a mass deletion would look like a few
     }
 
     /// Pulled records with their data opened. One that doesn't open (another key, tampered, moved) is dropped and
@@ -295,7 +414,22 @@ final class CloudSync: ObservableObject {
         for r in records {
             guard let col = r["collection"] as? String, let id = r["id"] as? String else { continue }
             let key = "\(col)/\(id)"
-            if let (rec, e) = VaultLogic.incoming(keyring, r) {
+            // A proof that doesn't match means the record, its clock or a deletion was made up: it isn't taken.
+            var proof = RecordProofCheck.none
+            if let hlc = r["hlc"] as? String {
+                let data = (r["data"] as? [String: Any]).flatMap(VaultLogic.json) ?? .null
+                proof = Vault.checkRecordProof(keyring, collection: col, id: id, hlc: hlc, data: data,
+                                               proof: r["proof"].flatMap { $0 is NSNull ? nil : VaultLogic.json($0) }.flatMap(RecordProof.init(json:)))
+            }
+            if proof == .bad {
+                if !unreadable.contains(key) {
+                    unreadable.insert(key)
+                    NSLog("%@", "[Melon] sync: \(col) record \(id) doesn't carry this account's proof; ignored")
+                }
+                continue
+            }
+            if var (rec, e) = VaultLogic.incoming(keyring, r) {
+                rec["proven"] = proof == .ok
                 out.append(rec)
                 epochs[key] = e
             } else if !unreadable.contains(key) {
@@ -307,6 +441,7 @@ final class CloudSync: ObservableObject {
         return out
     }
     private var unreadable: Set<String> = []
+    private var oversized: Set<String> = []
 
     /// After a rotation, records whose server copy is still sealed under an older epoch are re-uploaded under the
     /// current one, up to 100 per round.
@@ -340,8 +475,12 @@ final class CloudSync: ObservableObject {
             state.cursor = 0
             state.epochs = nil
             state.rebasePull = true
+            state.heldDeletes = nil
+            state.holding = nil
+            state.refused = nil
             unreadable = []
             save()
+            publishHeld()
         }
         handedSession = nil                 // the Core gets the discovery key (sealed server addresses)
         Task { await updateCloudSession() }
@@ -378,6 +517,11 @@ final class CloudSync: ObservableObject {
             let col = Self.split(key).0
             let stored = VaultLogic.storedForm(keyring, collection: col, data: data)
             lastLocal[key] = data
+            // Too large to sync: left as agreed (it is still in the snapshot, so it doesn't read as deleted).
+            if data.utf8.count > Self.maxRecordBytes, (JSONValue.parse(data)?.canonicalData.count ?? data.utf8.count) > Self.maxRecordBytes {
+                if oversized.insert(key).inserted { NSLog("%@", "[Melon] sync: \(col) record is too large to sync; skipped") }
+                continue
+            }
             guard state.base[key]?.data != stored else { keptAfterApply[key] = nil; continue }
             if let kept = keptAfterApply[key] {
                 if kept == data { continue }          // nothing changed here since the other device's change
@@ -1025,6 +1169,15 @@ final class CloudSync: ObservableObject {
             if let o = state.outbox[key], o.hlc >= hlc { continue }
             if r["deviceId"] as? String == me, state.base[key]?.hlc == hlc { continue }
             let data = r["data"] as? [String: Any]
+            if data != nil {
+                state.heldDeletes?[key] = nil
+            } else if r["proven"] as? Bool != true, Self.guardedCollections.contains(col), state.base[key]?.data != nil {
+                var held = state.heldDeletes ?? [:]
+                held[key] = HeldDelete(hlc: hlc, deviceId: r["deviceId"] as? String ?? "")
+                state.heldDeletes = held
+                save()
+                continue
+            }
             let previous = Self.object(state.base[key]?.data)
             if SyncExtras.collections.contains(col) {
                 SyncExtras.shared.apply(col: col, id: id, data: data, previous: previous)
@@ -1195,15 +1348,18 @@ final class CloudSync: ObservableObject {
         for c in changed where c.col == "tabs" {
             guard let tid = UUID(uuidString: c.id) else { continue }
             if let d = c.data, let sent = d["url"] as? String {
-                let url = withoutCommand(sent)
-                let pinnedURL = (d["pinnedURL"] as? String).map(withoutCommand)
+                // Only web addresses come in from another device. The tab itself is kept either way (dropping it would
+                // read as closed here): as it is when it exists, else blank; the record keeps its address.
+                let syncable = isSyncableURL(sent)
+                let url = syncable ? withoutCommand(sent) : "about:blank"
+                let pinnedURL = (d["pinnedURL"] as? String).flatMap { isSyncableURL($0) ? withoutCommand($0) : nil }
                 let fid = (d["folderId"] as? String).flatMap(UUID.init(uuidString:))
                 if browser.info(tid) != nil {
                     // What the other device didn't change stays as it is here: a tab only moved or renamed there may have
                     // gone on since.
                     let was = previous("tabs/\(c.id)")
                     let samePage = was.map { $0["url"] as? String == sent } ?? false
-                    browser.updateSyncedTab(id: tid, url: samePage ? nil : url,
+                    browser.updateSyncedTab(id: tid, url: samePage || !syncable ? nil : url,
                                             title: samePage && was?["title"] as? String == d["title"] as? String ? nil : d["title"] as? String ?? url,
                                             spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
@@ -1989,8 +2145,14 @@ final class CloudSync: ObservableObject {
             guard let gid = g["id"] as? String ?? g["_id"] as? String, let sid = g["spaceId"] as? String,
                   let did = g["deviceId"] as? String else { continue }
             let dev = devices.first { ($0["id"] as? String) == did }
-            // The requester's name and platform: from its sealed profile (older builds: the plaintext copy Melon Cloud kept).
-            let profile = dev.flatMap { CloudVault.shared.profile(of: did, in: $0) }
+            // Once the account has a vault, only a device that proved it holds the sync key is offered for approval:
+            // its name and platform come from the profile sealed with that key.
+            let proof = dev.map { CloudVault.shared.grantProfile(of: $0) }
+            if proof?.allowed != true, CloudVault.shared.keyring != nil || CloudVault.shared.heldVault {
+                NSLog("%@", "[Melon] grant \(gid): the requesting device hasn't shown it holds the sync key; not offered")
+                continue
+            }
+            let profile = proof?.profile
             guard let edPub = dev?["publicKey"] as? String ?? g["devicePublicKey"] as? String,
                   let encPub = dev?["encPublicKey"] as? String else {
                 NSLog("%@", "[Melon] grant \(gid): the requesting device has no encryption key registered yet")
@@ -2171,16 +2333,19 @@ final class CloudSync: ObservableObject {
     /// Register this device's keys with the account so the owner of a synced Space can seal a grant to it
     /// (`PUT /v1/account/device-key {publicKey, encPublicKey, clientId}`, from the Core's `remote.deviceIdentity`).
     func ensureDeviceKey() async {
-        guard let account = state.accountId,
+        guard let account = state.accountId, let deviceId = CloudAccount.shared.session?.deviceId,
               let data = try? await MelonClient().callRaw("remote.deviceIdentity"),
               let me = try? JSONDecoder().decode(DeviceIdentityInfo.self, from: data) else { return }
-        let stamp = "\(account)|\(me.publicKey)|\(me.encPublicKey)"
+        let stamp = "\(account)|\(me.publicKey)|\(me.encPublicKey)|signed"
         if state.deviceKeyStamp == stamp { return }
         do {
             // Public keys only: no `clientId` (Melon Cloud doesn't need it; Melon Servers learn it from this device itself).
-            _ = try await CloudClient.shared.json("PUT", "/v1/account/device-key",
-                                                  body: ["publicKey": me.publicKey, "encPublicKey": me.encPublicKey], auth: true)
-            state.deviceKeyStamp = stamp
+            var body = ["publicKey": me.publicKey, "encPublicKey": me.encPublicKey]
+            // The signature binds the encryption key to this device (the Core holds the identity key).
+            let signed = try? await MelonClient().callRaw("vault.signDeviceKey", params: ["accountId": account, "deviceId": deviceId])
+            body["encSig"] = signed.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["encSig"] as? String
+            _ = try await CloudClient.shared.json("PUT", "/v1/account/device-key", body: body, auth: true)
+            guard body["encSig"] != nil else { return }   // tried again when a signature can be had
             save()
         } catch {
             Log.warn("register device key", error)
@@ -2234,7 +2399,9 @@ final class CloudSync: ObservableObject {
     /// Next hybrid-logical-clock stamp: `<15-digit ms>-<4 hex counter>-<deviceId>`, string-comparable.
     private func tick() -> String {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        if now > state.clockMs { state.clockMs = now; state.clockCounter = 0 } else { state.clockCounter += 1 }
+        // A clock left far ahead (by a bad record, or a wrong date once) would make every write of ours be refused.
+        if now > state.clockMs || state.clockMs > now + Self.maxAheadMs { state.clockMs = now; state.clockCounter = 0 }
+        else { state.clockCounter += 1 }
         let dev = CloudAccount.shared.session?.deviceId ?? "local"
         return String(format: "%015lld-%04x-", state.clockMs, state.clockCounter) + dev
     }
@@ -2242,7 +2409,8 @@ final class CloudSync: ObservableObject {
     /// Keep our clock ahead of anything we've seen, so our next write sorts after it.
     private func observe(_ hlc: String) {
         let parts = hlc.split(separator: "-", maxSplits: 2)
-        guard parts.count >= 2, let ms = Int64(parts[0]), let c = Int(parts[1], radix: 16) else { return }
+        guard parts.count >= 2, let ms = Int64(parts[0]), let c = Int(parts[1], radix: 16),
+              ms <= Int64(Date().timeIntervalSince1970 * 1000) + Self.maxAheadMs else { return }
         if ms > state.clockMs { state.clockMs = ms; state.clockCounter = c }
         else if ms == state.clockMs { state.clockCounter = max(state.clockCounter, c) }
     }

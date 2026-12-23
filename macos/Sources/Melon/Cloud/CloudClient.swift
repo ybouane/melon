@@ -9,7 +9,7 @@ enum CloudConfig {
 
     static var baseURL: URL? {
         guard buildKey != nil else { return nil }
-        let env = ProcessInfo.processInfo.environment["MELON_CLOUD_URL"]
+        let env = ReleaseOverrides.env("MELON_CLOUD_URL")
         let plist = Bundle.main.object(forInfoDictionaryKey: "MelonCloudURL") as? String
         guard let s = (env ?? plist)?.trimmingCharacters(in: .whitespaces), !s.isEmpty, let u = URL(string: s),
               u.scheme == "https" || (u.scheme == "http" && ["127.0.0.1", "localhost"].contains(u.host ?? "")) else { return nil }
@@ -18,7 +18,7 @@ enum CloudConfig {
 
     /// The pinned Ed25519 key for signed announcements. The app never trusts a key the server hands it.
     static var signingKey: Curve25519.Signing.PublicKey? {
-        let s = ProcessInfo.processInfo.environment["MELON_CLOUD_PUBKEY"]
+        let s = ReleaseOverrides.env("MELON_CLOUD_PUBKEY")
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonCloudPublicKey") as? String
         guard let s, let raw = Data(base64Encoded: s) else { return nil }
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
@@ -26,7 +26,7 @@ enum CloudConfig {
 
     /// Per-version key for the hosted service (never sent).
     static var buildKey: String? {
-        let s = ProcessInfo.processInfo.environment["MELON_CLOUD_BUILD_KEY"]
+        let s = ReleaseOverrides.env("MELON_CLOUD_BUILD_KEY")
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonCloudBuildKey") as? String
         guard let s = s?.trimmingCharacters(in: .whitespacesAndNewlines), s.count >= 32 else { return nil }
         return s

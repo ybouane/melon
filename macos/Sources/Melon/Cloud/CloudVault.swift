@@ -44,19 +44,25 @@ struct VaultKeyRequest: Equatable, Identifiable {
     var requestedAt: Double
     /// The requester's name and platform, HPKE-sealed by it to THIS device (opened through the Core).
     var profile: String?
+    /// The device's signature over its encryption key (`Vault.deviceKeyStatement`).
+    var encSig: String?
+    /// The new device runs a build that doesn't sign its encryption key: the approval screen says so.
+    var unsigned = false
     var id: String { deviceId }
 
     init(deviceId: String, name: String, platform: String?, publicKey: String?, encPublicKey: String?, requestedAt: Double,
-         profile: String? = nil) {
+         profile: String? = nil, encSig: String? = nil) {
         self.deviceId = deviceId; self.name = name; self.platform = platform
         self.publicKey = publicKey; self.encPublicKey = encPublicKey; self.requestedAt = requestedAt; self.profile = profile
+        self.encSig = encSig
     }
 
     init?(_ d: [String: Any]) {
         guard let id = d["deviceId"] as? String else { return nil }
         self.init(deviceId: id, name: d["name"] as? String ?? Self.unnamed, platform: d["platform"] as? String,
                   publicKey: d["publicKey"] as? String, encPublicKey: d["encPublicKey"] as? String,
-                  requestedAt: (d["requestedAt"] as? NSNumber)?.doubleValue ?? 0, profile: d["profile"] as? String)
+                  requestedAt: (d["requestedAt"] as? NSNumber)?.doubleValue ?? 0, profile: d["profile"] as? String,
+                  encSig: d["encSig"] as? String)
     }
 
     /// The three words the person compares, from the requesting device's Ed25519 key.
@@ -91,6 +97,11 @@ struct VaultInfo: Equatable {
     var requests: [VaultKeyRequest]
     /// Who holds the current key (listed only to a holder).
     var holders: [VaultHolder]
+    /// No vault now, but the account had one.
+    var hadVault = false
+    /// Whether this device's envelope lets it manage the vault (nil: an older service).
+    var trusted: Bool?
+    var authority: String?
 
     init(epoch: Int?, envelope: VaultEnvelope?, hasRecovery: Bool = false, requests: [VaultKeyRequest] = [], holders: [VaultHolder] = []) {
         self.epoch = epoch; self.envelope = envelope; self.hasRecovery = hasRecovery; self.requests = requests; self.holders = holders
@@ -101,6 +112,9 @@ struct VaultInfo: Equatable {
                   hasRecovery: d["hasRecovery"] as? Bool ?? false,
                   requests: (d["requests"] as? [[String: Any]] ?? []).compactMap(VaultKeyRequest.init),
                   holders: (d["holders"] as? [[String: Any]] ?? []).compactMap(VaultHolder.init))
+        hadVault = d["hadVault"] as? Bool ?? false
+        trusted = d["trusted"] as? Bool
+        authority = (d["authority"] as? [String: Any])?["publicKey"] as? String
     }
 }
 
@@ -229,6 +243,45 @@ enum VaultLogic {
         return out
     }
 
+    /// An Ed25519 signature (base64url) by `publicKey` over `message`.
+    static func signed(by publicKey: String?, _ message: Data, _ signature: String) -> Bool {
+        guard let raw = publicKey.flatMap(B64U.decode), let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
+              let sig = B64U.decode(signature) else { return false }
+        return pub.isValidSignature(sig, for: message)
+    }
+
+    /// Key requests with a signature that doesn't bind their encryption key to their identity key are dropped; ones
+    /// without a signature (an older build) are marked, so the person is told.
+    static func checked(_ requests: [VaultKeyRequest], accountId: String) -> [VaultKeyRequest] {
+        requests.compactMap { r in
+            var out = r
+            guard let sig = r.encSig else { out.unsigned = true; return out }
+            let statement = Vault.deviceKeyStatement(accountId: accountId, deviceId: r.deviceId, encPublicKey: r.encPublicKey ?? "")
+            return signed(by: r.publicKey, statement, sig) ? out : nil
+        }
+    }
+
+    /// Another device's keys as this one approved or sealed to them.
+    struct Pin: Codable, Equatable { var ed: String; var enc: String }
+
+    /// A rotation target without a sealed profile naming its keys: the keys approved earlier, else a valid signature;
+    /// an older build has neither.
+    static func keyStillTrusted(accountId: String, device d: [String: Any], pin: Pin?) -> Bool {
+        let ed = d["publicKey"] as? String, enc = d["encPublicKey"] as? String
+        if let pin { return pin.enc == enc && pin.ed == ed }
+        guard let id = d["id"] as? String, let sig = d["encSig"] as? String else { return true }
+        return signed(by: ed, Vault.deviceKeyStatement(accountId: accountId, deviceId: id, encPublicKey: enc ?? ""), sig)
+    }
+
+    /// The profile in an entry of `GET /v1/account` that only a key holder could have written, matching the keys the
+    /// account lists for that device (else nil).
+    static func sealedProfile(_ k: Keyring, device d: [String: Any]) -> DeviceProfile? {
+        guard let id = d["id"] as? String, let sealed = d["profile"].flatMap({ $0 is NSNull ? nil : json($0) }),
+              let p = Vault.openDeviceProfile(k, deviceId: id, sealed: sealed) else { return nil }
+        if p.edPub != nil, p.edPub != d["publicKey"] as? String || p.encPub != d["encPublicKey"] as? String { return nil }
+        return p
+    }
+
     /// Verifies an envelope's issuer signature (`envelopeStatement`) with the issuer's Ed25519 key (base64url).
     static func verify(_ env: VaultEnvelope, accountId: String, deviceId: String, issuerPublicKey: String) -> Bool {
         guard let raw = B64U.decode(issuerPublicKey), let pub = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
@@ -268,6 +321,8 @@ final class CloudVault: ObservableObject {
         case waiting
         /// Another device declined.
         case declined
+        /// The account's sync was set up again elsewhere: nothing syncs until the person accepts the new key.
+        case changed
         /// A key that couldn't be trusted, or a failure the person should see.
         case failed(String)
     }
@@ -301,8 +356,46 @@ final class CloudVault: ObservableObject {
         var needsSelfEnvelope = false
         /// What this Mac's sealed profile on Melon Cloud was last made from (`epoch|name`), so it's re-sealed only on change.
         var profileStamp: String?
+        // Optional: a vault.json written before them still decodes.
+        /// Other devices' keys as this one approved or sealed to them: a key that changes afterwards gets nothing.
+        var pins: [String: VaultLogic.Pin]?
+        /// A device was removed and the key hasn't changed since: retried until it has.
+        var pendingRotation: PendingRotation?
+        /// Who Melon Cloud listed as holding the current epoch's key: one vanishing from it (and the account) was removed.
+        var seenHolders: SeenHolders?
     }
+    struct PendingRotation: Codable { var removed: [String]; var epoch: Int }
+    struct SeenHolders: Codable { var epoch: Int; var ids: [String] }
     private var meta: Meta?
+
+    // MARK: Continuity: what this Mac held before, kept through sign-outs
+
+    private func anchorFile(_ account: String) -> URL {
+        let safe = String(account.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") ? $0 : "_" })
+        return AppPaths.support.appendingPathComponent("sync/anchor-\(safe).json")
+    }
+    private func anchor(_ account: String) -> KeyringAnchor? {
+        (try? Data(contentsOf: anchorFile(account))).flatMap { try? JSONDecoder().decode(KeyringAnchor.self, from: $0) }
+    }
+    private func saveAnchor(_ k: Keyring) {
+        let file = anchorFile(k.accountId)
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(KeyringAnchor(k)) { try? d.write(to: file, options: .atomic) }
+    }
+    /// Whether this Mac ever held this account's key: from then on nothing unsealed is taken.
+    var heldVault: Bool { accountId.map { anchor($0) != nil } ?? false }
+    /// The offered key that isn't the one held before, and the one the person accepted.
+    private var changedKey: String?
+    private var acceptedKey: String?
+    private struct KeyringChanged: Error { let id: String }
+
+    /// "Sync was reset on another device": the person accepts the new key.
+    func acceptNewKey() {
+        guard phase == .changed, let id = changedKey else { return }
+        acceptedKey = id
+        dirty = true
+        CloudSync.shared.syncSoon()
+    }
     private var metaFile: URL { AppPaths.support.appendingPathComponent("sync/vault.json") }
 
     private var accountId: String? { CloudAccount.shared.session?.accountId }
@@ -345,6 +438,7 @@ final class CloudVault: ObservableObject {
         let m = loadMeta(account)
         recoveryReminder = !m.recoveryConfirmed
         if keyring?.accountId != account { keyring = VaultKeyStore.keyring(accountId: account) }
+        if let k = keyring, anchor(account) == nil { saveAnchor(k) }   // held since before anchors
         if let k = keyring, phase == .ready, !dirty, Date().timeIntervalSince(lastChecked) < 30 { return .ready(k) }
         if case .failed = phase, !dirty, Date().timeIntervalSince(lastFailure) < 300 { return .locked }
         if phase == .off { phase = .checking }
@@ -357,15 +451,22 @@ final class CloudVault: ObservableObject {
         case .create:
             if keyring != nil { lostKey() }
             phase = .setup
-            return .legacy
+            // An account that had a vault has nothing readable left that this Mac should take in.
+            return info.hadVault || heldVault ? .locked : .legacy
         case .ready:
             phase = .ready
             updatePrompts(info.requests)
             await publishProfile(keyring!)
+            await upkeep(info)
             return .ready(keyring!)
         case .open(let env):
             do {
                 try await open(env, account: account, me: me)
+            } catch let e as KeyringChanged {
+                changedKey = e.id
+                if keyring != nil { lostKey() }
+                phase = .changed
+                return .locked
             } catch {
                 fail(error.localizedDescription)
             }
@@ -374,7 +475,8 @@ final class CloudVault: ObservableObject {
             phase = .ready
             updatePrompts(info.requests)
             await publishProfile(k)
-            return .ready(k)
+            await upkeep(info)
+            return .ready(keyring ?? k)
         case .request:
             // Recovered with the words, own envelope not stored yet: keep the key and store it now.
             if m.needsSelfEnvelope, let k = keyring, k.epoch == info.epoch {
@@ -393,6 +495,52 @@ final class CloudVault: ObservableObject {
             if phase == .waiting { showWaiting() }
             scheduleRerequest()
             return .locked
+        }
+    }
+
+    /// After a round with the key: become trusted, register the authority key, finish a rotation that is owed.
+    private func upkeep(_ info: VaultInfo) async {
+        guard let k = keyring, let me = deviceId, k.epoch == info.epoch else { return }
+        // Recovered on an older build: the envelope is stored again, now with proof that this Mac holds the key.
+        if info.trusted == false, info.authority != nil {
+            await storeSelfEnvelope(k)
+        } else if info.trusted == true, info.authority == nil, let authority = Vault.authorityKey(k) {
+            do {
+                _ = try await CloudClient.shared.json("PUT", "/v1/vault/authority",
+                                                      body: ["epoch": k.epoch, "publicKey": B64U.encode(authority.publicKey.rawRepresentation)], auth: true)
+            } catch { Log.warn("register the vault authority", error) }
+        }
+        // A holder that vanished at this epoch and from the account was removed by someone who couldn't change the key.
+        let listed = info.holders.filter { $0.epoch == k.epoch }.map(\.deviceId)
+        let seen = meta?.seenHolders
+        let missing = seen?.epoch == k.epoch ? seen!.ids.filter { $0 != me && !listed.contains($0) } : []
+        var gone: [String] = []
+        if !missing.isEmpty {
+            guard let acct = try? await CloudClient.shared.json("GET", "/v1/account", auth: true),
+                  let devices = acct["devices"] as? [[String: Any]] else { return }   // look again next round
+            gone = missing.filter { id in !devices.contains { $0["id"] as? String == id } }
+        }
+        updateMeta { m in
+            m.seenHolders = SeenHolders(epoch: k.epoch, ids: listed)
+            if !gone.isEmpty {
+                m.pendingRotation = PendingRotation(removed: Array(Set((m.pendingRotation?.removed ?? []) + gone)), epoch: k.epoch)
+            }
+        }
+        await rotateIfOwed()
+    }
+
+    private func rotateIfOwed() async {
+        guard let k = keyring, let owed = meta?.pendingRotation else { return }
+        if k.epoch > owed.epoch {
+            updateMeta { $0.pendingRotation = nil }   // changed since, by this Mac or another device
+            return
+        }
+        do {
+            try await rotate(k.rotated(), removed: owed.removed.first)
+            notice = nil
+        } catch {
+            Log.warn("rotate the sync key", error)
+            notice = "Couldn't change the sync key after signing the device out (Melon will try again): \(error.localizedDescription)"
         }
     }
 
@@ -440,14 +588,22 @@ final class CloudVault: ObservableObject {
 
     /// Takes a keyring that was just opened: the existing-data check, then the Keychain.
     private func adopt(_ k: Keyring, envelopeHash: String?, issuer: String?, checked: Bool = false,
-                       needsSelfEnvelope: Bool = false) async throws {
+                       needsSelfEnvelope: Bool = false, recovered: Bool = false) async throws {
         let previous = keyring
         // A rotation of the keyring this Mac already trusts needs no check: same account, same id key, every old epoch.
         let rotation = previous.map { p in p.accountId == k.accountId && p.idKey == k.idKey && p.keys.allSatisfy { k.keys[$0.key] == $0.value } } ?? false
-        if !rotation, !checked, try await !opensExistingData(k) {
+        let held = anchor(k.accountId)
+        let continues = held?.continues(k) ?? false
+        // Another keyring than the one held before is taken only when the person says so, or typed its recovery words.
+        let id = KeyringAnchor(k).idKey
+        if held != nil, !continues, !recovered, acceptedKey != id { throw KeyringChanged(id: id) }
+        if !rotation, !continues, !checked, try await !opensExistingData(k) {
             throw Self.opensNothing
         }
         guard VaultKeyStore.save(k) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        saveAnchor(k)
+        acceptedKey = nil
+        changedKey = nil
         keyring = k
         updateMeta { m in
             m.envelopeHash = envelopeHash
@@ -490,10 +646,14 @@ final class CloudVault: ObservableObject {
     /// profile sealed after it left). Also clears any plaintext name an older build left on Melon Cloud.
     private func publishProfile(_ k: Keyring) async {
         guard let me = deviceId else { return }
-        let stamp = "\(k.epoch)|\(myProfile.name)"
+        let stamp = "\(k.epoch)|\(myProfile.name)|keys"
         if meta?.profileStamp == stamp { return }
+        guard let ident = await identity() else { return }
         do {
-            let sealed = try Vault.sealDeviceProfile(k, deviceId: me, profile: myProfile)
+            var profile = myProfile
+            profile.edPub = ident.publicKey
+            profile.encPub = ident.encPublicKey
+            let sealed = try Vault.sealDeviceProfile(k, deviceId: me, profile: profile)
             _ = try await CloudClient.shared.json("PUT", "/v1/account/device-profile", body: ["profile": VaultLogic.object(sealed.jsonValue) ?? [:]], auth: true)
             updateMeta { $0.profileStamp = stamp }
         } catch {
@@ -509,6 +669,15 @@ final class CloudVault: ObservableObject {
            let p = Vault.openDeviceProfile(k, deviceId: deviceId, sealed: sealed) { return p }
         if let n = d["name"] as? String, !n.isEmpty { return DeviceProfile(name: n, platform: d["platform"] as? String ?? "") }
         return nil
+    }
+
+    /// Whether a device in `GET /v1/account` may be given access, and under which name: once the account has a vault,
+    /// only one whose profile is sealed with the sync key (a sign-in alone, or the service, can't make one).
+    func grantProfile(of d: [String: Any]) -> (allowed: Bool, profile: DeviceProfile?) {
+        let k = keyring ?? accountId.flatMap { VaultKeyStore.keyring(accountId: $0) }
+        guard k != nil || heldVault else { return (true, (d["id"] as? String).flatMap { profile(of: $0, in: d) }) }
+        let p = k.flatMap { VaultLogic.sealedProfile($0, device: d) }
+        return (p != nil, p)
     }
 
     /// This Mac's profile sealed to each other device of the account that has an encryption key, for its key request:
@@ -626,7 +795,7 @@ final class CloudVault: ObservableObject {
         guard try await opensExistingData(k) else { throw Self.opensNothing }
         // This Mac's own envelope first, so the next round finds it (without it, it would ask the other devices again).
         let hash = await storeSelfEnvelope(k, me: me)
-        try await adopt(k, envelopeHash: hash, issuer: nil, checked: true, needsSelfEnvelope: hash == nil)
+        try await adopt(k, envelopeHash: hash, issuer: nil, checked: true, needsSelfEnvelope: hash == nil, recovered: true)
         CloudSync.shared.syncSoon()
     }
 
@@ -639,7 +808,13 @@ final class CloudVault: ObservableObject {
         guard let me = me ?? deviceId else { return nil }
         do {
             let env = try await sealedEnvelope(k, to: me, encPublicKey: nil)
-            _ = try await CloudClient.shared.json("PUT", "/v1/vault/self", body: env.body, auth: true)
+            // Proof that this Mac holds the account key, not only a sign-in.
+            var body = env.body
+            if let statement = Vault.selfStatement(accountId: k.accountId, deviceId: me, epoch: k.epoch, sealed: env.sealed),
+               let proof = try Vault.authorityKey(k)?.signature(for: statement) {
+                body["proof"] = B64U.encode(proof)
+            }
+            _ = try await CloudClient.shared.json("PUT", "/v1/vault/self", body: body, auth: true)
             let hash = VaultEnvelope(epoch: k.epoch, sealed: env.sealed, issuer: me, sig: env.sig).hash
             if keyring != nil { updateMeta { $0.envelopeHash = hash; $0.needsSelfEnvelope = false } }
             return hash
@@ -656,6 +831,8 @@ final class CloudVault: ObservableObject {
         } catch let e as CloudError where e.code == "confirm_mismatch" {
             throw VaultFailure.message("That isn't your account's email.")
         }
+        // This person reset it: the next key is expected to be a new one.
+        if let a = accountId { try? FileManager.default.removeItem(at: anchorFile(a)) }
         resetLocal()
     }
 
@@ -704,6 +881,7 @@ final class CloudVault: ObservableObject {
             _ = try await CloudClient.shared.json("POST", "/v1/vault/init", body: [
                 "epoch": 1, "envelope": ["sealed": env.sealed, "issuer": me, "sig": env.sig],
                 "recovery": VaultLogic.object(recovery.jsonValue) ?? [:],
+                "authority": Vault.authorityKey(k).map { B64U.encode($0.publicKey.rawRepresentation) } ?? "",
             ], auth: true)
         } catch let e as CloudError where e.code == "vault_exists" {
             // Another device set it up first: ask it for the key instead.
@@ -714,6 +892,7 @@ final class CloudVault: ObservableObject {
             return
         }
         guard VaultKeyStore.save(k) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        saveAnchor(k)
         keyring = k
         setupKey = nil
         if !confirmed { VaultKeyStore.savePendingRecoveryKey(r, accountId: account) }
@@ -762,12 +941,12 @@ final class CloudVault: ObservableObject {
     /// This Mac signed another device out: a new account key for everyone else.
     func deviceRemoved(_ id: String, publicKey: String? = nil) async {
         guard let k = keyring else { return }
-        updateMeta { $0.holders.removeAll { $0 == id } }
-        do { try await rotate(k.rotated(), removed: id) }
-        catch {
-            Log.warn("rotate the sync key", error)
-            notice = "Couldn't change the sync key after signing the device out: \(error.localizedDescription)"
+        updateMeta { m in
+            m.holders.removeAll { $0 == id }
+            m.pins?[id] = nil
+            m.pendingRotation = PendingRotation(removed: Array(Set((m.pendingRotation?.removed ?? []) + [id])), epoch: k.epoch)
         }
+        await rotateIfOwed()
         // Account access (docs/ACCOUNT-ACCESS.md §4): the new epoch's key reaches the servers with the next cloud session
         // (the Core pushes it where this Mac holds credentials); its device row is revoked there too, queued when offline.
         if let publicKey {
@@ -781,11 +960,34 @@ final class CloudVault: ObservableObject {
         let acct = try await CloudClient.shared.json("GET", "/v1/account", auth: true)
         let devices = acct["devices"] as? [[String: Any]] ?? []
         let info = VaultInfo(try await CloudClient.shared.json("GET", "/v1/vault", auth: true))
+        let pins = loadMeta(current.accountId).pins ?? [:]
         var keys: [String: String] = [:]
-        for d in devices { if let id = d["id"] as? String, let pk = d["publicKey"] as? String { keys[id] = pk } }
-        let verified = VaultLogic.verifiedHolders(info.holders.filter { $0.epoch == info.epoch }, known: Set(meta?.holders ?? []),
-                                                  me: me, accountId: current.accountId, publicKeys: keys, removed: removed)
-        let targets = VaultLogic.rotationTargets(devices: devices, holders: verified, me: me, removed: removed)
+        // Keys written inside a profile sealed with the current key: only a holder of it can have said so.
+        var sealedKeys: [String: VaultLogic.Pin] = [:]
+        for d in devices {
+            guard let id = d["id"] as? String else { continue }
+            if let pk = d["publicKey"] as? String { keys[id] = pins[id]?.ed ?? pk }
+            if (d["profile"] as? [String: Any])?["e"] as? Int == current.epoch,
+               let sealed = d["profile"].flatMap(VaultLogic.json),
+               let p = Vault.openDeviceProfile(current, deviceId: id, sealed: sealed), let ed = p.edPub, let enc = p.encPub {
+                sealedKeys[id] = VaultLogic.Pin(ed: ed, enc: enc)
+            }
+        }
+        let holders = info.holders.filter { $0.epoch == info.epoch }
+        // A device that recovered with the words signed its own envelope: its sealed profile shows it holds the key.
+        var known = Set(meta?.holders ?? [])
+        for h in holders where h.issuer == h.deviceId && sealedKeys[h.deviceId] != nil { known.insert(h.deviceId) }
+        let verified = VaultLogic.verifiedHolders(holders, known: known, me: me, accountId: current.accountId, publicKeys: keys, removed: removed)
+        var targets = VaultLogic.rotationTargets(devices: devices, holders: verified, me: me, removed: removed)
+        for d in devices {
+            guard let id = d["id"] as? String, id != me, targets[id] != nil else { continue }
+            if let sealed = sealedKeys[id] {
+                targets[id] = sealed.enc
+            } else if !VaultLogic.keyStillTrusted(accountId: current.accountId, device: d, pin: pins[id]) {
+                targets[id] = nil
+                NSLog("%@", "[Melon] vault: the key of \(id) changed since it was approved; it has to ask for the sync key again")
+            }
+        }
         var envelopes: [String: Any] = [:]
         var mine: (sealed: String, sig: String)?
         for (id, enc) in targets {
@@ -802,6 +1004,7 @@ final class CloudVault: ObservableObject {
         do {
             _ = try await CloudClient.shared.json("POST", "/v1/vault/rotate", body: [
                 "epoch": next.epoch, "envelopes": envelopes, "recovery": VaultLogic.object(recovery.jsonValue) ?? [:],
+                "authority": Vault.authorityKey(next).map { B64U.encode($0.publicKey.rawRepresentation) } ?? "",
             ], auth: true)
         } catch let e as CloudError where e.code == "stale_epoch" {
             dirty = true
@@ -809,10 +1012,19 @@ final class CloudVault: ObservableObject {
             throw VaultFailure.message("Your sync key changed on another device meanwhile. Try again in a moment.")
         }
         guard VaultKeyStore.save(next) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        saveAnchor(next)
         keyring = next
         updateMeta { m in
             m.envelopeHash = VaultEnvelope(epoch: next.epoch, sealed: mine!.sealed, issuer: me, sig: mine!.sig).hash
             m.holders = Array(targets.keys).sorted()
+            m.pendingRotation = nil
+            m.profileStamp = nil   // re-seal this Mac's profile under the new epoch
+            var p = m.pins ?? [:]
+            for d in devices {
+                guard let id = d["id"] as? String, id != me, let enc = targets[id], let pk = d["publicKey"] as? String else { continue }
+                p[id] = VaultLogic.Pin(ed: sealedKeys[id]?.ed ?? pk, enc: enc)
+            }
+            m.pins = p
         }
         CloudSync.shared.vaultKeyringChanged(fresh: false)
         CloudSync.shared.syncSoon()
@@ -851,7 +1063,7 @@ final class CloudVault: ObservableObject {
 
     private func updatePrompts(_ list: [VaultKeyRequest]) {
         let now = Date()
-        let all = list.filter { $0.expiresAt > now && $0.deviceId != deviceId }
+        let all = VaultLogic.checked(list, accountId: accountId ?? "").filter { $0.expiresAt > now && $0.deviceId != deviceId }
         // A request whose sealed name isn't opened yet waits for it (a moment), then shows.
         if all.contains(where: { named($0) == nil }) {
             Task { [weak self] in
@@ -921,7 +1133,14 @@ final class CloudVault: ObservableObject {
             CloudSync.shared.syncSoon()
             throw VaultFailure.message("Your sync key just changed. Try again in a moment.")
         }
-        updateMeta { m in if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) } }
+        updateMeta { m in
+            if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) }
+            if let ed = r.publicKey {
+                var p = m.pins ?? [:]
+                p[r.deviceId] = VaultLogic.Pin(ed: ed, enc: enc)
+                m.pins = p
+            }
+        }
         closePrompt(r.deviceId)
         RemoteAccessPrep.offerIfServingAccount()
         requests.removeAll { $0.deviceId == r.deviceId }
@@ -984,6 +1203,8 @@ final class CloudVault: ObservableObject {
         setupShown = false
         waitingShown = false
         setupKey = nil
+        changedKey = nil
+        acceptedKey = nil
         for id in prompting.keys { closePrompt(id) }
         deferred = []
         dismissWaiting()

@@ -454,16 +454,41 @@ final class Diagnostics: ObservableObject {
         return scrub(text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n"))
     }
 
-    nonisolated private static let urlPattern = try! NSRegularExpression(pattern: #"\b(?:https?|wss?|ftp|file|blob|data):[^\s"'<>)\]]+"#)
-    nonisolated private static let emailPattern = try! NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
-    nonisolated private static let homePattern = try! NSRegularExpression(pattern: #"/Users/[^/\s"']+"#)
+    nonisolated private static func pattern(_ p: String, anyCase: Bool = false) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: p, options: anyCase ? [.caseInsensitive] : [])
+    }
+    nonisolated private static let urlPattern = pattern(#"\b(?:[a-z][a-z0-9+.-]{1,30}://|(?:file|blob|data):)[^\s"'<>)\]]+"#, anyCase: true)
+    nonisolated private static let ipPatterns = [
+        pattern(#"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\w)"#),
+        pattern(#"(?<![\w:.])(?=[a-f:]*\d)(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}:(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?)(?:%\w+)?(?![\w:])"#, anyCase: true),
+    ]
+    /// Addresses that say nothing about anyone.
+    nonisolated private static let plainAddress = pattern(#"^(?:127\.|0\.0\.0\.0$|255\.|::1?$)"#)
+    nonisolated private static let scrubbed: [(NSRegularExpression, String)] = [
+        (pattern(#"[A-Za-z0-9._%+-]+@(?:<ip>|[A-Za-z][A-Za-z0-9._-]*)"#), "<email>"),
+        (pattern(#"/Volumes/(?:[^/\n"']+(?=/)|[^/\s"']+)"#), "/Volumes/<volume>"),
+        (pattern(#"/Users/[^/\s"']+"#), "~"),
+        (pattern(#"/home/[^/\s"']+"#), "~"),
+        (pattern(#"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"']+"#, anyCase: true), "~"),
+        (pattern(#"(?<![\w./-])(?:[A-Za-z0-9-]+\.)+(?:com|net|org|io|surf|cloud|local|lan|internal|arpa|ts\.net)(?![\w-]|\.\w)"#), "<host>"),
+    ]
 
-    /// Remove what could identify the person or what they were doing: web addresses, email addresses, home folders.
+    /// Remove what could identify the person or what they were doing: addresses of any scheme, IP addresses, host names,
+    /// `user@host`, emails, home folders and volume names. Version numbers, timestamps and symbols stay.
+    /// (core/src/cloud/feedback.ts `scrub` has the same patterns.)
     nonisolated static func scrub(_ s: String) -> String {
-        var t = s
-        for (re, with) in [(urlPattern, "<url>"), (emailPattern, "<email>"), (homePattern, "~")] {
-            t = re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: with)
+        func replace(_ re: NSRegularExpression, _ text: String, _ with: String) -> String {
+            re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: with)
         }
+        var t = replace(urlPattern, s, "<url>")
+        for re in ipPatterns {
+            for m in re.matches(in: t, range: NSRange(t.startIndex..., in: t)).reversed() {
+                guard let r = Range(m.range, in: t) else { continue }
+                let found = String(t[r])
+                if plainAddress.firstMatch(in: found, range: NSRange(found.startIndex..., in: found)) == nil { t.replaceSubrange(r, with: "<ip>") }
+            }
+        }
+        for (re, with) in scrubbed { t = replace(re, t, with) }
         return t
     }
 

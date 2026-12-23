@@ -156,6 +156,16 @@ struct AccountPane: View {
                         Toggle("", isOn: $sync.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                     if sync.enabled { VaultAccountRows() }
+                    if sync.enabled, sync.heldDeletes > 0 {
+                        DialogRow(icon: "trash", iconTint: Color(hex: 0xFFB86B),
+                                  title: "Another device deleted \(sync.heldDeletes) synced items",
+                                  detail: "Nothing was removed on this Mac yet.") {
+                            HStack(spacing: 6) {
+                                Button("Delete Here Too") { sync.answerHeldDeletes(delete: true) }.buttonStyle(SoftButton(prominent: false, destructive: true))
+                                Button("Keep Them") { sync.answerHeldDeletes(delete: false) }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+                            }
+                        }
+                    }
                 }
             }
             if sync.enabled, let model = sync.spacesModel {
@@ -200,6 +210,7 @@ struct AccountPane: View {
             case .setup: return "Sync starts once encryption is set up"
             case .waiting, .declined: return "Waiting for one of your devices to approve this Mac"
             case .failed: return "Sync is paused: this Mac doesn't have your sync key"
+            case .changed: return "Sync is paused: it was reset on another device"
             default: return "Checking encryption…"
             }
         }

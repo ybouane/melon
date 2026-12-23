@@ -39,6 +39,7 @@ final class EngineBridge {
 
         if let instance = cls.init() as? MelonEngineProtocol {
             instance.initializeBrowserProcess()
+            instance.setCoreToken?(CoreSocket.token)
             engine = instance
         } else {
             // Conformance registration didn't take (shouldn't happen) — bridge via unsafe cast since
@@ -47,6 +48,7 @@ final class EngineBridge {
             if raw.responds(to: #selector(MelonEngineProtocol.initializeBrowserProcess)) {
                 let bridged = unsafeBitCast(raw, to: MelonEngineProtocol.self)
                 bridged.initializeBrowserProcess()
+                bridged.setCoreToken?(CoreSocket.token)
                 engine = bridged
                 NSLog("[Melon] engine bound via unsafe protocol bridge (conformance not declared).")
             } else {
@@ -176,6 +178,8 @@ final class EngineBridge {
     /// A page's context (JSON: the Space its tab is in, the theme), relayed by the engine with each melon:// request the
     /// page makes and set in a tool page before its scripts run; the page can't change it. ObjC `setPageContext:forView:`.
     @objc optional func setPageContext(_ json: String?, forView view: NSView)
+    /// The secret shared with the Core: the engine adds it to every melon:// request it relays. ObjC `setCoreToken:`.
+    @objc optional func setCoreToken(_ token: String)
     /// Task Manager sampling (ObjC `setTaskManagerObserver:`), and End Process (`endTask:`).
     @objc optional func setTaskManagerObserver(_ handler: (([[String: Any]]) -> Void)?)
     @objc optional func endTask(_ taskId: Int64) -> Bool
@@ -312,6 +316,8 @@ final class EngineBridge {
     @objc(webUIReload:) optional func webUIReload(_ view: NSView)
     /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
     func installExtension(fromWebStoreId id: String)
+    /// A punycode host as Chromium shows it: unicode only when it can't pass for another name (`displayHostForHost:`).
+    @objc(displayHostForHost:) optional func displayHost(forHost host: String) -> String
     /// The confirmation UI for installing (and, from the Web Store page, removing) an extension. `info`: kind
     /// ("install"/"remove"), source ("web"/"shell"), id, name, warnings, icon (PNG). Selector `setExtensionPromptObserver:`.
     @objc optional func setExtensionPromptObserver(_ handler: @escaping (_ info: [String: Any], _ reply: @escaping (Bool) -> Void) -> Void)

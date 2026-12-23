@@ -364,8 +364,8 @@ final class AppModel: ObservableObject {
         await client.tryCall("ssh.hostKeys", params: ["host": host], as: [SshHostKey].self) ?? []
     }
     /// Trust a host seen for the first time, after its fingerprint was shown.
-    func trustSsh(_ host: String) async -> SshCheckResult {
-        (await client.tryCall("ssh.trust", params: ["host": host], as: SshCheckResult.self))
+    func trustSsh(_ host: String, fingerprints: [String]) async -> SshCheckResult {
+        (await client.tryCall("ssh.trust", params: ["host": host, "fingerprints": fingerprints], as: SshCheckResult.self))
             ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
     }
     /// Put this Mac's key on the host with the account password (used once, never kept).

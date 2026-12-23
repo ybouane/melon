@@ -182,6 +182,10 @@ struct DownloadsPopover: View {
             m.addItem(shareItem(file, d))
             m.addItem(.separator())
             add("Copy", "doc.on.doc", key: "c", mods: .command) { model.copyFile(d) }
+        } else if d.isInProgress, d.dangerous {
+            add("Keep", "checkmark") { model.control(d, "keep") }
+            add("Discard", "trash") { model.control(d, "remove") }
+            m.addItem(.separator())
         } else if d.isInProgress {
             if d.state == .paused { add("Resume", "play.fill") { model.control(d, "resume") } }
             else { add("Pause", "pause.fill") { model.control(d, "pause") } }
@@ -343,7 +347,7 @@ private struct DownloadRow: View {
                 if item.isInProgress { progressBar }
                 Text(DownloadFormat.status(item, exists: exists))
                     .font(.system(size: 11)).monospacedDigit()
-                    .foregroundStyle(item.state == .failed && item.error != "Cancelled" ? Theme.needsYou : Theme.textMuted)
+                    .foregroundStyle((item.isInProgress && item.dangerous) || (item.state == .failed && item.error != "Cancelled") ? Theme.needsYou : Theme.textMuted)
                     .lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -387,7 +391,10 @@ private struct DownloadRow: View {
     @ViewBuilder private var actions: some View {
         GlassGroup {
             HStack(spacing: 5) {
-                if item.isInProgress, item.guid != nil {
+                if item.isInProgress, item.guid != nil, item.dangerous {
+                    action("checkmark", "Keep") { model.control(item, "keep") }
+                    action("trash", "Discard") { model.control(item, "remove") }
+                } else if item.isInProgress, item.guid != nil {
                     action(item.state == .paused ? "play.fill" : "pause.fill",
                            item.state == .paused ? "Resume" : "Pause") { model.control(item, item.state == .paused ? "resume" : "pause") }
                     action("xmark", "Cancel") { model.control(item, "cancel") }
@@ -478,6 +485,7 @@ enum DownloadFormat {
 
     /// "192 MB of 457 MB · 8.7 MB/s · 32 sec left", "Paused · 1.1 GB of 5.9 GB", "4.2 MB · example.com", "Failed · Network error".
     static func status(_ d: DownloadItem, exists: Bool) -> String {
+        if d.isInProgress, d.dangerous { return "This file may harm your computer" }
         let sizes: String? = {
             if d.receivedBytes >= 0, d.totalBytes > 0 { return "\(bytes(d.receivedBytes)) of \(bytes(d.totalBytes))" }
             if d.receivedBytes > 0 { return bytes(d.receivedBytes) }
@@ -495,7 +503,8 @@ enum DownloadFormat {
             guard exists else { return "Moved or deleted" }
             let size = d.totalBytes > 0 ? d.totalBytes
                 : Int64((try? d.localURL?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            let host = (d.sourceURL ?? d.url)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+            let host = (d.sourceURL ?? d.url).flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+                .flatMap(SiteName.host).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
             return [size > 0 ? bytes(size) : nil, host].compactMap { $0 }.joined(separator: " · ")
         case .failed:
             if d.error == "Cancelled" { return "Cancelled" }

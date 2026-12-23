@@ -103,7 +103,7 @@ enum EngineLoader {
 
         // 2) Dev fallback: the staged engine build output, resolved from the source tree relative
         //    to this file is not possible at runtime, so use a well-known repo-relative env hint.
-        if let devRoot = ProcessInfo.processInfo.environment["MELON_ENGINE_DIR"] {
+        if let devRoot = ReleaseOverrides.env("MELON_ENGINE_DIR") {
             paths.append("\(devRoot)/Melon.framework/Versions/C/Melon")
         }
 

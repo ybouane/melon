@@ -141,6 +141,16 @@ final class CloudAccount: ObservableObject {
         }
     }
 
+    /// The other account device with this key, signed out. One revoked on a computer alone still holds the account's
+    /// key and would be let back in.
+    func signOutDevice(publicKey: String) async {
+        guard session != nil, let acct = try? await CloudClient.shared.json("GET", "/v1/account", auth: true),
+              let id = (acct["devices"] as? [[String: Any]])?
+                  .first(where: { $0["publicKey"] as? String == publicKey && $0["current"] as? Bool != true })?["id"] as? String
+        else { return }
+        signOutDevice(id)
+    }
+
     func deleteAccount() {
         guard let email = session?.email else { return }
         Task {

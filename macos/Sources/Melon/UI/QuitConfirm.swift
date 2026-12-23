@@ -21,7 +21,7 @@ enum QuitConfirm {
             NSApp.terminate(nil)
             return
         }
-        let hud = QuitHUD()
+        let hud = NoticeHUD()
         hud.present()
         let deadline = Date().addingTimeInterval(hold)
         // Watch the keys until ⌘Q is let go or held long enough (key repeats are swallowed here).
@@ -40,19 +40,22 @@ enum QuitConfirm {
 
     /// Dev: `--melon-test-quithud` shows the notice for a few seconds without quitting (screenshots).
     static func showTestHUD(for seconds: TimeInterval = 6) {
-        let hud = QuitHUD()
+        let hud = NoticeHUD()
         hud.present()
         hud.dismiss(after: seconds)
         NSLog("[Melon] test quit HUD shown, window %d", hud.windowNumber)
     }
 }
 
-/// The notice in the middle of the screen while ⌘Q is held.
-private final class QuitHUD {
+/// A notice in the middle of the screen: while ⌘Q is held, and as a page goes full screen.
+@MainActor
+final class NoticeHUD {
     private let panel: NSPanel
+    private let spoken: String
 
-    init() {
-        let label = NSTextField(labelWithString: "Hold ⌘Q to Quit")
+    init(_ text: String = "Hold ⌘Q to Quit", spoken: String = "Hold Command Q to quit") {
+        self.spoken = spoken
+        let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 20, weight: .semibold)
         label.textColor = .labelColor
         label.sizeToFit()
@@ -76,7 +79,7 @@ private final class QuitHUD {
         label.frame.origin = NSPoint(x: (size.width - label.frame.width) / 2, y: (size.height - label.frame.height) / 2)
         blur.addSubview(label)
         panel.contentView = blur
-        panel.setAccessibilityLabel("Hold Command Q to quit")
+        panel.setAccessibilityLabel(spoken)
     }
 
     /// A stretchable rounded rectangle (continuous corners) for an effect view's mask.
@@ -101,7 +104,7 @@ private final class QuitHUD {
         panel.orderFrontRegardless()
         panel.invalidateShadow()
         NSAccessibility.post(element: panel, notification: .announcementRequested,
-                             userInfo: [.announcement: "Hold Command Q to quit", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                             userInfo: [.announcement: spoken, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     func close() { panel.orderOut(nil) }

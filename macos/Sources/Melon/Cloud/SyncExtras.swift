@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import MelonVault
 import Security
+import SwiftUI
 
 /// The records CloudSync carries beyond Spaces, folders and tabs: recent history, each profile's extensions, and
 /// passwords. They only sync once the server lists their collections (an older server ignores them).
@@ -128,7 +129,8 @@ final class SyncExtras: ObservableObject {
         let defaultId = defaultProfileId ?? ""
         switch col {
         case "history":
-            guard let d = data, let url = d["url"] as? String else { return }   // a trimmed or cleared visit stays here
+            // A trimmed or cleared visit stays here; only web addresses come in.
+            guard let d = data, let url = d["url"] as? String, CloudSync.isSyncableURL(url) else { return }
             let e = LinkEntry(url: url, title: d["title"] as? String ?? url, faviconURL: nil,
                               date: (d["date"] as? Double) ?? Double(d["date"] as? Int ?? 0), visitCount: d["visits"] as? Int)
             pendingHistory.append(e)
@@ -136,7 +138,7 @@ final class SyncExtras: ObservableObject {
             let d = data ?? previous
             guard let wire = d?["profileId"] as? String, let ext = d?["extId"] as? String else { return }
             let profile = Self.localProfile(wire, defaultId: defaultId)
-            if data != nil { pendingInstalls[profile, default: []].insert(ext); pendingRemovals[profile]?.remove(ext) }
+            if data != nil { pendingInstalls[profile, default: []].insert(ext); pendingRemovals[profile]?.remove(ext); extensionNames[ext] = d?["name"] as? String }
             else { pendingRemovals[profile, default: []].insert(ext); pendingInstalls[profile]?.remove(ext) }
             applyExtensionChanges()
         case "passwords":
@@ -192,10 +194,46 @@ final class SyncExtras: ObservableObject {
 
     private func applyExtensionChanges() {
         guard let engine = EngineBridge.shared.engine, let have = extensionsByProfile[activeProfile].map({ Set($0.map(\.0)) }) else { return }
-        for id in pendingInstalls[activeProfile] ?? [] where !have.contains(id) { engine.installExtension(fromWebStoreId: id) }
+        for id in pendingInstalls[activeProfile] ?? [] where !have.contains(id) { offerInstall(id, profile: activeProfile) }
         for id in pendingRemovals[activeProfile] ?? [] where have.contains(id) { engine.removeExtension(id) }
         pendingInstalls[activeProfile] = nil
         pendingRemovals[activeProfile] = nil
+    }
+
+    // MARK: Confirming synced installs
+
+    /// An extension another device added is only installed once the person says so. Declining is remembered here and
+    /// says nothing to the other devices (only extensions this Mac has had can be sent as removed).
+    private var extensionNames: [String: String] = [:]
+    private var asked: Set<String> = []
+    private var declinedFile: URL { AppPaths.support.appendingPathComponent("sync/declined-extensions.json") }
+    private var declined: Set<String> {
+        get { (try? Data(contentsOf: declinedFile)).flatMap { try? JSONDecoder().decode(Set<String>.self, from: $0) } ?? [] }
+        set {
+            try? FileManager.default.createDirectory(at: declinedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let d = try? JSONEncoder().encode(newValue) { try? d.write(to: declinedFile, options: .atomic) }
+        }
+    }
+
+    private func offerInstall(_ ext: String, profile: String) {
+        let key = "\(profile):\(ext)"
+        guard !declined.contains(key), asked.insert(key).inserted else { return }
+        let panel = "sync-ext:\(key)"
+        let name = extensionNames[ext] ?? ext
+        ApprovalPanels.show(id: panel, ApprovalCard(
+            icon: "puzzlepiece.extension", title: "Add “\(name)” from another of your devices?",
+            subtitle: "Extensions can read and change what you do on websites.", approveTitle: "Add",
+            approve: {
+                EngineBridge.shared.engine?.installExtension(fromWebStoreId: ext)
+                ApprovalPanels.dismiss(id: panel)
+            },
+            decline: { [weak self] in
+                self?.declined.insert(key)
+                ApprovalPanels.dismiss(id: panel)
+            },
+            close: { ApprovalPanels.dismiss(id: panel, byUser: true) }, approveOnReturn: false) {
+                Text("Extension ID: \(ext)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DialogTheme.label)
+            })
     }
 
     // MARK: Passwords

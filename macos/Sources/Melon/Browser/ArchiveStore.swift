@@ -21,10 +21,7 @@ final class ArchiveStore: ObservableObject {
 
     init(file: URL = AppPaths.support.appendingPathComponent("archive.json")) {
         self.file = file
-        if let data = try? Data(contentsOf: file),
-           let list = Log.attempt("decode \(file.lastPathComponent)", { try Self.decoder.decode([ArchivedTab].self, from: data) }) {
-            items = list
-        }
+        items = SavedFile.list(ArchivedTab.self, at: file, decoder: Self.decoder)
     }
 
     private static var decoder: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return d }

@@ -148,6 +148,14 @@ final class SidebarSelectionTests: XCTestCase {
         return "{\(favs)} \(walk(nil)) | \(today)"
     }
 
+    func testCloseOtherTabsClosesOnlyTodayTabs() {
+        let (m, t, _) = model()
+        m.closeOthers(t["T3"]!)
+        XCTAssertEqual(layout(m), "{} F[F1 F2] P1 | T3")
+        m.closeOthers(t["P1"]!)                                        // from a pinned row: every Today tab
+        XCTAssertEqual(layout(m), "{} F[F1 F2] P1 | ")
+    }
+
     func testUnitsFollowTheSidebar() {
         let (m, t, f) = model()
         XCTAssertEqual(layout(m), "{} F[F1 F2] P1 | T1 T2 T3 T4 T5")

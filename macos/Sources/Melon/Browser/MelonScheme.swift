@@ -25,7 +25,7 @@ final class MelonSchemeHandler: NSObject, WKURLSchemeHandler {
 enum MelonScheme {
     @MainActor static func html(for url: URL) -> String {
         switch url.host {
-        case "history":   return listPage("History", kind: "history", rows: HistoryStore().items)
+        case "history":   return listPage("History", kind: "history", rows: HistoryStore.shared.items)
         case "settings":  return settingsPage()
         default:          return StartPage.html
         }
@@ -43,11 +43,11 @@ enum MelonScheme {
         guard host == "history" else { return url }
         let clean = URL(string: "melon://\(host)")!
         if q.contains(where: { $0.name == "clear" }) {
-            HistoryStore().clear()
+            HistoryStore.shared.clear()
             return clean
         }
         if let target = q.first(where: { $0.name == "remove" })?.value {
-            let s = HistoryStore(); s.items.first { $0.url == target }.map { s.remove($0) }
+            let s = HistoryStore.shared; s.items.first { $0.url == target }.map { s.remove($0) }
             return clean
         }
         return url

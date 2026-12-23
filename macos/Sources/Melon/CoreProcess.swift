@@ -46,7 +46,7 @@ final class CoreProcess {
     /// Locate `core/dist/index.js` by walking up from the executable / CWD looking for the
     /// monorepo marker, or honoring MELON_CORE_ENTRY.
     static func resolveCoreEntry() -> String? {
-        if let override = ProcessInfo.processInfo.environment["MELON_CORE_ENTRY"],
+        if let override = ReleaseOverrides.env("MELON_CORE_ENTRY"),
            FileManager.default.fileExists(atPath: override) {
             return override
         }
@@ -78,7 +78,7 @@ final class CoreProcess {
     /// Node that built the Core (`core/dist/.node`, written by the Core build), then the usual locations; the Core
     /// needs Node 22.13+ there (node:sqlite) or its durable state is disabled.
     private static func resolveNode(entry: String? = nil) -> String {
-        if let o = ProcessInfo.processInfo.environment["MELON_NODE"], FileManager.default.isExecutableFile(atPath: o) { return o }
+        if let o = ReleaseOverrides.env("MELON_NODE"), FileManager.default.isExecutableFile(atPath: o) { return o }
         if let b = bundledRuntime, let entry, entry.hasPrefix(b.path + "/") {
             let node = b.appendingPathComponent("node/bin/node").path
             if FileManager.default.isExecutableFile(atPath: node) { return node }
@@ -107,7 +107,7 @@ final class CoreProcess {
         // main thread froze the whole window bring-up (the app launched windowless until approved). An
         // already-set MELON_SECRET_KEY (override / test harness) wins and skips the Keychain entirely.
         entryPath = entry
-        if let preset = ProcessInfo.processInfo.environment["MELON_SECRET_KEY"], !preset.isEmpty {
+        if let preset = ReleaseOverrides.env("MELON_SECRET_KEY"), !preset.isEmpty {
             secretKey = preset
             launch(entry: entry, secretKey: preset)
             return
@@ -126,6 +126,7 @@ final class CoreProcess {
         proc.executableURL = URL(fileURLWithPath: Self.resolveNode(entry: entry))
         proc.arguments = [entry]
         var env = ProcessInfo.processInfo.environment
+        ReleaseOverrides.scrub(&env)
         env["MELON_PORT"] = env["MELON_PORT"] ?? "8787"
         // The Core runs as the Melon Server version this app bundles; remote hosts are pinned to it (core/src/remote).
         if env["MELON_CORE_VERSION"] == nil, let v = CloudConfig.serverVersion { env["MELON_CORE_VERSION"] = v }
@@ -167,6 +168,16 @@ final class CoreProcess {
                          "\(home)/.bun/bin", "\(home)/.cargo/bin", "\(home)/.deno/bin",
                          "/opt/homebrew/sbin"]
         env["PATH"] = (extraPath + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
+        // The socket token goes on stdin. An engine too old to send it would be refused, so none is asked for then.
+        // (Launched from the main thread only.)
+        let sendsToken = MainActor.assumeIsolated { EngineBridge.shared.engine.map { $0.setCoreToken != nil } ?? true }
+        if sendsToken {
+            env["MELON_SOCK_TOKEN_STDIN"] = "1"
+            let input = Pipe()
+            input.fileHandleForWriting.write(Data((CoreSocket.token + "\n").utf8))
+            try? input.fileHandleForWriting.close()
+            proc.standardInput = input
+        }
         proc.environment = env
         let pipe = Pipe()
         proc.standardOutput = pipe

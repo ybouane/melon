@@ -97,6 +97,8 @@ struct DeviceRecord: Codable, Identifiable, Hashable {
     var revokedAt: Double?
     var approvedBy: String?
     var online: Int?
+    /// How it was let in (`account`: through the Melon account).
+    var basis: String?
     var id: String { deviceId }
 }
 
@@ -459,7 +461,10 @@ final class ConnectionsModel: ObservableObject {
         await run("dev:\(d.id)") { await rpcVoid("devices.setPermissions", p) }
     }
 
-    func revoke(_ d: DeviceRecord) async { await run("dev:\(d.id)") { await rpcVoid("devices.revoke", ["deviceId": d.deviceId]) } }
+    func revoke(_ d: DeviceRecord) async {
+        await run("dev:\(d.id)") { await rpcVoid("devices.revoke", ["deviceId": d.deviceId]) }
+        if d.basis == "account", let key = d.publicKey { await CloudAccount.shared.signOutDevice(publicKey: key) }
+    }
 }
 
 struct SshHostLite: Codable { var host: String }

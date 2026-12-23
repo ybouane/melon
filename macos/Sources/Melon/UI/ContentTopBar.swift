@@ -209,21 +209,21 @@ struct PaneHeader: View {
             if let t = info?.title, !t.isEmpty, t != "Melon" { return t }
             return name
         }
-        return URL(string: raw)?.host ?? raw
+        return URLComponents(string: raw).flatMap(SiteName.host) ?? raw
     }
 
     /// A web page's address as Arc shows it: the site (no scheme, no "www.") and then its path and query, which
     /// the bar draws dimmed. Anything that isn't an http(s) page keeps its single label with no path.
     static func addressParts(for info: TabInfo?) -> (site: String, path: String) {
         guard let raw = info?.url, raw.hasPrefix("http://") || raw.hasPrefix("https://"), toolName(for: raw) == nil,
-              let c = URLComponents(string: raw), var host = c.host, !host.isEmpty else {
+              let c = URLComponents(string: raw), var host = SiteName.host(c), !host.isEmpty else {
             return (addressText(for: info), "")
         }
         if host.hasPrefix("www.") { host.removeFirst(4) }
         if let port = c.port { host += ":\(port)" }
-        var path = c.percentEncodedPath.removingPercentEncoding ?? c.percentEncodedPath
+        var path = SiteName.readable(c.percentEncodedPath)
         if path == "/" { path = "" }
-        if let q = c.percentEncodedQuery, !q.isEmpty { path += "?" + (q.removingPercentEncoding ?? q) }
+        if let q = c.percentEncodedQuery, !q.isEmpty { path += "?" + SiteName.readable(q) }
         return (host, path)
     }
 
@@ -585,5 +585,21 @@ struct AddressLoadFill: View {
             if on { shown = true } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !loading { shown = false } } }
         }
         .onAppear { if loading { shown = true } }
+    }
+}
+
+/// An address as it is safe to show: Foundation turns xn-- names back into unicode even when they imitate another site.
+@MainActor
+enum SiteName {
+    static func host(_ c: URLComponents) -> String? {
+        guard let encoded = c.encodedHost else { return nil }
+        return EngineBridge.shared.engine?.displayHost?(forHost: encoded) ?? encoded
+    }
+
+    /// Percent-decoded, except for control and direction-changing characters, which could rearrange what is read.
+    static func readable(_ part: String) -> String {
+        guard let decoded = part.removingPercentEncoding else { return part }
+        let unsafe = decoded.unicodeScalars.contains { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format }
+        return unsafe ? part : decoded
     }
 }

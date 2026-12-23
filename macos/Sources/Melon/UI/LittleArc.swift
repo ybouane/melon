@@ -114,7 +114,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         self.host = host
         // A Melon tool's address isn't shown: its page names itself (its title), and the address means nothing outside it.
         let isTool = url.scheme == "melon"
-        titleLabel.stringValue = isTool ? "" : (url.host ?? url.absoluteString)
+        titleLabel.stringValue = isTool ? "" : (URLComponents(url: url, resolvingAgainstBaseURL: false).flatMap(SiteName.host) ?? url.absoluteString)
         // Copy Link follows the page: a page adopted before it had an address (a link opened in a new window, an
         // extension's tab) starts on the start page and gets its real address a moment later.
         let rail = PeekRailState(canCopy: Self.copyable(url))

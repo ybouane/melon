@@ -121,6 +121,22 @@ struct SavedTab: Codable {
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
 
+/// A saved list, read item by item. A file that doesn't read back whole is copied aside first
+/// (`<name>.corrupt-<time>`), as the next save writes over it.
+enum SavedFile {
+    static func list<T: Decodable>(_ type: T.Type, at file: URL, decoder: JSONDecoder = JSONDecoder()) -> [T] {
+        guard let data = try? Data(contentsOf: file) else { return [] }
+        let all = Log.attempt("decode \(file.lastPathComponent)") { try decoder.decode([FailableDecodable<T>].self, from: data) }
+        let good = all?.compactMap(\.value) ?? []
+        if all == nil || good.count < all?.count ?? 0 { setAside(file) }
+        return good
+    }
+    static func setAside(_ file: URL) {
+        let copy = file.appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970 * 1000))")
+        Log.attempt("keep \(copy.lastPathComponent)") { try FileManager.default.copyItem(at: file, to: copy) }
+    }
+}
+
 /// Session restore: remembers the open tabs + folders so relaunching
 /// reopens exactly where you left off, like a real browser.
 @MainActor
@@ -141,28 +157,16 @@ final class SessionStore: ObservableObject {
     func save(_ tabs: [SavedTab]) {
         Log.attempt("save \(file.lastPathComponent)") { try JSONEncoder().encode(tabs).write(to: file, options: .atomic) }
     }
-    func load() -> [SavedTab] {
-        guard let data = try? Data(contentsOf: file),
-              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([SavedTab].self, from: data) }) else { return [] }
-        return list
-    }
+    func load() -> [SavedTab] { SavedFile.list(SavedTab.self, at: file) }
     func saveFolders(_ folders: [SavedFolder]) {
         Log.attempt("save \(foldersFile.lastPathComponent)") { try JSONEncoder().encode(folders).write(to: foldersFile, options: .atomic) }
     }
-    func loadFolders() -> [SavedFolder] {
-        guard let data = try? Data(contentsOf: foldersFile),
-              let list = Log.attempt("decode \(foldersFile.lastPathComponent)", { try JSONDecoder().decode([SavedFolder].self, from: data) }) else { return [] }
-        return list
-    }
+    func loadFolders() -> [SavedFolder] { SavedFile.list(SavedFolder.self, at: foldersFile) }
     /// The order of folders and tabs among their siblings in the Pinned section.
     func savePinnedOrder(_ ids: [UUID]) {
         Log.attempt("save \(pinnedOrderFile.lastPathComponent)") { try JSONEncoder().encode(ids.map(\.uuidString)).write(to: pinnedOrderFile, options: .atomic) }
     }
-    func loadPinnedOrder() -> [UUID] {
-        guard let data = try? Data(contentsOf: pinnedOrderFile),
-              let list = Log.attempt("decode \(pinnedOrderFile.lastPathComponent)", { try JSONDecoder().decode([String].self, from: data) }) else { return [] }
-        return list.compactMap(UUID.init(uuidString:))
-    }
+    func loadPinnedOrder() -> [UUID] { SavedFile.list(String.self, at: pinnedOrderFile).compactMap(UUID.init(uuidString:)) }
     /// Per-split-group layout (sizes + axis), keyed by the group's splitId string, so a restored split
     /// comes back with the same pane sizes and orientation.
     func saveSplits(_ m: [String: SavedSplitLayout]) {
@@ -170,7 +174,10 @@ final class SessionStore: ObservableObject {
     }
     func loadSplits() -> [String: SavedSplitLayout] {
         guard let data = try? Data(contentsOf: splitsFile),
-              let m = Log.attempt("decode \(splitsFile.lastPathComponent)", { try JSONDecoder().decode([String: SavedSplitLayout].self, from: data) }) else { return [:] }
+              let m = Log.attempt("decode \(splitsFile.lastPathComponent)", { try JSONDecoder().decode([String: SavedSplitLayout].self, from: data) }) else {
+            if FileManager.default.fileExists(atPath: splitsFile.path) { SavedFile.setAside(splitsFile) }
+            return [:]
+        }
         return m
     }
 }
@@ -181,6 +188,9 @@ final class HistoryStore: ObservableObject {
     @Published private(set) var items: [LinkEntry] = []
     private let file = AppPaths.support.appendingPathComponent("history.json")
     private let cap = 2000
+
+    /// One for the app: every window records into it, and the history page reads and clears the same list.
+    static let shared = HistoryStore()
 
     init() { load() }
 
@@ -231,8 +241,7 @@ final class HistoryStore: ObservableObject {
     func recent(_ n: Int) -> [LinkEntry] { Array(items.prefix(n)) }
 
     private func load() {
-        guard let data = try? Data(contentsOf: file),
-              let list = Log.attempt("decode \(file.lastPathComponent)", { try JSONDecoder().decode([LinkEntry].self, from: data) }) else { return }
+        let list = SavedFile.list(LinkEntry.self, at: file)
         // Older versions stored Google favicon-service links; drop them so no page loads icons from there.
         items = list.map { e in
             var e = e

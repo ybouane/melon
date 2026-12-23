@@ -74,7 +74,8 @@ private struct BrowserControlsPopover: View {
     @State private var extHeaderHover = false
 
     private var info: TabInfo? { browser.info(tabId) }
-    private var secure: Bool { info?.url.hasPrefix("https://") ?? false }
+    /// The connection's real state (certificate and mixed content), not just the address's scheme.
+    private var secure: Bool { (info?.url.hasPrefix("https://") ?? false) && browser.securityInfo(tabId)["secure"] as? Bool == true }
     private var hasPage: Bool { !(info?.url.isEmpty ?? true) }
     /// Plain HTTP on loopback: not encrypted, but not exposed either, and the browser treats it as a secure context.
     private var local: Bool { (info?.url.hasPrefix("http://") ?? false) && !PaneHeader.isInsecure(info?.url) }

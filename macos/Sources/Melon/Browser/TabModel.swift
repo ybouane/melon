@@ -490,7 +490,11 @@ final class BrowserModel: ObservableObject {
     var onSwitchSpaceForTab: ((String) -> Void)?
     /// Whether the Core socket is up. Tool tabs (`melon://<tool>`) can only load once it is; ones navigated
     /// before then are remembered in `pendingCoreTabs` and reloaded by `notifyCoreReady`.
-    private(set) var coreReady = false
+    private(set) var coreReady = BrowserModel.coreIsUp
+    /// Whether the app's Core is listening, for a window opened after it came up.
+    static var coreIsUp = false
+    /// The Core stopped: tool tabs loaded from now on are reloaded when it's back.
+    func notifyCoreDown() { coreReady = false }
     private var pendingCoreTabs: Set<UUID> = []
 
     /// Recently closed tabs (url) for reopen (⇧⌘T), most-recent last.
@@ -579,6 +583,11 @@ final class BrowserModel: ObservableObject {
             if !coreReady, url.scheme == "melon", Self.isToolHost(url.host) { pendingCoreTabs.insert(host.info.id) }
             host.load(url)   // http/https · chrome://… · melon://app/… · melon://<tool>/… → the engine
         }
+    }
+
+    /// An action link on an internal page (`melon://history?remove=…`): do it and show the page again.
+    func runPageAction(_ id: UUID, _ url: URL) {
+        if let h = hosts[id] { navigate(h, to: url) }
     }
 
     /// Called when the Core socket becomes available — reload tool tabs that tried to load before then.
@@ -814,8 +823,9 @@ final class BrowserModel: ObservableObject {
         guard hasShareableLink(id), let t = tabs.first(where: { $0.id == id }) else { return }
         NSPasteboard.general.copyURL(t.url)
     }
+    /// Close the Space's Today tabs but this one: Favorites, Pinned tabs, folders and other Spaces stay.
     func closeOthers(_ id: UUID) {
-        for t in tabs where t.id != id { closeTab(t.id) }
+        closeTabsFromSidebar(visibleTabs.filter { !$0.pinned && !$0.listPinned && $0.folderId == nil && $0.id != id }.map(\.id))
     }
 
     /// Close the sidebar tab whose engine view is `view` — used when a tab's WebContents asks to close

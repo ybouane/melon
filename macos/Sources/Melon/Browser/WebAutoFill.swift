@@ -30,6 +30,8 @@ final class WebAutoFill: NSObject {
         let rect: NSRect
         let href: String
         let key: String
+        /// The document the field is in: what's filled must go back into it (`documentScript`).
+        let doc: String
     }
 
     // MARK: Entry points
@@ -44,15 +46,15 @@ final class WebAutoFill: NSObject {
 
     private func runFallback(_ kind: Kind, in host: WebTabHosting, at point: NSPoint) {
         switch kind {
-        case .contact: fillContact(in: host)
-        case .card: showPicker(.card, in: host, at: point)
+        case .contact: currentDocument(in: host) { [weak self] doc in self?.fillContact(in: host, doc: doc) }
+        case .card: currentDocument(in: host) { [weak self] doc in self?.showPicker(.card, in: host, at: point, doc: doc) }
         case .password, .code:
             // The macOS suggestion right under the field; the popover of typed fields when macOS shows none.
             focusedField(in: host, force: true) { [weak self] field in
                 guard let self else { return }
                 guard let field, self.startOverlay(kind, field: field, in: host, onNothing: { [weak self] in
-                    self?.showPicker(kind, in: host, at: point)
-                }) else { self.showPicker(kind, in: host, at: point); return }
+                    self?.showPicker(kind, in: host, at: point, doc: field.doc)
+                }) else { self.currentDocument(in: host) { self.showPicker(kind, in: host, at: point, doc: $0) }; return }
             }
         }
     }
@@ -136,9 +138,20 @@ final class WebAutoFill: NSObject {
             Task { @MainActor in
                 guard let result, let d = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
                       let x = d["x"] as? Double, let y = d["y"] as? Double, let w = d["w"] as? Double, let h = d["h"] as? Double,
-                      let href = d["href"] as? String, let key = d["key"] as? String else { done(nil); return }
+                      let href = d["href"] as? String, let key = d["key"] as? String, let doc = d["doc"] as? String
+                else { done(nil); return }
                 done(Field(kind: (d["kind"] as? String).flatMap(Kind.init(rawValue:)), rect: NSRect(x: x, y: y, width: w, height: h),
-                           href: href, key: key))
+                           href: href, key: key, doc: doc))
+            }
+        }
+    }
+
+    private func currentDocument(in host: WebTabHosting, _ done: @escaping (String) -> Void) {
+        host.evaluateJS("({ doc: \(Self.documentScript) })") { result in
+            Task { @MainActor in
+                guard let result, let d = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
+                      let doc = d["doc"] as? String else { return }
+                done(doc)
             }
         }
     }
@@ -158,7 +171,7 @@ final class WebAutoFill: NSObject {
         guard host.view.window != nil else { return false }
         dismissOffers()
         let o = NativeFieldOverlay(kind: kind == .code ? .code : .password, over: viewRect(field, in: host), in: host.view)
-        o.onFill = { [weak self] values in self?.fill(host, kind: kind, values: values) }
+        o.onFill = { [weak self] values in self?.fill(host, kind: kind, values: values, doc: field.doc) }
         o.onEnd = { [weak self, weak o] outcome in
             guard let self, let o, self.overlay === o else { return }
             self.overlay = nil
@@ -172,7 +185,7 @@ final class WebAutoFill: NSObject {
 
     // MARK: Contact (Contacts' Me card)
 
-    private func fillContact(in host: WebTabHosting) {
+    private func fillContact(in host: WebTabHosting, doc: String) {
         let store = CNContactStore()
         let go = { [weak self] in
             Task { @MainActor in
@@ -182,7 +195,7 @@ final class WebAutoFill: NSObject {
                                 "Choose your card in Contacts (Card ▸ Make This My Card), then try again.")
                     return
                 }
-                self.fill(host, kind: .contact, values: Self.contactValues(me))
+                self.fill(host, kind: .contact, values: Self.contactValues(me), doc: doc)
             }
         }
         switch CNContactStore.authorizationStatus(for: .contacts) {
@@ -234,14 +247,14 @@ final class WebAutoFill: NSObject {
 
     // MARK: The popover of typed fields (cards, and passwords or codes when macOS offers nothing under the field)
 
-    private func showPicker(_ kind: Kind, in host: WebTabHosting, at point: NSPoint, automatic: Bool = false) {
+    private func showPicker(_ kind: Kind, in host: WebTabHosting, at point: NSPoint, automatic: Bool = false, doc: String) {
         close()
         let view = host.view
         guard view.window != nil else { return }
         let picker = AutoFillPicker(kind: kind, automatic: automatic) { [weak self] values in
             guard let self else { return }
             self.close()
-            if let values { self.fill(host, kind: kind, values: values) }
+            if let values { self.fill(host, kind: kind, values: values, doc: doc) }
         }
         let pop = NSPopover()
         pop.contentViewController = picker
@@ -264,11 +277,15 @@ final class WebAutoFill: NSObject {
 
     // MARK: Filling the page
 
-    private func fill(_ host: WebTabHosting, kind: Kind, values: [String: String]) {
+    /// Which document a field is in: its load and its origin. The page may move on while a picker is open, and the
+    /// details must not go to whatever came after.
+    static let documentScript = "String(performance.timeOrigin) + ' ' + location.origin"
+
+    private func fill(_ host: WebTabHosting, kind: Kind, values: [String: String], doc: String) {
         guard !values.isEmpty,
               let data = SafeJSON.data(values),
               let json = String(data: data, encoding: .utf8) else { return }
-        host.evaluateJSWithGesture("(\(Self.fillScript))(\(Self.jsString(kind.rawValue)), \(json))") { _ in }
+        host.evaluateJSWithGesture("if (\(Self.documentScript) === \(Self.jsString(doc))) (\(Self.fillScript))(\(Self.jsString(kind.rawValue)), \(json))") { _ in }
     }
 
     private static func jsString(_ s: String) -> String {
@@ -329,6 +346,7 @@ final class WebAutoFill: NSObject {
       if (r.width < 1 || r.height < 1) return null;
       const index = [...document.querySelectorAll('input')].indexOf(el);
       return { kind, x: r.left, y: r.top, w: r.width, h: r.height, href: location.href,
+               doc: String(performance.timeOrigin) + ' ' + location.origin,
                key: (kind || '') + '|' + (el.name || el.id || index) };
     }
     """

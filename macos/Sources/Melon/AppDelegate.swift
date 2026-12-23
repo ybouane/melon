@@ -81,10 +81,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // When the Core finishes coming up, recover any tool tab that tried to load before its socket
         // existed (cold-start restore race). Set BEFORE start() so the signal is never missed; the closure
         // reads windowController lazily (assigned just below, before the run loop spins).
-        core.onReady = { [weak self] in self?.windowController?.browser.notifyCoreReady() }
+        // Every window: a Core that restarts later also has tool tabs to recover, wherever they are.
+        core.onReady = {
+            BrowserModel.coreIsUp = true
+            MainWindowController.all.forEach { $0.browser.notifyCoreReady() }
+        }
         core.onStatus = { [weak self] st in
-            self?.windowController?.model.coreStatus = st
-            if st == .ready { self?.windowController?.model.refreshSoon() }
+            if st != .ready {
+                BrowserModel.coreIsUp = false
+                MainWindowController.all.forEach { $0.browser.notifyCoreDown() }
+            }
+            for wc in MainWindowController.all {
+                wc.model.coreStatus = st
+                wc.model.retryCore = { [weak self] in self?.core.retry() }
+                if st == .ready { wc.model.refreshSoon() }
+            }
         }
         core.start()
         let wc = MainWindowController(role: .primary)

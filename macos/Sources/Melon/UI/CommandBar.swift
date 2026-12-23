@@ -829,9 +829,8 @@ private struct Row: View {
         guard row.role == .tab || row.role == .history || row.role == .file, let raw = row.role == .file ? c.subtitle : c.url
         else { return nil }
         if row.role == .file { return raw }
-        guard var comps = URLComponents(string: raw), let host = comps.host else { return raw }
-        comps.scheme = nil; comps.fragment = nil; comps.query = nil
-        var s = (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + comps.path
+        guard let comps = URLComponents(string: raw), let host = SiteName.host(comps) else { return raw }
+        var s = (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + SiteName.readable(comps.percentEncodedPath)
         if s.hasSuffix("/") { s.removeLast() }
         return s
     }

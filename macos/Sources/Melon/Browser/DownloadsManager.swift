@@ -23,6 +23,8 @@ struct DownloadItem: Identifiable {
     var timeRemaining: Double = -1
     /// Chromium can resume this interrupted download where it stopped (else Retry starts it again).
     var canResume = false
+    /// Held by Chromium until the person says Keep: the kind of file, or how it came, can harm the computer.
+    var dangerous = false
     var startTime: Date?
     /// When it joined the list (the tray shows recent downloads only).
     let addedAt = Date()
@@ -140,6 +142,7 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         it.speed = max(0, int("speed"))
         it.timeRemaining = (d["timeRemaining"] as? NSNumber)?.doubleValue ?? -1
         it.canResume = (d["canResume"] as? NSNumber)?.boolValue ?? false
+        it.dangerous = (d["dangerous"] as? NSNumber)?.boolValue ?? false
         if let t = (d["startTime"] as? NSNumber)?.doubleValue, t > 0 { it.startTime = Date(timeIntervalSince1970: t) }
         items[i] = it
     }

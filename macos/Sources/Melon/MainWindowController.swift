@@ -11,7 +11,7 @@ import MelonVault
 final class MainWindowController: NSWindowController, NSWindowDelegate {
     let model = AppModel()
     let browser = BrowserModel()
-    let history = HistoryStore()
+    let history = HistoryStore.shared
     let session = SessionStore()
     private var keyMonitor: Any?
     private var spaceSwipeMonitor: Any?
@@ -2086,10 +2086,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         installExtensionCommandMonitor()
         // Keys a page didn't use come back from the engine: Prefer Websites / Use Both shortcuts run then.
         // Arc: in a Favorite or Pinned tab, a link to another site opens in a peek and the tab keeps its page (a link
-        // within the site navigates as usual). The engine asks only for clicked links that leave the site.
+        // within the site navigates as usual). The engine asks only for clicked links that leave the site, and for the
+        // history and start pages' own action links (Remove, Clear all, dismiss), which the shell carries out.
         EngineBridge.shared.engine?.setCrossSiteLinkObserver? { view, url in
             for wc in Self.all {
                 guard let id = wc.browser.tabId(hostingEngineView: view) else { continue }
+                if url.hasPrefix("melon://"), let u = URL(string: url) {
+                    DispatchQueue.main.async { wc.browser.runPageAction(id, u) }
+                    return true
+                }
                 guard let t = wc.browser.info(id), t.kind == .web, t.keepsHomePage, let u = URL(string: url) else { return false }
                 DispatchQueue.main.async { wc.openLittleArc(u) }
                 return true
@@ -2293,6 +2298,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.hostView?.setHTMLFullscreen(browser.activeTabId)
         htmlFullscreenOwnsWindow = window?.styleMask.contains(.fullScreen) == false
         if htmlFullscreenOwnsWindow { window?.toggleFullScreen(nil) }
+        // The chrome is gone, so say who holds the screen and how to leave: a page can draw a browser of its own.
+        let url = htmlFullscreenTab.flatMap { browser.info($0)?.url }
+        let site = url.flatMap { URLComponents(string: $0) }.flatMap(SiteName.host) ?? "This page"
+        let text = "\(site) is full screen · Press Esc to exit"
+        let notice = NoticeHUD(text, spoken: text)
+        notice.present()
+        notice.dismiss(after: 4)
     }
     private func exitHTMLFullscreen() {
         guard htmlFullscreenActive else { return }

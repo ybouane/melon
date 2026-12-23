@@ -259,7 +259,8 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                                hasOptions: opts?.isEmpty == false,
                                optionsURL: opts,
                                optionsInTab: d["optionsInTab"] as? Bool ?? false,
-                               hasSidePanel: engine.extensionHasSidePanel?(id) ?? false)
+                               hasSidePanel: engine.extensionHasSidePanel?(id) ?? false,
+                               needsPermissions: d["needsPermissions"] as? Bool ?? false)
             }.sorted { $0.name < $1.name }
             installing.subtract(items.map { $0.id })   // anything that appeared is no longer "installing"
             return
@@ -391,19 +392,20 @@ final class ExtensionPrompts {
     private func confirm(_ info: [String: Any]) -> Bool {
         let name = (info["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "this extension"
         let removing = info["kind"] as? String == "remove"
+        let widening = info["kind"] as? String == "permissions"
         let a = NSAlert()
         if removing {
             a.messageText = "Remove “\(name)”?"
             a.informativeText = "The extension and its data are removed from this profile."
         } else {
             let warnings = info["warnings"] as? [String] ?? []
-            a.messageText = "Add “\(name)” to Melon?"
+            a.messageText = widening ? "“\(name)” was updated and needs new permissions" : "Add “\(name)” to Melon?"
             a.informativeText = warnings.isEmpty
                 ? "It doesn't ask for any special permissions."
                 : "It can:\n\n• " + warnings.joined(separator: "\n• ")
             if let png = info["icon"] as? Data, let icon = NSImage(data: png) { a.icon = icon }
         }
-        a.addButton(withTitle: removing ? "Remove" : "Add extension").keyEquivalent = ""   // Return must not accept
+        a.addButton(withTitle: removing ? "Remove" : widening ? "Allow and turn on" : "Add extension").keyEquivalent = ""   // Return must not accept
         a.addButton(withTitle: "Cancel")
         return a.runModal() == .alertFirstButtonReturn
     }
@@ -422,6 +424,8 @@ struct ExtItem: Identifiable, Equatable {
     var optionsInTab: Bool = false
     /// The extension registers a side panel (chrome.sidePanel / manifest side_panel).
     var hasSidePanel: Bool = false
+    /// Turned off because an update asks for more permissions; turning it on shows them first.
+    var needsPermissions: Bool = false
     static func == (l: ExtItem, r: ExtItem) -> Bool { l.id == r.id && l.enabled == r.enabled }
 }
 

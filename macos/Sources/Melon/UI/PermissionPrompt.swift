@@ -153,10 +153,12 @@ final class PermissionStore: ObservableObject {
         }
     }
 
-    /// Display host for an origin URL (`https://example.com/` → `example.com`).
+    /// Who is asking (`https://example.com/` → `example.com`); an address that isn't https says so, and so does an
+    /// unusual port.
     static func host(_ origin: String) -> String {
-        URL(string: origin)?.host ?? origin
-            .replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        guard let c = URLComponents(string: origin), let name = SiteName.host(c) else { return origin }
+        let port = c.port.flatMap { $0 == (c.scheme == "https" ? 443 : 80) ? nil : ":\($0)" } ?? ""
+        return (c.scheme == "https" ? "" : "\(c.scheme ?? "")://") + name + port
     }
 }
 

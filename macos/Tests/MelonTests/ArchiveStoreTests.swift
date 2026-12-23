@@ -39,4 +39,17 @@ final class ArchiveStoreTests: XCTestCase {
         s.clear(spaceId: "s1")
         XCTAssertEqual(s.items.map(\.url), ["https://other.example"])
     }
+
+    func testADamagedFileIsKeptAside() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("melon-saved-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let f = dir.appendingPathComponent("archive.json")
+        try Data("[{\"cut".utf8).write(to: f)
+        let s = ArchiveStore(file: f)
+        XCTAssertTrue(s.items.isEmpty)
+        s.add(tab("https://a.example"))
+        let copy = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: dir.path).first { $0.hasPrefix("archive.json.corrupt-") })
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent(copy), encoding: .utf8), "[{\"cut")
+    }
 }

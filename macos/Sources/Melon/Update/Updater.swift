@@ -135,12 +135,12 @@ final class Updater: ObservableObject {
     /// a feed) can't switch the updater on in one either.
     static var feedURL: URL? {
         guard CloudConfig.enabled else { return nil }
-        if let s = ProcessInfo.processInfo.environment["MELON_UPDATE_URL"], let u = URL(string: s) { return u }
+        if let s = ReleaseOverrides.env("MELON_UPDATE_URL"), let u = URL(string: s) { return u }
         return CloudConfig.baseURL
     }
 
     static var releaseKey: Curve25519.Signing.PublicKey? {
-        let s = ProcessInfo.processInfo.environment["MELON_RELEASE_PUBKEY"]
+        let s = ReleaseOverrides.env("MELON_RELEASE_PUBKEY")
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonReleasePublicKey") as? String
         guard let s, let raw = Data(base64URL: s) else { return nil }
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)
@@ -230,25 +230,38 @@ final class Updater: ObservableObject {
         guard phase == .ready, let staged, let release else { return }
         let app = Bundle.main.bundleURL
         writeInstallRecord(to: release.version)
-        let script = """
-        pid="$1"; app="$2"; new="$3"; relaunch="$4"
-        i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
-        kill -0 "$pid" 2>/dev/null && exit 1
-        old="$app.old-$$"
-        mv "$app" "$old" || exit 1
-        if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
-        rm -rf "$(dirname "$new")"
-        [ "$relaunch" = 1 ] && /usr/bin/open -n "$app"
-        exit 0
-        """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "melon-update", String(getpid()), app.path, staged.path, relaunchAfterInstall ? "1" : "0"]
+        p.arguments = ["-c", Self.installScript, "melon-update", String(getpid()), app.path, staged.path, relaunchAfterInstall ? "1" : "0", Self.ownRequirement() ?? ""]
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { NSLog("%@", "[Melon] update: could not start the installer: \(error)") }
     }
+
+    /// Waits for Melon to quit, then swaps the staged app in: `pid app new relaunch requirement`. The staged app has sat
+    /// beside the running one since it was checked (for days, possibly), so its signature is checked once more first; an
+    /// app that no longer passes is dropped and the running version stays.
+    nonisolated static let installScript = """
+    pid="$1"; app="$2"; new="$3"; relaunch="$4"; req="$5"
+    i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+    kill -0 "$pid" 2>/dev/null && exit 1
+    if [ -n "$req" ]; then /usr/bin/codesign --verify --deep --strict "-R=$req" "$new"; else /usr/bin/codesign --verify --deep --strict "$new"; fi
+    checked=$?
+    # Checking takes a while: if Melon was opened again meanwhile, it is left alone.
+    /bin/ps -axo comm= | /usr/bin/grep -qxF "$app/Contents/MacOS/Melon" && exit 1
+    if [ $checked != 0 ]; then
+      rm -rf "$(dirname "$new")"
+      [ "$relaunch" = 1 ] && /usr/bin/open -n "$app"
+      exit 1
+    fi
+    old="$app.old-$$"
+    mv "$app" "$old" || exit 1
+    if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
+    rm -rf "$(dirname "$new")"
+    [ "$relaunch" = 1 ] && /usr/bin/open -n "$app"
+    exit 0
+    """
 
     // MARK: network
 
@@ -372,7 +385,9 @@ final class Updater: ObservableObject {
             throw UpdateError("The update has no code signature.")
         }
         var req: SecRequirement?
-        if let requirement { SecRequirementCreateWithString(requirement as CFString, [], &req) }
+        if let requirement, SecRequirementCreateWithString(requirement as CFString, [], &req) != errSecSuccess {
+            throw UpdateError("This Melon's code requirement couldn't be read, so the update wasn't checked.")
+        }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
         let status = SecStaticCodeCheckValidity(code, flags, req)
         guard status == errSecSuccess else {

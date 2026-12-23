@@ -258,7 +258,8 @@ struct RemoteHostSetup: View {
         if !trust { check = nil; keys = [] }
         Task {
             async let res = model.resolveSsh(h)
-            let r = trust ? await model.trustSsh(h) : await model.checkSsh(h)
+            // Only the key that was on screen is trusted.
+            let r = trust ? await model.trustSsh(h, fingerprints: keys.map(\.fingerprint)) : await model.checkSsh(h)
             let rr = await res
             guard token == checkToken else { return }
             resolved = rr
@@ -367,7 +368,7 @@ struct RemoteHostSetup: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.2)))
         }
         HStack(spacing: 8) {
-            Button("Trust and Connect") { connect(trust: true) }.buttonStyle(SoftButton(prominent: true)).controlSize(.small)
+            Button("Trust and Connect") { connect(trust: true) }.buttonStyle(SoftButton(prominent: true)).controlSize(.small).disabled(keys.isEmpty)
             retryButton
         }
     }

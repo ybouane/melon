@@ -344,6 +344,11 @@ struct VaultApprovalView: View {
                      approveTitle: "Approve",
                      approve: approve, decline: decline, close: close, approveOnReturn: false) {
             WordsBox(words: words, caption: "Approve only if \(request.name) shows these same words. If you didn't just sign in on a new device, decline.")
+            if request.unsigned {
+                Label("\(request.name) runs an older Melon that doesn't sign its encryption key. Update it first if you can.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(Color(hex: 0xFFB86B)).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -369,7 +374,7 @@ struct VaultAccountRows: View {
             }
             ForEach(vault.requests) { r in
                 DialogRow(icon: DeviceIcon.symbol(r.platform), title: "\(r.name) wants to sync",
-                          detail: r.words.map { "Approve only if it shows \($0)." }) {
+                          detail: r.words.map { "Approve only if it shows \($0)." + (r.unsigned ? " It runs an older Melon that doesn't sign its encryption key." : "") }) {
                     HStack(spacing: 6) {
                         Button("Decline") { Task { try? await vault.decline(r) } }.buttonStyle(SoftButton(prominent: false, destructive: true))
                         Button("Approve") { Task { try? await vault.approve(r) } }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
@@ -396,6 +401,11 @@ struct VaultAccountRows: View {
                 Button("Reset Sync…") { VaultDialogs.showReset() }.buttonStyle(.link).font(.system(size: 11.5))
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
+        case .changed:
+            DialogRow(icon: "exclamationmark.shield.fill", iconTint: Color(hex: 0xFFB86B), title: "Sync was reset on another device",
+                      detail: "This Mac was offered a different sync key. Continue only if you reset sync yourself.") {
+                Button("Use New Key") { vault.acceptNewKey() }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+            }
         case .off, .checking:
             EmptyView()
         }

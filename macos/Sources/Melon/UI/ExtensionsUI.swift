@@ -210,7 +210,8 @@ struct ManagePopover: View {
             else { Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 14)).foregroundStyle(Theme.textFaint).frame(width: 20) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(ext.name).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(ext.version).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Text(ext.needsPermissions ? "Needs new permissions. Turn on to review." : ext.version)
+                    .font(.system(size: 10)).foregroundStyle(ext.needsPermissions ? Theme.needsYou : Theme.textFaint)
             }
             Spacer()
             Toggle("", isOn: Binding(get: { ext.enabled }, set: { manager.setEnabled(ext, $0) }))

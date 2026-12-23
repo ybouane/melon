@@ -20,6 +20,10 @@ enum CoreSocket {
 
     struct Response { let status: Int; let body: Data }
 
+    /// What tells the Core a request is Melon's own (core/src/sync/shellToken.ts): new each run, given to the Core on
+    /// its stdin and to the engine in memory, never in the environment.
+    static let token: String = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+
     // MARK: - Low-level framing over a connected fd
 
     private static func connectFD(_ socketPath: String) -> Int32? {
@@ -83,7 +87,7 @@ enum CoreSocket {
     }
 
     private static func writeRequest(_ fd: Int32, method: String, url: String, headers: [String: String], body: Data) -> Bool {
-        var head: [String: Any] = ["method": method, "url": url, "bodyLen": body.count]
+        var head: [String: Any] = ["method": method, "url": url, "bodyLen": body.count, "token": token]
         if !headers.isEmpty { head["headers"] = headers }
         guard let headData = SafeJSON.data(head) else { return false }
         var frame = u32be(headData.count)

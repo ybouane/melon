@@ -60,8 +60,10 @@ struct ConnectionsView: View {
                             presenting: revoking) { d in
             Button("Revoke Access", role: .destructive) { Task { await m.revoke(d) } }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("Its open terminals and agent sessions on this Mac close at once. Pairing it again needs a new invitation and your approval.")
+        } message: { d in
+            Text(d.basis == "account"
+                 ? "Its open terminals and agent sessions on this Mac close at once. It is also signed out of your Melon account, so it can't come back on its own."
+                 : "Its open terminals and agent sessions on this Mac close at once. Pairing it again needs a new invitation and your approval.")
         }
     }
 
@@ -265,7 +267,7 @@ struct ConnectionsView: View {
     // MARK: Devices
     private var devicesSection: some View {
         Group {
-            header("Authorized devices", "checkmark.shield", "Devices that can use this Mac as a server. Revoking cuts their connection immediately.")
+            header("Authorized devices", "checkmark.shield", "Devices that can use this Mac as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this Mac, even if only some Spaces are shared with it.")
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     let list = m.devices.sorted { ($0.revokedAt == nil ? 0 : 1, -$0.lastSeenAt) < ($1.revokedAt == nil ? 0 : 1, -$1.lastSeenAt) }
