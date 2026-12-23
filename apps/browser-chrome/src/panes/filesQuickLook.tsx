@@ -4,7 +4,7 @@
  * arrow key doesn't flood the Core, and size-capped so a stray 2 GB file never travels over SSH.
  */
 import React, { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import DOMPurify from "dompurify";
+import { sanitizeHtml } from "./sanitize.js";
 import { useClient } from "@melon/client";
 import type { FsEntry, SpaceId } from "@melon/types";
 import {
@@ -50,7 +50,7 @@ function CodeView({ text, path }: { text: string; path: string }): ReactNode {
         applyMelonTheme(monaco);
         stop = watchMelonTheme(monaco);
         const out = await monaco.editor.colorize(shown, languageForPath(path), { tabSize: 2 });
-        if (alive) setHtml(DOMPurify.sanitize(out));
+        if (alive) setHtml(sanitizeHtml(out));
       })
       .catch(() => {
         /* the plain text stays */

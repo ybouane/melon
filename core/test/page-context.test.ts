@@ -26,4 +26,5 @@ test("page context: the inline script carries the nonce the page's CSP allows, a
   assert.doesNotMatch(csp, /unsafe-inline|[^-]'unsafe-eval'| 'unsafe-eval'/);
   assert.match(csp, /object-src 'none'/);
   assert.match(csp, /base-uri 'none'/);
+  assert.match(csp, /form-action 'none'/);
 });

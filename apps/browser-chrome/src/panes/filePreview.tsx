@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Marked, Renderer } from "marked";
 import { locateTokens, tableRowLines, withSourceLines, type LineSpan } from "./mdSourceMap.js";
-import DOMPurify from "dompurify";
+import { linkHref, sanitizeHtml, svgImageUrl } from "./sanitize.js";
 import { FileTypeIcon } from "./filesIcons.js";
 import { formatBytes, kindLabel } from "./filesModel.js";
 import { toolURL } from "../toolUrl.js";
@@ -208,13 +208,10 @@ export function renderMarkdown(text: string): string {
         return tok.type === "table" ? tableRowLines(one, spans.get(tok)) : withSourceLines(one, spans.get(tok));
       })
       .join("");
-    return DOMPurify.sanitize(html);
+    return sanitizeHtml(html);
   } finally {
     renderingSpans = null;
   }
-}
-export function sanitizeSvg(text: string): string {
-  return DOMPurify.sanitize(text, { USE_PROFILES: { svg: true, svgFilters: true } });
 }
 
 /** Resolve a link written in a file at `from` the way a Markdown viewer would: relative to that file's folder (`..` and
@@ -240,7 +237,7 @@ function previewLinkHandler(filePath: string | undefined, spaceId: string | unde
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;
     e.preventDefault();
-    const raw = (a.getAttribute("href") ?? "").trim();
+    const raw = linkHref(a).trim();
     if (!raw) return;
     if (/^(https?|mailto):/i.test(raw)) {
       window.open(raw, "_blank");
@@ -370,11 +367,8 @@ export function TextPreview({
   useEffect(() => {
     if (kind === "markdown" && !hl) void loadHljs().then(() => setHl(true));
   }, [kind, hl]);
-  const html = useMemo(() => {
-    if (kind === "markdown") return renderMarkdown(text);
-    if (kind === "svg") return sanitizeSvg(text);
-    return "";
-  }, [kind, text, hl]);
+  const html = useMemo(() => (kind === "markdown" ? renderMarkdown(text) : ""), [kind, text, hl]);
+  const svgUrl = useMemo(() => (kind === "svg" ? svgImageUrl(text, getComputedStyle(document.body).color) : null), [kind, text]);
   // Local images: read from the Space, relative to the file's folder (as its links are).
   const client = useClient();
   const mdRef = useRef<HTMLDivElement>(null);
@@ -416,7 +410,9 @@ export function TextPreview({
   if (kind === "svg") {
     return (
       <div className="ed-preview-svg">
-        <div className="ed-svg-stage" dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="ed-svg-stage">
+          {svgUrl && <img src={svgUrl} alt={path?.split("/").pop() ?? "SVG"} />}
+        </div>
       </div>
     );
   }
@@ -584,7 +580,7 @@ export const PREVIEW_CSS = `
 .ed-md img.ed-img-missing{display:inline-block;min-width:120px;min-height:28px;padding:6px 10px;border:1px dashed var(--border-strong,var(--border));color:var(--text-muted);font-size:12px}
 .ed-preview-svg{display:flex;align-items:center;justify-content:center;min-height:100%;padding:18px;background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/20px 20px}
 .ed-svg-stage{max-width:100%}
-.ed-svg-stage svg{display:block;max-width:100%;max-height:80vh;height:auto}
+.ed-svg-stage img{display:block;max-width:100%;max-height:80vh;height:auto}
 .ed-media{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:18px;overflow:auto}
 /* The transparency checkerboard sits behind the picture only, not the whole stage. */
 .ed-media-check img{background:repeating-conic-gradient(var(--bg-hover) 0% 25%,var(--bg-panel) 0% 50%) 50%/16px 16px}

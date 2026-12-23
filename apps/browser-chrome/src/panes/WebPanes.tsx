@@ -8,7 +8,7 @@
  * This file also holds the small parts the lightweight panes (Notes, Tasks, Search, Activity) share: the line
  * icons, relative times, designed empty/error states and the markdown prose styles.
  */
-import DOMPurify from "dompurify";
+import { linkHref, sanitizeHtml } from "./sanitize.js";
 import { marked } from "marked";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
@@ -215,7 +215,7 @@ export function openProseLink(e: MouseEvent): void {
   const a = (e.target as HTMLElement).closest("a");
   if (!a) return;
   e.preventDefault();
-  const href = a.getAttribute("href") ?? "";
+  const href = linkHref(a);
   if (/^https?:/i.test(href)) window.open(href, "_blank");
 }
 
@@ -466,7 +466,7 @@ export function DocsPane(props: IDockviewPanelProps): ReactNode {
     try {
       const { content } = await client.call("fs.read", { spaceId, path });
       const rendered = await marked.parse(content);
-      setHtml(DOMPurify.sanitize(rendered));
+      setHtml(sanitizeHtml(rendered));
     } catch (e) {
       setError(errorText(e));
     }

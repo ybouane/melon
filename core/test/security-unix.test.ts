@@ -74,6 +74,18 @@ test("a non-melon initiator is refused instead of being treated as the trusted s
   }
 });
 
+test("a call or terminal input that isn't declared JSON is refused, so a form can't make one", async () => {
+  const body = JSON.stringify({ method: "spaces.list", params: {} });
+  for (const url of ["/__melon/rpc", "/__melon/stream"]) {
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=application/json", undefined]) {
+      const r = await framed({ method: "POST", url, origin: "melon://app", headers: type ? { "content-type": type } : {} }, body);
+      assert.equal(r.status, 415, `${url} ${type}`);
+    }
+  }
+  const ok = await framed({ method: "POST", url: "/__melon/rpc", origin: "melon://app", headers: { "content-type": "application/json; charset=utf-8" } }, body);
+  assert.equal(JSON.parse(ok.body).ok, true);
+});
+
 test("a tool origin stays confined to its capabilities and cannot be upgraded by page-set headers", async () => {
   const r = JSON.parse(
     (await call("melon://editor", "secrets.get", { "x-melon-origin": "melon://app", referer: "melon://agents/" })).body,

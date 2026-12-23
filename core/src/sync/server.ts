@@ -91,12 +91,12 @@ export function injectPageContext(html: string, ctx: PageContext, nonce?: string
 /**
  * The tool pages' Content-Security-Policy: scripts only from the page's own origin (its built bundle), Monaco's
  * workers (blob:), WebAssembly, and the one inline script the Core writes (by nonce). An injection bug in a tool page
- * then can't run script, load a plugin or re-point relative URLs. Styles, images and frames are left alone (tools
- * show remote images, inline styles and sandboxed previews). `melon://` resources bypass a page's CSP in the engine,
+ * then can't run script, load a plugin, re-point relative URLs or send a form (to the Core, or to another tool). Styles,
+ * images and frames are left alone (tools show remote images, inline styles and sandboxed previews). `melon://` resources bypass a page's CSP in the engine,
  * so this guards against inline and foreign script, which is what an injection would use.
  */
 export function toolPageCsp(nonce?: string): string {
-  return [`script-src 'self' blob: 'wasm-unsafe-eval'${nonce ? ` 'nonce-${nonce}'` : ""}`, "object-src 'none'", "base-uri 'none'"].join("; ");
+  return [`script-src 'self' blob: 'wasm-unsafe-eval'${nonce ? ` 'nonce-${nonce}'` : ""}`, "object-src 'none'", "base-uri 'none'", "form-action 'none'"].join("; ");
 }
 
 /**
@@ -110,6 +110,8 @@ export const HTML_PREVIEW_CSP = [
   "img-src https: http: data: blob:", "font-src https: http: data:", "media-src https: http: data: blob:",
   "connect-src 'none'", "frame-src 'none'", "object-src 'none'", "worker-src 'none'", "form-action 'none'",
 ].join("; ");
+
+const isJson = (type: string | undefined): boolean => /^application\/json\s*(;|$)/i.test(type ?? "");
 
 /// Cross-origin headers so the Vite dev host (http://localhost:5173) can reach a Core on :8787.
 /// Harmless for the same-origin engine/`melon://` case. No credentials are used.
@@ -523,6 +525,15 @@ export async function startSyncServer(
       const r = await mcp.handleHttp(method, url, headers, body);
       w.head(r.status, r.headers);
       w.write(r.body);
+      w.end();
+      return;
+    }
+
+    // Calls and terminal input are JSON and say so. A form can't: its text/plain body can read as JSON, and the engine
+    // would vouch for the page it came from.
+    if ((path === "/__melon/rpc" || path === "/__melon/stream") && method === "POST" && !isJson(headers["content-type"])) {
+      w.head(415, { "content-type": "application/json" });
+      w.write(Buffer.from(JSON.stringify({ ok: false, error: { message: "expected application/json", code: "invalid_params", retryable: false } })));
       w.end();
       return;
     }

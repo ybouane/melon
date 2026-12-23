@@ -240,6 +240,11 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
     <div
       ref={rootEl}
       className={`nte-root${props.touch ? " is-touch" : ""}`}
+      // A middle-click would follow the link in place of onClick: only a web page may open that way.
+      onAuxClick={(e) => {
+        const a = (e.target as HTMLElement).closest("a[href]");
+        if (a && !/^https?:\/\//i.test(a.getAttribute("href") ?? "")) e.preventDefault();
+      }}
       onClick={(e) => {
         onGripClick(e);
         if (!e.defaultPrevented) onClick(e);
