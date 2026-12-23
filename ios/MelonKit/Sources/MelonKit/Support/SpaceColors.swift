@@ -176,9 +176,38 @@ public enum SpaceColors {
         return RGB(r / Double(n) / 255, g / Double(n) / 255, b / Double(n) / 255)
     }
     #else
-    /// No bitmap without CoreGraphics (Android draws `meshPalette` itself); the accent stands in for the average.
-    public static func meshAverage(_ hex: String?, hex2: String? = nil, light: Bool) -> RGB { frame(accent(hex), light: light) }
+    public static func meshAverage(_ hex: String?, hex2: String? = nil, light: Bool) -> RGB {
+        let p = meshPixels(hex, hex2: hex2, light: light)
+        var r = 0.0, g = 0.0, b = 0.0
+        for o in stride(from: 0, to: p.count, by: 4) { r += Double(p[o]); g += Double(p[o + 1]); b += Double(p[o + 2]) }
+        let n = Double(p.count / 4) * 255
+        return RGB(r / n, g / n, b / n)
+    }
     #endif
+
+    /// `meshImage` without CoreGraphics (Android): the same base and three radial blobs, as opaque RGBA rows, top first.
+    public static func meshPixels(_ hex: String?, hex2: String? = nil, light: Bool, width w: Int = 240, height h: Int = 150) -> [UInt8] {
+        let p = meshPalette(hex, hex2: hex2, light: light)
+        let blobs: [(RGB, Double, Double, Double)] = [(p.cool, 0.92, 0.10, 0.72), (p.warm, 0.62, 1.05, 0.62), (p.primary, 0.05, 0.92, 0.70)]
+        var out = [UInt8](repeating: 255, count: w * h * 4)
+        for row in 0..<h {
+            let y = Double(h) - Double(row) - 0.5   // CoreGraphics counts from the bottom
+            for col in 0..<w {
+                let x = Double(col) + 0.5
+                var r = p.base.r, g = p.base.g, b = p.base.b
+                for (c, cx, cy, radius) in blobs {
+                    let dx = x - cx * Double(w), dy = y - cy * Double(h)
+                    let t = (dx * dx + dy * dy).squareRoot() / (radius * Double(w))
+                    guard t < 1 else { continue }
+                    let a = t < 0.45 ? 1 - t / 0.45 * 0.45 : 0.55 * (1 - (t - 0.45) / 0.55)
+                    r += (c.r - r) * a; g += (c.g - g) * a; b += (c.b - b) * a
+                }
+                let o = (row * w + col) * 4
+                out[o] = UInt8((r * 255).rounded()); out[o + 1] = UInt8((g * 255).rounded()); out[o + 2] = UInt8((b * 255).rounded())
+            }
+        }
+        return out
+    }
 
     /// The start page's accent (its focus ring, `StartPage.palette(…).ring` on the Mac): the Space's hue, lifted so it
     /// reads on the frame whatever the stored color's own brightness.

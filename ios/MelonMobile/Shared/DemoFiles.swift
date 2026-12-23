@@ -1,5 +1,4 @@
 import os
-import UIKit
 import MelonKit
 
 /// The demo Space's files (`MELON_DEMO=1`): a long Swift file, a TSX component, JSON, Markdown and a generated PNG, so the
@@ -68,7 +67,7 @@ nonisolated enum DemoFiles {
 
     static func data(_ path: String) -> Data? {
         if let d = uploads.withLock({ $0[path] }) { return d }
-        if path == "logo.png" { return png }
+        if path == "logo.png" { return DemoImages.sample }
         if path == "clip.mp4" { return video }
         return text(path).map { Data($0.utf8) }
     }
@@ -93,26 +92,6 @@ nonisolated enum DemoFiles {
     }
 
     private static func dirEntry(_ path: String) -> JSON { ["path": .string(path), "name": .string(path), "kind": "dir"] }
-
-    static let png: Data = {
-        let size = CGSize(width: 640, height: 480)
-        let r = UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }())
-        return r.pngData { ctx in
-            let cg = ctx.cgContext
-            let colors = [UIColor(red: 0.98, green: 0.36, blue: 0.42, alpha: 1).cgColor, UIColor(red: 0.99, green: 0.72, blue: 0.38, alpha: 1).cgColor]
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1]) {
-                cg.drawLinearGradient(g, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-            }
-            UIColor(red: 0.20, green: 0.55, blue: 0.30, alpha: 1).setFill()
-            cg.fillEllipse(in: CGRect(x: 170, y: 90, width: 300, height: 300))
-            UIColor(red: 0.95, green: 0.30, blue: 0.35, alpha: 1).setFill()
-            cg.fillEllipse(in: CGRect(x: 190, y: 110, width: 260, height: 260))
-            UIColor(white: 0.1, alpha: 0.85).setFill()
-            for (x, y) in [(260, 190), (330, 170), (380, 230), (300, 260), (240, 280), (350, 300)] {
-                cg.fillEllipse(in: CGRect(x: x, y: y, width: 14, height: 22))
-            }
-        }
-    }()
 
     static let swift: String = {
         var s = """

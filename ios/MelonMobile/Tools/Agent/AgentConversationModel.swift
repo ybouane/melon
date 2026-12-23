@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import UIKit
 import MelonKit
 
 /// The agent thread as the conversation shows it. MelonKit's `AgentThreadClient` subscribes to the thread (snapshot,
@@ -327,7 +326,7 @@ final class AgentConversationModel {
         case .takeOver: await run { try await self.client.takeOver(arm: true) }
         case .cancelTakeOver: await run { try await self.client.takeOver(arm: false) }
         case .takeBack: await run { try await self.client.takeOver(arm: true) }
-        case .copyCommand(let c): UIPasteboard.general.string = c
+        case .copyCommand(let c): Clipboard.copy(c)
         case .resumeQueue: await resumeQueue()
         }
     }

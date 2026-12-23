@@ -1,5 +1,10 @@
 import UIKit
 
+@MainActor
+enum Clipboard {
+    static func copy(_ text: String) { UIPasteboard.general.string = text }
+}
+
 /// The device's own Space (its tabs never leave it) is named after the device: "This iPad" on an iPad.
 @MainActor
 enum ThisDevice {

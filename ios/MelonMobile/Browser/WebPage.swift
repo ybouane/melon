@@ -7,27 +7,7 @@ import UserNotifications
 import WebKit
 import MelonKit
 
-/// Which tab a page belongs to: a This Phone tab, a synced Space's web tab, or a private one.
-enum TabRef: Hashable, Codable {
-    case phone(String)
-    case synced(String)
-    case privateTab(String)
-
-    var id: String {
-        switch self { case .phone(let id), .synced(let id), .privateTab(let id): id }
-    }
-    var isPrivate: Bool { if case .privateTab = self { true } else { false } }
-    var isSynced: Bool { if case .synced = self { true } else { false } }
-}
-
-/// What a page tells the app (history, tab records, new windows, downloads).
-@MainActor
-protocol WebPageHost: AnyObject {
-    func pageDidCommit(_ page: WebPage)
-    func pageDidFinish(_ page: WebPage)
-    func page(_ page: WebPage, openInNewTab url: URL)
-    func page(_ page: WebPage, didStart download: WKDownload)
-}
+typealias WebDownload = WKDownload
 
 /// One live tab: its WKWebView and the state the chrome shows. Created on demand, dropped when evicted (the tab record
 /// stays; the page reloads from its URL when opened again).
@@ -208,6 +188,8 @@ final class WebPage: NSObject {
         if (webView.customUserAgent ?? "") != (agent ?? "") { webView.customUserAgent = agent }
         if live { webView.evaluateJavaScript(DesktopViewport.source(desktop: desktop, zoom: z), completionHandler: nil) }
     }
+    /// Nothing has been shown in it yet (a link that turned out to be a download).
+    var hasNoHistory: Bool { webView.backForwardList.currentItem == nil }
     func goBack() { webView.goBack() }
     func goForward() { webView.goForward() }
 

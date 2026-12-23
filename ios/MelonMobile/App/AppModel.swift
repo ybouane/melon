@@ -1,8 +1,8 @@
 import Foundation
 import Observation
+#if canImport(SwiftUI)
 import SwiftUI
-import WebKit
-import CryptoKit
+#endif
 import MelonKit
 
 /// What fills the screen: a web tab, or a synced Space's tool tab (mini-app). `nil` = the fresh search screen.
@@ -112,9 +112,7 @@ final class AppModel {
             snapshotCurrentPage()
             // A mini app's keyboard (terminal, agent composer, a page's field) goes away with the switcher up. After
             // this change has landed: resigning inside it lets the start page's field take the open back.
-            DispatchQueue.main.async {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            }
+            DispatchQueue.main.async { Keyboard.dismiss() }
             // Catch up with Spaces switched on (or off) for sync elsewhere since the last round, not up to a minute later.
             Task { await directory.refresh() }
         }
@@ -169,7 +167,7 @@ final class AppModel {
     /// The tab the carousel closed last, offered back by the drawer's Undo toast for a few seconds.
     private(set) var recentlyClosed: ClosedTab?
     private(set) var isPrivateActive = false
-    @ObservationIgnored private var privateStore = WKWebsiteDataStore.nonPersistent()
+    @ObservationIgnored private(set) var privateStore = WebProfile.nonPersistent()
 
     @ObservationIgnored private var pages: [TabRef: WebPage] = [:]
     /// The page a tab was opened from (target=_blank), while that tab hasn't shown a page of its own.
@@ -420,13 +418,7 @@ final class AppModel {
 
     func page(for ref: TabRef) -> WebPage {
         if let p = pages[ref] { touchLRU(ref); return p }
-        let store: WKWebsiteDataStore
-        switch ref {
-        case .phone: store = .default()
-        case .privateTab: store = privateStore
-        case .synced(let id): store = Self.dataStore(forSpace: directory.tab(id: id)?.spaceId ?? "")
-        }
-        let p = WebPage(ref: ref, dataStore: store, blocksHostLocal: ref.isSynced)
+        let p = makePage(for: ref)
         p.host = self
         pages[ref] = p
         touchLRU(ref)
@@ -448,15 +440,6 @@ final class AppModel {
             lru.removeAll { $0 == old }
             pages.removeValue(forKey: old)
         }
-    }
-
-    /// Each synced Space keeps its own cookies and storage, like its desktop profile.
-    static func dataStore(forSpace spaceId: String) -> WKWebsiteDataStore {
-        let uuid = UUID(uuidString: spaceId) ?? {
-            let d = Array(Insecure.MD5.hash(data: Data("melon-space:\(spaceId)".utf8)))
-            return UUID(uuid: (d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11], d[12], d[13], d[14], d[15]))
-        }()
-        return WKWebsiteDataStore(forIdentifier: uuid)
     }
 
     // MARK: - Navigation
@@ -879,11 +862,11 @@ extension AppModel: WebPageHost {
         if let opened = currentRef, opened != page.ref { openers[opened] = page.ref }
     }
 
-    func page(_ page: WebPage, didStart download: WKDownload) {
+    func page(_ page: WebPage, didStart download: WebDownload) {
         downloads.track(download)
         // A link opened in a new tab that turns out to be a file leaves no empty tab behind: back to the page it came from.
         let ref = page.ref
-        guard page.webView.backForwardList.currentItem == nil, let opener = openers.removeValue(forKey: ref) else { return }
+        guard page.hasNoHistory, let opener = openers.removeValue(forKey: ref) else { return }
         let wasShown = currentRef == ref
         close(ref)
         if wasShown, tabOrder(spaceId: spaceId(of: opener)).contains(opener) { open(opener, touch: false) }
@@ -895,6 +878,6 @@ struct ClosedTab: Identifiable {
     var id = UUID()
     var tab: LocalTab
     var isPrivate: Bool
-    var snapshot: UIImage?
+    var snapshot: TabImage?
     var wasCurrent: Bool
 }

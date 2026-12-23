@@ -1,108 +1,34 @@
 import SwiftUI
 import MelonKit
 
-/// A Space's colors and background, worked out with the Mac's own math (MelonKit `SpaceColors`, a port of
-/// macos/…/UI/Theme.swift + ChromeLook.swift checked against the Mac's outputs), so a Space looks like itself on the phone:
-/// the same frame tone, the same two-color gradient, the same glass tint and the same choice of dark or light text.
-struct SpaceTheme: Equatable {
-    /// The Mac's two backgrounds, plus This Phone's own `liquid` (the system's Liquid Glass, no Space color).
-    enum Style: Equatable { case flat, glass, liquid }
-
-    var accentHex: String?
-    /// The second color as stored. Only a Flat background shows it (the Mac ignores it under Glass).
-    var storedAccent2: String?
-    var background: SpaceBackground
-    var style: Style
-
-    /// A private window's fixed color (the Mac's `Theme.privateAccent`), never a Space's.
-    static let privateAccent = SpaceColors.privateAccent
-
-    /// `background` is the Space record's string. A record without one gets the Mac's own default (Flat, Dark); the Mac
-    /// itself would use the owner's default background from its Settings, which isn't synced.
-    init(accent: String?, accent2: String? = nil, background raw: String?) {
-        accentHex = accent
-        background = SpaceBackground(raw: raw) ?? SpaceBackground()
-        style = background.style == .glass ? .glass : .flat
-        storedAccent2 = SpaceColors.hasSecond(accent2) ? accent2 : nil
-    }
-
-    init(space: SyncedSpace) { self.init(accent: space.accent, accent2: space.accent2, background: space.background) }
-
-    private init(liquid accent: String, light: Bool) {
-        accentHex = accent; storedAccent2 = nil
-        background = SpaceBackground(style: .glass, light: light, noise: 0, seeThrough: 1)
-        style = .liquid
-    }
-
-    /// This Phone is neutral (no Space color of its own): graphite on Liquid Glass.
-    static let phone = SpaceTheme(liquid: "#A3A6AD", light: false)
-    static let phoneLight = SpaceTheme(liquid: "#6C6F76", light: true)
-    /// A private window on the Mac: Flat, Dark, its fixed purple, default grain.
-    static let privateBrowsing = SpaceTheme(accent: privateAccent, background: "flat dark noise=0.50 see=0.50")
-
-    var isLight: Bool { background.isLight }
-    var rgb: SpaceColors.RGB { SpaceColors.accent(accentHex) }
-    /// The second color when it shows: a Flat background with one is the Mac's lit two-color gradient.
-    var accent2Hex: String? { style == .flat ? storedAccent2 : nil }
-    var hasGradient: Bool { accent2Hex != nil }
-
+extension SpaceTheme {
     /// The stored color itself, for small marks (it is never the surface: the Mac always mixes it into a frame tone).
     var accent: Color { Color(rgb) }
-
     /// The frame tone: the accent over the near-black base (Dark) or over paper (Light). The Flat surface.
     var frame: Color { Color(SpaceColors.frame(rgb, light: isLight)) }
-
-    /// What the Space's surface looks like as one color: the frame tone, the gradient's average, or for Glass the Mac's
-    /// tinted backdrop. Chips and tinted controls that stand for the Space use it.
-    var tone: SpaceColors.RGB {
-        switch style {
-        case .liquid: return SpaceColors.frame(rgb, light: isLight)
-        case .glass: return SpaceColors.visibleFrame(rgb, background)
-        case .flat:
-            return hasGradient ? MeshCache.average(self) : SpaceColors.frame(rgb, light: isLight)
-        }
-    }
-
     /// Glass's tint, as the Mac sets it on its window glass: the ink color at the See-through slider's strength.
     var glassTintColor: Color {
         Color(SpaceColors.glassInk(rgb, light: isLight)).opacity(SpaceColors.glassTint(background.seeThrough))
     }
-
-    /// Dark text over this Space, decided like the Mac: by what is visible, not by the tone alone.
-    var inkIsDark: Bool { style == .liquid ? isLight : SpaceColors.inkIsDark(rgb, on: background) }
     /// The scheme for content over the Space (text, symbols, controls).
     var colorScheme: ColorScheme { inkIsDark ? .light : .dark }
     /// The scheme for the glass itself: the Mac gives its window glass the background's tone.
     var glassScheme: ColorScheme { isLight ? .light : .dark }
-
-    /// The Mac's foreground opacities over the frame.
-    var ink: SpaceColors.Ink { SpaceColors.Ink(dark: inkIsDark) }
     private var inkColor: Color { inkIsDark ? .black : .white }
     /// The current-item plate (the Mac's active tab pill and current Space in its switcher).
     var pill: Color { inkColor.opacity(ink.pillActive) }
     /// The address field's fill on the Space's surface (the Mac's `frameField`).
     var fieldTint: Color { inkColor.opacity(ink.field) }
-
     /// The Space's tone for floating glass controls over a page (the bottom toolbar when tinting is on).
     var controlTint: Color { Color(tone).opacity(isLight ? 0.5 : 0.62) }
-
     /// The start page's accent mark (the Mac's start-page focus ring color): the hue, lifted to read on the frame.
     var mark: Color { Color(SpaceColors.startRing(accentHex, light: isLight)) }
-
-    /// What renders under Reduce Transparency, as on the Mac: Glass becomes Flat in the same tone (with its second
-    /// color, if it has one), and the ink follows.
-    func effective(reduceTransparency: Bool) -> SpaceTheme {
-        guard reduceTransparency, style == .glass else { return self }
-        var t = self
-        t.background = background.effective(reduceTransparency: true)
-        t.style = .flat
-        return t
-    }
 }
 
 extension Color {
     init(_ c: SpaceColors.RGB) { self.init(.sRGB, red: c.r, green: c.g, blue: c.b) }
 }
+
 
 // MARK: - Background
 
@@ -153,6 +79,11 @@ struct SpaceBackgroundView: View {
         case .flat: nil   // covered by the opaque surface
         }
     }
+}
+
+/// One tone for a gradient Space.
+@MainActor enum MeshTone {
+    static func average(_ t: SpaceTheme) -> SpaceColors.RGB { MeshCache.average(t) }
 }
 
 /// The Mac's gradient bitmaps and their average tones, made once per color pair.
