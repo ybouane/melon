@@ -6,8 +6,9 @@ import FoundationNetworking
 import MelonKit
 import Synchronization
 
-/// MelonKit's socket over the app's OkHttp one. Java's callbacks arrive on OkHttp threads.
-final class HostSocket: MelonSocket, Sendable {
+/// MelonKit's socket over the app's OkHttp one. Java's callbacks arrive on OkHttp threads, so nothing here may be
+/// the MainActor's (this target's default): a MainActor entry point traps when called from one of them.
+nonisolated final class HostSocket: MelonSocket, Sendable {
     private struct State {
         var opening: CheckedContinuation<Void, Error>?
         var openResult: Result<Void, Error>?
@@ -116,17 +117,17 @@ final class HostSocket: MelonSocket, Sendable {
     var closedReason: String? { state.withLock { $0.closed?.reason } }
 }
 
-@_cdecl("melon_socket_opened") public func socketOpened(_ id: Int32) { HostSocket.find(id)?.opened() }
+@_cdecl("melon_socket_opened") public nonisolated func socketOpened(_ id: Int32) { HostSocket.find(id)?.opened() }
 
-@_cdecl("melon_socket_failed") public func socketFailed(_ id: Int32, _ message: UnsafePointer<CChar>) {
+@_cdecl("melon_socket_failed") public nonisolated func socketFailed(_ id: Int32, _ message: UnsafePointer<CChar>) {
     HostSocket.find(id)?.failed(String(cString: message))
 }
 
-@_cdecl("melon_socket_data") public func socketData(_ id: Int32, _ bytes: UnsafePointer<UInt8>, _ length: Int32, _ text: Bool) {
+@_cdecl("melon_socket_data") public nonisolated func socketData(_ id: Int32, _ bytes: UnsafePointer<UInt8>, _ length: Int32, _ text: Bool) {
     let data = Data(bytes: bytes, count: Int(length))
     HostSocket.find(id)?.received(text ? .text(String(decoding: data, as: UTF8.self)) : .data(data))
 }
 
-@_cdecl("melon_socket_closed") public func socketClosed(_ id: Int32, _ code: Int32, _ reason: UnsafePointer<CChar>) {
+@_cdecl("melon_socket_closed") public nonisolated func socketClosed(_ id: Int32, _ code: Int32, _ reason: UnsafePointer<CChar>) {
     HostSocket.find(id)?.closed(code: Int(code), reason: String(cString: reason))
 }
