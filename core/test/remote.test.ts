@@ -140,6 +140,18 @@ test("requests nobody signed in for can't end the server: a bad target, an overs
   assert.equal(hello.status, 200);
 });
 
+test("an event goes to another device only when it's listed: what sync decrypted stays here", async () => {
+  const { c } = await enrolled("watcher");
+  const seen: string[] = [];
+  const { bus } = runtime.ctx;
+  c.on("event", (event) => seen.push(event));
+  for (const e of ["cloud.remote", "cloud.status", "agentMcp.pairing", "ssh.passwordRequest", "remote.status", "made.up", "toString"]) bus.emit(e as never, { changes: ["hunter2"] } as never);
+  bus.emit("space.removed", { id: "gone" } as never);
+  for (let i = 0; i < 50 && !seen.includes("space.removed"); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(seen, ["space.removed"]);
+  c.close();
+});
+
 test("reaching the port authorizes nothing: an unknown device is denied", async () => {
   resetLimits();
   const d = await newDevice("stranger");

@@ -86,7 +86,14 @@ export interface RemoteServer {
 }
 
 const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost" || h === "::ffff:127.0.0.1";
-const EVENT_SCOPE: Record<string, Scope | null> = {
+/** Every event another device may get, and the permission it takes. One not listed here stays on this computer (the
+ *  account's, above all: `cloud.remote` carries the passwords sync just decrypted), so a new event has to be added. */
+const EVENT_SCOPE: Record<string, Scope> = {
+  "space.updated": "spaces",
+  "space.removed": "spaces",
+  "activity.updated": "spaces",
+  notify: "spaces",
+  "remote.server": "admin",
   "agent.event": "agents",
   "agent.updated": "agents",
   "agent.thread": "agents",
@@ -96,6 +103,7 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "agent.resync": "agents",
   "agent.draft": "agents",
   "agent.defaults": "agents",
+  "agent.sessionsChanged": "agents",
   "fs.changed": "fs",
   "git.changed": "git",
   "lsp.diagnostics": "lsp",
@@ -108,8 +116,6 @@ const EVENT_SCOPE: Record<string, Scope | null> = {
   "pairing.request": "devices",
   "pairing.resolved": "devices",
 };
-/** Events that never leave the machine (they describe this Core's own client side or its secrets). */
-const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.|notes\.update$)/;
 /** Events that belong to no Space and are fine for a Space-restricted device. */
 const SPACELESS_EVENTS: ReadonlySet<string> = new Set(["agent.defaults"]);
 const RING = 20_000;
@@ -202,9 +208,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
 
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
   const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
-    if (LOCAL_ONLY_EVENTS.test(event)) return false;
-    const need = EVENT_SCOPE[event];
-    if (need && !hasScope(c, need)) return false;
+    const need = Object.hasOwn(EVENT_SCOPE, event) ? EVENT_SCOPE[event] : undefined;
+    if (!need || !hasScope(c, need)) return false;
     if (!c.device.spaces) return true;
     // Space-less but harmless for any device that may use agents (model ids and effort levels).
     if (SPACELESS_EVENTS.has(event)) return true;
@@ -223,6 +228,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     };
   };
   const unsubBus = o.ctx.bus.subscribe((event, payload) => {
+    if (!Object.hasOwn(EVENT_SCOPE, event)) return; // stays here, and out of the replay buffer
     // An event too big for one message would close every session it goes to (4413): it's left out (before it takes a
     // sequence number, so no replay resends it), and said.
     const body = JSON.stringify(payload ?? null);
