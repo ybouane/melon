@@ -4,6 +4,12 @@ The full procedure, with checks and likely fixes for each step, is the **updatin
 [.claude/skills/updating-chromium/SKILL.md](../../.claude/skills/updating-chromium/SKILL.md). It is plain Markdown and
 works as instructions for any agent or person. This page explains the moving parts so the skill makes sense.
 
+## How soon
+
+A Chrome stable release is on Melon within **7 days**, sooner when Chrome says one of its fixes is being used in attacks: from the day it ships, the holes it
+closes are public. `node tooling/check-chromium.mjs` says where Melon stands; the "Chromium is current" workflow runs it
+every day and fails once the week is over.
+
 ## What Melon's engine is made of
 
 Melon does not fork Chromium. It tracks a pinned release of

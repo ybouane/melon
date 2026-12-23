@@ -1,0 +1,18 @@
+# Fails once a Chrome stable release has been out for a week and Melon's engine isn't on it (tooling/check-chromium.mjs).
+name: Chromium is current
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 6 * * *"
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tooling/check-chromium.mjs
