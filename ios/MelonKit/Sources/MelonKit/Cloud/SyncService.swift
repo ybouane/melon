@@ -141,21 +141,23 @@ final class SyncService: SyncImpl {
         store?.status = .syncing
         do {
             var keyring: Keyring?
+            var sends = true
             if let vault {
                 await vault.evaluate()       // confirms the key (rotation, reset, approval) before anything is sent
                 switch vault.mode {
                 case .ready(let k): keyring = k
-                case .legacy: keyring = nil
+                // Nothing leaves this phone in the clear, whatever the server says about itself (as on the Mac).
+                case .legacy: keyring = nil; sends = false
                 case .unknown, .locked:
                     try? await refreshShares()
                     store?.status = .locked
                     return
                 }
             }
-            try await push(keyring)
+            if sends { try await push(keyring) }
             try await pull(keyring)
             if let keyring { reencrypt(keyring) }
-            if !cache.outbox.isEmpty { try await push(keyring) }
+            if sends, !cache.outbox.isEmpty { try await push(keyring) }
             do { try await refreshShares() } catch let e as CloudError where e.status == 404 || e.status == 405 {
                 // A server without Space sharing yet: every Space is legacy (shown, no environment).
             }

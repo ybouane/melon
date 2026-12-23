@@ -501,6 +501,33 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     #expect(Set(ops.compactMap { $0["id"]?.string }) == ["T0", "T1", "T2", "T3", "T4"])
 }
 
+/// A server that says it has no vault can't get records in the clear: not from a phone with the key, one waiting for it,
+/// or a new one.
+@MainActor @Test func aServerWithoutAVaultGetsNothingInTheClear() async throws {
+    let k = keyring()
+    let space = rec("spaces", "S1", ["name": "Melon", "order": 0])
+    for (name, holdsKey, sawVault) in [("key", true, true), ("waiting", false, true), ("new", false, false)] {
+        let phone = Phone("vault-gone-\(name).test")
+        defer { phone.finish() }
+        if holdsKey { phone.secure.set(k.canonicalData, for: VaultService.keyringAccount(accountId)) }
+        phone.route("GET /v1/sync/pull", ["cursor": 1, "more": false, "records": [
+            holdsKey ? rec("spaces", "S1", sealed(k, "spaces", "S1", ["name": "Melon", "order": 0])) : space]])
+        phone.route("GET /v1/shares", ["shares": [], "grants": [], "purges": []])
+        if sawVault { phone.route("GET /v1/vault", ["epoch": 1, "envelope": .null, "hasRecovery": true, "requests": []]) }
+        await phone.sync.accountChanged()
+        await phone.sync.syncNow()
+        phone.route("GET /v1/vault", nil)   // 404 from now on
+        let tab = phone.store.openWebTab(spaceId: "S1", url: "https://private.dev", title: "Private")
+        await phone.sync.syncNow()
+        for op in phone.pushed() { #expect(op["data"].map(VaultSync.isSealed) == true, "\(name): \(op.text)") }
+        if holdsKey {
+            #expect(phone.vault.keyring == k, "the key is kept")
+            #expect(phone.pushed().contains { $0["id"]?.string == tab?.id }, "sync goes on, sealed")
+        }
+        if sawVault { #expect(phone.vault.mode != .legacy, "\(name)") }
+    }
+}
+
 @MainActor @Test func resetDropsTheKeyAndStartsOver() async throws {
     let phone = Phone("vault-reset.test")
     defer { phone.finish() }
