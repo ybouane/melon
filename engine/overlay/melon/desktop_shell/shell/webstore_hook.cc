@@ -8,7 +8,6 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/version_info/version_info.h"
 #include "build/build_config.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -16,6 +15,7 @@
 #include "melon/desktop_shell/shell/webstore_script.h"
 #include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace melon {
 namespace {
@@ -66,6 +66,13 @@ std::string ExtensionIdFromStoreURL(const GURL& url) {
     }
   }
   return std::string();
+}
+
+// The only origin whose clicks are acted on.
+bool IsBridgeFrame(content::RenderFrameHost* frame) {
+  return frame && frame->IsRenderFrameLive() &&
+         frame->GetLastCommittedOrigin().IsSameOriginWith(
+             url::Origin::Create(GURL("https://chromewebstore.google.com")));
 }
 
 // A UA override that advertises the "Google Chrome" brand (UA string, Sec-CH-UA and navigator.userAgentData), which is
@@ -147,56 +154,73 @@ void WebStoreHook::DidFinishNavigation(content::NavigationHandle* handle) {
   }
 }
 
-void WebStoreHook::TitleWasSet(content::NavigationEntry* entry) {
-  content::WebContents* wc = web_contents();
-  if (!wc) {
-    return;
-  }
-  const std::u16string title = wc->GetTitle();
-  constexpr std::u16string_view kInstall = u"__MELON_INSTALL__";
-  constexpr std::u16string_view kRemove = u"__MELON_REMOVE__";
-  const std::u16string_view t(title);
-  bool remove = false;
-  std::string id;
-  if (t.size() > kInstall.size() && t.substr(0, kInstall.size()) == kInstall) {
-    id = base::UTF16ToUTF8(title.substr(kInstall.size()));
-  } else if (t.size() > kRemove.size() && t.substr(0, kRemove.size()) == kRemove) {
-    id = base::UTF16ToUTF8(title.substr(kRemove.size()));
-    remove = true;
-  } else {
-    return;
-  }
-  if (!IsValidExtensionId(id)) {
-    return;
-  }
-  auto& cb = remove ? on_remove_ : on_install_;
-  if (cb) {
-    cb.Run(id);
-  }
-}
-
 void WebStoreHook::MaybeInject() {
   content::WebContents* wc = web_contents();
   if (!wc) {
     return;
   }
   content::RenderFrameHost* main = wc->GetPrimaryMainFrame();
-  if (!main || !main->IsRenderFrameLive()) {
-    return;
-  }
-  const GURL committed = main->GetLastCommittedURL();
-  if (!IsWebStoreURL(committed)) {
+  if (!IsBridgeFrame(main)) {
+    poll_.Stop();
     return;
   }
   // Whether the extension on this page is installed: the button reads "Remove extension" (click uninstalls) or
   // "Add to Melon" (click installs).
-  const std::string id = ExtensionIdFromStoreURL(committed);
+  const std::string id = ExtensionIdFromStoreURL(main->GetLastCommittedURL());
   const bool installed = !id.empty() && is_installed_ && is_installed_.Run(id);
   main->ExecuteJavaScriptInIsolatedWorld(
       base::UTF8ToUTF16(std::string("window.__melonExtInstalled=") + (installed ? "true" : "false") + ";"),
       base::NullCallback(), kWorldId);
   main->ExecuteJavaScriptInIsolatedWorld(base::UTF8ToUTF16(std::string(kWebStoreInjectionJS)), base::NullCallback(),
                                          kWorldId);
+  if (!poll_.IsRunning()) {
+    poll_.Start(FROM_HERE, base::Milliseconds(300),
+                base::BindRepeating(&WebStoreHook::Poll, base::Unretained(this)));  // the timer dies with `this`
+  }
+}
+
+// Collects the script's request and refreshes the button after an install or removal.
+void WebStoreHook::Poll() {
+  content::WebContents* wc = web_contents();
+  content::RenderFrameHost* main = wc ? wc->GetPrimaryMainFrame() : nullptr;
+  if (!IsBridgeFrame(main)) {
+    poll_.Stop();
+    return;
+  }
+  const std::string id = ExtensionIdFromStoreURL(main->GetLastCommittedURL());
+  const std::string installed = !id.empty() && is_installed_ && is_installed_.Run(id) ? "true" : "false";
+  main->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16("(function(){var v=" + installed + ";"
+                        "if(window.__melonExtInstalled!==v){window.__melonExtInstalled=v;"
+                        "if(window.__melonStoreRefresh)window.__melonStoreRefresh();}"
+                        "var a=window.__melonStoreAsk||null;window.__melonStoreAsk=null;return a;})()"),
+      base::BindOnce(&WebStoreHook::OnAsk, weak_factory_.GetWeakPtr(), main->GetGlobalId()), kWorldId);
+}
+
+void WebStoreHook::OnAsk(content::GlobalRenderFrameHostId frame_id, base::Value result) {
+  if (!result.is_dict()) {
+    return;
+  }
+  content::WebContents* wc = web_contents();
+  content::RenderFrameHost* main = content::RenderFrameHost::FromID(frame_id);
+  if (!wc || main != wc->GetPrimaryMainFrame() || !IsBridgeFrame(main)) {
+    return;
+  }
+  const std::string* action = result.GetDict().FindString("action");
+  const std::string* id = result.GetDict().FindString("id");
+  // Only the extension whose detail page is committed can be asked for.
+  if (!action || !id || (*action != "install" && *action != "remove") || !IsValidExtensionId(*id) ||
+      *id != ExtensionIdFromStoreURL(main->GetLastCommittedURL())) {
+    return;
+  }
+  // One request per real click.
+  if (!main->ConsumeTransientUserActivation()) {
+    return;
+  }
+  auto& cb = *action == "remove" ? on_remove_ : on_install_;
+  if (cb) {
+    cb.Run(*id);
+  }
 }
 
 }  // namespace melon

@@ -56,53 +56,24 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                     a.runModal()
                 }
             }
-            // After a fresh install, show the permissions the extension was granted (Chrome's install
-            // prompt), with a Remove option if the user objects.
+            // Installed (the person said yes before it was): end the spinner, let open pages pick it up.
             NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionInstalled"),
                                                    object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
                     guard let self, let id = note.userInfo?["id"] as? String else { return }
+                    if self.installing.remove(id) != nil { self.browser?.reloadAllTabs() }
+                }
+            }
+            NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionInstallCanceled"),
+                                                   object: nil, queue: .main) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let id = note.userInfo?["id"] as? String else { return }
                     self.installing.remove(id)
-                    // Brought over from another browser: the person already approved it there, so no prompt.
-                    if self.preApproved.remove(id) != nil { return }
-                    self.pendingReviews.append(id)
-                    // Not inside the engine's install callback: one prompt at a time, after it has returned.
-                    DispatchQueue.main.async { self.showNextReview() }
                 }
             }
         } else {
             loadPersisted()
         }
-    }
-
-    /// Extensions brought over by an import: installed without asking again (they were approved in the other browser).
-    private var preApproved = Set<String>()
-    func preApprove(_ ids: [String]) { preApproved.formUnion(ids) }
-
-    private var pendingReviews: [String] = []
-    private var reviewing = false
-
-    /// Chrome's install prompt, after the fact: what was added, what it can do, and a way to remove it.
-    private func showNextReview() {
-        guard !reviewing, !pendingReviews.isEmpty, let engine = EngineBridge.shared.engine else { return }
-        let id = pendingReviews.removeFirst()
-        let info = engine.listExtensions().first { $0["id"] as? String == id }
-        let name = (info?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "An extension"
-        let warnings = engine.permissionWarnings?(forId: id) ?? []
-        let a = NSAlert()
-        a.messageText = "“\(name)” was added to Melon"
-        a.informativeText = warnings.isEmpty
-            ? "It doesn't ask for any special permissions."
-            : "It can:\n\n• " + warnings.joined(separator: "\n• ")
-        if let png = engine.extensionActionIconPNG?(id, size: 64) ?? nil, let icon = NSImage(data: png) { a.icon = icon }
-        a.alertStyle = .informational
-        a.addButton(withTitle: "Keep")
-        a.addButton(withTitle: "Remove")
-        reviewing = true
-        let remove = a.runModal() == .alertSecondButtonReturn
-        reviewing = false
-        if remove { engine.removeExtension(id) }   // declined → uninstall
-        if !pendingReviews.isEmpty { DispatchQueue.main.async { self.showNextReview() } }
     }
 
     /// The most recent install failure message (for surfacing in the UI), if any.
@@ -166,11 +137,10 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
             NSLog("%@", "[Melon] web store install: couldn't find an extension id in '\(idOrURL)'"); return
         }
         if onEngine {
-            // The engine downloads the CRX and installs via CrxInstaller into its Profile, then fires
-            // observeExtensions → refresh() (which clears `installing`). Show a spinner meanwhile.
+            // The engine downloads the CRX, asks the person (ExtensionPrompts), installs it into its Profile, then
+            // fires observeExtensions → refresh() (which clears `installing`). Show a spinner meanwhile.
             installing.insert(id)
             EngineBridge.shared.engine?.installExtension(fromWebStoreId: id)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.refresh(); self?.browser?.reloadAllTabs() }
             // Safety: clear the spinner after a while even if the install silently failed (e.g. a CRX the
             // store won't serve to us — some enterprise/Adobe items), so it doesn't spin forever.
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
@@ -353,6 +323,89 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                                 for ctx: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
         NotificationCenter.default.post(name: .melonPresentExtensionPopup, object: action)
         completionHandler(nil)
+    }
+}
+
+/// The engine asks here before an extension is installed (Web Store page, ID/URL, sync, import), or removed because a
+/// Web Store page's button was clicked. Not tied to WebExtensionsManager: it has to answer on every macOS version.
+@MainActor
+final class ExtensionPrompts {
+    static let shared = ExtensionPrompts()
+
+    private struct Request {
+        let info: [String: Any]
+        let reply: (Bool) -> Void
+    }
+    private var queue: [Request] = []
+    private var asking = false
+    private var started = false
+    /// Extensions brought over by an import (approved in the other browser): one count per profile they go into.
+    private var preApproved: [String: Int] = [:]
+
+    func preApprove(_ ids: [String]) { for id in ids { preApproved[id, default: 0] += 1 } }
+
+    private func takeApproval(_ id: String) -> Bool {
+        guard let n = preApproved[id] else { return false }
+        preApproved[id] = n > 1 ? n - 1 : nil
+        return true
+    }
+
+    func start() {
+        guard !started, let engine = EngineBridge.shared.engine else { return }
+        started = true
+        engine.setExtensionPromptObserver? { [weak self] info, reply in
+            MainActor.assumeIsolated { self?.ask(Request(info: info, reply: reply)) }
+        }
+        // A download that failed never reaches the question: drop its approval.
+        NotificationCenter.default.addObserver(forName: Notification.Name("MelonExtensionInstallFailed"),
+                                               object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                if let id = note.userInfo?["id"] as? String { _ = self?.takeApproval(id) }
+            }
+        }
+    }
+
+    private func ask(_ request: Request) {
+        // Only the app's own requests can use an import's approval, never a web page's.
+        if request.info["source"] as? String == "shell", request.info["kind"] as? String == "install",
+           let id = request.info["id"] as? String, takeApproval(id) {
+            request.reply(true)
+            return
+        }
+        queue.append(request)
+        next()
+    }
+
+    /// One question at a time, and not inside the engine's call.
+    private func next() {
+        DispatchQueue.main.async { [self] in
+            guard !asking, !queue.isEmpty else { return }
+            asking = true
+            let request = queue.removeFirst()
+            request.reply(confirm(request.info))
+            asking = false
+            next()
+        }
+    }
+
+    private func confirm(_ info: [String: Any]) -> Bool {
+        let name = (info["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "this extension"
+        let removing = info["kind"] as? String == "remove"
+        let a = NSAlert()
+        if removing {
+            a.messageText = "Remove “\(name)”?"
+            a.informativeText = "The extension and its data are removed from this profile."
+        } else {
+            let warnings = info["warnings"] as? [String] ?? []
+            a.messageText = "Add “\(name)” to Melon?"
+            a.informativeText = warnings.isEmpty
+                ? "It doesn't ask for any special permissions."
+                : "It can:\n\n• " + warnings.joined(separator: "\n• ")
+            if let png = info["icon"] as? Data, let icon = NSImage(data: png) { a.icon = icon }
+        }
+        a.addButton(withTitle: removing ? "Remove" : "Add extension").keyEquivalent = ""   // Return must not accept
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
     }
 }
 

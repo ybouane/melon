@@ -5,6 +5,10 @@
 #include <set>
 
 #include "base/base64.h"
+#include "chrome/browser/extensions/extension_util.h"
+#include "extensions/browser/extension_install_prompt_client.h"
+#include "extensions/browser/install_prompt_permissions.h"
+#include "extensions/common/permissions/permission_set.h"
 #include "base/files/file_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/memory/weak_ptr.h"
@@ -14,7 +18,6 @@
 #include "content/public/browser/storage_partition.h"
 #include "extensions/browser/crx_installer.h"
 #include "extensions/browser/install/crx_install_error.h"
-#include "extensions/common/permissions/permissions_data.h"
 #include "base/strings/escape.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
@@ -516,7 +519,93 @@ void RemoveExtension(Profile* profile, const std::string& id) {
   }
 }
 
-void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCallback<void(std::string error)> done) {
+namespace {
+
+// Asks before CrxInstaller installs anything: the extension's name, icon and permission warnings.
+class InstallPromptClient : public extensions::ExtensionInstallPromptClient {
+ public:
+  InstallPromptClient(Profile* profile, ExtensionConfirm confirm) : profile_(profile), confirm_(std::move(confirm)) {}
+
+  void ConfirmInstall(DoneCallback done, const extensions::Extension* extension) override {
+    if (!extension) {
+      std::move(done).Run(DoneCallbackPayload(Result::ABORTED));
+      return;
+    }
+    base::ListValue warnings;
+    if (auto permissions = extensions::util::GetInstallPromptPermissionSetForExtension(extension, profile_)) {
+      extensions::InstallPromptPermissions shown;
+      shown.LoadFromPermissionSet(permissions.get(), extension->GetType());
+      for (size_t i = 0; i < shown.permissions.size(); ++i) {
+        std::string line = base::UTF16ToUTF8(shown.permissions[i]);
+        if (i < shown.details.size() && !shown.details[i].empty()) {
+          line += "\n" + base::UTF16ToUTF8(shown.details[i]);
+        }
+        warnings.Append(line);
+      }
+    }
+    base::DictValue info;
+    info.Set("kind", "install");
+    info.Set("id", extension->id());
+    info.Set("name", extension->name());
+    info.Set("icon", IconOf(*extension));
+    info.Set("warnings", std::move(warnings));
+    confirm_.Run(std::move(info), base::BindOnce(
+                                      [](DoneCallback done, bool accept) {
+                                        std::move(done).Run(DoneCallbackPayload(accept ? Result::ACCEPTED
+                                                                                       : Result::USER_CANCELED));
+                                      },
+                                      std::move(done)));
+  }
+  void ShowInstallDialog(DoneCallback done, const extensions::Extension* extension, const SkBitmap*) override {
+    ConfirmInstall(std::move(done), extension);
+  }
+  void ConfirmReEnable(DoneCallback done, const extensions::Extension*, content::BrowserContext*) override {
+    std::move(done).Run(DoneCallbackPayload(Result::ABORTED));
+  }
+  void ConfirmPermissions(DoneCallback done,
+                          const extensions::Extension*,
+                          std::unique_ptr<const extensions::PermissionSet>) override {
+    std::move(done).Run(DoneCallbackPayload(Result::ABORTED));
+  }
+  // The installer callback reports the outcome.
+  void OnInstallSuccess(scoped_refptr<const extensions::Extension>, SkBitmap*) override {}
+  void OnInstallFailure(const extensions::CrxInstallError&) override {}
+  void SetUseAppInstalledBubble(bool) override {}
+  void SetSkipPostInstallUI(bool) override {}
+
+ private:
+  raw_ptr<Profile> profile_;
+  ExtensionConfirm confirm_;
+};
+
+}  // namespace
+
+void ConfirmAndRemoveExtension(Profile* profile, const std::string& id, ExtensionConfirm confirm) {
+  auto* registry = profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
+  const extensions::Extension* ext = registry ? registry->GetInstalledExtension(id) : nullptr;
+  if (!ext || !confirm) {
+    return;
+  }
+  base::DictValue info;
+  info.Set("kind", "remove");
+  info.Set("id", id);
+  info.Set("name", ext->name());
+  info.Set("icon", IconOf(*ext));
+  confirm.Run(std::move(info), base::BindOnce(
+                                   [](base::WeakPtr<Profile> profile, std::string id, bool accept) {
+                                     if (accept && profile) {
+                                       RemoveExtension(profile.get(), id);
+                                     }
+                                   },
+                                   profile->GetWeakPtr(), id));
+}
+
+void InstallFromWebStore(Profile* profile,
+                         const std::string& id,
+                         ExtensionConfirm confirm,
+                         base::OnceCallback<void(std::string error)> done) {
+  // An extension is never installed into a private profile (CrxInstaller requires the original).
+  profile = profile ? profile->GetOriginalProfile() : nullptr;
   if (!profile || id.empty()) {
     std::move(done).Run("The extension couldn't be installed.");
     return;
@@ -556,14 +645,20 @@ void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCall
       factory.get(),
       base::BindOnce(
           [](std::unique_ptr<network::SimpleURLLoader> owned, base::WeakPtr<Profile> profile, std::string id,
-             base::OnceCallback<void(std::string)> done, base::FilePath crx) {
+             base::OnceCallback<void(std::string)> done, ExtensionConfirm confirm, base::FilePath crx) {
             if (crx.empty() || !profile) {
               std::move(done).Run("Couldn't download the extension (network error " +
                                   base::NumberToString(owned->NetError()) + ").");
               return;
             }
-            scoped_refptr<extensions::CrxInstaller> installer = extensions::CrxInstaller::CreateSilent(profile.get());
-            installer->set_allow_silent_install(true);
+            scoped_refptr<extensions::CrxInstaller> installer;
+            if (confirm) {
+              installer = extensions::CrxInstaller::Create(
+                  profile.get(), std::make_unique<InstallPromptClient>(profile.get(), std::move(confirm)));
+            } else {
+              installer = extensions::CrxInstaller::CreateSilent(profile.get());
+              installer->set_allow_silent_install(true);
+            }
             installer->set_grant_permissions(true);
             installer->set_is_gallery_install(true);
             installer->set_off_store_install_allow_reason(extensions::CrxInstaller::OffStoreInstallAllowedInTest);
@@ -571,29 +666,14 @@ void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCall
             installer->set_expected_id(id);
             installer->AddInstallerCallback(base::BindOnce(
                 [](base::OnceCallback<void(std::string)> done, const std::optional<extensions::CrxInstallError>& error) {
-                  std::move(done).Run(error ? base::UTF16ToUTF8(error->message()) : std::string());
+                  const bool declined = error && error->type() == extensions::CrxInstallErrorType::OTHER &&
+                                        error->detail() == extensions::CrxInstallErrorDetail::USER_CANCELED;
+                  std::move(done).Run(error && !declined ? base::UTF16ToUTF8(error->message()) : std::string());
                 },
                 std::move(done)));
             installer->InstallCrx(crx);
           },
-          std::move(loader), profile->GetWeakPtr(), id, std::move(done)));
-}
-
-base::DictValue ExtensionReview(Profile* profile, const std::string& id) {
-  base::DictValue out;
-  auto* registry = profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
-  const extensions::Extension* ext = registry ? registry->GetInstalledExtension(id) : nullptr;
-  if (!ext) {
-    return out;
-  }
-  out.Set("name", ext->name());
-  out.Set("icon", IconOf(*ext));
-  base::ListValue warnings;
-  for (const extensions::PermissionMessage& m : ext->permissions_data()->GetPermissionMessages()) {
-    warnings.Append(base::UTF16ToUTF8(m.message()));
-  }
-  out.Set("warnings", std::move(warnings));
-  return out;
+          std::move(loader), profile->GetWeakPtr(), id, std::move(done), std::move(confirm)));
 }
 
 bool OpensSidePanelOnClick(Profile* profile, const std::string& id) {

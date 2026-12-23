@@ -312,6 +312,9 @@ final class EngineBridge {
     @objc(webUIReload:) optional func webUIReload(_ view: NSView)
     /// Trigger a keyless Web-Store install for a CRX/extension id (routes via the engine, §15).
     func installExtension(fromWebStoreId id: String)
+    /// The confirmation UI for installing (and, from the Web Store page, removing) an extension. `info`: kind
+    /// ("install"/"remove"), source ("web"/"shell"), id, name, warnings, icon (PNG). Selector `setExtensionPromptObserver:`.
+    @objc optional func setExtensionPromptObserver(_ handler: @escaping (_ info: [String: Any], _ reply: @escaping (Bool) -> Void) -> Void)
     /// Register a callback fired when the installed-extension set changes.
     func observeExtensions(_ onChange: @escaping () -> Void)
     /// Scope extension operations to a Space's profile (extensions are per-Space). Called on every Space

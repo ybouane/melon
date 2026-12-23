@@ -9,7 +9,8 @@ import { onLinux } from "./os";
  *  - Chrome's autofill save offers (card, IBAN, address; Browser/AutofillPrompts.swift + PromptCard.swift),
  *  - a page that never answers "Leave site?" (PageCloser.watch), unsaved changes in an editor tab (TabModel.requestCloseTab),
  *  - Notifications turned off in the OS (PermissionPrompt.checkSystemNotifications),
- *  - Install from ID / URL… and the installed extension's review (ExtensionsUI.installFromStore, WebExtensions.showNextReview).
+ *  - Install from ID / URL… and the question before an extension is installed or removed (ExtensionsUI.installFromStore,
+ *    ExtensionPrompts).
  */
 
 /** An NSAlert: a title, a message, and buttons in the order macOS lists them (the first is the default, drawn rightmost). */
@@ -22,8 +23,10 @@ export const AlertDialog = forwardRef<
     buttons: { label: string; destructive?: boolean; run(): void }[];
     /** The field of an alert with an accessory text field (Install from ID / URL). */
     field?: { value: string; placeholder: string; set(value: string): void };
+    /** No default button: Return doesn't accept, and the last button (Cancel) has the focus. */
+    careful?: boolean;
   }
->(function AlertDialog({ title, message, icon, buttons, field }, ref) {
+>(function AlertDialog({ title, message, icon, buttons, field, careful }, ref) {
   const last = buttons[buttons.length - 1];
   // macOS 26: the app icon above the text; two buttons sit side by side (the default one rightmost), three or more stack
   // with the default on top.
@@ -37,7 +40,7 @@ export const AlertDialog = forwardRef<
       aria-label={title}
       onSubmit={(e) => {
         e.preventDefault();
-        buttons[0]?.run();
+        if (!careful) buttons[0]?.run();
       }}
       onKeyDown={(e) => e.key === "Escape" && last?.run()}
     >
@@ -49,13 +52,13 @@ export const AlertDialog = forwardRef<
       )}
       <div className={row ? "ssh-alert-buttons" : "ssh-alert-buttons stacked"}>
         {shown.map((b) => {
-          const isDefault = b === buttons[0];
+          const isDefault = !careful && b === buttons[0];
           return (
             <button
               key={b.label}
               type={isDefault ? "submit" : "button"}
               className={isDefault ? (b.destructive ? "default destructive" : "default") : undefined}
-              autoFocus={isDefault && !field}
+              autoFocus={(careful ? b === last : isDefault) && !field}
               onClick={isDefault ? undefined : b.run}
             >
               {b.label}
@@ -148,8 +151,8 @@ const hostOf = (origin: string) => {
   }
 };
 
-/** An extension that was just installed (its name, what it can do) or the reason it couldn't be. */
-type Installed = { id?: string; profile?: string; name?: string; icon?: string; warnings?: string[]; error?: string };
+/** An extension about to be installed or removed (its name, what it can do): the engine waits for the answer. */
+type Ask = { request: string; kind: "install" | "remove"; name?: string; icon?: string; warnings?: string[] };
 
 export interface Prompts {
   /** A card or an alert is up and takes the overlay. */
@@ -173,7 +176,8 @@ export function usePrompts(
   const [notify, setNotify] = useState<string | null>(null);
   const notifyFor = useRef("");
   const [install, setInstall] = useState<{ page: string; text: string } | null>(null);
-  const [installed, setInstalled] = useState<Installed[]>([]);
+  const [asks, setAsks] = useState<Ask[]>([]);
+  const [installError, setInstallError] = useState<string | null>(null);
   useEffect(
     () =>
       host.listen((e) => {
@@ -182,7 +186,8 @@ export function usePrompts(
         else if (e.type === "page.closeTimeout") setHung((all) => [...all.filter((h) => h.page !== e.page), { page: e.page, title: e.title }]);
         else if (e.type === "page.closed") setHung((all) => all.filter((h) => h.page !== e.page));
         else if (e.type === "os.notifications" && e.off && notifyFor.current) setNotify(notifyFor.current);
-        else if (e.type === "extension.installed") setInstalled((all) => [...all, e]);
+        else if (e.type === "extension.confirm") setAsks((all) => [...all, e]);
+        else if (e.type === "extension.installed" && e.error) setInstallError(e.error);
       }),
     [host],
   );
@@ -205,8 +210,8 @@ export function usePrompts(
       if (kind === "hung") later(() => setHung([{ page: "t", title: "Slow page" }]));
       if (kind === "notify") later(() => setNotify("https://example.com"));
       if (kind === "install") later(() => setInstall({ page: "t", text: "" }));
-      if (kind === "review") later(() => setInstalled([{ id: "t", name: "Test Extension", warnings: ["Read and change all your data on all websites", "Display notifications"] }]));
-      if (kind === "error") later(() => setInstalled([{ error: "Couldn't download the extension (network error -105)." }]));
+      if (kind === "review") later(() => setAsks([{ request: "t", kind: "install", name: "Test Extension", warnings: ["Read and change all your data on all websites", "Display notifications"] }]));
+      if (kind === "error") later(() => setInstallError("Couldn't download the extension (network error -105)."));
       if (kind === "discard") later(() => setTestDiscard(true));
     };
     window.addEventListener("melon:launch", launch);
@@ -220,9 +225,13 @@ export function usePrompts(
     host.send({ type: action, page: h.page });
     setHung((all) => all.filter((x) => x.page !== h.page));
   };
-  const review = installed[0];
-  const done = () => setInstalled((all) => all.slice(1));
-  const active = !!(offer || hung.length || notify || install || review || discard);
+  const ask = asks[0];
+  const answer = (accept: boolean) => {
+    if (!ask) return;
+    host.send({ type: "extension.confirm.respond", request: ask.request, accept });
+    setAsks((all) => all.filter((a) => a.request !== ask.request));
+  };
+  const active = !!(offer || hung.length || notify || install || installError || ask || discard);
   return {
     active,
     checkNotifications(origin) {
@@ -276,29 +285,29 @@ export function usePrompts(
             ]}
           />
         );
-      if (review?.error)
-        return <AlertDialog ref={ref} title="Couldn't install extension" message={review.error} buttons={[{ label: "OK", run: done }]} />;
-      if (review)
+      if (ask)
         return (
           <AlertDialog
+            key={ask.request}
             ref={ref}
-            title={`“${review.name || "An extension"}” was added to Melon`}
-            message={review.warnings?.length ? `It can:\n\n• ${review.warnings.join("\n• ")}` : "It doesn't ask for any special permissions."}
-            icon={review.icon || undefined}
+            careful
+            title={ask.kind === "remove" ? `Remove “${ask.name || "this extension"}”?` : `Add “${ask.name || "this extension"}” to Melon?`}
+            message={
+              ask.kind === "remove"
+                ? "The extension and its data are removed from this profile."
+                : ask.warnings?.length
+                  ? `It can:\n\n• ${ask.warnings.join("\n• ")}`
+                  : "It doesn't ask for any special permissions."
+            }
+            icon={ask.icon || undefined}
             buttons={[
-              { label: "Keep", run: done },
-              {
-                label: "Remove",
-                run: () => {
-                  // One another device had, installed into its own profile: removed from that profile, not the active page's.
-                  if (review.id && review.profile) host.send({ type: "sync.extension.remove", profile: review.profile, id: review.id });
-                  else if (review.id && activePage) host.send({ type: "extension.manage", page: activePage, id: review.id, action: "remove" });
-                  done();
-                },
-              },
+              { label: ask.kind === "remove" ? "Remove" : "Add extension", run: () => answer(true) },
+              { label: "Cancel", run: () => answer(false) },
             ]}
           />
         );
+      if (installError)
+        return <AlertDialog ref={ref} title="Couldn't install extension" message={installError} buttons={[{ label: "OK", run: () => setInstallError(null) }]} />;
       if (notify)
         return (
           <AlertDialog

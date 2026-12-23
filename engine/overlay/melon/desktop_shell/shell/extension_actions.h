@@ -76,12 +76,21 @@ void SetExtensionEnabled(Profile* profile, const std::string& id, bool enabled);
 // Uninstalls an extension the person added (Remove in its menu).
 void RemoveExtension(Profile* profile, const std::string& id);
 
-// Downloads a Web Store extension's package and installs it (macOS fetchAndInstallCRXForId). `done` gets an error
-// message, empty when it installed.
-void InstallFromWebStore(Profile* profile, const std::string& id, base::OnceCallback<void(std::string error)> done);
+// Asks the person before an extension is installed or removed: `info` is {kind: "install"/"remove", id, name,
+// warnings?, icon?}; `reply` runs with their answer.
+using ExtensionConfirm =
+    base::RepeatingCallback<void(base::DictValue info, base::OnceCallback<void(bool accept)> reply)>;
 
-// What an installed extension may do (Chrome's install prompt, after the fact): {name, icon, warnings}.
-base::DictValue ExtensionReview(Profile* profile, const std::string& id);
+// Downloads a Web Store extension's package and installs it (macOS fetchAndInstallCRXForId). With `confirm` the person
+// is asked first; a null one installs silently (only for what was already approved). `done` gets an error message,
+// empty when it installed or was declined.
+void InstallFromWebStore(Profile* profile,
+                         const std::string& id,
+                         ExtensionConfirm confirm,
+                         base::OnceCallback<void(std::string error)> done);
+
+// Removes `id` once the person agrees (a Web Store page's "Remove extension").
+void ConfirmAndRemoveExtension(Profile* profile, const std::string& id, ExtensionConfirm confirm);
 
 }  // namespace melon
 

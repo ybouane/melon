@@ -475,7 +475,7 @@ final class ImportViewModel: ObservableObject {
         guard let engine = EngineBridge.shared.engine else { return .failed("Extensions need the Chromium engine.") }
         guard let dests = destinations(p) else { return .failed("Melon is still starting. Try again in a moment.") }
         // Approved in the other browser already: install without prompting again.
-        if #available(macOS 15.4, *) { WebExtensionsManager.shared.preApprove(dests.flatMap { $0.data.extensions.map(\.id) }) }
+        ExtensionPrompts.shared.preApprove(dests.flatMap { $0.data.extensions.map(\.id) })
         let active = model?.activeSpaceId
         let restore = active.flatMap { SpaceProfiles.map[$0] } ?? active ?? "default"
         var n = 0

@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installMenu(target: windowActions)
         Shortcuts.shared.applyToMenu()   // customized keys show in the menus
         Telemetry.shared.trackLaunch()
+        // The engine refuses installs until someone can ask the person, and first-run import installs extensions.
+        ExtensionPrompts.shared.start()
         // First run: the guide comes first; the browser window is built (hidden) behind it and fades in after.
         if Onboarding.needed {
             Onboarding.present { [weak self] in self?.showBrowser(wc, fadeIn: true) }

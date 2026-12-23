@@ -126,6 +126,8 @@ export type Command =
   | { type: "webapp.decide"; id: string; accept: boolean }
   /** Install from ID / URL…: a Web Store address or extension id, into the page's profile (`extension.installed` follows). */
   | { type: "extension.install"; page: PageId; input: string }
+  /** The answer to `extension.confirm`. */
+  | { type: "extension.confirm.respond"; request: string; accept: boolean }
   /** The answer to a page.closeTimeout: close the page without waiting, wait longer, or leave it open. */
   | { type: "page.closeAnyway" | "page.closeWait" | "page.closeCancel"; page: PageId }
   /** Asks whether a tool tab has unsaved work (its `window.__melonDirty`); answered by `page.dirty`. */
@@ -163,7 +165,7 @@ export type Command =
   | { type: "sync.passwords.export"; profile: string }
   | { type: "sync.passwords.import" | "sync.passwords.remove"; profile: string; items: readonly SyncLogin[] }
   | { type: "sync.extensions.list"; profile: string }
-  /** Installs a Web Store extension into a profile (answered by `extension.installed` with the review) or removes it. */
+  /** Installs a Web Store extension into a profile (asked first with `extension.confirm` unless `quiet`) or removes it. */
   /** `quiet`: no Keep / Remove card, for an extension the person already runs in the browser it is imported from. */
   | { type: "sync.extension.install" | "sync.extension.remove"; profile: string; id: string; quiet?: boolean }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
@@ -364,8 +366,10 @@ export type Event =
   /** A Favorite's or pinned tab that Memory Saver unloaded is about to show again. */
   | { type: "page.discarded"; page: PageId }
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
-  /** An extension installed (what it can do, for the Keep / Remove review), or `error`. */
-  | { type: "extension.installed"; id?: string; profile?: string; name?: string; icon?: string; warnings?: string[]; error?: string }
+  /** An extension is about to be installed (what it can do) or removed: nothing happens until the person answers. */
+  | { type: "extension.confirm"; request: string; kind: "install" | "remove"; id: string; name?: string; icon?: string; warnings?: string[] }
+  /** An extension couldn't be installed. */
+  | { type: "extension.installed"; error?: string }
   | { type: "sync.history"; profile: string; items: readonly SyncVisit[] }
   | { type: "sync.passwords"; profile: string; items: readonly SyncLogin[] }
   | { type: "sync.extensions"; profile: string; items: readonly { id: string; name: string }[] }

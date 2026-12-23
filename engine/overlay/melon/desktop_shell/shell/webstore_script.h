@@ -1,5 +1,5 @@
 // The Chrome Web Store page script (a copy of the one in the macOS engine, melon_engine.mm): it renames "Add to Chrome",
-// force-enables it, hides the "Switch to Chrome" upsell and routes the click to the browser through a title sentinel.
+// force-enables it, hides the "Switch to Chrome" upsell and leaves a real click's request for WebStoreHook to collect.
 #ifndef MELON_DESKTOP_SHELL_SHELL_WEBSTORE_SCRIPT_H_
 #define MELON_DESKTOP_SHELL_SHELL_WEBSTORE_SCRIPT_H_
 
@@ -19,9 +19,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
   }
   function signal(id){
     if (!id) return;
-    var prev = document.title;
-    document.title = (removeMode() ? "__MELON_REMOVE__" : "__MELON_INSTALL__") + id;
-    setTimeout(function(){ try { document.title = prev; } catch(e){} }, 50);
+    window.__melonStoreAsk = { action: removeMode() ? 'remove' : 'install', id: id };
   }
   function looksLikeInstall(el){
     if (!el) return false;
@@ -35,7 +33,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
   // (deepEls). Runs on load + every DOM mutation + a short hydration poll (shadow mutations don't fire
   // the document observer).
   var pending = false;
-  function isInstallText(t){ return /add to (chrome|melon)|remove extension|✓ added/.test(t); }
+  function isInstallText(t){ return /add to (chrome|melon)|remove extension/.test(t); }
   function deepEls(root, acc){
     acc = acc || [];
     var all; try { all = root.querySelectorAll('*'); } catch(e){ return acc; }
@@ -102,6 +100,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
     }
   }
   function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
+  window.__melonStoreRefresh = schedule;
   // Always re-scan on (re)injection — DidFinishNavigation re-runs this script on SPA route changes.
   rewrite();
   hideCard();
@@ -123,6 +122,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
   setInterval(hideCard, 500);
   try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
   document.addEventListener('click', function(ev){
+    if (!ev.isTrusted) return;   // a click the page made itself is not the user's
     var el = ev.target;
     for (var i=0; i<6 && el; i++, el = el.parentElement) {
       var role = el.getAttribute && (el.getAttribute('role')||'');
@@ -130,19 +130,9 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
       if (tag === 'button' || tag === 'a' || role === 'button') {
         if (looksLikeInstall(el)) {
           // We own install/remove — stop CWS's own (broken, webstorePrivate-based) handler so it can't
-          // pop an error, then trigger Melon's keyless CRX install (or uninstall).
+          // pop an error, then ask Melon to install (or uninstall). The button changes once it has.
           try { ev.preventDefault(); ev.stopImmediatePropagation(); } catch(e){}
-          var wasRemove = removeMode();
           signal(extId());
-          // Optimistic feedback: CWS won't update its button, so reflect the new state ourselves.
-          var feedback = wasRemove ? 'Removed' : '✓ Added';
-          try {
-            var leaf = el.querySelectorAll('*');
-            var nodes = leaf.length ? leaf : [el];
-            for (var k=0;k<nodes.length;k++){ if (nodes[k].children.length===0 && /add to (melon|chrome)|remove extension/i.test((nodes[k].textContent||'').trim())) nodes[k].textContent=feedback; }
-            if (/^(add to (melon|chrome)|remove extension)$/i.test((el.textContent||'').trim())) el.textContent=feedback;
-            el.style.setProperty('opacity','0.7','important');
-          } catch(e){}
           return;
         }
       }

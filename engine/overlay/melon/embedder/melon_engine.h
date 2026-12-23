@@ -24,6 +24,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Mirrors macos/Sources/Melon/Browser/EngineBridge.swift's MelonEngineProtocol. We do NOT
 // import the Swift-generated header here; the shell looks this class up dynamically and the
 // selectors must match by ObjC name. Keep these signatures in sync with that protocol.
+// Answers an extension prompt; `info` has kind ("install"/"remove"), source ("web"/"shell"), id,
+// name and, for installs, warnings (strings) and icon (PNG data).
+typedef void (^MelonPromptReply)(BOOL accept);
+typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromptReply reply);
+
 @interface MelonEngine : NSObject
 
 // Spin up the Chromium browser process (content main runner + browser main parts) on the
@@ -432,6 +437,8 @@ NS_ASSUME_NONNULL_BEGIN
 // extensions::CrxInstaller into the engine's Profile. The selector matches the Swift shell's
 // `installExtension(fromWebStoreId:)` (ObjC name installExtensionFromWebStoreId:).
 - (void)installExtensionFromWebStoreId:(NSString*)extId;
+// The shell's confirmation UI. Without one, installs that need consent are refused.
+- (void)setExtensionPromptObserver:(nullable MelonPromptHandler)handler;
 // Register a callback fired when the installed-extension set changes.
 - (void)observeExtensions:(void (^)(void))onChange;
 

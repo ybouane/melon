@@ -698,47 +698,39 @@ class Page : public content::WebContentsObserver,
         view_(view) {
     view_->SetWebContents(contents);
     CaptureIndicator()->AddObserver(this);
-    // Chrome Web Store pages: "Add to Chrome" installs into this page's profile (the same install, and the same review
-    // card, as Install from ID / URL…), and reads "Remove extension" for one that is already there.
+    // Chrome Web Store pages: "Add to Chrome" installs into this page's profile (the same install as Install from
+    // ID / URL…), and reads "Remove extension" for one that is already there. The window showing the page asks first.
     webstore_ = std::make_unique<WebStoreHook>(
         contents,
         base::BindRepeating(
-            [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, const std::string& id) {
+            [](base::WeakPtr<ShellView> opener, base::WeakPtr<content::WebContents> page, base::WeakPtr<Profile> profile,
+               const std::string& id) {
+              ShellView* shown = page ? ShellView::ForPage(page.get()) : nullptr;
+              base::WeakPtr<ShellView> self = shown ? shown->GetWeakPtr() : opener;
               if (!self || !profile) {
                 return;
               }
-              InstallFromWebStore(
-                  profile.get(), id,
-                  base::BindOnce(
-                      [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string id, std::string error) {
-                        if (!self) {
-                          return;
-                        }
-                        base::DictValue event = EventOf("extension.installed");
-                        if (!error.empty()) {
-                          event.Set("error", error);
-                        } else if (profile) {
-                          event.Set("id", id);
-                          event.Set("page", "");
-                          event.Merge(ExtensionReview(profile.get(), id));
-                        }
-                        self->SendEvent(std::move(event));
-                      },
-                      self, profile, id));
+              InstallFromWebStore(profile.get(), id, self->ExtensionAsker(),
+                                  base::BindOnce(&ShellView::OnExtensionInstalled, self));
             },
-            shell_->GetWeakPtr(), Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()),
+            shell_->GetWeakPtr(), contents->GetWeakPtr(),
+            Profile::FromBrowserContext(contents->GetBrowserContext())->GetOriginalProfile()->GetWeakPtr()),
         base::BindRepeating(
-            [](base::WeakPtr<Profile> profile, const std::string& id) {
-              if (profile) {
-                RemoveExtension(profile.get(), id);
+            [](base::WeakPtr<ShellView> opener, base::WeakPtr<content::WebContents> page, base::WeakPtr<Profile> profile,
+               const std::string& id) {
+              ShellView* shown = page ? ShellView::ForPage(page.get()) : nullptr;
+              base::WeakPtr<ShellView> self = shown ? shown->GetWeakPtr() : opener;
+              if (self && profile) {
+                ConfirmAndRemoveExtension(profile.get(), id, self->ExtensionAsker());
               }
             },
-            Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()),
+            shell_->GetWeakPtr(), contents->GetWeakPtr(),
+            Profile::FromBrowserContext(contents->GetBrowserContext())->GetOriginalProfile()->GetWeakPtr()),
         base::BindRepeating(
             [](base::WeakPtr<Profile> profile, const std::string& id) {
               return profile && extensions::ExtensionRegistry::Get(profile.get())->GetInstalledExtension(id) != nullptr;
             },
-            Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()));
+            Profile::FromBrowserContext(contents->GetBrowserContext())->GetOriginalProfile()->GetWeakPtr()));
     hover_ = std::make_unique<HoverBubble>(
         view, base::BindRepeating(
                   [](ShellView* shell, std::string id, const GURL& url) {
@@ -937,12 +929,12 @@ class Page : public content::WebContentsObserver,
   // Arc's link modifiers (macOS): Shift or Ctrl+Alt looks at it in Little Melon, Alt alone opens it in a split.
   var peek = e.shiftKey || (e.ctrlKey && e.altKey);
   var split = e.altKey && !e.ctrlKey && !e.shiftKey;
-  if (!(peek || split) || e.button !== 0) return;
+  if (!(peek || split) || e.button !== 0 || !e.isTrusted) return;
   var a = e.target && e.target.closest && e.target.closest('a[href]');
   if (!a || !/^https?:/.test(a.href)) return;
   e.preventDefault(); e.stopPropagation();
-  document.documentElement.dataset.melonPeek = a.href;
-  document.documentElement.dataset.melonPeekHow = split ? 'split' : 'peek';
+  // Kept in this isolated world: the page can neither read nor forge it.
+  window.__melonPeek = { url: a.href, split: split };
 }, true);)",
         base::NullCallback(), content::ISOLATED_WORLD_ID_CONTENT_END + 1);
   }
@@ -970,7 +962,7 @@ class Page : public content::WebContentsObserver,
   // Asks the page whether a link was chosen for Little Melon since last asked.
   void CollectPeek() {
     contents()->GetPrimaryMainFrame()->ExecuteJavaScriptInIsolatedWorld(
-        uR"((function () { var d = document.documentElement; var u = d.dataset.melonPeek || ''; var how = d.dataset.melonPeekHow || 'peek'; delete d.dataset.melonPeek; delete d.dataset.melonPeekHow; return { url: u, split: how === 'split' }; })())",
+        uR"((function () { var p = window.__melonPeek || null; window.__melonPeek = null; return p; })())",
         base::BindOnce(&Page::OnPeek, weak_factory_.GetWeakPtr()),
         content::ISOLATED_WORLD_ID_CONTENT_END + 1);
   }
@@ -1014,7 +1006,8 @@ class Page : public content::WebContentsObserver,
   void OnPeek(base::Value result) {
     const base::DictValue* link = result.GetIfDict();
     const std::string* url = link ? link->FindString("url") : nullptr;
-    if (!url || url->empty()) {
+    if (!url || !GURL(*url).SchemeIsHTTPOrHTTPS() ||
+        !contents()->GetPrimaryMainFrame()->ConsumeTransientUserActivation()) {
       return;
     }
     if (link->FindBool("split").value_or(false)) {
@@ -1311,6 +1304,30 @@ void ShellView::SendEvent(base::DictValue event) {
   if (ui_ready_ && web_ui_ && ui_contents_->GetWebUI() == web_ui_) {
     web_ui_->CallJavascriptFunctionUnsafe("melonEvent",
                                           base::Value(std::move(event)));
+  }
+}
+
+ExtensionConfirm ShellView::ExtensionAsker() {
+  return base::BindRepeating(&ShellView::AskAboutExtension, weak_factory_.GetWeakPtr());
+}
+
+// The shell UI shows the question; with no UI to show it, the answer is no.
+void ShellView::AskAboutExtension(base::DictValue info, base::OnceCallback<void(bool)> reply) {
+  if (!ui_ready_) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const std::string request = base::NumberToString(++next_extension_ask_);
+  extension_asks_[request] = std::move(reply);
+  base::DictValue event = EventOf("extension.confirm");
+  event.Merge(std::move(info));
+  event.Set("request", request);
+  SendEvent(std::move(event));
+}
+
+void ShellView::OnExtensionInstalled(std::string error) {
+  if (!error.empty()) {
+    SendEvent(EventOf("extension.installed").Set("error", error));
   }
 }
 
@@ -2303,29 +2320,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         RemoveExtension(target, String(command, "id"));
       }
     } else if (type == "sync.extension.install") {
-      // Another device has this extension: install it from the Web Store; the person reviews it (Keep / Remove).
-      // An import from another browser says `quiet`: it was approved there, so only a failure is reported.
+      // Another device has this extension: install it from the Web Store once the person agrees.
+      // An import from another browser says `quiet`: it was approved there, so it isn't asked again.
       const bool quiet = command.FindBool("quiet").value_or(false);
       const std::string id = String(command, "id");
       if (target && !id.empty()) {
-        InstallFromWebStore(target, id,
-                            base::BindOnce(
-                                [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string profile_id,
-                                   std::string id, bool quiet, std::string error) {
-                                  if (!self || !profile || (quiet && error.empty())) {
-                                    return;
-                                  }
-                                  base::DictValue event = EventOf("extension.installed");
-                                  if (!error.empty()) {
-                                    event.Set("error", error);
-                                  } else {
-                                    event.Set("id", id);
-                                    event.Set("profile", profile_id);
-                                    event.Merge(ExtensionReview(profile.get(), id));
-                                  }
-                                  self->SendEvent(std::move(event));
-                                },
-                                weak_factory_.GetWeakPtr(), target->GetWeakPtr(), profile_id, id, quiet));
+        InstallFromWebStore(target, id, quiet ? ExtensionConfirm() : ExtensionAsker(),
+                            base::BindOnce(&ShellView::OnExtensionInstalled, weak_factory_.GetWeakPtr()));
       }
     }
   } else if (type == "app.editSshConfig") {
@@ -2464,25 +2465,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     if (id.empty() || !target_profile) {
       SendEvent(EventOf("extension.installed").Set("error", "Paste a Chrome Web Store address or a 32-letter extension ID."));
     } else {
-      InstallFromWebStore(target_profile, id,
-                          base::BindOnce(
-                              [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string id,
-                                 std::string error) {
-                                if (!self) {
-                                  return;
-                                }
-                                base::DictValue event = EventOf("extension.installed");
-                                if (!error.empty()) {
-                                  event.Set("error", error);
-                                } else {
-                                  base::DictValue review = ExtensionReview(profile.get(), id);
-                                  event.Set("id", id);
-                                  event.Set("page", "");
-                                  event.Merge(std::move(review));
-                                }
-                                self->SendEvent(std::move(event));
-                              },
-                              weak_factory_.GetWeakPtr(), target_profile->GetWeakPtr(), id));
+      InstallFromWebStore(target_profile, id, ExtensionAsker(),
+                          base::BindOnce(&ShellView::OnExtensionInstalled, weak_factory_.GetWeakPtr()));
     }
   } else if (type == "page.dirty") {
     // An editor tool tab asks before it closes with unsaved changes (the web pane sets window.__melonDirty).
@@ -2586,6 +2570,12 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     SendEvent(EventOf("webapp.list").Set("profile", String(command, "profile")).Set("apps", std::move(apps)));
   } else if (type == "webapp.decide") {
     DecideInstall(String(command, "id"), command.FindBool("accept").value_or(false));
+  } else if (type == "extension.confirm.respond") {
+    if (auto ask = extension_asks_.find(String(command, "request")); ask != extension_asks_.end()) {
+      base::OnceCallback<void(bool)> reply = std::move(ask->second);
+      extension_asks_.erase(ask);
+      std::move(reply).Run(command.FindBool("accept").value_or(false));
+    }
   } else if (type == "permission.respond") {
     RespondToPermission(String(command, "id"),
                         command.FindBool("allow").value_or(false),

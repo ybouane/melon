@@ -24,6 +24,7 @@
 #include "base/values.h"
 #include "components/find_in_page/find_result_observer.h"
 #include "melon/desktop_shell/shell/downloads.h"
+#include "melon/desktop_shell/shell/extension_actions.h"
 #include "melon/desktop_shell/shell/import_browsers.h"
 #include "melon/desktop_shell/shell/host_browser.h"
 #include "melon/desktop_shell/shell/permissions.h"
@@ -124,6 +125,10 @@ class ShellView : public views::View,
 
   void HandleCommand(const base::DictValue& command);
   void SendEvent(base::DictValue event);
+  // How extension installs and removals ask this window's person (InstallFromWebStore).
+  ExtensionConfirm ExtensionAsker();
+  void AskAboutExtension(base::DictValue info, base::OnceCallback<void(bool)> reply);
+  void OnExtensionInstalled(std::string error);
   // HostBrowser::Delegate:
   void OnTabAdopted(content::WebContents* contents,
                     content::WebContents* opener,
@@ -311,6 +316,9 @@ class ShellView : public views::View,
   // The UI has sent a command, so its script is listening.
   bool ui_ready_ = false;
   int next_adopted_ = 0;
+  // Extension install/remove questions the UI is showing, by request id.
+  std::map<std::string, base::OnceCallback<void(bool)>> extension_asks_;
+  int next_extension_ask_ = 0;
   // The window's look (window.look): a light Space or a dark one, for what the shell draws itself.
   bool light_ = false;
   // Pages that have been asked about saving a password, with what they were asked.
