@@ -13,6 +13,24 @@ import AppKit
 enum EngineLoader {
     /// True once the framework's Mach-O has been loaded into this process.
     private(set) static var loaded = false
+    /// The framework is there, whether or not it loads.
+    private static var found = false
+
+    /// This Melon has Chromium in it, or is a release, which always does: browsing without it isn't what was asked for.
+    static var isBroken: Bool { !loaded && (found || Bundle.main.object(forInfoDictionaryKey: "MelonOfficialBuild") as? Bool == true) }
+
+    /// WebKit takes over when a build has no Chromium (development). One whose Chromium is broken used to fall back to it
+    /// too, silently: without tracker blocking, the blocklist and the site rules, and with other sign-ins. Now it says so.
+    static func askIfBroken() {
+        guard isBroken else { return }
+        let a = NSAlert()
+        a.alertStyle = .critical
+        a.messageText = "Melon's browser engine couldn't start"
+        a.informativeText = "Some of Melon's files are missing or damaged. Download Melon again and replace this copy: your tabs, Spaces and sign-ins are kept.\n\nYou can open Melon without it for now, but its site protections and extensions will be off."
+        a.addButton(withTitle: "Quit")
+        a.addButton(withTitle: "Open Without Protections")
+        if a.runModal() == .alertFirstButtonReturn { exit(0) }
+    }
 
     /// Create the process's `NSApplication`, loading the engine first so that — when the engine is
     /// present — `NSApp` is Chromium's `BrowserCrApplication` subclass (required by the browser
@@ -68,6 +86,7 @@ enum EngineLoader {
 
         for path in candidatePaths() {
             guard FileManager.default.fileExists(atPath: path) else { continue }
+            found = true
             if let handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL) {
                 _ = handle  // kept open for the process lifetime (never dlclose the engine).
                 loaded = NSClassFromString("MelonEngine") != nil

@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // window is built (window setup creates the first tab, which lazily inits EngineBridge and
         // calls initializeBrowserProcess — the Mode B non-blocking Chromium bring-up).
         EngineLoader.loadIfPresent()
+        EngineLoader.askIfBroken()
         // When the Core finishes coming up, recover any tool tab that tried to load before its socket
         // existed (cold-start restore race). Set BEFORE start() so the signal is never missed; the closure
         // reads windowController lazily (assigned just below, before the run loop spins).
