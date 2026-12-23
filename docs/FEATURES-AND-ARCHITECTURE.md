@@ -1,7 +1,7 @@
 # Melon — Features & Architecture
 
 Melon is an AI-first, project-centric, Arc-style browser on **real Chromium** (ungoogled) with a native
-macOS shell. The engine is currently **Chromium 158.0.8127.36** (ungoogled-chromium; pins in `engine/config.env`). This document lists what the browser supports today and explains how the pieces fit together.
+macOS shell. The engine is currently **Chromium 159.0.8154.108** (ungoogled-chromium; pins in `engine/config.env`). This document lists what the browser supports today and explains how the pieces fit together.
 
 > Sources: the codebase, `AGENTS.md`, `engine/EMBEDDING_STATUS.md`.
 > [`docs/BROWSER-FEATURE-REVIEW.md`](BROWSER-FEATURE-REVIEW.md) is an earlier feature review; some of its
@@ -93,7 +93,7 @@ typed RPC client (`packages/client`, contract in `packages/rpc-protocol`).
 ## 2. Features
 
 ### 2.1 Browser engine & web platform
-- Real Chromium 158 (ungoogled): full web platform, WebGL/WebGL2/WebGPU, WebRTC, service workers, IndexedDB, site isolation.
+- Real Chromium 159 (ungoogled): full web platform, WebGL/WebGL2/WebGPU, WebRTC, service workers, IndexedDB, site isolation.
 - **MV3 extensions**: Web Store install (CRX), unpacked load, enable/disable/remove, action popups (auto-sized), options pages, content scripts, side panels, keyboard commands, auto-update, install-permission dialog, per-Space extension scoping, import from Default profile.
 - **DevTools**: docked (bottom by default) or undocked, Inspect Element at coordinates, popup inspection.
 - JS dialogs (alert/confirm/prompt/beforeunload) as native sheets; file chooser (open/directory/save) via NSOpenPanel/NSSavePanel.

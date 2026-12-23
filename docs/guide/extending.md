@@ -13,7 +13,8 @@ pnpm --filter @melon/browser-chrome build   # after apps/ changes (reload the to
 ```
 
 The Core is launched by the app, so after rebuilding it, relaunch Melon. (The shell also relaunches a Core that exits
-unexpectedly, so `pkill -f core/dist/index.js` restarts it with the new build.)
+unexpectedly, so ending the Core of the copy you are testing restarts it with the new build; `pkill -f` would end every
+Melon's, the installed one's too.)
 
 ## Recipe 1: add a Core RPC method
 
@@ -32,6 +33,7 @@ Example: a `tasks.clearDone` method on the existing tasks module.
 4. **Events** (if views should refresh): declare the event in `packages/rpc-protocol/src/events.ts` and emit it with
    `ctx.bus.emit("task.updated", {...})`. Every connected view receives it.
 5. **Capabilities**: check that the calling tool's entry in `TOOL_CAPS` (`core/src/capabilities.ts`) covers the method.
+   Entries name methods one by one; `core/test/capabilities.test.ts` reads the panes and says which call is missing.
    `tasks: [/^tasks\./]` already does. Trusted callers (the Swift shell) need nothing.
 6. **Remote Spaces**: if the method belongs to a new prefix, decide whether it runs on the Space's environment
    (`REMOTE_KEYED`) or always locally (`LOCAL_ONLY`) in `core/src/remote/supervisor.ts`, and map the prefix to a scope in

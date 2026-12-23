@@ -65,7 +65,7 @@ cross-user access only).
 - **Fixed:** the event downlink (`GET /__melon/events`) and the raw stream endpoint (`POST /__melon/stream`) apply the
   per-tool allowlist. Each downlink remembers the tool that opened it; an event goes to it only if the tool may call the
   methods the event reports on (`capabilities.ts#eventAllowed`: terminal events and streams need `pty.create`, agent
-  frames `agents.*`, file changes `fs.*`, …; Space and activity context goes to every tool; pairing, server status and
+  frames `agents.*`, file changes `fs.*`, …; Space context goes to every tool; pairing, server status, agent-client and
   privacy events only to the trusted shell). Terminal input through `/__melon/stream` is refused (403) unless the tool
   may run terminals (`streamAllowed`). Regression test: `security-unix.test.ts` (a `melon://notes` downlink receives no
   terminal stream or `pty.*` event and cannot type into a terminal; `melon://terminal` can) and `security.test.ts`.
@@ -75,7 +75,8 @@ cross-user access only).
   remote images, inline styles and sandboxed previews). `melon://` resources still bypass a page's CSP in the engine,
   so this contains inline and foreign script, which is what an injection would use. Verified in the engine: every tool
   page renders with its context, and a script injected into it does not run.
-- **Accepted risk:** per-tool allowlists are coarse. `editor`, `files` and `agents` hold `fs.*`, which is unconfined
+- **Accepted risk:** per-tool allowlists name each method a tool uses (`capabilities.test.ts` keeps them in step with the
+  panes), but `editor` and `files` can write files, which is unconfined
   (see "File access"), so a compromised tool with `fs.write` can obtain code execution (for example by editing shell
   start-up files). Allowlists reduce blast radius between tools; they are not a sandbox inside a tool.
 
@@ -164,7 +165,7 @@ cross-user access only).
 
 - **Fixed / sound:** web content cannot issue `melon://` fetches; tool pages cannot be rendered as ordinary tabs
   (tool mode is forced for any tool origin). Internal pages escape all dynamic text. Markdown, SVG and file previews are
-  sanitized with DOMPurify; HTML file previews use a sandboxed frame without scripts.
+  sanitized with DOMPurify; HTML file previews use a sandboxed frame of their own origin.
 - **Open (to verify):** a web page may be able to navigate a tab to `melon://<tool>/`. The page loaded is Melon's own
   bundle (no attacker-controlled script), and its Space/theme context is supplied by the shell, but tool URL
   parameters that pre-select files or repositories should be reviewed so a link cannot pre-fill a destructive action.

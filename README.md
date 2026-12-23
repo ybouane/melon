@@ -12,7 +12,7 @@ Built by **[@ybouane](https://x.com/ybouane)** · see also [FlashRaw](https://fl
 Real Chromium · Manifest V3 extensions · Claude & Codex · Your own servers · End-to-end encrypted sync · Open source
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Chromium 158](https://img.shields.io/badge/Chromium-158-4285F4.svg)](engine/README.md)
+[![Chromium 159](https://img.shields.io/badge/Chromium-159-4285F4.svg)](engine/README.md)
 [![macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](https://melon.surf)
 [![App Store](https://img.shields.io/badge/App_Store-iPhone-0D96F6.svg?logo=apple&logoColor=white)](https://apps.apple.com/app/melon-browser/id6841329445)
 
