@@ -4,15 +4,22 @@
 
 #include "melon/embedder/melon_content_browser_client.h"
 
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_content_client.h"
 #include "melon/embedder/melon_url_loader_factory.h"
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
@@ -98,6 +105,29 @@ class MelonPageThrottle : public content::NavigationThrottle {
   }
 };
 
+// Opens a web page a Melon page asked for, as a page of its own with no window.opener back.
+void OpenWithoutOpener(base::WeakPtr<content::WebContents> from,
+                       const GURL& url,
+                       const content::Referrer& referrer,
+                       ui::mojom::WindowOpenDisposition disposition,
+                       bool user_gesture) {
+  if (!from) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // The shell's own route for a new window with nothing to adopt: a peek, or a background tab.
+  if (content::WebContentsDelegate* delegate = from->GetDelegate()) {
+    bool blocked = false;
+    delegate->AddNewContents(from.get(), nullptr, url, disposition, blink::mojom::WindowFeatures(), user_gesture,
+                             &blocked);
+  }
+#else
+  from->OpenURL(content::OpenURLParams(url, referrer, disposition, ui::PAGE_TRANSITION_LINK,
+                                       /*is_renderer_initiated=*/false),
+                /*navigation_handle_callback=*/{});
+#endif
+}
+
 }  // namespace
 
 bool MelonContentBrowserClient::CanCreateWindow(content::RenderFrameHost* opener,
@@ -120,10 +150,15 @@ bool MelonContentBrowserClient::CanCreateWindow(content::RenderFrameHost* opener
   const bool allowed = ChromeContentBrowserClient::CanCreateWindow(
       opener, opener_url, opener_top_level_frame_url, source_origin, container_type, target_url, referrer, frame_name,
       disposition, features, user_gesture, opener_suppressed, no_javascript_access);
-  // A web page a Melon page opens gets no window.opener back to it.
-  if (allowed && IsMelonOrigin(source_origin) && !target_url.SchemeIs(kMelonScheme) && !target_url.IsAboutBlank() &&
-      !target_url.is_empty()) {
-    *no_javascript_access = true;
+  // A web page a Melon page opens gets no window.opener back to it, so Melon opens it itself and refuses Chromium's
+  // window. Not through `no_javascript_access`: with an opener still asked for, Chromium shows the new view before its
+  // renderer is connected and crashes. A link that already says noopener is safe as it is.
+  if (allowed && !opener_suppressed && IsMelonOrigin(source_origin) && !target_url.SchemeIs(kMelonScheme) &&
+      !target_url.IsAboutBlank() && !target_url.is_empty()) {
+    content::GetUIThreadTaskRunner({})->PostTask(
+        FROM_HERE, base::BindOnce(&OpenWithoutOpener, content::WebContents::FromRenderFrameHost(opener)->GetWeakPtr(),
+                                  target_url, referrer, disposition, user_gesture));
+    return false;
   }
   return allowed;
 }
