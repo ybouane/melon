@@ -199,7 +199,7 @@ export interface RpcMethods {
   // ── pty (I/O flows over streams; these are control ops) ─────────────────────
   "pty.create": {
     /** `warm`: this client shows `warmOutput`, so it may take a shell already started in the Space's folder. */
-    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string; sid?: string; warm?: boolean };
+    params: { spaceId: SpaceId; cwd?: string; cols: number; rows: number; shell?: string; sid?: string; warm?: boolean; /** The caller's downlink (`MelonClient.subscriberId`): the output goes there, not to every page. */ sub?: string };
     /** `scrollback` (when present) is the prior session's output to replay before the fresh shell. `warmOutput`: what a
      *  shell that was already waiting printed (its prompt), to show as live output. */
     result: TerminalSession & { scrollback?: string; warmOutput?: string };
@@ -209,7 +209,7 @@ export interface RpcMethods {
   "pty.prewarmDrop": { params: { spaceId: SpaceId }; result: Record<string, never> };
   /** Re-attach a client to a live, Core-owned terminal: returns its bounded scrollback; output keeps streaming. */
   "pty.attach": {
-    params: { id: string; cols?: number; rows?: number };
+    params: { id: string; cols?: number; rows?: number; /** As in `pty.create`. */ sub?: string };
     result: TerminalSession & { scrollback: string };
   };
   "pty.resize": { params: { id: string; cols: number; rows: number }; result: void };

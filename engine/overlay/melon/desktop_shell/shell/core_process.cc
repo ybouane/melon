@@ -489,7 +489,7 @@ class CoreEvents : public network::SimpleURLLoaderStreamConsumer {
 
   void Open() {
     auto request = std::make_unique<network::ResourceRequest>();
-    request->url = GURL("melon://app/__melon/events");
+    request->url = GURL("melon://app/__melon/events?streams=0");
     request->method = "GET";
     const net::NetworkTrafficAnnotationTag annotation =
         net::DefineNetworkTrafficAnnotation("melon_shell_core_events", R"cfg(

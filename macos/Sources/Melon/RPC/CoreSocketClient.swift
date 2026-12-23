@@ -178,7 +178,7 @@ enum CoreSocket {
             handle.fd = fd
             if handle.cancelled { close(fd); return }
             // Send the framed GET and read the response head.
-            guard writeRequest(fd, method: "GET", url: "/__melon/events", headers: [:], body: Data()),
+            guard writeRequest(fd, method: "GET", url: "/__melon/events?streams=0", headers: [:], body: Data()),
                   let headLen = readU32be(fd), readN(fd, headLen) != nil else {
                 close(fd); DispatchQueue.main.async { onState(false) }; return
             }

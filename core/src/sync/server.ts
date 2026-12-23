@@ -55,6 +55,10 @@ interface RespWriter {
   onClose(cb: () => void): void;
   /// Resolves once what was written has been taken by the peer (a big file isn't read ahead of its reader).
   drained?(): Promise<void>;
+  /** Bytes written that the peer hasn't taken yet. */
+  pending?(): number;
+  /** Drop the connection without waiting for them. */
+  abort?(): void;
 }
 
 /** What the shell says about a page (engine-relayed, so the page can't set it): the Space its tab is in, its theme. */
@@ -145,6 +149,8 @@ const MIME: Record<string, string> = {
 /// real media, so they keep the large cap. Read timeouts stop a stalled/slow-loris client from pinning a socket.
 export const RPC_BODY_CAP = 64 * 1024 * 1024;
 export const MEDIA_BODY_CAP = 512 * 1024 * 1024;
+/** A downlink this far behind has stopped reading. */
+const STALLED_BYTES = 32 * 1024 * 1024;
 const bodyIdleMs = (): number => Number(process.env.MELON_RPC_BODY_IDLE_MS) || 30_000;
 const bodyTotalMs = (): number => Number(process.env.MELON_RPC_BODY_TOTAL_MS) || 5 * 60_000;
 
@@ -276,6 +282,19 @@ export async function startSyncServer(
    *  that tool's capabilities (`eventAllowed`, `streamAllowed`). */
   const sinkTool = new Map<RespWriter, string | null>();
   const subs = ctx.runtime.agentSubs;
+  /** Terminal → the downlinks showing it, from their `pty.create` / `pty.attach` calls: its output goes to those, not to
+   *  every open tool. One nobody claimed yet (it printed before its call was answered) goes to all, so none is lost. */
+  const viewers = new Map<string, Set<string>>();
+  const noteViewer = (method: unknown, params: unknown, result: unknown): void => {
+    if (method !== "pty.create" && method !== "pty.attach") return;
+    const sub = (params as { sub?: unknown } | undefined)?.sub;
+    const id = (result as { id?: unknown } | undefined)?.id;
+    if (typeof sub !== "string" || !SUBSCRIBER_ID.test(sub) || typeof id !== "string") return;
+    const set = viewers.get(id) ?? new Set();
+    viewers.set(id, set.add(sub));
+  };
+  /** Downlinks that take events only (the native shell shows no terminal output). */
+  const eventsOnly = new Set<RespWriter>();
 
   function broadcast(frame: ServerFrame): void {
     const json = JSON.stringify(frame);
@@ -285,12 +304,25 @@ export async function startSyncServer(
         if (ws.readyState === ws.OPEN) ws.send(json);
       }
     const line = Buffer.from(json + "\n", "utf8");
+    const shown = frame.t === "evt" ? undefined : viewers.get((frame as { streamId: string }).streamId);
+    if (frame.t === "stream.close") viewers.delete(frame.streamId);
     for (const sink of eventSinks) {
       if (sink.ended) {
         eventSinks.delete(sink);
         continue;
       }
       if (scoped && !subs.wants(sinkSub.get(sink), frame.event, frame.payload)) continue;
+      if (frame.t !== "evt") {
+        const sub = sinkSub.get(sink);
+        if (eventsOnly.has(sink) || (shown && sub && !shown.has(sub))) continue;
+        // A page that stopped reading (it hung) while its terminal prints on would fill the Core's memory. Cut off, it
+        // connects again when it can and repaints from the scrollback.
+        if ((sink.pending?.() ?? 0) > STALLED_BYTES) {
+          sink.abort?.();
+          eventSinks.delete(sink);
+          continue;
+        }
+      }
       const tool = sinkTool.get(sink) ?? null;
       if (tool && (frame.t === "evt" ? !eventAllowed(tool, frame.event) : !streamAllowed(tool))) continue;
       try {
@@ -580,6 +612,10 @@ export async function startSyncServer(
         }
         try {
           let p = params as unknown;
+          if ((rpcMethod === "pty.create" || rpcMethod === "pty.attach") && p && typeof p === "object" && "sub" in p) {
+            const { sub: _sub, ...rest } = p as Record<string, unknown>; // for `noteViewer`, not for the terminal's machine
+            p = rest;
+          }
           if (typeof rpcMethod === "string" && rpcMethod.startsWith("agents.") && p && typeof p === "object") {
             // Who sent it (receipts, MCP rules): set here, never taken from the client.
             p = { ...(p as object), __client: `pane:${callerTool ?? "app"}` };
@@ -597,6 +633,7 @@ export async function startSyncServer(
             }
           }
           const result = await router.dispatch(rpcMethod, p as never);
+          noteViewer(rpcMethod, params, result);
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: true, result })));
         } catch (err) {
@@ -658,7 +695,9 @@ export async function startSyncServer(
       eventSinks.add(w);
       let sub: string | null = null;
       try {
-        sub = new URL(url, "http://x").searchParams.get("sub");
+        const q = new URL(url, "http://x").searchParams;
+        sub = q.get("sub");
+        if (q.get("streams") === "0") eventsOnly.add(w);
       } catch {
         /* no subscriber id */
       }
@@ -677,6 +716,7 @@ export async function startSyncServer(
         clearInterval(heartbeat);
         eventSinks.delete(w);
         sinkTool.delete(w);
+        eventsOnly.delete(w);
         const id = sinkSub.get(w);
         sinkSub.delete(w);
         // The tab went away: forget what it followed (unless another downlink reuses the id).
@@ -998,6 +1038,8 @@ function makeHttpWriter(res: ServerResponse): RespWriter {
     onClose(cb) {
       res.on("close", cb);
     },
+    pending: () => res.writableLength,
+    abort: () => void res.destroy(),
     drained: () => (res.writableNeedDrain && !res.destroyed ? new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }) : Promise.resolve()),
   };
   return w;
@@ -1053,6 +1095,8 @@ function serveFramedConn(
     onClose(cb) {
       sock.on("close", cb);
     },
+    pending: () => sock.writableLength,
+    abort: () => void sock.destroy(),
     drained: () => (sock.writableNeedDrain && !sock.destroyed ? new Promise<void>((r) => { sock.once("drain", r); sock.once("close", r); }) : Promise.resolve()),
   };
 

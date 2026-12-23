@@ -416,7 +416,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (!id || disconnected) return;
       sent.set(`${term.cols}x${term.rows}`, Date.now());
       void client
-        .call("pty.attach", { id, cols: term.cols, rows: term.rows })
+        .call("pty.attach", { id, cols: term.cols, rows: term.rows, sub: client.subscriberId })
         .then((s) => {
           if (disposed || termId !== id) return;
           term.reset();
@@ -463,7 +463,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       setPhase({ kind: "connecting" });
       sent.set(`${term.cols}x${term.rows}`, Date.now());
       void client
-        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid, warm: true })
+        .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid, warm: true, sub: client.subscriberId })
         .then((created) => {
           if (disposed || gen !== connectGen) return;
           unsub?.();
