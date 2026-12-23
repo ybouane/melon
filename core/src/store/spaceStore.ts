@@ -85,15 +85,14 @@ export class SpaceStore {
   async reorderSpaces(orderedIds: string[]): Promise<Space[]> {
     const moved = await Promise.all(
       orderedIds.map(async (id, i) => {
-        const space = await this.getSpace(asSpaceId(id));
-        if (space && space.order !== i) {
+        // In the Space's own line of updates: a rename made at the same moment isn't written over with the old name.
+        return this.inTurn(asSpaceId(id), async () => {
+          const space = await this.getSpace(asSpaceId(id));
+          if (!space || space.order === i) return null;
           space.order = i;
-          const { layout, ...rest } = space;
-          void layout;
-          await this.writeSpace(rest as Space);
+          await this.writeSpace(space);
           return space;
-        }
-        return null;
+        });
       }),
     );
     return moved.filter((s) => s !== null);
@@ -166,8 +165,12 @@ export class SpaceStore {
    * back the old Space without the first one's change (a Space lost its folder that way).
    */
   updateSpace(id: SpaceId, patch: Partial<Space>): Promise<Space> {
+    return this.inTurn(id, () => this.applyUpdate(id, patch));
+  }
+
+  private inTurn<T>(id: SpaceId, change: () => Promise<T>): Promise<T> {
     const prev = this.updates.get(id) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.applyUpdate(id, patch));
+    const run = prev.catch(() => undefined).then(change);
     this.updates.set(id, run);
     void run.finally(() => {
       if (this.updates.get(id) === run) this.updates.delete(id);
