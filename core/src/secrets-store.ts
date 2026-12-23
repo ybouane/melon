@@ -196,7 +196,7 @@ export function getSecret(home: string, name: string): string | null {
 const SECRET_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 /** Names that, injected as environment variables into an agent process, would hijack execution. */
 const RESERVED_ENV =
-  /^(PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|IFS|BASH_ENV|ENV|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|LD_[A-Z_]+|DYLD_[A-Z_]+|MELON_[A-Z0-9_]+)$/;
+  /^(PATH|HOME|SHELL|USER|LOGNAME|TMPDIR|IFS|BASH_ENV|BASH_FUNC_\w*|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|ZDOTDIR|ENV|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|BUN_OPTIONS|BUN_INSPECT\w*|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5LIB|PERL5OPT|RUBYLIB|RUBYOPT|GIT_(SSH|SSH_COMMAND|ASKPASS|EXEC_PATH|CONFIG\w*|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|TEMPLATE_DIR|PROXY_COMMAND)|SSH_ASKPASS|LD_[A-Z_]+|DYLD_[A-Z_]+|MELON_[A-Z0-9_]+)$/;
 
 /** Secret names double as env-var names for agent processes, so they must be valid and non-hijacking. */
 export function assertSecretName(name: unknown): asserts name is string {
@@ -242,6 +242,15 @@ export function agentEnvSecrets(home: string): Record<string, string> {
   for (const [name, v] of Object.entries(allSecrets(home))) {
     if (SECRET_NAME_RE.test(name) && !RESERVED_ENV.test(name)) out[name] = v;
   }
+  return out;
+}
+
+/** Environment variables asked for when a session starts, held to the same rule as secrets: none that would make the
+ *  agent's process load other code or another program. */
+export function safeAgentEnv(asked: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (asked && typeof asked === "object")
+    for (const [name, v] of Object.entries(asked)) if (typeof v === "string" && SECRET_NAME_RE.test(name) && !RESERVED_ENV.test(name)) out[name] = v;
   return out;
 }
 

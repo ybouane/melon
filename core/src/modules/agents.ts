@@ -60,7 +60,7 @@ import { refreshWindowsPath } from "../platform.js";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule } from "./module.js";
-import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
+import { agentEnvSecrets, safeAgentEnv, allSecrets } from "../secrets-store.js";
 import { openNativeProviderRuntime, providerAction, setUpNativeProviders } from "../agents/providerRuntimes.js";
 import { sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
@@ -305,7 +305,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
       return openNativeProviderRuntime(t, spec, {
         ...(model.modelArg ? { modelArg: model.modelArg } : {}),
-        env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+        env: { ...agentEnvSecrets(ctx.config.home), ...safeAgentEnv(first?.extra?.env) },
         keyTypes,
         onLegacy: (e) => onRaw(t.threadId, e),
       });
@@ -319,7 +319,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     startRequests.delete(t.threadId);
     const extra: Record<string, unknown> = {
       ...(first?.extra ?? {}),
-      env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+      env: { ...agentEnvSecrets(ctx.config.home), ...safeAgentEnv(first?.extra?.env) },
       permissionMode: t.permissionMode ?? "auto",
       ...(t.effort ? { effort: t.effort } : {}),
       ...(ssh ? { ssh, remotePath: t.cwd } : {}),
