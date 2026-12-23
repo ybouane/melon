@@ -115,6 +115,16 @@ permissions, spaces, createdAt, approvedBy, lastSeenAt, revokedAt`. Permissions 
 `spaces` restricts to a Space list (`null` = all). Every RPC and stream is checked against the row **at call time**, so a
 revocation applies to the next frame; revoking also closes the device's live sessions at once.
 
+A Space list is a boundary only for a device **without** `pty` and `agents`: a terminal or an agent is a shell that goes
+wherever the server's user can, and both are default scopes. For a device without `pty` the direct ways to run a program
+are closed too (it can still write files that something runs later): `mcp.connect` and changes under `.git` are refused, git runs without hooks or a monitor program, and, for a
+Space-restricted device, not in a repository around the Space's folder. A device that came in through the account and is
+revoked must also leave the account (which rotates its key), or it can prove access again with a new device key; the apps
+do both.
+
+Limits: 512 sockets, 64 handshakes in progress (8 per address), 256 unanswered calls per session, 8 unfinished messages
+and 32 MB of fragments per session, and a resume that would replay more than 8 MB is answered `gap`.
+
 Every change (pair, approve, deny, rename, permission change, revoke, invitation created/used/expired) is appended to the
 audit log with the acting device.
 

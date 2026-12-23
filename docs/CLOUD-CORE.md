@@ -119,6 +119,8 @@ No device available: `cloud.vault.recover { words }`.
 | `cloud.vault.recover` | `{words}` → state |
 | `cloud.vault.approve` / `.decline` | `{deviceId}` → state |
 | `cloud.vault.askAgain` / `.reset` | → state · `{email}` → state (everything lost: start over) |
+| `cloud.vault.acceptNewKey` | → state (phase `changed`: sync was reset elsewhere and the person takes the new key, SYNC-E2E §4a) |
+| `cloud.sync.heldDeletes` | `{apply}` → status (a held mass deletion: delete here too, or keep and put back; `status.heldDeletes` counts them) |
 | `cloud.vault.recoveryKey` / `.confirmRecovery` | → `{words | null}` · → state |
 | `cloud.vault.newRecoveryKey.prepare` / `.commit` | → `{words}` · → state (a rotation naming the new key) |
 | `cloud.snapshot` (alias `cloud.sync.snapshot`) | snapshot → `{ queued, ignored? }` |

@@ -89,7 +89,15 @@ cross-user access only).
 - **Fixed:** devices restricted to some Spaces are confined to those Space roots, lexically and through `realpath` for
   local folders (`remote/spaceScope.ts`), and cannot use `secrets`, `ssh`, `remote`, `profiles`, worktree
   management or Space creation/deletion. A device holding the `pty` or `*` scope is deliberately not path-confined,
-  since a shell reaches everything the user can.
+  since a shell reaches everything the user can. `pty` and `agents` are default scopes, so by default a Space list is
+  not a security boundary; the apps say so where devices are managed.
+- **Fixed:** the direct ways a device without `pty` could have the computer run a program through files or git are closed
+  (`remote/noShell.ts`): no `mcp.connect`, no changes under `.git`, no git hooks, and no repository around a restricted
+  device's Space.
+- **Remaining:** such a device with `fs` can still write a file that runs later (a package script, a shell startup file in
+  a Space that covers it, a trusted folder's own TypeScript). Withhold `fs` from a device that mustn't run anything.
+- **Accepted risk:** a forwarded preview port listens on 127.0.0.1 on the client, reachable by anything local (as
+  `ssh -L`).
 - **Fixed:** the static web server resolves the requested path under the web root and refuses escapes.
 - **Fixed:** the web-root containment check requires the resolved path to be the root itself or start with the root
   plus a path separator, so a sibling directory sharing the root's name prefix no longer passes.

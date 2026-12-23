@@ -139,6 +139,36 @@ issuer})` verifies with the issuer's `publicKey` (the account's device list). Se
 the words) count only when known locally. A device that isn't a verified holder (declined, never approved, or added by a
 compromised cloud) gets nothing and has to ask again.
 
+## 4a. What a client doesn't take on the service's word
+
+A sign-in (or the service itself) is not proof of holding the account key. Clients check:
+
+* **Continuity.** A device remembers hashes of the keyring it held (the id key and each epoch key), kept through sign-outs.
+  A keyring that isn't it or a rotation of it is stored only after the person accepts "Sync was reset on another device"
+  (or typed its recovery words); until then nothing syncs. Only this device's own reset forgets the memory.
+* **Never back to readable records.** A device that held a key, or an account the service says had a vault (`hadVault`),
+  takes in and sends nothing unsealed.
+* **Signed encryption keys.** `encSig` = Ed25519 by the device's identity key over
+  `"melon-device-key/1\n" ‖ canon({ accountId, deviceId, encPublicKey })`, sent with the device keys. A request with a bad
+  one is ignored; without one (an older build) the approval screen says so. Device profiles also carry `edPub` and
+  `encPub`: on a rotation the keys in a profile sealed at the current epoch win, else the keys approved earlier (a device
+  whose keys changed gets nothing), else what the signature allows.
+* **Space grants** are offered for approval only to a device whose sealed profile opens and matches its listed keys.
+* **Authority key.** Ed25519 from `HKDF(AK[e], "melon-vault/1", "authority")`; its public half goes with `init`, `rotate` and
+  `PUT /v1/vault/authority`. A device storing its own envelope (after recovery) signs
+  `"melon-vault-self/1\n" ‖ canon({ accountId, deviceId, epoch, sealedHash })` with it, so the service treats it as a
+  holder; so do other devices when its sealed profile opens at the current epoch.
+* **Record proofs.** Each pushed operation carries `proof = { e, m }`, `m` = HMAC-SHA256 with
+  `HKDF(AK[e], "melon-vault/1", "record-proof")` over `"melon-record-proof/1\n" ‖ canon({ accountId, collection, id, hlc, data })`
+  (`data` sealed, or null). A record with a wrong proof is ignored; one without (an older writer) is read as before.
+* **Mass deletions.** Deletions without a proof that would remove more than 20 and more than 30% of the live Spaces,
+  folders, tabs, tool tabs, passwords and extensions are held until the person keeps or deletes them.
+* **Removals.** A rotation that couldn't run is retried until it does; a holder that vanishes from the vault and the
+  account at the same epoch is treated as removed, and the key is changed.
+* A clock more than 24 h ahead is neither followed nor kept. A synced tab or history address is taken only when it is a web
+  address; a synced extension is installed only after the person says so. Notes records carry no proof (the Core's notes
+  sync doesn't hold the account key).
+
 ## 5. First device and migration
 
 * **New account / first device**: make `AK[1]`, `IK`, `DK`, `R`; show the 24 words with "I saved it" (the app reminds
