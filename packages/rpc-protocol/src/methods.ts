@@ -111,7 +111,7 @@ export interface RpcMethods {
   // ── fs ────────────────────────────────────────────────────────────────────
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
   /** `forPage`: read for a preview of that HTML file, which isn't trusted: only what its page may use (core/src/modules/page-assets.ts). */
-  "fs.read": { params: { spaceId: SpaceId; path: string; forPage?: string }; result: { content: string } };
+  "fs.read": { params: { spaceId: SpaceId; path: string; forPage?: string }; result: { content: string; /** Names these contents, for `fs.write`'s `base`. */ version?: string } };
   "fs.readBase64": { params: { spaceId: SpaceId; path: string; forPage?: string }; result: { dataBase64: string } };
   // Part of a file (at most 4 MB per call) and the file's size: downloads too big for one message.
   "fs.readRange": { params: { spaceId: SpaceId; path: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
@@ -133,7 +133,8 @@ export interface RpcMethods {
   "fs.saveToFolder": { params: { spaceId: SpaceId; path: string; dest: string }; result: { name: string; folder: string } };
   "fs.archiveRange": { params: { spaceId: SpaceId; id: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   "fs.archiveDone": { params: { spaceId: SpaceId; id: string }; result: { ok: boolean } };
-  "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
+  /** Saved in the encoding the file has. With `base` (the `version` it was read at), a file that changed since is left alone: `conflict`. */
+  "fs.write": { params: { spaceId: SpaceId; path: string; content: string; base?: string }; result: { version?: string } };
   "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
   "fs.delete": { params: { spaceId: SpaceId; path: string }; result: void };

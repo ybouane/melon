@@ -2,12 +2,13 @@
  * Files module — Core-backed file tree + read/write, rooted at the Space's folder. Virtualized (one level per request); a chokidar watcher per open Space emits
  * incremental fs.changed events.
  */
+import { RpcError } from "@melon/rpc-protocol";
+import { contentVersion, decodeText, detectEncoding, encodeText } from "./text-encoding.js";
 import { access, constants, cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import {
   remoteTree,
-  remoteRead,
   remoteReadBase64,
   remoteReadRange,
   remoteArchiveBase64,
@@ -231,9 +232,10 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "fs.read": async ({ spaceId, path, forPage }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) return { content: await remoteRead(space.folder.ssh, space.folder.path ?? "~", path, forPage) };
-        const abs = await readable(space, path, forPage);
-        return { content: await readFile(abs, "utf8") };
+        const bytes = space.folder?.ssh
+          ? Buffer.from(await remoteReadBase64(space.folder.ssh, space.folder.path ?? "~", path, forPage), "base64")
+          : await readFile(await readable(space, path, forPage));
+        return { content: decodeText(bytes), version: contentVersion(bytes) };
       },
       // Binary-safe read as base64 — for previewing images / PDFs / media in the editor pane.
       "fs.readBase64": async ({ spaceId, path, forPage }) => {
@@ -433,14 +435,29 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         });
         return { dataBase64, filename: `${name}.zip` };
       },
-      "fs.write": async ({ spaceId, path, content }) => {
+      "fs.write": async ({ spaceId, path, content, base }) => {
         const space = await ctx.requireSpace(spaceId);
-        if (space.folder?.ssh) {
-          await remoteWrite(space.folder.ssh, space.folder.path ?? "~", path, content);
-          return;
+        const ssh = space.folder?.ssh;
+        const root = space.folder?.path ?? "~";
+        const abs = ssh ? "" : ctx.resolveInSpace(space, path);
+        // What is there now: how it is encoded, and whether it is still what the person opened.
+        let now: Buffer | null = null;
+        try {
+          now = ssh ? Buffer.from(await remoteReadBase64(ssh, root, path), "base64") : await readFile(abs);
+        } catch (e) {
+          // A new file. One that can be written but not read is saved as it always was.
+          const gone = (e as NodeJS.ErrnoException).code === "ENOENT" || /no such file/i.test((e as Error).message);
+          const unreadable = (e as NodeJS.ErrnoException).code === "EACCES" || /permission denied/i.test((e as Error).message);
+          if (!gone && !unreadable) throw e;
+          if (unreadable && base !== undefined) throw e;
         }
-        const abs = ctx.resolveInSpace(space, path);
-        await writeFile(abs, content, "utf8");
+        if (base !== undefined && now && contentVersion(now) !== base)
+          throw new RpcError("conflict", "The file changed on disk since it was opened.");
+        const bytes = encodeText(content, now ? detectEncoding(now) : "utf8");
+        if (!ssh) await writeFile(abs, bytes);
+        else if (bytes.equals(Buffer.from(content, "utf8"))) await remoteWrite(ssh, root, path, content);
+        else await remoteUpload(ssh, root, path, bytes.toString("base64"));
+        return { version: contentVersion(bytes) };
       },
       "fs.mkdir": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
