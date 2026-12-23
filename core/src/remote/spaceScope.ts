@@ -193,6 +193,18 @@ export async function confineCall(ctx: CoreContext, spaceId: string, method: str
   for (const p of paths) confinePath(space, root, p, method);
 }
 
+/** The Space of every id a call carries (undefined for one that belongs to none this server knows). */
+function namedSpaces(ctx: CoreContext, method: string, params: any): (string | undefined)[] {
+  const out: (string | undefined)[] = [];
+  for (const p of [params, params?.request]) {
+    if (!p || typeof p !== "object") continue;
+    if (p.spaceId !== undefined && p.spaceId !== null) out.push(String(p.spaceId));
+    if (method.startsWith("agents."))
+      for (const id of [p.threadId, p.runId]) if (id !== undefined && id !== null) out.push(runSpace(ctx, String(id)));
+  }
+  return out;
+}
+
 /**
  * Authorize a call by a Space-restricted principal. Resolves to the target Space id (or null for an allowlisted
  * Space-less method). Throws permission_denied otherwise.
@@ -220,7 +232,9 @@ export async function authorizeSpaceCall(
   // A terminal id this server doesn't know (it exited, the server restarted): say so, not "forbidden".
   if (PTY_BY_ID.test(method) && typeof params?.id === "string" && !spaceId) throw new RpcError("not_found", `${method}: no such terminal`);
   if (typeof spaceId !== "string" || !spaceId) throw denied(method, "no Space this device may use");
-  if (!allowed.includes(spaceId)) throw denied(method, "Space not shared with this device");
+  // Every Space the call names, not only the first: a handler may act on another of its ids than the one looked at here.
+  for (const id of [spaceId, ...namedSpaces(ctx, method, params)])
+    if (id === undefined || !allowed.includes(id)) throw denied(method, "Space not shared with this device");
 
   if (method === "spaces.update") {
     const patch = params?.patch;
