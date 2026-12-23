@@ -5,6 +5,7 @@
  */
 import type { RpcMethodName, RpcMethods } from "@melon/rpc-protocol";
 import type { CoreContext } from "./ctx.js";
+import { checkParams } from "./rpc-params.js";
 import { activityModule } from "./modules/activity.js";
 import { agentsModule } from "./modules/agents.js";
 import { fsModule } from "./modules/fs.js";
@@ -112,6 +113,7 @@ export class Router {
   ): Promise<RpcMethods[M]["result"]> {
     const handler = Object.hasOwn(this.handlers, method) ? this.handlers[method] : undefined;
     if (!handler) throw new Error(`no handler for method: ${method}`);
+    checkParams(method, params);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const local = async (): Promise<any> => (handler as any)(params);
     if (this.interceptor) {
