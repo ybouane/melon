@@ -66,6 +66,8 @@ export interface RemoteServerOptions {
   port?: number;
   /** Peers this listener talks to (the direct listener's network policy); others are dropped on connect. Default: all. */
   acceptPeer?: (remoteAddress: string | undefined) => boolean;
+  /** Whether requests come through Melon's tunnel, whose edge says who the client is. Default: no. */
+  behindTunnel?: () => boolean;
   /** Browser Origins allowed to open the WebSocket (native clients send none). Default: none. */
   allowedOrigins?: string[];
   managedBy?: EnvironmentIdentity["managedBy"];
@@ -442,11 +444,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   server.headersTimeout = 15_000;
   server.requestTimeout = 60_000;
 
-  /** Behind a Cloudflare Quick Tunnel every request comes from loopback; the real client is in CF-Connecting-IP. */
+  /** Behind a Cloudflare Quick Tunnel every request comes from loopback; the real client is in CF-Connecting-IP. Without
+   *  the tunnel nobody vouches for that header: a new one with each request would dodge every limit. */
   const sourceOf = (req: IncomingMessage): string => {
     const addr = req.socket.remoteAddress ?? "unknown";
     const cf = req.headers["cf-connecting-ip"];
-    return isLoopback(addr) && typeof cf === "string" && cf ? `cf:${cf}` : addr;
+    return o.behindTunnel?.() && isLoopback(addr) && typeof cf === "string" && cf ? `cf:${cf}` : addr;
   };
   const upgradeLimiter = new RateLimiter(120, 60_000);
 

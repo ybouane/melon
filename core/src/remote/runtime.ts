@@ -216,6 +216,7 @@ export class RemoteRuntime {
       host: o.host ?? "127.0.0.1",
       port: o.port ?? 0,
       managedBy: o.managedBy,
+      behindTunnel: () => this.settings.tunnel,
     });
     this.server = server;
     this.lastListen = o;
