@@ -63,7 +63,7 @@ const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: "preview", label: "Preview", icon: "eye" },
 ];
 type Status = "loading" | "ready" | "missing" | "error";
-type Disk = { t: "changed"; content: string } | { t: "deleted" } | null;
+type Disk = { t: "changed"; content: string; version?: string } | { t: "deleted" } | null;
 
 const DISK_CHECK_MS = 3000; // don't stat on every focus flicker
 const SKELETON_WIDTHS = [34, 58, 46, 72, 28, 64, 52, 38, 66, 44, 24, 56];
@@ -108,6 +108,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const valueRef = useRef(value);
   valueRef.current = value;
   const savedRef = useRef(""); // what we believe is on disk
+  const versionRef = useRef<string | undefined>(undefined); // and the version it was read or saved at
   const writingRef = useRef<string | null>(null); // a save in flight, so its own watcher event isn't "external"
   const ignoredDiskRef = useRef<string | null>(null); // the disk version the user chose to keep their edits over
   const mtimeRef = useRef<number | undefined>(undefined);
@@ -239,6 +240,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           setMedia(null);
           setValue(res.content);
           savedRef.current = res.content;
+          versionRef.current = res.version;
           ignoredDiskRef.current = null;
           setDirty(false);
           // No language from the filename (extension-less / unknown): sniff the content (shebang, markers).
@@ -266,8 +268,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     const content = valueRef.current;
     writingRef.current = content;
     try {
-      await client.call("fs.write", { spaceId, path, content });
+      const base = versionRef.current;
+      const saved = await client.call("fs.write", { spaceId, path, content, ...(base ? { base } : {}) });
       savedRef.current = content;
+      versionRef.current = saved?.version;
       ignoredDiskRef.current = null;
       setSaveError(null);
       setDisk(null);
@@ -275,6 +279,16 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       const st = await fsStat(client, spaceId, path);
       if (st) mtimeRef.current = st.mtime;
     } catch (e) {
+      // Something else saved this file since it was opened: ask, as when that is seen before saving.
+      if ((e as { code?: string }).code === "conflict") {
+        try {
+          const now = await client.call("fs.read", { spaceId, path });
+          setSaveError(null);
+          return setDisk({ t: "changed", content: now.content, version: now.version });
+        } catch {
+          /* say that it wasn't saved */
+        }
+      }
       const msg = errorText(e);
       setSaveError(isPermission(msg) ? "You don't have permission to write to this file." : msg);
     } finally {
@@ -333,16 +347,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           setDisk((d) => (d?.t === "deleted" ? null : d));
           return;
         }
-        const { content } = await client.call("fs.read", { spaceId, path });
+        const { content, version } = await client.call("fs.read", { spaceId, path });
         if (st) mtimeRef.current = st.mtime;
         if (looksBinary(content)) return;
         setDisk((d) => (d?.t === "deleted" ? null : d));
         if (content === savedRef.current || content === writingRef.current || content === ignoredDiskRef.current)
           return;
         if (dirtyRef.current) {
-          setDisk({ t: "changed", content });
+          setDisk({ t: "changed", content, version });
         } else {
           savedRef.current = content;
+          versionRef.current = version;
           setValue(content);
           setDisk(null);
         }
@@ -372,8 +387,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [checkDisk]);
 
-  const reloadFromDisk = (content: string) => {
+  const reloadFromDisk = (content: string, version?: string) => {
     savedRef.current = content;
+    versionRef.current = version;
     ignoredDiskRef.current = null;
     setValue(content);
     setDirty(false);
@@ -712,13 +728,14 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           icon="warning"
           actions={
             <>
-              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk.content)}>
+              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk.content, disk.version)}>
                 Reload
               </button>
               <button
                 className="fx-banner-btn"
                 onClick={() => {
                   ignoredDiskRef.current = disk.content;
+                  versionRef.current = disk.version; // the next save is meant to replace it
                   setDisk(null);
                 }}
               >
