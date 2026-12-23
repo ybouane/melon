@@ -282,6 +282,10 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"   // tab → its browser window (FindBrowserWithTab was removed upstream)
+#include "chrome/browser/web_applications/web_app_helpers.h"  // the app name of an extension's popup window
+#include "ui/base/base_window.h"                          // showing that window
+#include "extensions/common/constants.h"                   // kExtensionScheme
+#include "third_party/blink/public/mojom/window_features/window_features.mojom.h"  // the bounds it asks for
 #include "components/tabs/public/tab_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -755,6 +759,9 @@ inline BOOL (^g_unhandledKeyObserver)(NSEvent* event) = nil;
 inline void (^g_activateContentsHandler)(content::WebContents* wc) = nil;
 // An extension asked for its side panel (chrome.sidePanel.open(), or an action click with openPanelOnActionClick).
 inline void (^g_sidePanelOpenObserver)(NSString* extId) = nil;
+// chrome.action.openPopup(): the shell shows the extension's action popup at the front window's top right, as a click on
+// its toolbar button does, and answers NO when it can't (then the call fails, as in Chrome with an inactive window).
+inline BOOL (^g_openActionPopupObserver)(NSString* extId) = nil;
 
 // A host Browser whose strip just emptied must stay usable. Chromium (156) treats an emptied strip as its window
 // closing: UnloadController moves to kUnloadCompleted, and the NEXT tab detached from it then finishes the "close"
@@ -4441,6 +4448,47 @@ class MelonJSDialogManager : public content::JavaScriptDialogManager {
   std::map<content::WebContents*, int> shown_;
 };
 
+// Chrome's action.openPopup() needs a toolbar in the Browser's window, which Melon's stub host Browser has none of, so it
+// always failed here (iCloud Passwords then fell back to a window of its own for the pairing code). Registered over
+// Chrome's function by name.
+class MelonActionOpenPopupFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("action.openPopup", ACTION_OPENPOPUP)
+
+ protected:
+  ~MelonActionOpenPopupFunction() override = default;
+  ResponseAction Run() override {
+    if (extension() && g_openActionPopupObserver &&
+        g_openActionPopupObserver(base::SysUTF8ToNSString(extension()->id()))) {
+      return RespondNow(NoArguments());
+    }
+    return RespondNow(Error("Failed to open popup."));
+  }
+};
+
+// An extension page opened with popup features (window.open(url, "", "popup,width=…")): a real popup window of the size
+// and place it asks for, as chrome.windows.create({type: "popup"}) makes. NO leaves `contents` with the caller.
+inline bool MelonOpenExtensionPopupWindow(std::unique_ptr<content::WebContents>& contents,
+                                          const GURL& url,
+                                          const blink::mojom::WindowFeatures& features,
+                                          bool user_gesture) {
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || GetBrowserWindowCreationStatusForProfile(*profile) != BrowserWindowInterface::CreationStatus::kOk) {
+    return false;
+  }
+  BrowserWindowCreateParams params = BrowserWindowCreateParams::CreateForAppPopup(
+      web_app::GenerateApplicationNameFromAppId(std::string(url.host())), /*trusted_source=*/false, features.bounds,
+      profile, user_gesture);
+  params.should_trigger_session_restore = false;
+  Browser* popup = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
+  if (!popup) {
+    return false;
+  }
+  popup->tab_strip_model()->AppendWebContents(std::move(contents), /*foreground=*/true);
+  popup->GetWindow()->Show();
+  return true;
+}
+
 class MelonWebContentsDelegate : public content::WebContentsDelegate {
  public:
   MelonWebContentsDelegate() : controller_([[MelonContextMenuController alloc] init]) {}
@@ -4971,6 +5019,12 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     // browsing context. Tool views keep the URL path (a melon:// tool opens as a tool tab).
     // ⌘⌥-click on a target=_blank link: Little Melon, not a background tab.
     const bool background = (disposition == WindowOpenDisposition::kNewBackgroundTab) && !MelonOptionHeld();
+    // An extension's popup window keeps the size and place it asked for (web pages' popups stay in Little Melon).
+    if (disposition == WindowOpenDisposition::kNewPopup && new_contents &&
+        target_url.SchemeIs(extensions::kExtensionScheme) &&
+        MelonOpenExtensionPopupWindow(new_contents, target_url, window_features, user_gesture)) {
+      return nullptr;
+    }
     if (!internal_ && new_contents && !target_url.SchemeIs("melon") && g_adoptOpenedContents &&
         g_adoptOpenedContents(source, new_contents, background)) {
       return nullptr;
@@ -8099,6 +8153,10 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   };
 }
 
+- (void)setExtensionActionPopupOpenObserver:(BOOL (^)(NSString* extId))handler {
+  melon::g_openActionPopupObserver = [handler copy];
+}
+
 - (void)setExtensionSidePanelOpenObserver:(void (^)(NSString* extId))handler {
   melon::g_sidePanelOpenObserver = [handler copy];
   // Take over sidePanel.open from Chrome's Views-only version (registering a name again replaces it).
@@ -9418,6 +9476,12 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     ets->SetCurrentSessionExitType(ExitType::kClean);
   }
   _hostBrowsers[profile] = browser;
+  // Over Chrome's action.openPopup (needs the functions registered, so once a profile and its Browser exist).
+  static bool openPopupRegistered = false;
+  if (!openPopupRegistered) {
+    openPopupRegistered = true;
+    ExtensionFunctionRegistry::GetInstance().RegisterFunction<melon::MelonActionOpenPopupFunction>();
+  }
   // Watch this host strip for EXTENSION-initiated tab create/remove (chrome.tabs.create/remove bypass the
   // WebContentsDelegate) so the shell can mirror them as Little-Melon peeks. weakSelf: a late callback
   // after engine teardown is a safe no-op.

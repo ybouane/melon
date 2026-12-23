@@ -207,6 +207,8 @@ final class EngineBridge {
     @objc optional func setActivateContentsObserver(_ handler: @escaping (NSView) -> Void)
     /// An extension asked for its side panel (chrome.sidePanel.open(), or a toolbar click with openPanelOnActionClick).
     @objc optional func setExtensionSidePanelOpenObserver(_ handler: @escaping (String) -> Void)
+    /// chrome.action.openPopup(): show the extension's action popup; false fails the call.
+    @objc optional func setExtensionActionPopupOpenObserver(_ handler: @escaping (String) -> Bool)
     /// Ad and tracker blocking in every profile: a hosts-style domain list, and the hosts where nothing is blocked.
     @objc(setContentBlockingEnabled:domainsFile:exceptions:) optional func setContentBlocking(_ enabled: Bool, domainsFile: String, exceptions: [String])
     @objc(setSafeBrowsingLocalList:google:apiKey:) optional func setSafeBrowsing(localList: Bool, google: Bool, apiKey: String?)

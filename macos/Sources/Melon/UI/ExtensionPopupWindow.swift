@@ -17,6 +17,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
     private var onClose: (() -> Void)?
     private var sizeObserver: NSObjectProtocol?
     private var clickMonitors: [Any] = []
+    private var activationObserver: NSObjectProtocol?
     private var anchor: NSPoint = .zero
     /// When true, the popover stays open through outside-clicks AND resign-key — set while the user is
     /// inspecting the popup (its DevTools window steals focus + generates clicks that would dismiss it).
@@ -51,6 +52,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
                          styleMask: [.borderless], backing: .buffered, defer: false)
         p.isFloatingPanel = true
         p.level = .popUpMenu
+        p.hidesOnDeactivate = false   // stays up beside a system dialog; going to another app closes it (below)
         p.hasShadow = true
         // Transparent PANEL so only the rounded container shows — the panel was opaque white (square), so
         // its corners peeked out behind the rounded container as a mismatched "outer square / inner radius".
@@ -95,7 +97,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
                 self.resize(to: NSSize(width: w, height: h))
             }
         }
-        // Dismiss on a click outside the panel (local = inside the app, global = other apps) — UNLESS the
+        // Dismiss on a click outside the panel, or on going to another app — UNLESS the
         // popover is pinned open for inspection (its DevTools window is a separate window the user clicks).
         // The monitors capture THIS panel and only close if it's still the current one: re-opening the popup
         // replaces `panel`, and a stale monitor's queued (async) close would otherwise tear down the NEW
@@ -105,9 +107,17 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
             if e.window !== myPanel { Task { @MainActor in guard let self, self.panel === myPanel, !self.pinnedOpen else { return }; self.close() } }
             return e
         } as Any)
-        clickMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in guard let self, self.panel === myPanel, !self.pinnedOpen else { return }; self.close() }
-        } as Any)
+        // Another app in front closes it. A system agent's dialog doesn't (the Touch ID or password prompt a popup's own
+        // action asks for, a password manager's pairing code): closing the popup there would lose what it was doing.
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.activationPolicy == .regular, app != NSRunningApplication.current else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.panel === myPanel, !self.pinnedOpen else { return }
+                self.close()
+            }
+        }
         self.panel = p
     }
 
@@ -141,6 +151,7 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         guard panel != nil else { return }
         clickMonitors.forEach { NSEvent.removeMonitor($0) }
         clickMonitors.removeAll()
+        if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); activationObserver = nil }
         if let o = sizeObserver { NotificationCenter.default.removeObserver(o); sizeObserver = nil }
         panel?.orderOut(nil)
         panel = nil
@@ -148,7 +159,17 @@ final class ExtensionPopupWindow: NSObject, NSWindowDelegate {
         cb?()
     }
 
-    func windowDidResignKey(_ notification: Notification) { if !pinnedOpen { close() } }
+    /// Closes when another of Melon's windows takes the keyboard. Focus going outside Melon is the activation observer's
+    /// business: a system dialog keeps the popup.
+    func windowDidResignKey(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in   // once the new key window is in place
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, !self.pinnedOpen, NSApp.isActive,
+                      let key = NSApp.keyWindow, key !== panel else { return }
+                self.close()
+            }
+        }
+    }
 
     /// A borderless panel that can still become key (so it receives keyboard + Escape).
     final class KeyPanel: NSPanel {

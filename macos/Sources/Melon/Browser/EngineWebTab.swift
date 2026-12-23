@@ -51,9 +51,14 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
-    /// Shows the page again if it's on screen: the view re-laid-out at its size (a navigation that
-    /// committed while the tab was switched to can leave the new page's view transparent until another switch).
-    private var lastRevivedURL: String?
+    /// The tab was brought on screen while its page was loading: the view that navigation commits into can be left
+    /// blank until the next tab switch, so it is shown again once the load ends. Only then: the one-pixel resize this
+    /// takes reaches the page as `resize`, which closes popups it draws in itself (the iCloud Passwords suggestions,
+    /// whose iframe loading, or a route change before it, otherwise looked like a page finishing).
+    private var shownWhileLoading = false
+    func shownInPane() { if info.isLoading { shownWhileLoading = true } }
+
+    /// Shows the page again if it's on screen: the view re-laid-out at its size.
 
     private func reviveIfOnScreen() {
         guard info.kind == .web, webUIView == nil else { return }
@@ -97,12 +102,12 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
-    func load(_ url: URL)   { lastRevivedURL = nil; exitWebUIIfNeeded(); engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
+    func load(_ url: URL)   { exitWebUIIfNeeded(); engine.load(url, in: contentsView); info.url = url.absoluteString; onChange?(info) }
     func loadHTML(_ html: String, baseURL: URL?) { exitWebUIIfNeeded(); engine.loadHTML(html, baseURL: baseURL, in: contentsView) }
     func loadStartPage()    { exitWebUIIfNeeded(); engine.load(BrowserModel.startPage, in: contentsView) }
     func goBack()           { if let v = webUIView { engine.webUIGoBack?(v) } else { engine.goBack(in: contentsView) } }
     func goForward()        { if let v = webUIView { engine.webUIGoForward?(v) } else { engine.goForward(in: contentsView) } }
-    func reload()           { lastRevivedURL = nil; if let v = webUIView { engine.webUIReload?(v) } else { engine.reload(in: contentsView) } }
+    func reload()           { if let v = webUIView { engine.webUIReload?(v) } else { engine.reload(in: contentsView) } }
     func reloadBypassingCache() {
         if let v = webUIView { engine.webUIReload?(v) }
         else if let hard = engine.reloadBypassingCache { hard(contentsView) }
@@ -217,14 +222,9 @@ final class EngineWebTab: NSObject, WebTabHosting {
             }
         }
         if let l = s["isLoading"] as? Bool {
-            // A page that finished loading while its tab was on screen (the person switched to it mid-load): the
-            // view the navigation committed into can be left blank until the next tab switch, so show it again.
             let finished = info.isLoading && !l
             info.isLoading = l
-            // Only once per page: a subframe that loads later (the iCloud Passwords popover is an iframe) also takes the tab
-            // from loading to loaded, and the one-pixel resize this does makes the page fire `resize`, which closes
-            // that popover (and any other page popup that hides on resize) a moment after it opens.
-            if finished, info.url != lastRevivedURL { lastRevivedURL = info.url; reviveIfOnScreen() }
+            if finished, shownWhileLoading { shownWhileLoading = false; reviveIfOnScreen() }
         }
         if let p = s["progress"] as? Double { info.progress = p }
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }

@@ -240,6 +240,7 @@ final class TabHostView: NSView {
             // Mark the page visible — and (for the focused pane, called last below) give it page focus —
             // so a terminal/agent fires its visibilitychange/focus handler and is typeable on switch.
             if id != focused { EngineBridge.shared.engine?.setVisible?(true, forView: content) }
+            if !pv.engineVisible { (browser.host(for: id) as? EngineWebTab)?.shownInPane() }
             pv.engineVisible = true
         }
         // Empty Space → show the start/empty state (no real tab was created for it).

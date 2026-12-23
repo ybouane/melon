@@ -2204,6 +2204,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 SidePanelWindow.open(extId: extId, browser: wc.browser, over: w)
             }
         }
+        // An extension asked for its action popup (chrome.action.openPopup(); iCloud Passwords' pairing code): the same
+        // popup a click on its toolbar button opens, at the card's top right. Only while Melon has the focus, as Chrome.
+        EngineBridge.shared.engine?.setExtensionActionPopupOpenObserver? { extId in
+            MainActor.assumeIsolated {
+                guard NSApp.isActive, let wc = Self.frontmost, let id = wc.browser.activeTabId,
+                      let view = wc.browser.host(for: id)?.view else { return false }
+                ExtensionPopupWindow.dismiss()   // before the new popup: dismissing frees the engine's popup page
+                guard let popup = EngineBridge.shared.engine?.makeExtensionPopupView?(forId: extId, inActiveView: view) ?? nil else { return false }
+                ExtensionPopupWindow.show(popup, anchorScreenPoint: wc.browser.activeCardTopRight ?? NSEvent.mouseLocation) {
+                    EngineBridge.shared.engine?.dismissExtensionPopup?()
+                }
+                return true
+            }
+        }
         // Chrome's Page Unresponsive: a visible page stopped answering input.
         EngineBridge.shared.engine?.setRendererHangObserver? { view, hung in
             DispatchQueue.main.async { HungPageController.shared.update(view: view, hung: hung) }

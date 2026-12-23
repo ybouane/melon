@@ -175,6 +175,9 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 // An extension asked for its side panel: chrome.sidePanel.open(), or a toolbar click with openPanelOnActionClick.
 - (void)setExtensionSidePanelOpenObserver:(nullable void (^)(NSString* extId))handler
     NS_SWIFT_NAME(setExtensionSidePanelOpenObserver(_:));
+// chrome.action.openPopup(): `handler` shows the extension's action popup and answers YES, or NO to fail the call.
+- (void)setExtensionActionPopupOpenObserver:(nullable BOOL (^)(NSString* extId))handler
+    NS_SWIFT_NAME(setExtensionActionPopupOpenObserver(_:));
 // Block ad and tracker domains (a hosts-style file) as third parties in every profile, except on `hosts`.
 - (void)setContentBlockingEnabled:(BOOL)enabled domainsFile:(NSString*)path exceptions:(NSArray<NSString*>*)hosts;
 // Safe Browsing: Melon's local malware/phishing list on or off, and Google Safe Browsing on or off with the build's
