@@ -2,7 +2,7 @@
 # Capture the live Melon window to a PNG via `screencapture` (needs Screen Recording permission,
 # granted to the IDE). Works even when the window is on another macOS Space (uses optionAll +
 # `screencapture -l <windowid>`). Captures the REAL on-screen pixels incl. native traffic lights.
-#   ./tooling/screenshot.sh [outfile]
+#   ./tooling/screenshot.sh [outfile]        MELON_PID=<pid>: that Melon's window, when several run
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${1:-/tmp/melon-cap.png}"
@@ -13,6 +13,7 @@ let info = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[Strin
 var best = (num: 0, area: 0.0)
 for w in info {
   guard ((w[kCGWindowOwnerName as String] as? String) ?? "") == "Melon" else { continue }
+  if let pid = ProcessInfo.processInfo.environment["MELON_PID"].flatMap(Int.init), (w[kCGWindowOwnerPID as String] as? Int) != pid { continue }
   guard ((w[kCGWindowLayer as String] as? Int) ?? -1) == 0 else { continue }
   guard let num = w[kCGWindowNumber as String] as? Int, let b = w[kCGWindowBounds as String] as? [String:Any] else { continue }
   let a = ((b["Width"] as? Double) ?? 0) * ((b["Height"] as? Double) ?? 0)
