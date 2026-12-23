@@ -1,7 +1,7 @@
 /** parseDiffDetail: the Git app's patch parser, including the files parseUnifiedDiff drops. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDiffDetail } from "../src/modules/git.js";
+import { parseDiffDetail, parsePorcelainStatus } from "../src/modules/git.js";
 
 test("keeps a binary file by its header path", () => {
   const out = parseDiffDetail(
@@ -66,4 +66,14 @@ test("drops the tab git adds after a path with spaces", () => {
     "diff --git a/new file.txt b/new file.txt\n--- /dev/null\n+++ b/new file.txt\t\n@@ -0,0 +1 @@\n+hi\n",
   );
   assert.equal(out[0]?.path, "new file.txt");
+});
+
+test("a branch name with dots is read whole, with and without an upstream", () => {
+  const one = (h: string) => parsePorcelainStatus(`## ${h}\0`);
+  assert.deepEqual([one("release/1.2").branch, one("release/1.2").upstream], ["release/1.2", undefined]);
+  const r = one("release/1.2...origin/release/1.2 [ahead 2, behind 3]");
+  assert.deepEqual([r.branch, r.upstream, r.ahead, r.behind], ["release/1.2", "origin/release/1.2", 2, 3]);
+  assert.equal(one("No commits yet on v2.0").branch, "v2.0");
+  assert.equal(one("HEAD (no branch)").branch, "(detached)");
+  assert.equal(one("main...origin/main").branch, "main");
 });

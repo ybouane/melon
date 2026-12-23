@@ -330,6 +330,20 @@ test("event resume: a reconnect replays what it missed after its last sequence",
   c2.close();
 });
 
+test("revoking a device closes its port forwards at once", async () => {
+  const accepted: import("node:net").Socket[] = [];
+  const srv = (await import("node:net")).createServer((s) => void accepted.push(s.on("error", () => {})));
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const { c, device: dev } = await enrolled("revoked-forwarder");
+  await c.openForward((srv.address() as { port: number }).port, { onData: () => {}, onClose: () => {} });
+  const gone = new Promise<void>((r) => accepted[0]!.on("close", () => r()));
+  runtime.authority.revoke(runtime.authority.list().find((d) => d.name === "revoked-forwarder")!.deviceId, "test");
+  void dev;
+  await Promise.race([gone, new Promise((_, no) => setTimeout(() => no(new Error("the forward outlived the device")), 3000))]);
+  c.close();
+  srv.close();
+});
+
 test("TCP port forward as a stream channel (ports scope), and never back into the server itself", async () => {
   const echo = createServer((s) => s.pipe(s));
   await new Promise<void>((r) => echo.listen(0, "127.0.0.1", () => r()));

@@ -3,6 +3,8 @@
  * DNS rebinding), ssh option injection, remote-root command injection, secret-name hijacking, master-key env
  * scrubbing, git option injection, range parsing, stash limits, and the remote TCP bridge self-loop.
  */
+import { checkParams } from "../src/rpc-params.js";
+import { safeAgentEnv } from "../src/secrets-store.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { request } from "node:http";
@@ -75,6 +77,10 @@ test("guard: host/origin classification", () => {
   assert.ok(!isTrustedDevOrigin("https://evil.example"));
   assert.ok(!isTrustedDevOrigin("http://localhost.evil.example"));
   assert.ok(!isTrustedDevOrigin("null"));
+  // Another project's dev server on this computer isn't Melon.
+  for (const o of ["http://localhost:3000", "http://127.0.0.1:8080", "http://localhost"]) assert.ok(!isTrustedDevOrigin(o), o);
+  assert.ok(tcpDenial({ host: "localhost:1", "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors" }));
+  assert.equal(tcpDenial({ host: "localhost:1", "sec-fetch-site": "same-origin" }), null);
   assert.equal(tcpDenial({ host: "localhost:1" }), null);
   assert.ok(tcpDenial({ host: "localhost:1", origin: "https://evil.example" }));
   assert.ok(tcpDenial({ host: "evil.example" }));
@@ -260,4 +266,24 @@ test("capabilities: a tool's downlink carries only the events its capabilities c
   assert.equal(streamAllowed("terminal"), true);
   assert.equal(streamAllowed("notes"), false);
   assert.equal(streamAllowed(null), true);
+});
+
+test("a session's own environment is held to the rule for secrets", () => {
+  assert.deepEqual(
+    safeAgentEnv({ API_KEY: "k", GIT_AUTHOR_NAME: "n", PATH: "/evil", NODE_OPTIONS: "-r /evil", GIT_SSH_COMMAND: "evil", DYLD_INSERT_LIBRARIES: "x", BASH_ENV: "x", "A=B": "x", N: 5 }),
+    { API_KEY: "k", GIT_AUTHOR_NAME: "n" },
+  );
+  assert.deepEqual(safeAgentEnv(undefined), {});
+});
+
+test("Melon's own keys can't be deleted by a tool", async () => {
+  const r = JSON.parse((await rpc({}, "secrets.delete", { name: "melon.device-key" })).body);
+  assert.equal(r.ok, false);
+  assert.equal(r.error.code, "permission_denied");
+});
+
+test("every call: ids and paths are text of a sane size", () => {
+  for (const p of [undefined, null, {}, { path: "a/b", paths: ["x"], from: "a", id: "1" }]) assert.doesNotThrow(() => checkParams("m", p));
+  for (const p of [[], "x", 5, { spaceId: {} }, { path: ["a"] }, { path: "a\0b" }, { id: 7 }, { paths: "x" }, { paths: [1] }, { paths: ["a\0"] }, { path: "x".repeat(40_000) }, { spaceId: "x".repeat(2000) }])
+    assert.throws(() => checkParams("m", p), (e) => (e as { code?: string }).code === "invalid_params");
 });

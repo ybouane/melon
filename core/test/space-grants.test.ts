@@ -395,3 +395,41 @@ test("live thread events reach a restricted device subscribed to a conversation 
     ctx.runtime.agentRuns.delete("thr-b3");
   }
 });
+
+test("a call that names a second Space, or another Space's thread, is refused", async () => {
+  ctx.runtime.agentRuns.set("run-a", fakeRun("run-a", A));
+  ctx.runtime.agentRuns.set("run-b", fakeRun("run-b", B));
+  const { dev, deviceId } = await grantDevice(A.id, "two-spaces");
+  const { c } = await client(dev, deviceId);
+  try {
+    await assert.rejects(c.call("agents.thread", { threadId: "run-a", runId: "run-b" }), denied);
+    await assert.rejects(c.call("agents.start", { spaceId: A.id, request: { spaceId: B.id, prompt: "x" } }), denied);
+    await c.call("fs.tree", { spaceId: A.id, dir: "." });
+  } finally {
+    c.close();
+  }
+});
+
+test("Space ids are plain names: a path never leaves the Spaces folder", async () => {
+  await writeFile(join(home, "space.json"), JSON.stringify({ id: "x", name: "not a Space", createdAt: 1 }));
+  for (const id of ["..", "../..", "", ".", "a/b", `${A.id}/../..`]) {
+    await assert.rejects(ctx.store.deleteSpace(id as Space["id"]), (e) => (e as RpcError).code === "invalid_params", id);
+    assert.equal(await ctx.store.getSpace(id as Space["id"]).catch(() => null), null);
+  }
+  assert.ok((await ctx.store.listSpaces()).some((x) => x.id === A.id));
+});
+
+test("a device can't invite with more than it holds, asked for or by default", async () => {
+  const dev = loadOrCreateDevice(await mkdtemp(join(tmpdir(), "melon-grant-inv-")), "inviter");
+  runtime.authority.preauthorize({ edPub: dev.publicKey, clientId: dev.id, encKey: dev.encPublicKey, name: "inviter" }, { scopes: ["devices", "fs"] as Scope[] }, "test");
+  const { c } = await client(dev, "");
+  try {
+    for (const p of [{}, { scopes: ["fs", "pty", "admin"] }]) {
+      const inv = await c.call<{ scopes?: string[] }>("pairing.invite", p);
+      const made = JSON.stringify(inv.scopes ?? []);
+      assert.ok(!/pty|admin|agents/.test(made), made);
+    }
+  } finally {
+    c.close();
+  }
+});

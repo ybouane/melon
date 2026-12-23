@@ -41,7 +41,23 @@ describe("blocklist", () => {
     const body = fs.readFileSync(file, "utf8");
     assert.match(body, /a\.example\.com/);
     assert.match(body, /b\.example\.com/);
-    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["hosts.txt"]);
+    assert.ok(!fs.readdirSync(path.dirname(file)).some((f) => f.endsWith(".tmp")));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("a feed that fails, or comes back as something else, keeps what it last had", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "melon-bl-"));
+    const file = path.join(dir, "hosts.txt");
+    const many = Array.from({ length: 3000 }, (_, i) => `h${i}.bad.example`).join("\n");
+    let a = () => new Response(many);
+    const fake = (async (url: string) => (url.includes("a.test") ? a() : new Response("b.example.com"))) as unknown as typeof fetch;
+    const feeds = ["https://a.test/x", "https://b.test/y"];
+    assert.equal(await refreshBlocklist(file, feeds, fake), 3001);
+    for (const answer of [() => new Response("x", { status: 500 }), () => new Response("captive.portal.example"), () => new Response(""), () => new Response(Array.from({ length: 20_000 }, (_, i) => `w${i}.example`).join("\n"))]) {
+      a = answer;
+      assert.equal(await refreshBlocklist(file, feeds, fake), 3001);
+      assert.match(fs.readFileSync(file, "utf8"), /h2999\.bad\.example/);
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
