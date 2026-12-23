@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { playableFrom } from "./videoPlayer.js";
+import { followRate, playableFrom } from "./videoPlayer.js";
 import { Mixer, RATE, resize, type Voice } from "./videoAudio.js";
 
 const seg = (a: number, b: number, cut = false, speed = 1) => ({ a, b, cut, speed });
@@ -32,6 +32,18 @@ function voice(value: number, o: Partial<Voice> = {}): Voice & { spans: [number,
     ...o,
   };
 }
+
+describe("keeping the clips together", () => {
+  it("speeds up a follower that is behind and slows one that is ahead", () => {
+    expect(followRate(0.1, 1, false)).toBeGreaterThan(1);
+    expect(followRate(-0.1, 2, false)).toBeLessThan(2);
+    expect(followRate(0, 1.5, true)).toBe(1.5);
+  });
+  it("changes a sounding clip by 5% at most, a silent one by 25%", () => {
+    expect(followRate(2, 1, true)).toBeCloseTo(1.05);
+    expect(followRate(-2, 1, false)).toBeCloseTo(0.75);
+  });
+});
 
 describe("export sound", () => {
   it("reads only what each piece keeps, block by block, and adds the voices", async () => {

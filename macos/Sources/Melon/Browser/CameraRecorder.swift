@@ -212,7 +212,12 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: width & ~1,
             AVVideoHeightKey: height & ~1,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 4_000_000],
+            // A keyframe every half second and no reordering, as the screen's file: the editor lands on any moment at once.
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 4_000_000,
+                AVVideoMaxKeyFrameIntervalDurationKey: 0.5,
+                AVVideoAllowFrameReorderingKey: false,
+            ],
         ])
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw ScreenRecorder.RecorderError.writerSetup }
