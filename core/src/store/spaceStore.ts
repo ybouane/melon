@@ -67,12 +67,8 @@ export class SpaceStore {
       logUnlessMissing("spaces", "cannot list spaces dir", e);
       return [];
     }
-    const spaces: Space[] = [];
-    for (const id of ids) {
-      if (!isSpaceId(id)) continue;
-      const space = await this.getSpace(asSpaceId(id));
-      if (space) spaces.push(space);
-    }
+    const read = await Promise.all(ids.filter(isSpaceId).map((id) => this.getSpace(asSpaceId(id))));
+    const spaces = read.filter((s) => s !== null);
     // Explicit drag-reorder rank first (order), then creation time for any space without one.
     return spaces.sort((a, b) => {
       const ao = a.order ?? Number.MAX_SAFE_INTEGER;
