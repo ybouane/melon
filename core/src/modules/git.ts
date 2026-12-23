@@ -317,9 +317,24 @@ const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-pre
 const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
 
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  async function readStatus(space: Space): Promise<GitStatus> {
-    const raw = await gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]);
-    return parsePorcelainStatus(raw);
+  /** One `git status` at a time per repository. Those asked for meanwhile (Files, the editor, Source Control and Agents
+   *  all look when the window comes back) share the next one: what is running may have started before their change. */
+  const reading = new Map<string, { now: Promise<GitStatus>; next?: Promise<GitStatus> }>();
+  function readStatus(space: Space): Promise<GitStatus> {
+    const key = JSON.stringify([space.id, space.folder?.ssh, space.folder?.path]);
+    const start = (): Promise<GitStatus> => {
+      const now = gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]).then(parsePorcelainStatus);
+      const entry: { now: Promise<GitStatus>; next?: Promise<GitStatus> } = { now };
+      reading.set(key, entry);
+      const done = () => {
+        if (!entry.next && reading.get(key) === entry) reading.delete(key);
+      };
+      now.then(done, done);
+      return now;
+    };
+    const running = reading.get(key);
+    if (!running) return start();
+    return (running.next ??= running.now.then(start, start));
   }
 
   async function emitStatus(space: Space, repo?: string): Promise<GitStatus> {
