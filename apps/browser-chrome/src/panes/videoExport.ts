@@ -7,12 +7,12 @@ import {
   ALL_FORMATS,
   AudioBufferSource,
   BlobSource,
-  BufferTarget,
   CanvasSource,
   Input,
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
+  StreamTarget,
   VideoSampleSink,
   canEncodeVideo,
   type VideoSample,
@@ -20,6 +20,7 @@ import {
 import { SceneDrawer, type Picture, type Plates } from "./videoDraw.js";
 import { cameraTimeAt, pieceAt, sceneFrames, type Scene } from "./videoScene.js";
 import { Mixer, RATE, TrackReader, type Voice } from "./videoAudio.js";
+import { BlobSink } from "./exportSink.js";
 
 export interface ClipInfo {
   /** Display size (a stacked-alpha file shows at half its frame height). */
@@ -224,16 +225,22 @@ export async function exportScene(
   const ctx = canvas.getContext("2d", { alpha: false })!;
   const drawer = new SceneDrawer();
   const o = await openScene(scene, blobOf);
-  const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
+  const sink = new BlobSink();
+  const output = new Output({
+    // The index at the front, with room set aside for it from the frame count: nothing else has to be held back.
+    format: new Mp4OutputFormat({ fastStart: "reserve" }),
+    target: new StreamTarget(new WritableStream({ write: (c) => sink.write(c.data, c.position) }), { chunked: true }),
+  });
   let done = false;
   try {
     const video = new CanvasSource(canvas, { codec: "avc", bitrate: QUALITY_HIGH });
-    output.addVideoTrack(video, { frameRate: scene.fps });
-    const audio = o.mixer ? new AudioBufferSource({ codec: "aac", bitrate: QUALITY_HIGH }) : null;
-    if (audio) output.addAudioTrack(audio);
-    await output.start();
     const frames = sceneFrames(scene.duration, scene.fps);
     const samples = Math.round((frames / scene.fps) * RATE);
+    output.addVideoTrack(video, { frameRate: scene.fps, maximumPacketCount: frames + 16 });
+    const audio = o.mixer ? new AudioBufferSource({ codec: "aac", bitrate: QUALITY_HIGH }) : null;
+    // AAC packets carry 1024 samples each, plus the encoder's priming and flushing ones.
+    if (audio) output.addAudioTrack(audio, { maximumPacketCount: Math.ceil(samples / 1024) + 16 });
+    await output.start();
     let mixed = 0;
     for (let f = 0; f < frames; f++) {
       if (opts.signal?.aborted) throw aborted();
@@ -250,7 +257,7 @@ export async function exportScene(
     if (audio && mixed < samples) await audio.add(buffer(await o.mixer!.block(mixed, samples)));
     await output.finalize();
     done = true;
-    return new Blob([output.target.buffer!], { type: "video/mp4" });
+    return sink.blob("video/mp4");
   } finally {
     if (!done) await output.cancel().catch(() => {});
     await o.close();

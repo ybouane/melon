@@ -785,11 +785,14 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // ── Export ──────────────────────────────────────────────────────────────────────────────────────────
   // Whether this engine can encode with WebCodecs (else the guarded real-time fallback).
   const [vfExport, setVfExport] = useState<boolean | null>(null);
+  // The size the file really has: a very large recording is scaled to what the GPU encoder takes.
+  const [fitted, setFitted] = useState<{ w: number; h: number } | null>(null);
   useEffect(() => {
     let alive = true;
     void loadExporter()
       .then(async (m) => {
         const fit = await m.fitEncodableSize(out.w, out.h);
+        if (alive) setFitted(fit);
         return m.canExport(fit.w, fit.h);
       })
       .then((ok) => alive && setVfExport(ok));
@@ -1002,7 +1005,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               </button>
             </div>
           )}
-          {progress && <ExportCard progress={progress} onCancel={cancelExport} size={`${out.w} × ${out.h}`} />}
+          {progress && <ExportCard progress={progress} onCancel={cancelExport} size={`${(fitted ?? out).w} × ${(fitted ?? out).h}`} />}
         </div>
 
         <aside className="sx-insp mln-scroll" aria-label="Style" aria-disabled={exporting || undefined} ref={inspRef}>
@@ -1011,7 +1014,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
             ownCorners={mediaRadius > 0}
-            outputLabel={ready ? `${out.w} × ${out.h}` : undefined}
+            outputLabel={ready ? `${(fitted ?? out).w} × ${(fitted ?? out).h}` : undefined}
           />
           {(sysHasAudio || camHasAudio) && (
             <Section title="Audio">
