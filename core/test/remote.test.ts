@@ -7,7 +7,8 @@
  */
 import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { connect as tcp, createServer } from "node:net";
+import { WebSocket } from "ws";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -27,7 +28,7 @@ import { CacheDiscovery } from "../src/remote/discovery.js";
 import { parsePairLink } from "../src/remote/pairlink.js";
 import { openDb, openSqlite } from "../src/remote/db.js";
 import { deleteSecret } from "../src/secrets-store.js";
-import { serverIdOf } from "../src/secure/session.js";
+import { serverIdOf, WS_PATH, WS_SUBPROTOCOL } from "../src/secure/session.js";
 
 let home: string;
 let runtime: RemoteRuntime;
@@ -108,6 +109,35 @@ test("a server whose key can't be read refuses to start instead of minting a new
   deleteSecret(h, "melon.environment.privateKey");
   assert.throws(() => loadOrCreateIdentity(h), IdentityUnavailableError);
   assert.ok(first.serverId);
+});
+
+test("requests nobody signed in for can't end the server: a bad target, an oversized frame, a reset mid-upgrade", async () => {
+  const port = Number(new URL(base).port);
+  const raw = (text: string, reset = false) =>
+    new Promise<string>((done) => {
+      let got = "";
+      const s = tcp(port, "127.0.0.1", () => {
+        s.write(text);
+        if (reset) s.resetAndDestroy();
+      });
+      s.on("data", (d) => (got += d));
+      s.on("error", () => {});
+      s.on("close", () => done(got));
+    });
+  const ws = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+  for (const target of ["//", "http://", "//:x", "http://[", "/\\\\["]) {
+    assert.match(await raw(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`), /^HTTP\/1\.1 40[04]/, target);
+    assert.match(await raw(`GET ${target} HTTP/1.1\r\nHost: x\r\n${ws}\r\n`), /^HTTP\/1\.1 40[04]/, target);
+  }
+  for (let i = 0; i < 20; i++) await raw(`GET /nope HTTP/1.1\r\nHost: x\r\n${ws}\r\n`, true);
+  const big = new WebSocket(base + WS_PATH, WS_SUBPROTOCOL);
+  await new Promise<void>((done) => {
+    big.on("open", () => big.send(Buffer.alloc(100_000)));
+    big.on("error", () => {});
+    big.on("close", () => done());
+  });
+  const hello = await fetch(`http://127.0.0.1:${port}/v2/hello`);
+  assert.equal(hello.status, 200);
 });
 
 test("reaching the port authorizes nothing: an unknown device is denied", async () => {

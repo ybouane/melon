@@ -119,6 +119,15 @@ const PTY_HIGH_WATER = 1024 * 1024;
 const MAX_APP_MESSAGE = 15 * 1024 * 1024;
 const PTY_LOW_WATER = 256 * 1024;
 
+/** A request's path, or null when its target isn't one (`//`). Anyone who reaches the port picks it, before signing in. */
+function pathOf(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? "/", "http://x").pathname;
+  } catch {
+    return null;
+  }
+}
+
 /** Normalize anything thrown by a module into a typed RpcError (no stack traces leak to remote peers). */
 export function toRpcError(err: unknown): RpcError {
   if (err instanceof RpcError) return err;
@@ -404,7 +413,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     res.end(b);
   };
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    const path = pathOf(req.url);
+    if (path === null) return send(res, 400, { ok: false, error: { code: "invalid_params", message: "bad request" } });
     if (req.method === "GET" && path === "/v2/hello")
       // The public key too (it's public): lets a client that reached its server's HOST over SSH tell "this host now has a
       // different Melon Server identity" from "wrong address". Never trusted: the Noise handshake is what authenticates.
@@ -440,6 +450,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
 
   server.on("upgrade", (req, socket, head) => {
+    // Node leaves the socket to us from here: a peer that resets it mid-reply must not end the server.
+    socket.on("error", () => socket.destroy());
     const reject = (code: number, msg: string): void => {
       socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
@@ -448,13 +460,16 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     // check: a Quick Tunnel's host name changes, and authentication never depends on reachability.)
     const origin = req.headers.origin;
     if (origin && !(o.allowedOrigins ?? []).includes(origin)) return reject(403, "Forbidden");
-    if (new URL(req.url ?? "/", "http://x").pathname !== WS_PATH) return reject(404, "Not Found");
+    if (pathOf(req.url) !== WS_PATH) return reject(404, "Not Found");
     const source = sourceOf(req);
     if (!upgradeLimiter.take(source)) return reject(429, "Too Many Requests");
     wss.handleUpgrade(req, socket, head, (ws) => void onSocket(ws, source));
   });
 
   async function onSocket(ws: WebSocket, source: string): Promise<void> {
+    // From the first byte: an oversized or malformed frame is an `error` event, and one nobody listens for ends the
+    // process. `close` follows it, and that is what the handshake and the session act on.
+    ws.on("error", () => {});
     let hs;
     try {
       hs = await serverHandshake(ws, {
