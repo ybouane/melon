@@ -16,38 +16,39 @@ import type { McpAccess } from "@melon/types";
 
 type Cap = RpcMethodName | RegExp;
 
-// Methods every tool may call (read-only Space/profile/activity context).
-const COMMON: Cap[] = [
-  "spaces.get",
-  "spaces.list",
-  "spaces.open",
-  "spaces.close",
-  "spaces.saveLayout",
-  "profiles.list",
-  "ssh.hosts",
-  "ssh.check",
-  "activity.snapshot",
-];
+// Methods every tool may call: they read its Space, or make sure it's there. Nothing here changes anything.
+const COMMON: Cap[] = ["spaces.get", "spaces.list", "spaces.open", "spaces.close", "profiles.list"];
 
+// Looking at files, for a tool that shows them.
+const READ_FILES: Cap[] = ["fs.tree", "fs.read", "fs.readBase64", "fs.readRange", "fs.stat", "fs.resolve"];
+
+/**
+ * What each tool calls, by name: a compromised page of one tool can do no more than that tool does. A pane that starts
+ * calling something new adds it here (core/test/capabilities.test.ts reads the panes and says what is missing).
+ */
 const TOOL_CAPS: Record<string, Cap[]> = {
-  terminal: ["pty.create", "pty.resize", "pty.kill", "pty.list", "terminal.takeCommand", "ssh.disconnect", "fs.read"],
-  editor: [/^fs\./, /^lsp\./, /^search\./, /^git\./],
-  files: [/^fs\./, /^git\./, /^search\./, "pty.create", "terminal.stageCommand"],
-  git: [/^git\./, /^fs\./],
-  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query", "terminal.stageCommand"],
-  notes: [/^notes\./, /^fs\./, /^search\./],
-  tasks: [/^tasks\./],
-  search: [/^search\./, /^fs\./],
-  activity: [/^activity\./, /^agents\./],
-  docs: [/^fs\./, /^search\./],
-  logs: [/^fs\./, "activity.snapshot"],
-  preview: [/^fs\./, "pty.create"],
+  terminal: ["pty.create", "pty.attach", "pty.resize", "pty.kill", "pty.list", "terminal.takeCommand", "ssh.disconnect", "fs.read"],
+  editor: [...READ_FILES, "fs.write", "fs.mkdir", "fs.reveal", "fs.downloadLink", "fs.upload", "fs.uploadChunk", /^lsp\./, "search.files", "search.query", "search.find", "git.status", "git.diffDetail", "git.repoOf"],
+  files: [/^fs\./, "git.status", "git.ignored", "git.repoOf", "search.files", "search.find", "terminal.stageCommand"],
+  git: [/^git\./, ...READ_FILES],
+  agents: [
+    /^agents\./, "secrets.list", "secrets.set", "secrets.delete", ...READ_FILES, "fs.upload", "fs.uploadChunk", "fs.reveal",
+    "git.status", "git.diffDetail", "git.log", "git.commit", "git.push", "git.prCreate", "git.repoOf", "git.branches",
+    "search.files", "search.query", "remote.connectSpace", "terminal.stageCommand",
+  ],
+  notes: [/^notes\./, ...READ_FILES, "search.files"],
+  tasks: [/^tasks\./, "fs.read"],
+  search: ["search.query", "search.files", "search.find", ...READ_FILES],
+  activity: ["activity.snapshot", "fs.read"],
+  docs: READ_FILES,
+  logs: [...READ_FILES, "activity.snapshot"],
+  preview: READ_FILES,
   browser: [],
   // Settings ▸ Account & Sync (docs/CLOUD-CORE.md): the account, vault and sync calls. Never a workspace tool.
   settings: [/^cloud\./],
-  // The studios edit pixels the shell hands them; they need nothing beyond the common Space context.
-  screenshot: [/^models\./],
-  videostudio: [/^models\./],
+  // The studios edit pixels the shell hands them, and videos they are opened on.
+  screenshot: [/^models\./, "fs.stat", "fs.readRange"],
+  videostudio: [/^models\./, "fs.stat", "fs.readRange"],
 };
 
 /**
@@ -92,17 +93,19 @@ export function isAllowed(tool: string | null, method: string): boolean {
 /**
  * Which tools may see a Core event on their downlink (`GET /__melon/events`): the event goes to a tool that may call
  * the methods it reports on (terminal output to a tool that may run terminals, agent frames to one that may use
- * agents, file changes to one that may read files…). Space and activity context goes to every tool; anything not
+ * agents, file changes to one that may read files…). Space context goes to every tool; anything not
  * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell and chrome UI.
  * Without this, a compromised page in any tool could watch terminals and agents.
  */
 const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [
-  [/^(space\.updated|space\.removed|activity\.updated|notify)$/, null],
+  [/^(space\.updated|space\.removed|notify)$/, null],
+  [/^activity\./, "activity.snapshot"],
   [/^pty\./, "pty.create"],
   [/^fs\./, "fs.read"],
   [/^git\./, "git.status"],
   [/^lsp\./, "lsp.open"],
-  [/^(agent|agentMcp)\./, "agents.list"],
+  // (Not `agentMcp.*`: which programs may drive agents is asked and shown by the shell alone.)
+  [/^agent\./, "agents.list"],
   // A terminal that gave up reconnecting starts again when its Space's connection comes back.
   [/^remote\.status$/, ["agents.list", "pty.create"]],
   [/^task\./, "tasks.list"],
