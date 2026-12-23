@@ -70,6 +70,8 @@ export interface NativeProviderDeps {
   /** The model argument (resolved from the thread's UI model id). */
   modelArg?: string;
   env: Record<string, string>;
+  /** An untrusted folder with settings that run programs (modules/folderTrust.ts). */
+  userSettingsOnly?: boolean;
   onLegacy?(e: AgentEvent): void;
   keyTypes?: Map<string, ItemType>;
 }
@@ -85,6 +87,7 @@ export async function openNativeProviderRuntime(t: ThreadRow, spec: SpawnSpec, d
     ...(t.effort ? { effort: t.effort } : {}),
     permissionMode: t.permissionMode ?? "auto",
     env: deps.env,
+    ...(deps.userSettingsOnly ? { userSettingsOnly: true } : {}),
     ...(spec.mcp?.stdio ? { mcpServers: { [spec.mcp.name || "melon"]: spec.mcp.stdio } } : {}),
   };
   let runtime: ProviderRuntime;

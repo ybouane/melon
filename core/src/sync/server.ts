@@ -32,6 +32,7 @@ import {
   type ServerFrame,
 } from "@melon/rpc-protocol";
 import { eventAllowed, streamAllowed, toolFromOrigin } from "../capabilities.js";
+import { authorizeOutsideWrite } from "../outsideWrites.js";
 import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
@@ -96,7 +97,7 @@ export function injectPageContext(html: string, ctx: PageContext, nonce?: string
  * so this guards against inline and foreign script, which is what an injection would use.
  */
 export function toolPageCsp(nonce?: string): string {
-  return [`script-src 'self' blob: 'wasm-unsafe-eval'${nonce ? ` 'nonce-${nonce}'` : ""}`, "object-src 'none'", "base-uri 'none'"].join("; ");
+  return [`script-src 'self' blob: 'wasm-unsafe-eval'${nonce ? ` 'nonce-${nonce}'` : ""}`, "object-src 'none'", "base-uri 'none'", "form-action 'none'"].join("; ");
 }
 
 /**
@@ -247,6 +248,8 @@ export async function startSyncServer(
   router: Router,
   port: number,
   socketPath: string | undefined = process.env.MELON_SOCK || undefined,
+  /** Required of every request on the socket but MCP's, which has its own (sync/shellToken.ts). */
+  shellToken?: string,
 ): Promise<SyncServer> {
   const webappDir = resolveWebappDir();
 
@@ -585,6 +588,8 @@ export async function startSyncServer(
               }
             }
           }
+          // A tool page changing a file outside its Space: the person says, per file (outsideWrites.ts).
+          await authorizeOutsideWrite(ctx, callerTool, String(rpcMethod), p);
           const result = await router.dispatch(rpcMethod, p as never);
           w.head(200, { "content-type": "application/json", ...CORS });
           w.write(Buffer.from(JSON.stringify({ ok: true, result })));
@@ -898,7 +903,7 @@ export async function startSyncServer(
       logDebug("sync", "could not remove stale socket", e);
     }
     framingServer = createNetServer((sock) =>
-      serveFramedConn(sock, (m, u, h, b, w) => serveHttp(m, u, h, b, w, "unix")),
+      serveFramedConn(sock, (m, u, h, b, w) => serveHttp(m, u, h, b, w, "unix"), shellToken),
     );
     framingServer.on("error", (e) => console.error("[melon-service] framing server error:", e));
     framingServer.listen(socketPath, () => {
@@ -997,12 +1002,13 @@ function makeHttpWriter(res: ServerResponse): RespWriter {
 function serveFramedConn(
   sock: Socket,
   serve: (method: string, url: string, headers: Record<string, string>, body: Buffer, w: RespWriter) => Promise<void>,
+  shellToken?: string,
 ): void {
   let acc = Buffer.alloc(0);
   let phase: "headlen" | "head" | "body" | "done" = "headlen";
   let headLen = 0;
   let bodyLen = 0;
-  let head: { method?: string; url?: string; origin?: string; context?: string; headers?: Record<string, string>; bodyLen?: number } = {};
+  let head: { method?: string; url?: string; origin?: string; context?: string; headers?: Record<string, string>; bodyLen?: number; token?: string } = {};
 
   const writer: RespWriter = {
     ended: false,
@@ -1110,6 +1116,13 @@ function serveFramedConn(
         const body = Buffer.from(acc.subarray(0, bodyLen));
         acc = acc.subarray(bodyLen);
         phase = "done";
+        const path = (head.url ?? "/").split("?")[0]!;
+        if (shellToken && head.token !== shellToken && path !== "/mcp" && !path.startsWith("/mcp/")) {
+          writer.head(403, { "content-type": "text/plain" });
+          writer.write(Buffer.from("not from Melon"));
+          writer.end();
+          return;
+        }
         const headers: Record<string, string> = {};
         for (const [k, v] of Object.entries(head.headers ?? {})) headers[k.toLowerCase()] = String(v);
         // The engine relays the requesting page's origin as a TOP-LEVEL head field (not a request header),

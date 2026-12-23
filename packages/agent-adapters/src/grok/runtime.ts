@@ -29,6 +29,8 @@ export interface GrokRuntimeOptions {
   mcpServers?: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
   host?: GrokHostOptions;
   platform?: NodeJS.Platform;
+  /** The folder isn't trusted and its own files can run programs: leave the project's settings out. */
+  userSettingsOnly?: boolean;
 }
 
 export interface GrokDispatchTurn {
@@ -54,7 +56,7 @@ const SETTING_SOURCES: SettingSource[] = ["project", "user", "team", "mdm", "plu
 
 export function grokAgentOptions(o: GrokRuntimeOptions, apiKey: string): AgentOptions {
   const policy = grokPolicy(o.permissionMode, o.platform);
-  const loadsProject = !policy.autoReview && !policy.sandbox;
+  const loadsProject = !policy.autoReview && !policy.sandbox && !o.userSettingsOnly;
   const mcp = Object.entries(o.mcpServers ?? {});
   return {
     apiKey,

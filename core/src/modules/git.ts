@@ -26,8 +26,12 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
+import { gitGuardArgs } from "../remote/noShell.js";
 import { logDebug } from "../log.js";
 import { refreshWindowsPath } from "../platform.js";
+import { programPath } from "../programs.js";
+import { isTrustedFolder } from "../trust.js";
+import { gitOverrides } from "./gitSafe.js";
 
 /** Refs/paths handed to git positionally must not be parseable as options (`--upload-pack=…`, `-f`) or contain NUL/newlines. */
 export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string {
@@ -37,14 +41,33 @@ export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string 
 
 export const GIT_MISSING = "Git isn't installed on this computer";
 
-/** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. */
-function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
+/** Melon's data folder (holds the trusted-folder list), set when the module is made. */
+let trustHome = "";
+
+/** Run `git <args>` for a Space (local: cwd = root; remote: over ssh). Rejects with stderr on failure. A folder that
+ *  isn't trusted can't make git run its programs (gitSafe.ts). */
+async function gitRaw(space: Space, argv: string[], input?: string): Promise<string> {
+  const guarded = [...gitGuardArgs(), ...argv]; // a device without a terminal never makes git run a program
+  const ssh = space.folder?.ssh;
+  const root = ssh ? (space.folder?.path ?? "~") : space.folder?.path;
+  if (!root) return gitExec(space, guarded, input);
+  const overrides = await gitOverrides({
+    run: (a) => gitExec(space, a),
+    key: `${ssh ?? ""}\0${root}`,
+    ...(ssh ? {} : { root }),
+    trusted: isTrustedFolder(trustHome, root, ssh),
+    args: guarded,
+  });
+  return gitExec(space, [...overrides, ...guarded], input);
+}
+
+function gitExec(space: Space, args: string[], input?: string): Promise<string> {
   if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
   const root = space.folder?.path;
   if (!root) return Promise.reject(new Error(`space ${space.id} has no folder (browse space)`));
   const run = () =>
     new Promise<string>((resolve, reject) => {
-      const p = execFile("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const p = execFile(programPath("git"), args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
         if (err) {
           if ((err as NodeJS.ErrnoException).code !== "ENOENT") reject(new Error(stderr?.toString().trim() || (err as Error).message));
           // ENOENT is also what a missing working folder gives.
@@ -312,11 +335,12 @@ export function parseDiffDetail(patch: string): GitFileDiff[] {
 }
 
 /** Stable output for parseDiffDetail whatever the user's diff.* config says. */
-const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
 
 const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
 
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
+  trustHome = ctx.config.home;
   async function readStatus(space: Space): Promise<GitStatus> {
     const raw = await gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]);
     return parsePorcelainStatus(raw);
@@ -366,7 +390,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "git.status": async ({ spaceId, repo  }) => readStatus(await at(spaceId, repo)),
       "git.diff": async ({ spaceId, repo, path, staged  }) => {
         const space = await at(spaceId, repo);
-        const args = ["diff", ...(staged ? ["--cached"] : [])];
+        const args = ["diff", "--no-ext-diff", "--no-textconv", ...(staged ? ["--cached"] : [])];
         if (path) args.push("--", path);
         return parseUnifiedDiff(await gitRaw(space, args));
       },
@@ -556,7 +580,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (space.folder?.ssh) return []; // `gh` runs against the local checkout; skip for remote spaces
         return new Promise<GitPullRequest[]>((resolve) => {
           execFile(
-            "gh",
+            programPath("gh"),
             ["pr", "list", "--json", "number,title,url,state,author,isDraft", "--limit", "30"],
             { cwd: ctx.spaceRoot(space) },
             (err, stdout) => {
@@ -593,7 +617,7 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (base) args.push("--base", base);
         if (draft) args.push("--draft");
         const url = await new Promise<string>((resolve, reject) => {
-          execFile("gh", args, { cwd: ctx.spaceRoot(space) }, (err, stdout) => {
+          execFile(programPath("gh"), args, { cwd: ctx.spaceRoot(space) }, (err, stdout) => {
             if (err) reject(err);
             else resolve(stdout.trim().split("\n").pop() ?? "");
           });

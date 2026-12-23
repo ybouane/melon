@@ -18,6 +18,8 @@ export interface ClaudeRuntimeDeps {
   env?: Record<string, string>;
   /** The Thinking toggle of the start request. */
   thinking?: boolean;
+  /** An untrusted folder with settings that run programs (modules/folderTrust.ts). */
+  userSettingsOnly?: boolean;
   /** Where the thread's media lives (tool-result images; read back with `agents.media`). */
   mediaDir: string;
   /** MELON_RECORD_AGENT=1: raw SDK messages go to a jsonl here. */
@@ -59,6 +61,7 @@ export function openClaudeRuntime(t: ThreadRow, spec: SpawnSpec, deps: ClaudeRun
     ...(t.effort ? { effort: t.effort } : {}),
     ...(deps.thinking === false ? { thinking: false } : {}),
     ...(deps.env ? { env: deps.env } : {}),
+    ...(deps.userSettingsOnly ? { userSettingsOnly: true } : {}),
     mode: spec.mode,
     ...(spec.resumeId ? { resumeId: spec.resumeId } : {}),
     ...(spec.chosenId && spec.mode !== "resume" ? { sessionId: spec.chosenId } : {}),

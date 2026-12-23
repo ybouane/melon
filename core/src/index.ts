@@ -19,6 +19,7 @@ import { pinSecretKeyFromEnv, secretsLocked } from "./secrets-store.js";
 import { pinCloudBuildFromEnv } from "./remote/cloud.js";
 import { CORE_VERSION, CORE_PROTOCOL } from "./version.js";
 import { isCompiled } from "./host-runtime.js";
+import { readShellToken } from "./sync/shellToken.js";
 
 export interface BootOptions {
   /** Listen for remote clients (standalone service / `melon-service serve`). Desktop-managed Cores stay on the unix socket
@@ -26,6 +27,8 @@ export interface BootOptions {
   remote?: ListenOptions;
   /** Skip the legacy local TCP/unix sync listener (standalone servers expose only the authenticated server). */
   noLocalListener?: boolean;
+  /** The secret the shell that launched this Core sends with every request on the local socket (sync/shellToken.ts). */
+  shellToken?: string;
 }
 
 export interface BootResult {
@@ -80,7 +83,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
 
   const server = opts.noLocalListener
     ? { port: 0, close: async () => {} }
-    : await startSyncServer(ctx, router, config.port, socketPath);
+    : await startSyncServer(ctx, router, config.port, socketPath, opts.shellToken);
 
   // Listen BEFORE init so /v1/health answers while modules start and /v1/ready flips only when they are done. A desktop
   // Core listens (loopback only) once remote access was turned on; a standalone server always does.
@@ -126,7 +129,8 @@ if (isMain) {
   process.on("unhandledRejection", (reason) => {
     console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
   });
-  boot()
+  readShellToken()
+    .then((shellToken) => boot(shellToken ? { shellToken } : {}))
     .then(({ port }) => {
       // eslint-disable-next-line no-console
       // Machine-readable ready handshake (one JSON line on stdout). The shell parses this and checks `protocol`.

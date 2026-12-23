@@ -30,18 +30,28 @@ const COMMON: Cap[] = [
 ];
 
 const TOOL_CAPS: Record<string, Cap[]> = {
-  terminal: ["pty.create", "pty.takeCommand", "pty.resize", "pty.kill", "pty.list", "ssh.disconnect", "fs.read"],
-  editor: [/^fs\./, /^lsp\./, /^search\./, /^git\./],
-  files: [/^fs\./, /^git\./, /^search\./, "pty.create", "pty.stageCommand"],
-  git: [/^git\./, /^fs\./],
-  agents: [/^agents\./, /^secrets\./, /^fs\./, /^git\./, /^mcp\./, "search.files", "search.query", "pty.stageCommand"],
-  notes: [/^notes\./, /^fs\./, /^search\./],
+  terminal: ["pty.create", "pty.attach", "pty.takeCommand", "pty.resize", "pty.kill", "pty.list", "ssh.disconnect", "fs.read"],
+  editor: [
+    "fs.tree", "fs.read", "fs.readBase64", "fs.readRange", "fs.stat", "fs.write", "fs.reveal",
+    "git.diffDetail", "git.status", "git.repoOf", "search.files", /^lsp\./,
+  ],
+  // Manages files; reads git state and stages a command in a terminal, but runs neither itself.
+  files: [/^fs\./, /^search\./, "git.status", "git.repoOf", "git.ignored", "pty.stageCommand"],
+  git: [/^git\./, /^trust\./],
+  agents: [
+    /^agents\./, /^trust\./, "secrets.list", "secrets.set", "secrets.delete",
+    "fs.readBase64", "fs.tree", "fs.upload", "fs.uploadChunk",
+    "git.status", "git.diffDetail", "git.log", "git.commit", "git.push", "git.prCreate",
+    "search.files", "pty.stageCommand",
+  ],
+  // fs.read/fs.tree: importing notes kept as files by the first version.
+  notes: [/^notes\./, "fs.read", "fs.tree"],
   tasks: [/^tasks\./],
-  search: [/^search\./, /^fs\./],
-  activity: [/^activity\./, /^agents\./],
-  docs: [/^fs\./, /^search\./],
-  logs: [/^fs\./, "activity.snapshot"],
-  preview: [/^fs\./, "pty.create"],
+  search: ["search.query"],
+  activity: [/^activity\./],
+  docs: ["fs.read"],
+  logs: [],
+  preview: [],
   browser: [],
   // Settings ▸ Account & Sync (docs/CLOUD-CORE.md): the account, vault and sync calls. Never a workspace tool.
   settings: [/^cloud\./],
@@ -103,6 +113,7 @@ const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [
   [/^git\./, "git.status"],
   [/^lsp\./, "lsp.open"],
   [/^(agent|agentMcp)\./, "agents.list"],
+  [/^trust\./, "trust.status"],
   // A terminal that gave up reconnecting starts again when its Space's connection comes back.
   [/^remote\.status$/, ["agents.list", "pty.create"]],
   [/^task\./, "tasks.list"],

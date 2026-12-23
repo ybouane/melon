@@ -12,8 +12,7 @@
  * server) — which is correct as long as rootUri + every document URI are the server-side paths.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { delimiter, join, posix } from "node:path";
+import { posix } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   createMessageConnection,
@@ -28,9 +27,17 @@ import { backoffDelay } from "../retry.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { SSH_NETWORK_EXIT } from "./remote-pty.js";
+import { findProgram, programPath } from "../programs.js";
+import { isTrustedFolder } from "../trust.js";
+import { untrustedServerOptions } from "./lsp-trust.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 /** languageId (Monaco's id) → server binary + args. One binary may serve several language ids. */
+/** The language-server requests the editor makes (lspClient.ts). */
+const EDITOR_REQUESTS: ReadonlySet<string> = new Set(
+  ["completion", "hover", "definition", "references", "signatureHelp", "formatting", "rename"].map((m) => `textDocument/${m}`),
+);
+
 const SERVERS: Record<string, { bin: string; args: string[] }> = {
   typescript: { bin: "typescript-language-server", args: ["--stdio"] },
   typescriptreact: { bin: "typescript-language-server", args: ["--stdio"] },
@@ -54,14 +61,6 @@ const SERVERS: Record<string, { bin: string; args: string[] }> = {
 
 const shq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
-/** Is `bin` on the Core's PATH? (Local check — scans PATH dirs; the Core's PATH is augmented by the shell.) */
-function whichLocal(bin: string): boolean {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (dir && existsSync(join(dir, bin))) return true;
-  }
-  return false;
-}
-
 /** A live language-server connection for one (space, server-binary). */
 class LspServer {
   private proc: ChildProcess;
@@ -81,6 +80,8 @@ class LspServer {
     args: string[],
     ssh: string | undefined,
     onDiagnostics: (uri: string, diags: LspDiagnostic[]) => void,
+    /** Initialization options (also what `workspace/configuration` answers for the server's own section). */
+    readonly options: Record<string, unknown>,
     /** Called when the ssh transport itself died (exit 255) and we didn't dispose it. */
     onTransportDrop?: () => void,
   ) {
@@ -106,7 +107,7 @@ class LspServer {
         { stdio: ["pipe", "pipe", "pipe"], env: sshEnv(ssh) },
       );
     } else {
-      this.proc = spawn(bin, args, { cwd: rootDirFromUri(rootUri), stdio: ["pipe", "pipe", "pipe"] });
+      this.proc = spawn(programPath(bin), args, { cwd: rootDirFromUri(rootUri), stdio: ["pipe", "pipe", "pipe"] });
     }
     this.proc.on("error", () => {
       this.markGone();
@@ -128,7 +129,9 @@ class LspServer {
       new StreamMessageWriter(this.proc.stdin!),
     );
     // Server→client requests we must answer so the server doesn't block (pyright/tsserver use these).
-    this.conn.onRequest("workspace/configuration", (p: { items?: unknown[] }) => (p.items ?? []).map(() => ({})));
+    this.conn.onRequest("workspace/configuration", (p: { items?: { section?: string }[] }) =>
+      (p.items ?? []).map((item) => (item.section === "rust-analyzer" ? this.options : {})),
+    );
     this.conn.onRequest("client/registerCapability", () => null);
     this.conn.onRequest("client/unregisterCapability", () => null);
     this.conn.onRequest("window/workDoneProgress/create", () => null);
@@ -151,6 +154,7 @@ class LspServer {
     const result = (await this.conn.sendRequest("initialize", {
       processId: process.pid,
       rootUri: this.rootUri,
+      initializationOptions: this.options,
       workspaceFolders: [{ uri: this.rootUri, name: "workspace" }],
       capabilities: {
         textDocument: {
@@ -302,7 +306,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   }
 
   async function available(space: Space, bin: string): Promise<boolean> {
-    if (!space.folder?.ssh) return whichLocal(bin);
+    if (!space.folder?.ssh) return !!findProgram(bin);
     if (!isSafeSshHost(space.folder.ssh)) return false;
     const key = `${space.folder.ssh}::${bin}`;
     const cached = remoteAvail.get(key);
@@ -332,7 +336,13 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const reconnecting = new Map<string, Promise<LspServer | null>>();
   let unsubscribe: (() => void) | null = null;
 
-  function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
+  /** Null = this server doesn't run in this folder until it is trusted. */
+  async function optionsFor(space: Space, bin: string): Promise<Record<string, unknown> | null> {
+    if (isTrustedFolder(ctx.config.home, root(space), space.folder?.ssh)) return {};
+    return untrustedServerOptions(bin, root(space), space.folder?.ssh);
+  }
+
+  function create(space: Space, reg: { bin: string; args: string[] }, key: string, options: Record<string, unknown>): LspServer {
     const srv: LspServer = new LspServer(
       rootUri(space),
       reg.bin,
@@ -341,6 +351,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       (uri, diags) => {
         ctx.bus.emit("lsp.diagnostics", { spaceId: space.id, path: relFor(space, uri), diagnostics: diags });
       },
+      options,
       space.folder?.ssh
         ? () => {
             // Only reconnect the instance we still track (not one already replaced/disposed).
@@ -380,7 +391,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         ev("reconnecting", attempt, { delayMs });
         await new Promise((r) => setTimeout(r, delayMs));
         if (servers.get(key) !== old) return null;
-        const next = create(space, reg, key);
+        const next = create(space, reg, key, old.options);
         if (await next.capabilities()) {
           for (const [uri, d] of old.docs) await next.didOpen(uri, d.languageId, d.text);
           servers.set(key, next);
@@ -415,9 +426,28 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     }
     if (srv) return srv;
     if (!(await available(space, reg.bin))) return null;
-    srv = create(space, reg, key);
+    const options = await optionsFor(space, reg.bin);
+    if (!options) return null;
+    srv = servers.get(key) ?? create(space, reg, key, options);
     servers.set(key, srv);
     return srv;
+  }
+
+  /** Trust changed: start a Space's servers again with what they may take from the folder now. */
+  async function restart(spaceId: string): Promise<void> {
+    const space = await ctx.requireSpace(spaceId as Space["id"]);
+    for (const [key, old] of [...servers]) {
+      if (!key.startsWith(`${spaceId}::`)) continue;
+      const bin = key.slice(spaceId.length + 2);
+      const reg = Object.values(SERVERS).find((r) => r.bin === bin)!;
+      servers.delete(key);
+      old.dispose();
+      const options = await optionsFor(space, bin);
+      if (!options) continue;
+      const next = create(space, reg, key, options);
+      servers.set(key, next);
+      for (const [uri, d] of old.docs) await next.didOpen(uri, d.languageId, d.text);
+    }
   }
 
   return {
@@ -441,6 +471,8 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         srv?.didClose(uriFor(space, path));
       },
       "lsp.request": async ({ spaceId, path, languageId, method, params }) => {
+        // What the editor asks, and nothing that acts (`workspace/executeCommand`, edits applied by the server).
+        if (!EDITOR_REQUESTS.has(method)) return null;
         const space = await ctx.requireSpace(spaceId);
         const srv = await ensure(space, languageId);
         if (!srv) return null;
@@ -455,6 +487,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     init() {
       // A deleted Space's language servers have no editor left to serve.
       unsubscribe = ctx.bus.subscribe((event, payload) => {
+        if (event === "trust.changed") return void restart((payload as { spaceId: string }).spaceId);
         if (event !== "space.removed") return;
         const prefix = `${(payload as { id: string }).id}::`;
         for (const [key, srv] of servers) {

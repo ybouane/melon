@@ -242,7 +242,7 @@ process.stdin.on("data", (d) => {
   writeFileSync(
     bin,
     `#!/bin/sh
-case "$*" in *"command -v"*) exit 0;; esac
+case "$*" in *"command -v"*|*node_modules*) exit 0;; esac
 n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dir}/count"
 export LSP_LOG="${logf}"
 if [ "$n" -le 1 ]; then DROP=1 exec "${process.execPath}" "${srvJs}"; fi
@@ -292,7 +292,7 @@ test("lsp module: gives up with a typed failed status after N attempts", async (
   writeFileSync(
     bin,
     `#!/bin/sh
-case "$*" in *"command -v"*) exit 0;; esac
+case "$*" in *"command -v"*|*node_modules*) exit 0;; esac
 n=$(cat "${dir}/count" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "${dir}/count"
 exit 255
 `,

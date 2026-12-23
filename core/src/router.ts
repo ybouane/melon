@@ -11,6 +11,7 @@ import { fsModule } from "./modules/fs.js";
 import { gitModule } from "./modules/git.js";
 import { lspModule } from "./modules/lsp.js";
 import { mcpModule } from "./modules/mcp.js";
+import { folderTrustModule } from "./modules/folderTrust.js";
 import { browserModule } from "./modules/browser.js";
 import { modelsModule } from "./modules/models.js";
 import { mcpAgentsModule } from "./agents/mcp/server.js";
@@ -49,6 +50,7 @@ export function buildModules(
     notesModule(ctx),
     tasksModule(ctx),
     mcpModule(ctx),
+    folderTrustModule(ctx),
     browserModule(ctx),
     modelsModule(ctx),
     mcpAgentsModule(ctx),
