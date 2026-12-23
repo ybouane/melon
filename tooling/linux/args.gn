@@ -29,3 +29,6 @@ google_default_client_secret = ""
 use_official_google_api_keys = false
 proprietary_codecs = true
 ffmpeg_branding = "Chrome"
+# The build Mac's CPU is not the target's: without this V8's prebuilt code uses Apple silicon's instructions (FJCVTZS)
+# and dies with SIGILL on ARM chips that lack them.
+v8_use_host_cpu_arm_features = false

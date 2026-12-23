@@ -36,6 +36,8 @@ grep -q 'kProductPathName\[\] = L"Chromium"' "$MODES" &&
   sed -i '' -e 's/kProductPathName\[\] = L"Chromium"/kProductPathName[] = L"Melon"/' \
     -e 's/\.base_app_name = L"Chromium"/.base_app_name = L"Melon"/' -e 's/\.base_app_id = L"Chromium"/.base_app_id = L"Melon"/' "$MODES"
 [ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
+# Output folders made before the setting existed.
+grep -q '^v8_use_host_cpu_arm_features' "$OUT/args.gn" || echo 'v8_use_host_cpu_arm_features = false' >> "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
 # The shell UI, served from the folder beside the program.
 if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
