@@ -88,19 +88,21 @@ enum MelonScheme {
     private static func listPage(_ title: String, kind: String, rows: [LinkEntry]) -> String {
         // Embed the rows as JSON; the page renders + searches + groups them client-side.
         let json = embeddedRows(rows)
+        let nonce = UUID().uuidString
         let inner = """
         <div class='hd'>
           <h1>\(title)</h1>
           <div class='hd-r'>
             <input id='q' class='search' placeholder='Search \(title.lowercased())…' autofocus>
-            <a class='clearbtn' href='melon://\(kind)?clear=1' onclick="return confirm('Clear all \(title.lowercased())?')">Clear all</a>
+            <a class='clearbtn' href='melon://\(kind)?clear=1'>Clear all</a>
           </div>
         </div>
         <div id='list'></div>
         <p id='empty' class='empty' hidden>No matches.</p>
-        <script>
+        <script nonce='\(nonce)'>
+        // Titles and addresses come from websites: they are only ever set as text and properties, never as HTML.
         const ROWS = \(json), KIND = '\(kind)';
-        const esc = s => (s||'').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
+        const el = (tag, props) => Object.assign(document.createElement(tag), props);
         const dayLabel = d => { const t=new Date(), x=new Date(d*1000);
           const sameDay=(a,b)=>a.toDateString()===b.toDateString();
           if(sameDay(t,x))return 'Today'; const y=new Date(t); y.setDate(t.getDate()-1);
@@ -114,18 +116,23 @@ enum MelonScheme {
           let lastDay='';
           for(const r of shown){
             if(KIND==='history'){ const dl=dayLabel(r.date); if(dl!==lastDay){ lastDay=dl; const h=document.createElement('div'); h.className='daygroup'; h.textContent=dl; list.appendChild(h); } }
-            const a=document.createElement('div'); a.className='row';
-            const fav=r.faviconURL?`<img src='${esc(r.faviconURL)}'>`:`<span class='g'>🌐</span>`;
-            const tm = KIND==='history' ? `<span class='tm'>${new Date(r.date*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>`:'';
-            a.innerHTML = `${fav}<a class='t' href='${esc(r.url)}'>${esc(r.title||r.url)}</a><span class='u'>${esc(r.url)}</span>${tm}<a class='del' title='Remove' href='melon://${KIND}?remove=${encodeURIComponent(r.url)}'>✕</a>`;
+            const a=el('div',{className:'row'});
+            a.appendChild(r.faviconURL ? el('img',{src:r.faviconURL}) : el('span',{className:'g',textContent:'🌐'}));
+            a.appendChild(el('a',{className:'t',href:r.url,textContent:r.title||r.url}));
+            a.appendChild(el('span',{className:'u',textContent:r.url}));
+            if(KIND==='history') a.appendChild(el('span',{className:'tm',textContent:new Date(r.date*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}));
+            a.appendChild(el('a',{className:'del',title:'Remove',href:`melon://${KIND}?remove=${encodeURIComponent(r.url)}`,textContent:'✕'}));
             list.appendChild(a);
           }
         }
         document.getElementById('q').addEventListener('input', e=>render(e.target.value));
+        document.querySelector('.clearbtn').addEventListener('click', e=>{ if(!confirm('Clear all \(title.lowercased())?')) e.preventDefault(); });
         render('');
         </script>
         """
-        return shell(title, inner)
+        // Only this page's own script runs, whatever ends up in the list.
+        let policy = "default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; img-src https: http: data:; base-uri 'none'; form-action 'none'"
+        return shell(title, inner, head: "<meta http-equiv='Content-Security-Policy' content=\"\(policy)\">")
     }
 
     private static func settingsPage() -> String {
@@ -147,9 +154,9 @@ enum MelonScheme {
         """)
     }
 
-    private static func shell(_ title: String, _ inner: String) -> String {
+    private static func shell(_ title: String, _ inner: String, head: String = "") -> String {
         """
-        <!doctype html><html><head><meta charset='utf-8'><title>\(title)</title><style>
+        <!doctype html><html><head><meta charset='utf-8'>\(head)<title>\(title)</title><style>
         :root{color-scheme:dark}*{margin:0;box-sizing:border-box}
         body{font:13px -apple-system,system-ui,sans-serif;background:radial-gradient(120% 90% at 50% 0%,#16171d 0%,#0f0f12 60%);color:#ececef;padding:40px 0;min-height:100vh}
         .wrap{max-width:820px;margin:0 auto;padding:0 24px}
