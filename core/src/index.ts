@@ -4,6 +4,7 @@
  * or orchestrator; it exists because renderers can't touch the OS. Boots the modules and the
  * state-sync bridge, then waits.
  */
+import { surviveStrayErrors } from "./stray-errors.js";
 import { isEntry } from "./platform.js";
 import { EventBus } from "./bus.js";
 import { loadConfig } from "./config.js";
@@ -123,12 +124,11 @@ if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   pinCloudBuildFromEnv(); // and the official build's cloud key
   const socketPath = process.env.MELON_SOCK || undefined; // boot() takes it out of the env
-  // One forgotten catch in any module must not take every terminal and agent down with the process.
-  process.on("unhandledRejection", (reason) => {
-    console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
-  });
+  let running = false; // one that fails while starting still ends
+  surviveStrayErrors({ keepGoing: () => running });
   boot()
     .then(({ port }) => {
+      running = true;
       // eslint-disable-next-line no-console
       // Machine-readable ready handshake (one JSON line on stdout). The shell parses this and checks `protocol`.
       console.log(
