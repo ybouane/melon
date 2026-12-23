@@ -112,9 +112,12 @@ async function target(a: Args, env: BrowserToolEnv, access: McpAccess): Promise<
   return tab;
 }
 
+/** Why something failed in a page: the page can have written it (an option's name, an exception's text). */
+const reported = (error: unknown): string => `${inline(String(error), freshNonce(), 600)}\n${SECURITY_NOTE}`;
+
 async function evalIn<T = Json>(env: BrowserToolEnv, tabId: string, js: string, o: { gesture?: boolean; timeoutMs?: number } = {}): Promise<T> {
   const r = await bridge(env).request<{ value: T; error?: string }>("tab.eval", { tabId, js, gesture: !!o.gesture }, o.timeoutMs ?? 20_000);
-  if (r && typeof r === "object" && "error" in r && r.error) throw new RpcError("internal", String(r.error));
+  if (r && typeof r === "object" && "error" in r && r.error) throw new RpcError("internal", reported(r.error));
   return (r && typeof r === "object" && "value" in r ? r.value : (r as unknown)) as T;
 }
 
@@ -233,7 +236,7 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       const tab = await target(a, env, access);
       const max = Math.floor(num(a, "maxElements", 10, 400, 150));
       const r = await evalIn<Json>(env, tab.id, snapshotScript({ selector: str(a, "selector", { max: 500 }), maxElements: max, maxText: 6000 }));
-      if (r.error) throw bad(String(r.error));
+      if (r.error) throw bad(reported(r.error));
       const nonce = freshNonce();
       const els = (r.elements as Json[]) ?? [];
       const lines = els.map((e) => {
@@ -278,7 +281,7 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       const r = await evalIn<{ ok: boolean; error?: string; note?: string; scroll?: number[] }>(env, tab.id, actScript({ kind, ref, selector: str(a, "selector", { max: 500 }), value }), {
         gesture: kind === "click" || kind === "dblclick" || kind === "press",
       });
-      if (!r.ok) throw new RpcError("conflict", r.error ?? "The action didn't work.");
+      if (!r.ok) throw new RpcError("conflict", r.error ? reported(r.error) : "The action didn't work.");
       await sleep(kind === "click" || kind === "press" || kind === "dblclick" ? 400 : 120);
       let after = await evalIn<{ url: string; title: string; ready: string }>(env, tab.id, stateScript(), { timeoutMs: 5000 }).catch(() => null);
       if (after && after.ready !== "complete") after = (await settle(env, tab.id, 8000)) ?? after;
@@ -287,9 +290,10 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       return {
         data: { tabId: tab.id, done: true, navigated: !!moved },
         text:
-          `Did ${kind}${ref ? ` on ${ref}` : ""}.${r.note ? ` ${r.note}` : ""}` +
+          `Did ${kind}${ref ? ` on ${ref}` : ""}.${r.note ? ` ${inline(String(r.note), nonce, 400)}` : ""}` +
           (after ? ` The tab is ${moved ? "now" : "still"} at ${inline(after.title, nonce)} ${inline(after.url, nonce, 200)}.` : "") +
-          (moved ? " The page changed: take a new snapshot." : ""),
+          (moved ? " The page changed: take a new snapshot." : "") +
+          `\n${SECURITY_NOTE}`,
       };
     },
   },
@@ -308,7 +312,7 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       const tab = await target(a, env, access);
       const max = Math.floor(num(a, "maxChars", 500, MAX_TEXT, 12_000));
       const r = await evalIn<Json>(env, tab.id, readScript({ selector: str(a, "selector", { max: 500 }), maxChars: max, links: a.links !== false }));
-      if (r.error) throw bad(String(r.error));
+      if (r.error) throw bad(reported(r.error));
       const nonce = freshNonce();
       return {
         data: { tabId: tab.id, length: r.length, truncated: !!r.truncated },
