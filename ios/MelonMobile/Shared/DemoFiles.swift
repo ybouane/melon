@@ -1,4 +1,5 @@
-import os
+import Foundation
+import Synchronization
 import MelonKit
 
 /// The demo Space's files (`MELON_DEMO=1`): a long Swift file, a TSX component, JSON, Markdown and a generated PNG, so the
@@ -38,7 +39,7 @@ nonisolated enum DemoFiles {
     }
 
     /// Files uploaded from the phone during the demo.
-    private static let uploads = OSAllocatedUnfairLock<[String: Data]>(initialState: [:])
+    private static let uploads = Mutex<[String: Data]>([:])
 
     static func receive(_ path: String, _ piece: Data, offset: Int) {
         uploads.withLock { u in

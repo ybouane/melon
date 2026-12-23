@@ -1,7 +1,7 @@
 import UIKit
 
 /// The demo's pictures (Android draws its own the same way).
-enum DemoImages {
+nonisolated enum DemoImages {
     /// A stand-in picture for an image path in the demo: a gradient card with the file's name.
     static func card(_ path: String) -> Data {
         let name = (path as NSString).lastPathComponent

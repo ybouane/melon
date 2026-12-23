@@ -166,14 +166,6 @@ struct ToolShell: View {
     }
 }
 
-/// What a tool view needs: the session, its Space, the tab, the owner's name.
-struct ToolContext {
-    let session: RemoteSession
-    let spaceId: String
-    let tab: SyncedTab
-    let computer: String
-}
-
 /// A slim banner over a connected tool when the environment drops (the session reconnects on its own).
 private struct ConnectionBanner: View {
     var status: EnvironmentStatus
@@ -211,10 +203,4 @@ private struct ConnectionBanner: View {
         case .needsPairing: "Pair this phone again"
         }
     }
-}
-
-extension SyncedTab.Content {
-    var editorPath: String? { if case .tool(_, _, _, let path) = self { path } else { nil } }
-    var terminalSid: String? { if case .tool(_, let sid, _, _) = self { sid } else { nil } }
-    var agentRunId: String? { if case .tool(_, _, let runId, _) = self { runId } else { nil } }
 }

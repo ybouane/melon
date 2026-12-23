@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A tab of the This Phone Space. It never leaves the phone.
 struct LocalTab: Identifiable, Codable, Hashable {
