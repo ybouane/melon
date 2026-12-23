@@ -728,6 +728,7 @@ class Page : public content::WebContentsObserver,
         id_(std::move(id)),
         view_(view) {
     view_->SetWebContents(contents);
+    KeepWorking();
     CaptureIndicator()->AddObserver(this);
     // Chrome Web Store pages: "Add to Chrome" installs into this page's profile (the same install as Install from
     // ID / URL…), and reads "Remove extension" for one that is already there. The window showing the page asks first.
@@ -886,7 +887,22 @@ class Page : public content::WebContentsObserver,
 
   // content::WebContentsObserver:
   void WasDiscarded() override { discarded_ = true; }
-  void DidFinishNavigation(content::NavigationHandle*) override { SendState(); }
+  void DidFinishNavigation(content::NavigationHandle*) override {
+    KeepWorking();
+    SendState();
+  }
+  // The screenshot and recording editors keep working at full speed behind other tabs (an export, captions, finding
+  // text), and hold edits that exist nowhere else: a capture keeps them "visible", so never throttled or unloaded.
+  void KeepWorking() {
+    const GURL& url = contents()->GetLastCommittedURL();
+    const bool studio = url.SchemeIs("melon") && (url.host() == "videostudio" || url.host() == "screenshot");
+    if (!studio) {
+      keep_working_.RunAndReset();
+    } else if (!keep_working_) {
+      keep_working_ = contents()->IncrementCapturerCount(gfx::Size(), /*stay_hidden=*/false, /*stay_awake=*/false,
+                                                         /*is_activity=*/false);
+    }
+  }
   // The Back and Forward lists, kept with the tab so a restart or Reopen Closed Tab brings them back (at most 50).
   void NavigationEntryCommitted(const content::LoadCommittedDetails&) override { SendSession(); }
   void NavigationListPruned(const content::PrunedDetails&) override { SendSession(); }
@@ -1137,6 +1153,7 @@ class Page : public content::WebContentsObserver,
   bool has_next_ = false;
   bool keeps_home_ = false;
   bool discarded_ = false;
+  base::ScopedClosureRunner keep_working_;
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
   std::unique_ptr<WebStoreHook> webstore_;
@@ -1841,7 +1858,7 @@ void ShellView::ShowPeek(Profile* profile,
               self->ShowPeek(profile, contents.get(), contents->GetVisibleURL(), options, page);
               return;
             }
-            self->AdoptPeek(contents.get(), page, kind == PeekHandoff::kSplit);
+            self->AdoptPeek(contents.get(), page, kind == PeekHandoff::kSplit, kind == PeekHandoff::kBackground);
           },
           weak_factory_.GetWeakPtr(), profile, contents->GetWeakPtr(), page, options),
       base::BindOnce(
@@ -1889,7 +1906,7 @@ void ShellView::ChoosePeekSpace(const GURL& url) {
           base::DoNothing());
 }
 
-void ShellView::AdoptPeek(content::WebContents* contents, const std::string& opener, bool split) {
+void ShellView::AdoptPeek(content::WebContents* contents, const std::string& opener, bool split, bool background) {
   const std::string id =
       "adopted-" + base::NumberToString(base::Time::Now().ToTimeT()) + "-" + base::NumberToString(++next_adopted_);
   AddPage(id, contents);
@@ -1897,7 +1914,7 @@ void ShellView::AdoptPeek(content::WebContents* contents, const std::string& ope
   event.Set("page", id);
   event.Set("opener", opener);
   event.Set("url", contents->GetVisibleURL().spec());
-  event.Set("background", false);
+  event.Set("background", background);
   if (split && !opener.empty()) {
     event.Set("split", true);
   }

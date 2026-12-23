@@ -243,7 +243,7 @@ class ShellView : public views::View,
                 const PeekOptions& options,
                 const std::string& opener);
   // A peeked page kept: the same page becomes a tab (beside `opener`, in a split with it when `split`).
-  void AdoptPeek(content::WebContents* contents, const std::string& opener, bool split);
+  void AdoptPeek(content::WebContents* contents, const std::string& opener, bool split, bool background = false);
 
  public:
 

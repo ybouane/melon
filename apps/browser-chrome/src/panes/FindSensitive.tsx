@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, TextButton } from "@melon/ui";
 import { useOptionalClient } from "@melon/client";
+import { holdBusy } from "./busy.js";
 import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
 import type { OcrLine } from "./sensitive.js";
 
@@ -28,6 +29,7 @@ export function FindSensitive(props: {
     setNote(null);
     setBusy("Getting ready…");
     setPct(null);
+    const release = holdBusy();
     try {
       await ensureModel(
         client as unknown as ModelCaller | null,
@@ -55,6 +57,7 @@ export function FindSensitive(props: {
         else setNote(message);
       }
     } finally {
+      release();
       setBusy(null);
       setPct(null);
       abort.current = null;

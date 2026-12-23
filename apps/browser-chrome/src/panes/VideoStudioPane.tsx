@@ -22,6 +22,7 @@ import { downloadBlob, fileStamp } from "./save.js";
 import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
 import { HideSection, useHideMode } from "./HideSection.js";
 import { FindSensitive } from "./FindSensitive.js";
+import { holdBusy } from "./busy.js";
 import { CaptionsSection, type CaptionSource } from "./CaptionsSection.js";
 import { captionAt, mapCaptions, toSrt, type Caption } from "./captions.js";
 import { captionBox, DEFAULT_LOOK, parseCaptionLook, type CaptionLook } from "./captionStyles.js";
@@ -866,6 +867,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         flash("Export failed", "error");
       }
     } finally {
+      release();
       cancelRef.current = null;
       setProgress(null);
     }
@@ -1230,7 +1232,7 @@ function ExportCard({
           <span>{size}</span>
         </div>
         <div className="vx-card__foot">
-          <span className="vx-card__hint">Keep this window open while it exports.</span>
+          <span className="vx-card__hint">You can switch to other tabs while it exports.</span>
           <button className="mln-btn sx-act" onClick={onCancel}>
             Cancel
           </button>

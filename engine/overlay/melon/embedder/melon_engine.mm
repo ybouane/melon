@@ -563,6 +563,13 @@ inline bool g_extensionUpdates = true;
 // How many tabs just taken off screen keep painting, for instant switching back (see -setVisible:forView:).
 constexpr size_t kWarmHiddenTabs = 2;
 
+// The screenshot and recording editors keep working at full speed behind other tabs (an export, captions, finding text),
+// and hold edits that exist nowhere else: they are never told they are hidden, and never unloaded.
+inline bool IsStudioPage(content::WebContents* wc) {
+  const GURL& url = wc->GetLastCommittedURL();
+  return url.SchemeIs("melon") && (url.host() == "videostudio" || url.host() == "screenshot");
+}
+
 // Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded). Only the DEFAULT
 // changes, so a person who turned it off keeps it off.
 void ApplyTabLifecycleDefaults() {
@@ -8229,6 +8236,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // keyboard focus into the WebContents so a terminal/agent input is typeable immediately on switch.
     wc->WasShown();
     wc->Focus();
+  } else if (tab->capture_lock && melon::IsStudioPage(wc) && !wc->WasDiscarded()) {
+    return;  // keeps its capture, so it stays "visible" to Chromium: no throttling, freezing or unloading
   } else {
     // Off screen: a held capture makes Chromium treat the page as visible, so a hidden tab would never be throttled,
     // frozen or discarded by Memory Saver (and would hold a wake lock); worse, telling a DISCARDED page it is hidden
@@ -8268,7 +8277,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (BOOL)discardView:(NSView*)view {
   melon::MelonTab* tab = [self tabForView:view];
   content::WebContents* wc = tab ? tab->contents() : nullptr;
-  if (!wc || wc->WasDiscarded()) {
+  if (!wc || wc->WasDiscarded() || melon::IsStudioPage(wc)) {
     return NO;
   }
   // A warm tab still holds its capture, which would reload the page the moment it's discarded.

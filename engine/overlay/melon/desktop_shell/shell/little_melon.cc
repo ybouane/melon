@@ -366,6 +366,28 @@ class Peek : public views::View,
     contents_->Focus();
   }
 
+  // Whether it shows a tool, which may be in the middle of long work (window.__melonBusy: an export, captions).
+  bool MayBeWorking() const { return !ask() && url_.SchemeIs("melon"); }
+
+  // Closing without having asked for it (a click outside, choosing the window behind, another peek taking the place): a
+  // tool still working moves to a background tab instead (LittleArc.leave).
+  void Leave() {
+    if (dismissing_ || !handoff_ || !MayBeWorking()) {
+      Dismiss();
+      return;
+    }
+    contents_->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+        u"window.__melonBusy === true", base::BindOnce(&Peek::LeaveWhenKnown, weak_factory_.GetWeakPtr()),
+        content::ISOLATED_WORLD_ID_GLOBAL);
+  }
+  void LeaveWhenKnown(base::Value busy) {
+    if (busy.is_bool() && busy.GetBool()) {
+      Handoff(PeekHandoff::kBackground);
+    } else {
+      Dismiss();
+    }
+  }
+
   // Closes it, fading out over 0.12 s.
   void Dismiss() {
     if (dismissing_ || !GetWidget()) {
@@ -501,7 +523,7 @@ class Peek : public views::View,
     }
     if (!ask()) {
       if (!Surface().Contains(event.location())) {
-        Dismiss();
+        Leave();
       }
       return true;
     }
@@ -757,7 +779,7 @@ class Peek : public views::View,
     // on Wayland the compositor hands the parent its focus back as the peek maps, which is not a choice.
     if (active && !ask() && base::TimeTicks::Now() - opened_at_ > base::Milliseconds(800)) {
       LOG(ERROR) << "[Melon] Little Melon: the window behind was chosen";
-      Dismiss();
+      Leave();
     }
   }
   void OnWidgetDestroying(views::Widget* widget) override {
@@ -1232,7 +1254,10 @@ void ShowLittleMelon(views::Widget* parent,
                      const PeekOptions& options,
                      base::OnceCallback<void(PeekHandoff)> handoff,
                      base::OnceClosure closed) {
-  if (g_open) {
+  if (g_open && g_open->view && g_open->view->MayBeWorking() && !g_open->view->dismissing()) {
+    g_open->view->Leave();
+    g_open = nullptr;
+  } else if (g_open) {
     Destroy(g_open);
   }
   if (!parent || !contents) {

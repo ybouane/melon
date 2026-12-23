@@ -20,6 +20,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// saved without promoting it to a full tab. Polled while the peek is open.
     private let saveButton = NSButton(title: "Save", target: nil, action: nil)
     private var dirtyTimer: Timer?
+    /// The peeked tool says it is in the middle of long work (window.__melonBusy: an export, captions).
+    private var busy = false
+    /// Where such a peek goes instead of being closed by a click elsewhere: a tab in the background.
+    var keepWorking: ((URL, WebTabHosting) -> Void)?
     /// Whether the peek closes when it loses key focus. True for normal peeks (click-away to dismiss);
     /// FALSE for an adopted extension tab (chrome.tabs.create) — that peek hosts a real tab, so it must
     /// persist until explicitly closed (✕ / ⎋ / Open as Tab) or the extension removes the tab, not vanish
@@ -106,7 +110,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
 
     private func presentHost(_ host: WebTabHosting, url: URL, over parent: NSWindow, autoCloseOnBlur: Bool,
                              onSplit: @escaping (URL, WebTabHosting?) -> Void, onPromote: @escaping (URL, WebTabHosting?) -> Void) {
-        dismiss()
+        leave()
         self.autoCloseOnBlur = autoCloseOnBlur
         self.url = url
         self.onPromote = onPromote
@@ -126,7 +130,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         }
 
         // Dimming backdrop behind the peek, inside the window so its corners stay round. Click it to dismiss.
-        dim = WindowScrim.show(over: parent, alpha: 0.34) { [weak self] in self?.closeTapped() }
+        dim = WindowScrim.show(over: parent, alpha: 0.34) { [weak self] in self?.leave() }
 
         // Big enough to read the page rather than preview it, with the actions in a rail beside the card (Zen's Glance).
         let railView = NSHostingView(rootView: PeekRail(
@@ -141,7 +145,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
             }))
         let container = PeekContainer(toolbar: makeToolbar(), content: host.view, rail: railView, railWidth: railW)
         container.frame = NSRect(origin: .zero, size: frame(over: parent).size)
-        container.onOutsideClick = { [weak self] in self?.closeTapped() }
+        container.onOutsideClick = { [weak self] in self?.leave() }
 
         let panel = KeyPeekPanel(contentRect: container.frame,
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -178,8 +182,10 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         dirtyTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.host?.evaluateJS("window.__melonDirty===true") { r in
-                    let hide = (r != "true")
+                self.host?.evaluateJS("(window.__melonBusy===true?2:0)+(window.__melonDirty===true?1:0)") { r in
+                    let state = Int(r ?? "") ?? 0
+                    self.busy = state & 2 != 0
+                    let hide = state & 1 == 0
                     guard self.saveButton.isHidden != hide else { return }
                     self.saveButton.isHidden = hide
                     self.saveButton.superview?.needsLayout = true
@@ -235,6 +241,16 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     }
     @objc private func closeTapped() { dismiss() }
 
+    /// Closing without having asked for it (a click outside, going back to the window, another peek taking the place): a
+    /// tool still working moves to a background tab instead. ✕, ⎋ and ⌘W close it.
+    func leave() {
+        guard busy, let keepWorking, host != nil else { dismiss(); return }
+        let u = url
+        let h = takeHost()
+        dismiss()
+        if let h { keepWorking(u, h) }
+    }
+
     /// Arc's Little Arc keys, taken before the page (or the window behind) sees them: ⌘O keeps the page as a tab,
     /// ⌘⇧O asks which Space to keep it in, ⌘W closes the peek (it used to close the tab behind it), ⌘⇧C copies its link.
     private func installKeys() {
@@ -284,6 +300,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     func dismiss() {
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         dirtyTimer?.invalidate(); dirtyTimer = nil
+        busy = false
         awaitingFocusBack = false
         if let o = focusObserver { NotificationCenter.default.removeObserver(o); focusObserver = nil }
         parentObservers.forEach(NotificationCenter.default.removeObserver); parentObservers = []
@@ -311,7 +328,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let panel = self.panel, !panel.isKeyWindow else { return }
-                if let key = NSApp.keyWindow, PeekFocus.isBrowserWindow(key) { self.dismiss(); return }
+                if let key = NSApp.keyWindow, PeekFocus.isBrowserWindow(key) { self.leave(); return }
                 self.awaitingFocusBack = true
                 self.watchFocusBack()
             }
@@ -330,7 +347,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
                 if w === panel { self.awaitingFocusBack = false; return }
                 guard PeekFocus.isBrowserWindow(w) else { return }
                 self.awaitingFocusBack = false
-                if w === panel.parent { panel.makeKeyAndOrderFront(nil) } else { self.dismiss() }
+                if w === panel.parent { panel.makeKeyAndOrderFront(nil) } else { self.leave() }
             }
         }
     }

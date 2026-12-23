@@ -42,7 +42,8 @@ struct PeekOptions {
 };
 
 // Where the page goes when the person keeps it. The page stays alive: the caller adopts it.
-enum class PeekHandoff { kTab, kSplit, kLittleMelon };
+// kBackground: left by a click elsewhere while its tool was still working, so it goes on in a tab behind.
+enum class PeekHandoff { kTab, kSplit, kLittleMelon, kBackground };
 
 // Shows `contents` (already loading `url`) over `parent`. `handoff` runs when the person keeps the page; `closed` when
 // it is dismissed instead (the caller lets the page go). Only one is open at a time: a new one replaces the old.

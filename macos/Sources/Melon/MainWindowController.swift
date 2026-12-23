@@ -3519,13 +3519,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func closeLittleArcIfTool(_ kinds: Set<String>) {
         guard let u = littleArc.presentedURL, let k = BrowserModel.toolKind(for: u.absoluteString), kinds.contains(k) else { return }
-        littleArc.dismiss()
+        littleArc.leave()
     }
 
     func openLittleArc(_ url: URL) {
         guard let window else { return }
         // A tool (melon://<tool>) peeks as a tool view, and Open as Tab / Split make it a tool tab, never a web page.
         let isTool = BrowserModel.toolKind(for: url.absoluteString).map { !$0.isEmpty } ?? false
+        littleArc.keepWorking = { [weak self] u, h in
+            guard let self, let kind = BrowserModel.toolKind(for: u.absoluteString), !kind.isEmpty else { return }
+            self.browser.adoptToolHost(h, kind: kind, activate: false)
+        }
         littleArc.present(url: url, over: window, spaceId: browser.currentSpaceId, kind: isTool ? .tool : .web, incognito: isPrivate,
                           onSplit: { [weak self] u, h in
                               guard let self else { return }
