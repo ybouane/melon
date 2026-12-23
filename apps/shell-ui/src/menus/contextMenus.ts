@@ -421,10 +421,11 @@ export function directionalSplits(ctx: MenuContext, id: string): MenuEntry[] {
   return rows.map(([label, edge, icon]) => ({ label, icon, disabled: !canSplitPane(ctx.tabs, id, edge), run: add(edge) }));
 }
 
-/** A pane header's "Split options" (UI/ContentTopBar.swift:293-311, tools :408-421). */
+/** A pane header's "Split options" (UI/ContentTopBar.swift:293-311, tools :408-421), and a split pane's chip in the sidebar. */
 export const paneMenu = (ctx: MenuContext, id: string): MenuEntry[] => [
   ...directionalSplits(ctx, id),
   null,
+  ...ctx.tabs.tabs.filter((t) => t.id === id).map((t): MenuEntry => ({ label: t.hideHeader ? "Show Address Bar" : "Hide Address Bar", icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) })),
   { label: "Separate Tab", icon: "rectangle.badge.minus", run: () => ctx.dispatch({ type: "unsplit", id }) },
   { label: "Close Pane", icon: "xmark", destructive: true, run: () => close(ctx, id) },
 ];
@@ -450,6 +451,7 @@ function splitTabMenu(ctx: MenuContext, t: Tab): MenuEntry[] {
           { label: "Copy Link as Markdown", icon: "text.badge.plus", run: () => copy(`[${titleOf(t).replace(/[[\]]/g, "\\$&")}](${cleanLink(t.url).replace(/\(/g, "%28").replace(/\)/g, "%29")})`) },
         ]
       : []),
+    { label: t.hideHeader ? "Show Address Bar" : "Hide Address Bar", icon: t.hideHeader ? "eye" : "eye.slash", run: () => ctx.dispatch({ type: "header", id: t.id, hidden: !t.hideHeader }) },
     null,
     {
       label: "Archive Item",

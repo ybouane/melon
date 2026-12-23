@@ -1143,6 +1143,9 @@ struct SidebarView: View {
             Button { browser.copyLink(t.id) } label: { Label("Copy Link", systemImage: "link") }
             Button { browser.copyLinkAsMarkdown(t.id) } label: { Label("Copy Link as Markdown", systemImage: "text.badge.plus") }
         }
+        Button { browser.toggleHeader(t.id) } label: {
+            Label(t.hideHeader ? "Show Address Bar" : "Hide Address Bar", systemImage: t.hideHeader ? "eye" : "eye.slash")
+        }
         Divider()
         Button { browser.archiveTab(t.id) } label: { Label("Archive Item", systemImage: "archivebox") }
             .disabled(!(t.kind == .web && t.url.hasPrefix("http") && !t.incognito))
