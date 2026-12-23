@@ -52,6 +52,8 @@ export interface LspStatusEvent {
 export interface CoreEvents {
   "space.updated": { space: Space };
   "space.removed": { id: string };
+  /** A folder was trusted, or no longer is. */
+  "trust.changed": { spaceId: string; trusted: boolean };
   "fs.changed": { spaceId: string; event: FsWatchEvent };
   "git.changed": { spaceId: string; status: GitStatus; /** Set when it is another repository than the Space folder's. */ repo?: string };
   /** Server-pushed diagnostics for an open document (path is Space-relative). */

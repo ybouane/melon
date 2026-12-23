@@ -114,7 +114,7 @@ export type Command =
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
   /** "folder" opens the Downloads folder (any id). */
-  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" }
+  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" | "keep" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean; once?: boolean }
   /** Automatic Picture in Picture on a tab switch: `enter` on the tab left behind, not on the one in front. */

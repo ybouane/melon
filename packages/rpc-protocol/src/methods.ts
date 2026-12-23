@@ -110,8 +110,11 @@ export interface RpcMethods {
 
   // ── fs ────────────────────────────────────────────────────────────────────
   "fs.tree": { params: { spaceId: SpaceId; dir: string }; result: FsEntry[] };
-  "fs.read": { params: { spaceId: SpaceId; path: string }; result: { content: string } };
-  "fs.readBase64": { params: { spaceId: SpaceId; path: string }; result: { dataBase64: string } };
+  // `lossy`: the file isn't UTF-8 text, so `content` lost some of it and must not be saved back. A UTF-8 byte order
+  // mark stays at the start of `content`.
+  /** `within`: refuse a file that isn't inside this folder (links followed), for reads a previewed page asked for. */
+  "fs.read": { params: { spaceId: SpaceId; path: string; within?: string }; result: { content: string; lossy?: boolean } };
+  "fs.readBase64": { params: { spaceId: SpaceId; path: string; within?: string }; result: { dataBase64: string } };
   // Part of a file (at most 4 MB per call) and the file's size: downloads too big for one message.
   "fs.readRange": { params: { spaceId: SpaceId; path: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   // Archive a folder (recursively) and return it base64-encoded, for "Download" of a whole directory.
@@ -132,14 +135,16 @@ export interface RpcMethods {
   "fs.saveToFolder": { params: { spaceId: SpaceId; path: string; dest: string }; result: { name: string; folder: string } };
   "fs.archiveRange": { params: { spaceId: SpaceId; id: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   "fs.archiveDone": { params: { spaceId: SpaceId; id: string }; result: { ok: boolean } };
-  "fs.write": { params: { spaceId: SpaceId; path: string; content: string }; result: void };
+  // `exclusive`: a new file only; `conflict` when the name is taken.
+  "fs.write": { params: { spaceId: SpaceId; path: string; content: string; exclusive?: boolean }; result: void };
   "fs.mkdir": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.rename": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
   "fs.delete": { params: { spaceId: SpaceId; path: string }; result: void };
   "fs.copy": { params: { spaceId: SpaceId; from: string; to: string }; result: void };
-  "fs.upload": { params: { spaceId: SpaceId; path: string; dataBase64: string }; result: void };
+  // `overwrite: false`: `conflict` rather than replace a file that is there (the default replaces it).
+  "fs.upload": { params: { spaceId: SpaceId; path: string; dataBase64: string; overwrite?: boolean }; result: void };
   "fs.uploadChunk": {
-    params: { spaceId: SpaceId; path: string; dataBase64: string; offset: number; final?: boolean };
+    params: { spaceId: SpaceId; path: string; dataBase64: string; offset: number; final?: boolean; overwrite?: boolean };
     result: { bytes: number };
   };
   "fs.reveal": { params: { spaceId: SpaceId; path: string }; result: { ok: boolean; remote?: boolean } };
@@ -225,7 +230,7 @@ export interface RpcMethods {
   "ssh.check": { params: { host: string }; result: SshCheckResult };
   "ssh.resolve": { params: { host: string }; result: SshResolved | null };
   "ssh.hostKeys": { params: { host: string }; result: { type: string; fingerprint: string }[] };
-  "ssh.trust": { params: { host: string }; result: SshCheckResult };
+  "ssh.trust": { params: { host: string; fingerprints: string[] }; result: SshCheckResult };
   "ssh.setupKey": { params: { host: string; password: string }; result: SshCheckResult & { createdKey?: string } };
   "ssh.listDir": { params: { host: string; path: string }; result: { path: string; dirs: string[] } };
   /** This computer's folders, for the Space editor's folder browser. `path` empty or `~` is the home folder. */
@@ -518,6 +523,11 @@ export interface RpcMethods {
   "mcp.connect": { params: { spaceId: SpaceId; name: string }; result: McpServerInfo };
   "mcp.disconnect": { params: { spaceId: SpaceId; name: string }; result: void };
 
+  // ── Folder trust: a project's files can name programs; they run only once the person trusts its folder ───────────
+  /** `risks`: the project files that could run programs (empty once trusted). */
+  "trust.status": { params: { spaceId: SpaceId }; result: { trusted: boolean; risks: string[] } };
+  "trust.set": { params: { spaceId: SpaceId; trusted: boolean }; result: { trusted: boolean } };
+
   // ── Melon's own MCP server (docs/AGENT-SESSIONS.md §14): its clients, pairing, how to connect ──────────────────
   // Trusted callers only (the shell's Settings): no web tool may mint or revoke MCP tokens.
   "agentMcp.clients": { params: { includeRevoked?: boolean }; result: McpClientInfo[] };
@@ -628,6 +638,7 @@ export interface RpcMethods {
   "remote.revokeGrant": { params: { spaceId: string; edPub?: string }; result: { revoked: string[]; pending: boolean } };
   /** Vault (SYNC-E2E): open the keyring sealed to this device / sign an envelope statement as this device. Local shell only. */
   "vault.openEnvelope": { params: { sealed: string; accountId: string; deviceId: string; epoch: number }; result: { keyring: unknown | null } };
+  "vault.signDeviceKey": { params: { accountId: string; deviceId: string }; result: { encSig: string } };
   "vault.signEnvelope": { params: { accountId: string; deviceId: string; epoch: number; sealed: string; issuer: string }; result: { sig: string } };
   /** Vault (SYNC-E2E §3a): open a new device's name/platform sealed to this device in its key request. Local shell only. */
   "vault.openJoinProfile": { params: { sealed: string; accountId: string; from: string; to: string }; result: { profile: { name: string; platform: string } | null } };
