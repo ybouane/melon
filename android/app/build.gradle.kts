@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+// The iPhone app's version (ios/Version.xcconfig, written by tooling/versions.mjs): the two apps are the same Melon.
+val melonVersion = Regex("MARKETING_VERSION = (\\d+)\\.(\\d+)\\.(\\d+)")
+    .find(rootDir.resolve("../ios/Version.xcconfig").readText())!!.destructured.toList().map(String::toInt)
+// The upload key, if this machine has it: android/keystore.properties (never committed; see docs/ANDROID-RELEASE.md).
+val uploadKey = rootDir.resolve("keystore.properties").takeIf { it.exists() }?.let { file ->
+    Properties().apply { file.inputStream().use { load(it) } }
 }
 
 android {
@@ -11,17 +21,28 @@ android {
         applicationId = "surf.melon.mobile"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        versionName = melonVersion.joinToString(".")
+        versionCode = melonVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
         // x86_64 (emulators, Chromebooks) is added by build-native.sh when it is built.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+    signingConfigs {
+        uploadKey?.let { key ->
+            create("upload") {
+                storeFile = rootDir.resolve(key.getProperty("storeFile"))
+                storePassword = key.getProperty("storePassword")
+                keyAlias = key.getProperty("keyAlias")
+                keyPassword = key.getProperty("keyPassword")
+            }
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")   // TODO(release): the upload key
+            // Without the upload key a release build is signed for testing only; the store refuses it.
+            signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")
         }
     }
     buildFeatures { compose = true; buildConfig = true }

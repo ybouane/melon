@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds the Swift library and the APK. `debug` (default) keeps the demo mode and test switches; `release` does not.
-#   ./build.sh [debug|release]        SCRATCH= moves the Swift build folder, ABIS="aarch64 x86_64" adds emulator/Chromebook.
+# Builds the Swift library and the app. `debug` (default) keeps the demo mode and test switches; `release` does not.
+# `bundle` is the release as an .aab for the Play Console, with every ABI.
+#   ./build.sh [debug|release|bundle]   SCRATCH= moves the Swift build folder, ABIS="aarch64 x86_64" adds emulator/Chromebook.
 # At most two of these run on a machine at once.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +23,14 @@ trap 'rm -f "$slot/pid"; rmdir "$slot"' EXIT
 
 FLAGS=""
 [ "$KIND" = debug ] && FLAGS="-Xswiftc -DDEBUG"
-for arch in ${ABIS:-aarch64}; do SWIFT_FLAGS="$FLAGS" nice "$DIR/build-native.sh" "$arch"; done
-TASK=$([ "$KIND" = release ] && echo assembleRelease || echo assembleDebug)
+case "$KIND" in
+  debug) TASK=assembleDebug; OUT="apk/debug/*.apk"; DEFAULT_ABIS=aarch64 ;;
+  release) TASK=assembleRelease; OUT="apk/release/*.apk"; DEFAULT_ABIS=aarch64 ;;
+  bundle) TASK=bundleRelease; OUT="bundle/release/*.aab"; DEFAULT_ABIS="aarch64 x86_64" ;;
+  *) echo "usage: build.sh [debug|release|bundle]" >&2; exit 2 ;;
+esac
+# A library built for another ABI earlier must not end up in this one.
+rm -rf "${DIR:?}/app/src/main/jniLibs"
+for arch in ${ABIS:-$DEFAULT_ABIS}; do SWIFT_FLAGS="$FLAGS" nice "$DIR/build-native.sh" "$arch"; done
 nice "$DIR/gradlew" -p "$DIR" ":app:$TASK" --console=plain -q
-ls -l "$DIR/app/build/outputs/apk/$KIND/"*.apk | awk '{printf "%.1f MB  %s\n", $5/1048576, $NF}'
+ls -l "$DIR/app/build/outputs/"$OUT | awk '{printf "%.1f MB  %s\n", $5/1048576, $NF}'

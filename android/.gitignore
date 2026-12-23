@@ -5,3 +5,6 @@ local.properties
 native/.build/
 native/Package.resolved
 app/src/main/jniLibs/
+keystore.properties
+*.jks
+*.keystore
