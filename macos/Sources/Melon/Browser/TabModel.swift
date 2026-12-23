@@ -632,12 +632,14 @@ final class BrowserModel: ObservableObject {
 
     static func isToolHost(_ host: String?) -> Bool { host.map { toolKinds.contains($0) } ?? false }
 
-    /// The tool kind a URL denotes — from the per-tool origin host (`melon://terminal/`) or, for older
-    /// sessions / the dev http host, the legacy `?tool=` query. nil if the URL is not a tool URL.
+    /// The tool kind a URL denotes — from the per-tool origin host (`melon://terminal/`) or the older
+    /// `melon://app/?tool=`. nil if the URL is not a tool URL: only `melon:` can be one, so no website's address
+    /// (`https://…/?tool=git`) is ever opened as a tool.
     static func toolKind(for string: String) -> String? {
-        guard let comps = URLComponents(string: string) else { return nil }
-        if comps.scheme == "melon", let h = comps.host, toolKinds.contains(h) { return h }
-        return comps.queryItems?.first(where: { $0.name == "tool" })?.value
+        guard let comps = URLComponents(string: string), comps.scheme?.lowercased() == "melon", let host = comps.host else { return nil }
+        if toolKinds.contains(host) { return host }
+        guard host == "app", let kind = comps.queryItems?.first(where: { $0.name == "tool" })?.value, toolKinds.contains(kind) else { return nil }
+        return kind
     }
 
     /// The agent run an agents tab shows (`melon://agents/?run=<id>`, kept in the URL by the pane), if any.
@@ -2820,7 +2822,7 @@ final class BrowserModel: ObservableObject {
             let savedId = s.id.flatMap(UUID.init(uuidString:)).flatMap { sid in tabs.contains { $0.id == sid } ? nil : sid } ?? UUID()
             let id: UUID
             // The page the tab was on names its tool (Files that opened a file is the editor now), then the saved kind.
-            if let tk = s.toolKind.map({ Self.toolKind(for: s.url) ?? $0 }), !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
+            if let tk = s.toolKind.map({ Self.toolKind(for: s.url) ?? $0 }), Self.toolKinds.contains(tk), !isPrivateWindow, let comps = URLComponents(url: u, resolvingAgainstBaseURL: false) {
                 // A tool keeps its params (a terminal's session id revives its scrollback); its Space and theme come from its tab.
                 var params: [String: String] = [:]
                 for it in comps.queryItems ?? [] where it.name != "tool" { if let v = it.value { params[it.name] = v } }
