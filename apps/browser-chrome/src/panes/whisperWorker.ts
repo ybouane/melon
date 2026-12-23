@@ -57,16 +57,17 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       throw e;
     });
     say({ type: "status", text: "Listening…" });
-    const total = m.audio.length / 16000;
+    // The sound is read in 30-second windows that overlap by 5 on each side, one generation each: the library ends the
+    // "streamer" after every one, which is the progress there is to report.
+    const total = m.audio.length <= 30 * 16000 ? 1 : Math.ceil((m.audio.length / 16000 - 30) / 20) + 1;
+    let done = 0;
+    const streamer = { put: () => {}, end: () => say({ type: "progress", done: Math.min(total, ++done), total }) };
     const out = (await p(m.audio, {
       return_timestamps: "word",
       chunk_length_s: 30,
       stride_length_s: 5,
       ...(m.language ? { language: m.language, task: "transcribe" } : {}),
-      chunk_callback: (c: { chunks?: { timestamp: [number, number | null] }[] }) => {
-        const last = c.chunks?.[c.chunks.length - 1]?.timestamp?.[1];
-        if (typeof last === "number") say({ type: "progress", done: Math.min(total, last), total });
-      },
+      streamer,
     } as never)) as { chunks?: { text: string; timestamp: [number, number | null] }[] };
     const words: WhisperWord[] = [];
     for (const c of out.chunks ?? []) {

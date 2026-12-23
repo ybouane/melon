@@ -833,6 +833,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const ac = new AbortController();
     cancelRef.current = () => ac.abort();
     setProgress({ fraction: 0, elapsedSec: 0, remainingSec: null });
+    const release = holdBusy();
     try {
       // The title must be drawn in the chosen face: wait for it (re-measuring the text if it only just loaded).
       const late = await ensureStyleFonts(style);
@@ -1148,6 +1149,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               hasSystem={sysHasAudio}
               sourceOf={(src: CaptionSource) => (src === "mic" ? (camUrl ? { url: camUrl, offset: camOffset } : null) : clipUrl ? { url: clipUrl, offset: 0 } : null)}
               onSeek={seek}
+              now={cur}
               srt={() => {
                 const list = kept(segsRef.current);
                 const st = starts(list);
@@ -1317,7 +1319,14 @@ const VIDEO_CSS = `
 .vx-cap-sw.on{outline:2px solid var(--accent);outline-offset:2px}
 .vx-cap-pos{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-muted)}
 .vx-caps{display:flex;flex-direction:column;gap:3px;max-height:240px;overflow:auto}
-.vx-cap{display:flex;align-items:center;gap:6px}
+.vx-cap{display:flex;align-items:center;gap:6px;border-radius:7px}
+.vx-cap.on .vx-cap-t{color:var(--accent);font-weight:600}
+.vx-cap.on .vx-cap-in{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,var(--bg-elevated))}
+.vx-progress{height:4px;border-radius:2px;overflow:hidden;background:var(--border)}
+.vx-progress i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.vx-progress.any i{width:35%;transition:none;animation:vx-any 1.2s ease-in-out infinite}
+@keyframes vx-any{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media (prefers-reduced-motion:reduce){.vx-progress.any i{animation:none;width:100%;opacity:.5}}
 .vx-cap-t{font:inherit;font-size:11px;color:var(--text-dim);background:none;border:none;cursor:pointer;min-width:30px;text-align:left;padding:0}
 .vx-cap-in{flex:1;min-width:0;font:inherit;font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)}
 .vx-cap-actions{display:flex;gap:6px;flex-wrap:wrap}

@@ -3,6 +3,7 @@ import { Icon, Segmented, Slider, TextButton } from "@melon/ui";
 import { useOptionalClient } from "@melon/client";
 import { Row, Section } from "./studioUi.js";
 import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
+import { holdBusy } from "./busy.js";
 import { groupWords, retext, textOf, type CapWord, type Caption } from "./captions.js";
 import { CAPTION_ACCENTS, CAPTION_STYLES, drawCaption, type CaptionLook, type CaptionSize, type CaptionStyleId } from "./captionStyles.js";
 
@@ -70,6 +71,8 @@ export function CaptionsSection(props: {
   hasSystem: boolean;
   /** The file holding that sound and how many seconds into the recording it starts. */
   sourceOf: (s: CaptionSource) => { url: string; offset: number } | null;
+  /** The playhead, in the recording's seconds. */
+  now: number;
   onSeek: (t: number) => void;
   /** The .srt text for the current captions as exported. */
   srt: () => string;
@@ -105,6 +108,21 @@ export function CaptionsSection(props: {
     regroup(look.maxChars, n);
   };
 
+  // The caption under the playhead is marked, and kept in view while the video plays.
+  const current = caps.find((c) => props.now >= c.t0 && props.now < c.t1)?.id ?? null;
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>(".vx-cap.on");
+    if (!list || !row || list.contains(document.activeElement)) return;
+    // Only the list scrolls (scrollIntoView would move the whole side panel).
+    const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (top < 0 || top + row.offsetHeight > list.clientHeight) list.scrollTop += top - (list.clientHeight - row.offsetHeight) / 2;
+  }, [current]);
+  /** When the listening started (ms), to say how long is left. */
+  const [since, setSince] = useState(0);
+  const left = since && pct ? Math.ceil(((Date.now() - since) / 1000) * (1 / pct - 1)) : 0;
+
   const generate = async () => {
     const src = props.sourceOf(source);
     if (!src) return;
@@ -113,6 +131,8 @@ export function CaptionsSection(props: {
     setNote(null);
     setPct(null);
     setBusy("Getting ready…");
+    setSince(0);
+    const release = holdBusy();
     try {
       await ensureModel(
         client as unknown as ModelCaller | null,
@@ -134,13 +154,18 @@ export function CaptionsSection(props: {
         setNote("No speech found in that sound.");
         return;
       }
+      setSince(Date.now());
       const words = await transcribe(audio, {
         signal: ac.signal,
         onStatus: (s) => {
           setBusy(s);
           setPct(null);
         },
-        onProgress: (d, t) => setPct(t ? d / t : null),
+        onProgress: (d, t) => {
+          // The last window is read: the words are still being timed, for a moment there's nothing to count.
+          if (d >= t) setBusy("Finishing…");
+          setPct(t && d < t ? d / t : null);
+        },
       });
       if (!words.length) {
         setNote("No speech found in that sound.");
@@ -150,6 +175,7 @@ export function CaptionsSection(props: {
     } catch (e) {
       if (!(e instanceof DOMException && e.name === "AbortError")) setNote(e instanceof Error ? e.message : "Couldn't make captions.");
     } finally {
+      release();
       setBusy(null);
       setPct(null);
       abort.current = null;
@@ -188,6 +214,10 @@ export function CaptionsSection(props: {
                 <div className="vx-trimnote">
                   {busy}
                   {pct != null ? ` ${Math.round(pct * 100)}%` : ""}
+                  {pct != null && pct < 1 && left > 0 ? ` · about ${left < 60 ? `${left} s` : `${Math.ceil(left / 60)} min`} left` : ""}
+                </div>
+                <div className={`vx-progress${pct == null ? " any" : ""}`} role="progressbar" aria-label={busy} aria-valuenow={pct == null ? undefined : Math.round(pct * 100)}>
+                  <i style={pct == null ? undefined : { width: `${pct * 100}%` }} />
                 </div>
                 <TextButton onClick={() => abort.current?.abort()}>Cancel</TextButton>
               </>
@@ -250,9 +280,9 @@ export function CaptionsSection(props: {
                 </div>
               </Row>
             )}
-            <div className="vx-caps" role="list">
+            <div className="vx-caps" role="list" ref={listRef}>
               {caps.map((c) => (
-                <div key={c.id} className="vx-cap" role="listitem">
+                <div key={c.id} className={`vx-cap${c.id === current ? " on" : ""}`} role="listitem" aria-current={c.id === current || undefined}>
                   <button className="vx-cap-t" onClick={() => props.onSeek(c.t0)} title="Go to this caption">
                     {fmt(c.t0)}
                   </button>
