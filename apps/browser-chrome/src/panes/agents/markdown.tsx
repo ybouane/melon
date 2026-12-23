@@ -31,6 +31,9 @@ export function useHljs(): boolean {
 export const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 
+/** The text being rendered is still arriving (`renderMarkdown`). */
+let arriving = false;
+
 marked.use({
   renderer: {
     code({ text, lang: lang0 }) {
@@ -39,7 +42,7 @@ marked.use({
       if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
       // The label (or an alias), else a confident read of the content (codeBlock.ts); shell has its own highlighter.
       const hljs = getHljs();
-      const lang = codeLanguage(lang0, text, hljs);
+      const lang = codeLanguage(lang0, text, hljs, !arriving);
       const body = highlightCode(text, lang, hljs);
       return `<div class="ag-pre">${copyButtonHtml("ag-codecopy")}<pre><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ""}">${body}</code></pre></div>`;
     },
@@ -51,8 +54,14 @@ marked.use({
   },
 });
 
-export function renderMarkdown(text: string): string {
-  return sanitizeHtml(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+/** `streaming`: more of it is coming, so an unlabelled code block's language isn't guessed yet (it was on every frame). */
+export function renderMarkdown(text: string, streaming = false): string {
+  arriving = streaming;
+  try {
+    return sanitizeHtml(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+  } finally {
+    arriving = false;
+  }
 }
 
 /** Rendered finished blocks by text (an LRU): a block is parsed once, however often its row mounts. */
@@ -187,7 +196,7 @@ export const ProseBlock = memo(function ProseBlock(props: { text: string; stream
   const ready = useHljs();
   // An unclosed fence is still being written: highlight it once it's complete. `ready` re-renders once highlighting loads.
   const html = useMemo(
-    () => (props.streaming ? renderMarkdown(props.text) : renderBlockCached(props.text)),
+    () => (props.streaming ? renderMarkdown(props.text, true) : renderBlockCached(props.text)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.text, props.streaming, ready],
   );

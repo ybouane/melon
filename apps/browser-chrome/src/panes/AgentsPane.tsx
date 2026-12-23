@@ -760,6 +760,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [runs, setRuns] = useState<AgentRun[]>([]);
   // The open session lives in the URL too, so a reload (or a restored tab) reopens it.
   const [activeRun, setActiveRun] = useState<AgentRunId | null>(() => (new URLSearchParams(location.search).get("run") as AgentRunId | null) ?? null);
+  const runsRef = useRef(runs);
+  runsRef.current = runs;
   const [eventsByRun, setEventsByRun] = useState<Record<string, AgentEvent[]>>({});
   const [resolved, setResolved] = useState<Set<string>>(new Set());
   const [composer, setComposer] = useState("");
@@ -867,6 +869,21 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .then((s) => setGit({ branch: s.branch, ahead: s.ahead, files: s.files }))
       .catch(() => setGit(null));
   }, [client, spaceId]);
+  /** The same, once for a run of changes: an agent's tool calls come several a second. */
+  const gitSoon = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshGitSoon = useCallback(() => {
+    gitSoon.current ??= setTimeout(() => {
+      gitSoon.current = null;
+      refreshGit();
+    }, 500);
+  }, [refreshGit]);
+  useEffect(
+    () => () => {
+      if (gitSoon.current) clearTimeout(gitSoon.current);
+      gitSoon.current = null;
+    },
+    [refreshGitSoon],
+  );
 
   // The agents and their models. In a remote Space this asks the server, which may not be reachable yet (a tab
   // restored before the link is up, a tunnel reconnecting): retry with a growing pause, and again when the link comes
@@ -973,7 +990,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   });
   // Every view resyncs from the Core's sequenced log (T3's afterSequence model): a run's history is fetched once, and
   // live events are applied only past the newest sequence number already held — none lost, none shown twice, even
-  // when a tab opens a session mid-reply. Events for a run whose history hasn't loaded wait in `pending`.
+  // when a tab opens a session mid-reply. Events for a run whose history hasn't loaded wait in `pending`. Only the open
+  // session's events are held: another one's are fetched when it is opened.
   const headRef = useRef<Record<string, number>>({});
   const pendingRef = useRef<Record<string, { seq?: number; event: AgentEvent }[]>>({});
   const applyLive = (runId: string, batch: { seq?: number; event: AgentEvent }[]) => {
@@ -983,18 +1001,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setEventsByRun((m) => ({ ...m, [runId]: [...(m[runId] ?? []), ...fresh.map((x) => x.event)] }));
   };
   useCoreEvent("agent.event", (p) => {
-    if (headRef.current[p.runId] === undefined) {
+    const head = headRef.current[p.runId];
+    // (Head 0: a Core without a durable log, so nothing could be fetched later.)
+    if (coreSpeaksV2() === true || (p.runId !== activeRunRef.current && head !== 0)) {
+      // not shown from here
+    } else if (head === undefined) {
       (pendingRef.current[p.runId] ??= []).push({ seq: p.seq, event: p.event });
       // The open session's history never loaded (the call failed, e.g. while its server was reconnecting): load it now
       // instead of parking its live events forever.
       if (p.runId === activeRunRef.current && !loadingRef.current.has(p.runId)) void loadHistory(p.runId as AgentRunId);
     } else applyLive(p.runId, [{ seq: p.seq, event: p.event }]);
     if (
-      p.event.t === "tool_result" ||
-      p.event.t === "file_changed" ||
-      (p.event.t === "status" && p.event.state === "done")
+      runsRef.current.some((r) => r.id === p.runId) && // this Space's
+      (p.event.t === "tool_result" ||
+        p.event.t === "file_changed" ||
+        (p.event.t === "status" && p.event.state === "done"))
     )
-      refreshGit();
+      refreshGitSoon();
   });
 
   const loadingRef = useRef<Set<string>>(new Set());
@@ -1046,9 +1069,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     return () => document.removeEventListener("visibilitychange", onFront);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!activeRun || headRef.current[activeRun] !== undefined) return;
-    void loadHistory(activeRun);
-  }, [activeRun, loadHistory]);
+    if (activeRun) catchUp(activeRun);
+  }, [activeRun, loadHistory]); // eslint-disable-line react-hooks/exhaustive-deps
   // The connection to the Core came back: fetch whatever happened while it was down.
   const connected = useConnected();
   // Back online (a reload that beat the Core, a server link that came back): the run list again.

@@ -33,3 +33,11 @@ describe("more languages", () => {
     expect(codeLanguage("", "import React from 'react';\nexport default function A() {}\n", hljs)).toBe("javascript");
   });
 });
+
+it("text still arriving isn't guessed at, but what is certain still shows", () => {
+  const text = "body { color: red; }\n.a { margin: 0; padding: 2px; }\n";
+  expect(codeLanguage("", text, hljs)).not.toBeNull();
+  expect(codeLanguage("", text, hljs, false)).toBeNull();
+  expect(codeLanguage("css", text, hljs, false)).toBe("css");
+  expect(codeLanguage("", '{"ok": true}', hljs, false)).toBe("json");
+});
