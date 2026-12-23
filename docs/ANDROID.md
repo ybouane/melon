@@ -1,6 +1,7 @@
 # Melon for Android
 
-The plan for an Android phone and tablet app on par with the iPhone and iPad apps. Nothing is built yet.
+The plan for an Android phone and tablet app on par with the iPhone and iPad apps. The trial (phase 0) is done; `android/`
+holds the trial app, not the product.
 
 ## Decisions
 
@@ -15,10 +16,10 @@ The plan for an Android phone and tablet app on par with the iPhone and iPad app
 |---|---|
 | UI | Kotlin, Jetpack Compose, Material 3. Same layout and gestures as iOS; no imitation Liquid Glass |
 | Client logic | `ios/MelonKit` and `packages/swift/MelonVault`, built with the Swift SDK for Android |
-| Bridge | `swift-java` (JNI); keep the boundary simple, with callbacks |
+| Bridge | Hand-written JNI (`android/native`): JSON commands down, events up. The boundary is narrow, so no `swift-java` (not evaluated) |
 | Web pages | System WebView, one `androidx.webkit` profile per Space |
-| Networking | OkHttp, passed into MelonKit (Swift's own WebSockets have reported bugs on Android) |
-| Targets | `arm64`, plus `x86_64` for emulators and Chromebooks. Minimum API level: settled by the trial |
+| Networking | OkHttp, passed into MelonKit as a `MelonSocket` (Swift's own WebSockets have reported bugs on Android) |
+| Targets | `arm64`, plus `x86_64` for emulators and Chromebooks. Minimum API level 28 (Android 9), tested only on 37 |
 
 ## Reuse
 
@@ -76,6 +77,30 @@ Checklist areas:
 
 If the trial fails, first look at reusing the TypeScript crypto and sync code in `core/`, and only then at a Kotlin port.
 
+## Trial results (2026-12-23)
+
+**Go**, with smoothness on real hardware still to confirm.
+
+| Question | Result |
+|---|---|
+| MelonKit on Android | Builds; 287 tests on the emulator, 1 failure (the same test is flaky on macOS). Suites that start a Node server are skipped there |
+| Real server | Pairs over the encrypted session in 120 to 160 ms (local); a live shell and a mock agent turn work |
+| iOS | Builds with the shared changes and pairs with the same server |
+| App size | 75 MB APK (`arm64`), about 28 MB compressed. ICU data is 38 MB of it. All libraries are 16 KB page aligned |
+| Terminal cost | Per frame: parsing about 0.05 ms; packing, crossing and drawing about 2 to 9 ms |
+| Agent thread cost | 1 to 3 ms per update at 140 rows; about 50 MB of memory (PSS) |
+| Frame times (emulator) | Scrolling a streaming thread: 17 ms median. Terminal under constant output: 38 ms median. The emulator's own Settings app scrolls at 30 ms median, so these say little about a phone |
+
+What made it work:
+
+- `MainActor` code runs because the app's UI looper drains Swift's main queue (`CBridge/bridge.c`). It uses libdispatch's
+  run-loop hooks, which are not public API: check them on every toolchain upgrade.
+- MelonKit takes its sockets from the host (`MelonPlatform.socketOpener`).
+
+Shortcuts the trial took, all to be done properly: keys are in a file (`MELON_MOCK_KEYCHAIN`), not the Android Keystore;
+Melon Cloud requests still use Swift's networking; agent replies are plain text, not Markdown; the terminal does not resize;
+`x86_64` was not built. To cut size, try `FoundationEssentials` without full `Foundation`.
+
 ## Trial setup
 
 Set up on the development Mac on 2026-12-23; a Swift program using Observation and `FoundationEssentials` builds and
@@ -87,5 +112,8 @@ runs on the phone emulator.
   and the matching [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html).
   Both versions must be the same.
 - Once, link the NDK: run the SDK bundle's `swift-android/scripts/setup-android-sdk.sh` with `ANDROID_NDK_HOME` set.
-- Build: `~/.swiftly/bin/swiftly run swift build --swift-sdk swift-6.4.4-RELEASE_android --triple aarch64-unknown-linux-android28 --static-swift-stdlib +6.4.4`
+- Build: `android/build-native.sh` (the Swift library and the runtime libraries it needs, into `app/src/main/jniLibs`),
+  then `./gradlew :app:assembleRelease` in `android/` (JDK 21).
+- The app takes `link`, `run` (`terminal`, `agent`, `demoAgent`), `input` and `MELON_DEMO_*` as intent extras. A test
+  server: `ios/MelonKit/Tests/Interop/melon-server.mts`, reached with `adb reverse`.
 - Emulators `Melon_Phone` (Pixel 10) and `Melon_Tablet` (Pixel Tablet).

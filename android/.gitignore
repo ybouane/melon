@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+native/.build/
+native/Package.resolved
+app/src/main/jniLibs/
