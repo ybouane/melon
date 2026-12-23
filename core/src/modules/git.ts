@@ -26,7 +26,6 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
-import { logDebug } from "../log.js";
 import { refreshWindowsPath } from "../platform.js";
 
 /** Refs/paths handed to git positionally must not be parseable as options (`--upload-pack=…`, `-f`) or contain NUL/newlines. */
@@ -403,12 +402,19 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "git.discard": async ({ spaceId, repo, paths  }) => {
         const space = await at(spaceId, repo);
-        // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
-        await gitRaw(space, ["checkout", "--", ...paths]).catch((e) => logDebug("git", "discard: checkout skipped", e));
-        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) =>
-          logDebug("git", "discard: clean skipped", e),
-        );
-        await emitStatus(space, repo);
+        if (!paths.length) return;
+        // `checkout` refuses the whole list when one path in it is new, so only the tracked files go to it. New files
+        // are removed only once the edits are back: a failure (an unmerged file) is said, with nothing deleted.
+        // Paths are names, never patterns: a file called `*` is that file.
+        const literal = "--literal-pathspecs";
+        try {
+          const tracked = (await gitRaw(space, [literal, "ls-files", "-z", "--", ...paths])).split("\0").filter(Boolean);
+          const files = [...new Set(tracked)]; // an unmerged file is listed once per side
+          for (let i = 0; i < files.length; i += 500) await gitRaw(space, [literal, "checkout", "-q", "--", ...files.slice(i, i + 500)]);
+          await gitRaw(space, [literal, "clean", "-fdq", "--", ...paths]);
+        } finally {
+          await emitStatus(space, repo);
+        }
       },
       "git.commit": async ({ spaceId, repo, message, paths, expectBranch  }) => {
         const space = await at(spaceId, repo);
