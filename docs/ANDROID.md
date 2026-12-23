@@ -1,0 +1,84 @@
+# Melon for Android
+
+The plan for an Android phone and tablet app on par with the iPhone and iPad apps. Nothing is built yet.
+
+## Decisions
+
+- **Full parity** with iPhone and iPad, checked visually (see [Parity](#parity)).
+- **Android System WebView** as the engine: no extensions, as on iPhone. No Chromium build of our own.
+- **Shared Swift client logic, native Android UI.** No duplicate implementation of the protocol, crypto or sync.
+- The Play account is an older one, so it has no closed-testing requirement before going public.
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| UI | Kotlin, Jetpack Compose, Material 3. Same layout and gestures as iOS; no imitation Liquid Glass |
+| Client logic | `ios/MelonKit` and `packages/swift/MelonVault`, built with the Swift SDK for Android |
+| Bridge | `swift-java` (JNI); keep the boundary simple, with callbacks |
+| Web pages | System WebView, one `androidx.webkit` profile per Space |
+| Networking | OkHttp, passed into MelonKit (Swift's own WebSockets have reported bugs on Android) |
+| Targets | `arm64`, plus `x86_64` for emulators and Chromebooks. Minimum API level: settled by the trial |
+
+## Reuse
+
+- **As is:** MelonKit and MelonVault (after the changes below), the bundled notes editor, the Core, the Melon Server and the
+  protocols. The desktop side only needs to recognize Android as a device type.
+- **Moved first, then shared:** UI-free logic in the iOS app (Space directory, phone tabs, URL parsing, site settings, demo
+  data) into MelonKit; the JavaScript iOS injects into pages into `.js` files both apps load.
+- **Rewritten:** the SwiftUI and UIKit screens.
+- **Not reused:** the desktop web shell and web tools, which are laid out for desktop.
+
+MelonKit changes:
+
+| Apple dependency | Replacement |
+|---|---|
+| CryptoKit | `swift-crypto` |
+| Keychain (`SecureStore`) | Android Keystore |
+| `URLSession`, `URLSessionWebSocketTask` | An HTTP and WebSocket interface; OkHttp on Android |
+| `NWBrowser`, `NWPathMonitor` | `NsdManager`, `ConnectivityManager` |
+| `@Observable` | A bridge publishing snapshots to Kotlin `StateFlow` |
+| Full `Foundation` | `FoundationEssentials` where possible, for app size |
+
+## Parity
+
+Parity is verified, not assumed. A screen is done when its pair passes.
+
+- Both apps show the **same demo content**: the demo data lives in MelonKit, and Android takes the `MELON_DEMO_*` switches
+  as intent extras.
+- One scene list drives both: `ScriptedTour` on iOS, a matching driver on Android.
+- Captures go side by side: iPhone with an Android phone, iPad with an Android tablet; light and dark, and both
+  orientations on tablets.
+- Every difference is fixed or written down as deliberate (platform controls, system dialogs, back gesture).
+- A feature checklist covers what a still picture can't: gestures, keyboard, haptics, background and reconnect behavior.
+
+Checklist areas:
+
+- **Browser:** address entry, toolbar, page swipe, tab carousel, Spaces drawer and reordering, history and favorites,
+  page options, reader view, find on page, desktop site, zoom, downloads, site permissions and notifications, full-page
+  screenshots, private tabs, links from other apps, default browser.
+- **Account:** sign-in, device approval, recovery words, QR pairing, passwords behind biometrics, sync.
+- **Settings:** general, servers, Space settings and connection status.
+- **Tools:** agents (thread, composer, images, approvals, earlier sessions), terminal and its keyboard, files (actions,
+  previews, editor, Markdown, HTML, media streaming, uploads), Git, Notes.
+- **Tablet:** sidebar, split view, command bar, keyboard and mouse, foldables, resizable windows.
+
+## Phases
+
+0. **Trial (go or no-go).** MelonKit builds for Android and its tests run on an emulator; it pairs with a real server;
+   a terminal and a long agent thread stream smoothly into Compose; app size is acceptable.
+1. **Refactor on iOS.** Platform interfaces and the logic move into MelonKit; iOS tests still pass.
+2. **Browser.**
+3. **Account and sync.**
+4. **Tools:** Files, Git and Notes, then agents, then the terminal.
+5. **Tablets.** Layouts adapt from phase 2 on; this completes them.
+6. **Release:** signing, crash reports, store listing, screenshots, review demo account.
+
+If the trial fails, first look at reusing the TypeScript crypto and sync code in `core/`, and only then at a Kotlin port.
+
+## Trial setup
+
+- Android Studio's SDK Manager: a current SDK Platform, **NDK (Side by side) 30**, Command-line Tools.
+- The open-source Swift toolchain and Swift SDK for Android, **same version** (6.4.4 when written; Xcode's toolchain
+  can't be used). Install it without changing the shell `PATH`, so Mac and iOS builds stay on Xcode's Swift.
+  See [Getting started](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html).
