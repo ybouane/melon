@@ -1,7 +1,11 @@
 import Foundation
+#if canImport(OSLog)
 import OSLog
+#endif
 import MelonVault
+#if canImport(Network)
 import Network
+#endif
 
 /// The phone's side of Melon Cloud sync: pulls the synced Spaces' records (kept on disk so the drawer works offline),
 /// pushes the web-tab edits made on the phone, follows shares/grants/purges, and listens on `/v1/sync/live`.

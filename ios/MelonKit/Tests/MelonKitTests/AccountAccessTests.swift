@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import struct MelonVault.Keyring
 import enum MelonVault.Vault
 import Testing

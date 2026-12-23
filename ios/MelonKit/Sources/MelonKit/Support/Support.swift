@@ -1,6 +1,12 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
+#if canImport(Security)
 import Security
+#endif
 import Synchronization
 #if canImport(UIKit) && !os(macOS)
 import UIKit
@@ -48,12 +54,20 @@ extension JSON {
     init(any o: Any) {
         switch o {
         case let n as NSNumber:
-            if CFGetTypeID(n) == CFBooleanGetTypeID() { self = .bool(n.boolValue) } else { self = .number(n.doubleValue) }
+            if Self.isBool(n) { self = .bool(n.boolValue) } else { self = .number(n.doubleValue) }
         case let s as String: self = .string(s)
         case let a as [Any]: self = .array(a.map(JSON.init(any:)))
         case let d as [String: Any]: self = .object(d.mapValues(JSON.init(any:)))
         default: self = .null
         }
+    }
+
+    private static func isBool(_ n: NSNumber) -> Bool {
+        #if canImport(Darwin)
+        CFGetTypeID(n) == CFBooleanGetTypeID()
+        #else
+        type(of: n) == type(of: NSNumber(value: true))
+        #endif
     }
 
     var any: Any {
@@ -127,11 +141,15 @@ final class SecureStore: Sendable {
         case .memory: return mem.withLock { $0[account] }
         case .file(let dir): return try? Data(contentsOf: dir.appendingPathComponent(account))
         case .keychain(let service):
+            #if canImport(Security)
             var q = base(service, account)
             q[kSecReturnData as String] = true
             q[kSecMatchLimit as String] = kSecMatchLimitOne
             var out: CFTypeRef?
             return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+            #else
+            return nil   // Android: the app hands the kit a Keystore-backed store (`.custom`), still to come
+            #endif
         }
     }
 
@@ -145,6 +163,7 @@ final class SecureStore: Sendable {
             try? data.write(to: f, options: .atomic)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path)
         case .keychain(let service):
+            #if canImport(Security)
             guard let data else { SecItemDelete(base(service, account) as CFDictionary); return }
             var add = base(service, account)
             add[kSecValueData as String] = data
@@ -152,6 +171,9 @@ final class SecureStore: Sendable {
             if SecItemAdd(add as CFDictionary, nil) == errSecDuplicateItem {
                 SecItemUpdate(base(service, account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
             }
+            #else
+            _ = service
+            #endif
         }
     }
 
@@ -163,11 +185,13 @@ final class SecureStore: Sendable {
         set(value.flatMap { try? JSONEncoder().encode($0) }, for: account)
     }
 
+    #if canImport(Security)
     private func base(_ service: String, _ account: String) -> [String: Any] {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account]
         return q
     }
+    #endif
 }
 
 // MARK: - Device identity
@@ -230,9 +254,8 @@ final class DeviceIdentity: Sendable {
     }
 
     private static func randomId() -> String {
-        var d = Data(count: 16)
-        d.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        return B64U.encode(d)
+        var random = SystemRandomNumberGenerator()   // cryptographically secure on every platform we build for
+        return B64U.encode(Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &random) }))
     }
 
     /// Raw Ed25519 public key, b64u.
@@ -271,6 +294,8 @@ enum Ed25519 {
     static var name: String {
         #if canImport(UIKit) && !os(macOS)
         return UIDevice.current.name
+        #elseif os(Android)
+        return "Android"   // the app passes the device's name
         #else
         return Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         #endif

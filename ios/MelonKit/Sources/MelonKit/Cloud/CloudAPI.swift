@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A refusal or failure from Melon Cloud.
 struct CloudError: Error, LocalizedError, Sendable {
@@ -49,7 +52,9 @@ actor CloudAPI {
         let c = configuration ?? URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
         c.httpShouldSetCookies = false
+        #if canImport(Darwin)
         c.waitsForConnectivity = false
+        #endif
         urlSession = URLSession(configuration: c)
         tokens = store.codable(CloudTokens.self, "cloud-session")
     }

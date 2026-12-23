@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 // The recovery key `R` (32 bytes) shown as 24 BIP-39 English words: 256 bits of entropy + an 8-bit checksum (the first

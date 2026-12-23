@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 // Vault v1 (docs/SYNC-E2E.md): the account keyring, record encryption, opaque record ids, device and recovery envelopes,

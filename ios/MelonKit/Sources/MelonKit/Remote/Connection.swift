@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 
 /// A raw stream frame for one PTY, numbered in arrival order so a re-attach can drop what its scrollback already holds.
@@ -948,7 +951,7 @@ actor ConnectionCore {
     var generationForTesting: Int { generation }
 
     /// Tests: drop the socket as a network failure would.
-    func dropLinkForTesting() { link?.socket.task.cancel(with: .abnormalClosure, reason: nil) }
+    func dropLinkForTesting() { link?.socket.task.shut(code: 1006, reason: nil) }
 
     func close() async {
         closed = true

@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 // Noise Protocol Framework (revision 34), `Noise_XX_25519_ChaChaPoly_SHA256`: the authenticated key exchange under every

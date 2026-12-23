@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// A Space's colors, worked out the way the Mac app does it (macos/Sources/Melon/UI/Theme.swift and ChromeLook.swift), so a
 /// Space looks like itself on the phone. Pure math on sRGB values, no UIKit/AppKit.
@@ -137,6 +139,7 @@ public enum SpaceColors {
                            cool: far(sat, 0.7).map { capped($0, 0.2) } ?? capped(make(-0.09, sat * 0.95, 0.46), 0.1))
     }
 
+    #if canImport(CoreGraphics)
     /// The Mac's gradient bitmap, pixel for pixel: three soft radial blobs over the base, 240×150, stretched over the
     /// surface. Rows run top-down in the returned image (the Mac draws with CG's bottom-left origin; so does this).
     public static func meshImage(_ hex: String?, hex2: String? = nil, light: Bool) -> CGImage? {
@@ -172,6 +175,10 @@ public enum SpaceColors {
         } }
         return RGB(r / Double(n) / 255, g / Double(n) / 255, b / Double(n) / 255)
     }
+    #else
+    /// No bitmap without CoreGraphics (Android draws `meshPalette` itself); the accent stands in for the average.
+    public static func meshAverage(_ hex: String?, hex2: String? = nil, light: Bool) -> RGB { frame(accent(hex), light: light) }
+    #endif
 
     /// The start page's accent (its focus ring, `StartPage.palette(…).ring` on the Mac): the Space's hue, lifted so it
     /// reads on the frame whatever the stored color's own brightness.

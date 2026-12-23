@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Observation
 
 /// How the thread client talks to a Core: which errors are worth retrying, which mean "this Core is older".

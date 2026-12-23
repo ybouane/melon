@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import Testing
 @testable import MelonKit
@@ -6,9 +10,7 @@ import Testing
 // Noise XX and HPKE against the published vectors the Node reference is checked against (core/test/fixtures), plus the
 // identity helpers against values printed by core/src/secure/session.ts (`node --import tsx -e …` in core/).
 
-private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("core/test/fixtures")
+private let fixtures = testRepo.appendingPathComponent("core/test/fixtures")
 
 private func hex(_ s: String) -> Data {
     var d = Data(capacity: s.count / 2)

@@ -1,0 +1,2 @@
+# Written by Android cross builds (MELON_ANDROID=1), which resolve swift-crypto.
+Package.resolved

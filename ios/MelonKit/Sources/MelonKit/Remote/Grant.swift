@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 /// An access grant delivered through Melon Cloud (docs/REMOTE-PROTOCOL.md §8): the owner device authorized this device's

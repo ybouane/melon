@@ -1,6 +1,8 @@
 import Foundation
 import MelonVault
+#if canImport(Network)
 import Network
+#endif
 
 /// Connections to the Melon Servers that run synced Spaces: QR / link pairing, sealed access grants through Melon Cloud,
 /// one shared link per server, statuses for the UI, lease discovery, and reconnects on network changes and foregrounding.

@@ -28,8 +28,7 @@ private struct Fixture: Decodable {
 }
 
 private let fixture: Fixture = {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/space-colors.json")
+    let url = testFixtures.appendingPathComponent("space-colors.json")
     return try! JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
 }()
 
@@ -108,6 +107,7 @@ private func paletteIsBoundary(_ k: Fixture.Case) -> Bool {
     #expect(boundary <= 4)
 }
 
+#if canImport(CoreGraphics)
 @Test func gradientBitmapMatchesTheMac() throws {
     for k in fixture.cases {
         guard let samples = k.meshPixels, !paletteIsBoundary(k) else { continue }
@@ -122,6 +122,7 @@ private func paletteIsBoundary(_ k: Fixture.Case) -> Bool {
         }
     }
 }
+#endif
 
 @Test func grainIsTheMacsTile() {
     let bytes = SpaceColors.grainBytes(fixture.grain.size)

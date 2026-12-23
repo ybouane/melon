@@ -1,7 +1,13 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import MelonVault
+#if canImport(os)
 import os
+#endif
 
 /// The phone's side of vault v1 (docs/SYNC-E2E.md §4–5): keeps the account keyring in the Keychain, decides after
 /// sign-in and on every sync whether this phone creates the vault, opens its envelope, or asks another device for the

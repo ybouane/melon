@@ -6,8 +6,7 @@ import Testing
 // folders), Today. The fixture is what the Mac pushes for an Arc import (written by the Mac's SidebarOrderTests).
 
 private func fixture() throws -> (records: [String: JSON], arcIds: [String: String]) {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/imported-sidebar-records.json")
+    let url = testFixtures.appendingPathComponent("imported-sidebar-records.json")
     struct Doc: Decodable { var records: [String: JSON]; var arcIds: [String: String] }
     let doc = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: url))
     return (doc.records, doc.arcIds)
@@ -89,8 +88,7 @@ private func lines(_ rows: [SpaceSidebar.Row], _ name: (String) -> String, depth
 /// Favorites after a drag on the Mac and a tie between two devices (the Mac's FavoritesOrderTests writes the fixture with
 /// the order the Mac shows): the phone shows the same, ties by id.
 @Test func favoritesShowInTheMacsOrderOnThePhone() throws {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/favorites-order-records.json")
+    let url = testFixtures.appendingPathComponent("favorites-order-records.json")
     struct Doc: Decodable { var records: [String: JSON]; var favorites: [String]; var today: [String] }
     let doc = try JSONDecoder().decode(Doc.self, from: Data(contentsOf: url))
     let snap = SyncMapper.build(records: doc.records, shares: [:])

@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 
 // What only a key holder can write (docs/SYNC-E2E.md §4a), and what a device remembers of the key it held. The Swift

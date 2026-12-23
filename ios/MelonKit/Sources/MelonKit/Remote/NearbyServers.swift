@@ -1,6 +1,12 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
+#if canImport(Network)
 import Network
+#endif
 
 /// Melon Servers on the local network (Bonjour `_melon._tcp`, advertised on the server's direct port). A server's TXT
 /// record carries `v=1` and `sid` = the first 16 hex characters of SHA-256("melon-bonjour/1\n" + serverId): enough for a
@@ -23,6 +29,7 @@ enum NearbyServers {
     }
 }
 
+#if canImport(Network)
 /// Browses `_melon._tcp` while running and resolves each advertised server it is looking for to an address and port.
 /// `onChange` gets the routes found per advertised `sid`. Denied local-network access just finds nothing (the browser
 /// waits; nothing retries in a loop).
@@ -154,3 +161,14 @@ final class NearbyBrowser {
         onChange?(out)
     }
 }
+#else
+/// No Bonjour here yet: Android's discovery (NsdManager) will feed `onChange`.
+@MainActor
+final class NearbyBrowser {
+    var wanted: Set<String> = []
+    var onChange: (([String: [Route]]) -> Void)?
+    private(set) var isRunning = false
+    func start() {}
+    func stop() {}
+}
+#endif

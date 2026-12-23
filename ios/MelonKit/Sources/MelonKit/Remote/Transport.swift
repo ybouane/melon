@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 
 // The v2 transport (docs/REMOTE-PROTOCOL.md §2): one WebSocket to `<base>/v2/connect`, subprotocol `melon.v2`, over
@@ -23,19 +26,20 @@ enum Transport {
 
     /// An open WebSocket and the URLSession that owns it (invalidate the session when the socket is done).
     final class Socket: @unchecked Sendable {
-        let task: URLSessionWebSocketTask
-        let session: URLSession
+        let task: any MelonSocket
+        /// Nil for a platform's own socket (`MelonPlatform.socketOpener`).
+        let session: URLSession?
         let route: Route
 
-        init(task: URLSessionWebSocketTask, session: URLSession, route: Route) {
+        init(task: any MelonSocket, session: URLSession?, route: Route) {
             self.task = task
             self.session = session
             self.route = route
         }
 
         func discard() {
-            task.cancel(with: .goingAway, reason: nil)
-            session.finishTasksAndInvalidate()
+            task.shut(code: 1001, reason: nil)
+            session?.finishTasksAndInvalidate()
         }
     }
 
@@ -67,10 +71,15 @@ enum Transport {
     /// Open one route's WebSocket within `timeout` (cancellable).
     static func open(_ route: Route, timeout: Duration) async throws -> Socket {
         guard let url = connectURL(route.url) else { throw MelonKitError.protocolError("Not a server address: \(route.url)") }
+        if let opener = MelonPlatform.socketOpener {
+            return Socket(task: try await opener(url, [MelonSecure.wsSubprotocol], timeout), session: nil, route: route)
+        }
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = Double(timeout.components.seconds) + 1
         config.httpShouldSetCookies = false
+        #if canImport(Darwin)
         config.waitsForConnectivity = false
+        #endif
         config.urlCache = nil
         let delegate = OpenDelegate()
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
@@ -231,7 +240,9 @@ enum Transport {
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         config.timeoutIntervalForRequest = seconds
         config.timeoutIntervalForResource = seconds
+        #if canImport(Darwin)
         config.waitsForConnectivity = false
+        #endif
         config.httpShouldSetCookies = false
         config.urlCache = nil
         let session = URLSession(configuration: config)

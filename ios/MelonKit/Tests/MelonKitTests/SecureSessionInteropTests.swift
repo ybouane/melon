@@ -1,5 +1,12 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 import struct MelonVault.Keyring
 import enum MelonVault.Vault
@@ -144,7 +151,7 @@ struct SecureSessionInteropTests {
 
         // 200 KB, fragmented into 4 Noise messages each way, echoed byte for byte.
         var big = Data(count: 200 * 1024)
-        big.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        big = Data((0..<big.count).map { _ in UInt8.random(in: .min ... .max) })
         await ch.send(type: .rpc, channel: 7, body: big)
         let echoed = try await next(&it)
         #expect(echoed.type == .rpc && echoed.channel == 7)

@@ -1,4 +1,8 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import MelonVault
 import Synchronization
@@ -181,8 +185,8 @@ public struct SecureIdentity: Sendable {
 
     /// A fresh device identity (keys and device ID chosen once; persist the raw representations).
     public static func generateDevice(name: String, platform: String) -> SecureIdentity {
-        var id = Data(count: 16)
-        id.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        var random = SystemRandomNumberGenerator()
+        let id = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &random) })
         return SecureIdentity(role: .device, id: B64U.encode(id), signing: .init(), noiseStatic: .init(), encryption: .init(),
                               name: name, platform: platform)
     }
@@ -304,7 +308,7 @@ public actor SecureChannel {
     public let options: Options
 
     private let continuation: AsyncStream<Frame>.Continuation
-    private let task: URLSessionWebSocketTask
+    private let task: any MelonSocket
     private let tx: CipherState
     private let rx: CipherState
     private var sentSinceRekey = 0
@@ -331,7 +335,7 @@ public actor SecureChannel {
     public private(set) var lastRttMs: Double?
     public private(set) var smoothedRttMs: Double?
 
-    init(task: URLSessionWebSocketTask, send: CipherState, recv: CipherState, sessionHash: Data, options: Options) {
+    init(task: any MelonSocket, send: CipherState, recv: CipherState, sessionHash: Data, options: Options) {
         self.task = task
         tx = send
         rx = recv
@@ -423,9 +427,9 @@ public actor SecureChannel {
     private func wire(_ ct: Data, then: (@Sendable () -> Void)? = nil) {
         outstanding += ct.count
         let n = ct.count
-        task.send(.data(ct)) { [weak self] err in
+        task.enqueue(ct) { [weak self] failed in
             then?()
-            Task { await self?.sent(n, failed: err != nil) }
+            Task { await self?.sent(n, failed: failed) }
         }
     }
 
@@ -440,8 +444,8 @@ public actor SecureChannel {
         closing = true
         let wsCode = code < 1000 || code > 4999 ? 1000 : code
         let task = self.task
-        let r = Data(String(reason.prefix(120)).utf8)
-        let cancel: @Sendable () -> Void = { task.cancel(with: .init(rawValue: wsCode) ?? .normalClosure, reason: r) }
+        let r = String(reason.prefix(120))
+        let cancel: @Sendable () -> Void = { task.shut(code: wsCode, reason: r) }
         var farewell: Data?
         if outstanding <= options.maxBuffered {
             let msg: JSON = ["t": "close", "code": .number(Double(code)), "reason": .string(reason)]
@@ -458,14 +462,12 @@ public actor SecureChannel {
     private func receiveLoop() async {
         while !closed {
             do {
-                switch try await task.receive() {
+                switch try await task.receiveMessage() {
                 case .data(let d): onWire(d, binary: true)
-                case .string: onWire(Data(), binary: false)
-                @unknown default: onWire(Data(), binary: false)
+                case .text: onWire(Data(), binary: false)
                 }
             } catch {
-                let code = task.closeCode == .invalid ? 1006 : task.closeCode.rawValue
-                finish(code: code, reason: task.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? "connection closed")
+                finish(code: task.closedCode ?? 1006, reason: task.closedReason ?? "connection closed")
                 return
             }
         }
@@ -577,7 +579,7 @@ public actor SecureChannel {
             waiter = nil
             w.cont.resume(throwing: Self.closeError((code, reason)))
         }
-        if cancelSocket && !closing { task.cancel(with: .goingAway, reason: nil) }
+        if cancelSocket && !closing { task.shut(code: 1001, reason: nil) }
         continuation.finish()
     }
 }
@@ -646,7 +648,7 @@ private final class TimeoutFlag: Sendable {
 extension MelonSecure {
     /// Runs the initiator side over `task` (resumed here if needed; it should be opened with subprotocol `melon.v2`).
     /// The checks and error codes are session.ts `clientHandshake`'s; on any failure the socket is closed.
-    public static func clientHandshake(task: URLSessionWebSocketTask, identity: SecureIdentity, serverId: String,
+    public static func clientHandshake(task: any MelonSocket, identity: SecureIdentity, serverId: String,
                                        pinnedEdPub: String? = nil, app: String, invite: SecureInvite? = nil,
                                        account: SecureAccountProof? = nil, resume: JSON? = nil, timeout: Duration = .seconds(15),
                                        options: SecureChannel.Options = .init()) async throws -> ClientSession {
@@ -659,16 +661,15 @@ extension MelonSecure {
             // Never leave a half-open socket behind a refused server: close it so neither side waits out a timeout.
             let code = (error as? SecureSessionError)?.code ?? "handshake"
             if let channel { await channel.close(code: 4400, reason: code) }
-            task.cancel(with: .init(rawValue: 4400) ?? .protocolError, reason: Data(code.utf8))
+            task.shut(code: 4400, reason: code)
             throw error
         }
     }
 
-    private static func clientHandshakeInner(task: URLSessionWebSocketTask, identity: SecureIdentity, serverId: String,
+    private static func clientHandshakeInner(task: any MelonSocket, identity: SecureIdentity, serverId: String,
                                              pinnedEdPub: String?, app: String, invite: SecureInvite?, account: SecureAccountProof?, resume: JSON?,
                                              timeout: Duration, options: SecureChannel.Options,
                                              channelOut: inout SecureChannel?) async throws -> ClientSession {
-        if task.state == .suspended { task.resume() }
         let hs = XXHandshake(initiator: true, staticKey: identity.noiseStatic, prologue: prologue(serverId: serverId))
         let m1: JSON = ["v": [.number(Double(protocolVersion))], "app": .string(app)]
         try await sendWS(task, try hs.writeMessage(Data(canonicalJSON(m1).utf8)))
@@ -750,26 +751,24 @@ extension MelonSecure {
         return pk.isValidSignature(sig, for: message)
     }
 
-    private static func sendWS(_ task: URLSessionWebSocketTask, _ data: Data) async throws {
-        do { try await task.send(.data(data)) } catch {
-            throw SecureSessionError.closed(code: 1006, reason: "connection closed during handshake")
-        }
+    private static func sendWS(_ task: any MelonSocket, _ data: Data) async throws {
+        let failed = await withCheckedContinuation { c in task.enqueue(data) { c.resume(returning: $0) } }
+        if failed { throw SecureSessionError.closed(code: 1006, reason: "connection closed during handshake") }
     }
 
     /// The next WebSocket message (handshake only). On timeout the socket is cancelled, which ends the pending receive.
-    private static func receiveWS(_ task: URLSessionWebSocketTask, timeout: Duration) async throws -> Data {
+    private static func receiveWS(_ task: any MelonSocket, timeout: Duration) async throws -> Data {
         let flag = TimeoutFlag()
         let timer = Task {
             try await Task.sleep(for: timeout)
             flag.fired.withLock { $0 = true }
-            task.cancel(with: .init(rawValue: 4408) ?? .goingAway, reason: nil)
+            task.shut(code: 4408, reason: nil)
         }
         defer { timer.cancel() }
-        let msg: URLSessionWebSocketTask.Message
-        do { msg = try await task.receive() } catch {
+        let msg: MelonSocketMessage
+        do { msg = try await task.receiveMessage() } catch {
             if flag.fired.withLock({ $0 }) { throw SecureSessionError.timeout }
-            throw SecureSessionError.closed(code: task.closeCode == .invalid ? 1006 : task.closeCode.rawValue,
-                                            reason: "connection closed during handshake")
+            throw SecureSessionError.closed(code: task.closedCode ?? 1006, reason: "connection closed during handshake")
         }
         guard case .data(let d) = msg else { throw TextFrameDuringHandshake() }
         return d
