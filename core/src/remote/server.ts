@@ -86,30 +86,38 @@ export interface RemoteServer {
 }
 
 const isLoopback = (h: string): boolean => h === "127.0.0.1" || h === "::1" || h === "localhost" || h === "::ffff:127.0.0.1";
-const EVENT_SCOPE: Record<string, Scope | null> = {
-  "agent.event": "agents",
-  "agent.updated": "agents",
-  "agent.thread": "agents",
-  "agent.live": "agents",
-  "agent.commandOutput": "agents",
-  "agent.shell": "agents",
-  "agent.resync": "agents",
-  "agent.draft": "agents",
-  "agent.defaults": "agents",
-  "fs.changed": "fs",
-  "git.changed": "git",
-  "lsp.diagnostics": "lsp",
-  "lsp.status": "lsp",
-  "pty.status": "pty",
-  "pty.exited": "pty",
-  "pty.resized": "pty",
-  "notes.changed": "notes",
-  "task.updated": "tasks",
-  "pairing.request": "devices",
-  "pairing.resolved": "devices",
-};
-/** Events that never leave the machine (they describe this Core's own client side or its secrets). */
-const LOCAL_ONLY_EVENTS = /^(remote\.status|ssh\.|remote\.environment|privacy\.|notes\.update$)/;
+/**
+ * The only events that leave this machine, each with the permission a device needs for it (null: any paired device).
+ * An event that isn't listed is never sent or kept for replay: most describe this computer's own side, and some carry
+ * its secrets (`cloud.remote` holds synced passwords, opened for the shell).
+ */
+const EVENT_SCOPE: ReadonlyMap<string, Scope | null> = new Map<string, Scope | null>([
+  ["agent.event", "agents"],
+  ["agent.updated", "agents"],
+  ["agent.thread", "agents"],
+  ["agent.live", "agents"],
+  ["agent.commandOutput", "agents"],
+  ["agent.shell", "agents"],
+  ["agent.resync", "agents"],
+  ["agent.draft", "agents"],
+  ["agent.defaults", "agents"],
+  ["agent.sessionsChanged", "agents"],
+  ["fs.changed", "fs"],
+  ["git.changed", "git"],
+  ["lsp.diagnostics", "lsp"],
+  ["lsp.status", "lsp"],
+  ["pty.status", "pty"],
+  ["pty.exited", "pty"],
+  ["pty.resized", "pty"],
+  ["notes.changed", "notes"],
+  ["task.updated", "tasks"],
+  ["pairing.request", "devices"],
+  ["pairing.resolved", "devices"],
+  ["space.updated", null],
+  ["space.removed", null],
+  ["notify", null],
+  ["remote.server", null],
+]);
 /** Events that belong to no Space and are fine for a Space-restricted device. */
 const SPACELESS_EVENTS: ReadonlySet<string> = new Set(["agent.defaults"]);
 const RING = 20_000;
@@ -193,8 +201,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
 
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
   const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
-    if (LOCAL_ONLY_EVENTS.test(event)) return false;
-    const need = EVENT_SCOPE[event];
+    const need = EVENT_SCOPE.get(event);
+    if (need === undefined) return false;
     if (need && !hasScope(c, need)) return false;
     if (!c.device.spaces) return true;
     // Space-less but harmless for any device that may use agents (model ids and effort levels).
@@ -214,6 +222,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     };
   };
   const unsubBus = o.ctx.bus.subscribe((event, payload) => {
+    if (!EVENT_SCOPE.has(event)) return; // stays on this machine: no sequence number, nothing to replay
     // An event too big for one message would close every session it goes to (4413): it's left out (before it takes a
     // sequence number, so no replay resends it), and said.
     const body = JSON.stringify(payload ?? null);

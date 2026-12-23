@@ -1,3 +1,4 @@
+import { authorizeSpaceCall } from "../src/remote/spaceScope.js";
 /**
  * Melon Mobile: Space-restricted devices. A device paired through `remote.grantSpaceAccess` only sees and touches
  * the Spaces on its device row: RPCs, listings, paths, events, replay and PTY streams are all confined; revoking a
@@ -249,17 +250,22 @@ test("events, replay and PTY streams reach a restricted socket only for its Spac
       ctx.bus.emit("activity.updated", { snapshot: {} as never });
       ctx.bus.emit("notify", { level: "info", title: "B news", spaceId: B.id });
       ctx.bus.emit("space.updated", { space: B });
+      // This computer's own side: passwords for its shell, its account state, its local MCP bridges.
+      ctx.bus.emit("cloud.remote" as never, { changes: [{ collection: "passwords", data: { password: "hunter2" } }] } as never);
+      ctx.bus.emit("cloud.status" as never, {} as never);
+      ctx.bus.emit("agentMcp.pairing" as never, { code: "123456" } as never);
     };
     emitAll();
     ctx.streamOut({ t: "stream.data", streamId: "pty-b2", data: "B output" });
     ctx.streamOut({ t: "stream.data", streamId: "pty-a2", data: "A output" });
-    await until(() => u.streams.length >= 2 && u.events.length >= 8, 3000, "unrestricted delivery");
+    await until(() => u.streams.length >= 2 && u.events.length >= 7, 3000, "unrestricted delivery");
     await sleep(100);
     assert.deepEqual(r.streams, ["pty-a2"], "restricted socket sees only its Space's terminal");
     assert.deepEqual(u.streams, ["pty-b2", "pty-a2"], "unrestricted sees every terminal (as before)");
     const seen = r.events.map((e) => `${e.event}:${e.payload.spaceId ?? e.payload.runId ?? ""}`);
     assert.deepEqual(seen, [`fs.changed:${A.id}`, "agent.event:run-a2"]);
-    assert.ok(u.events.some((e) => e.event === "activity.updated"));
+    const kept = /^(activity|cloud|agentMcp)\./;
+    assert.deepEqual(u.events.filter((e) => kept.test(e.event)), [], "events that aren't listed stay on this computer");
     assert.ok(u.events.some((e) => e.event === "agent.event" && e.payload.runId === "run-b2"));
 
     // Client → terminal bytes for another Space's terminal are dropped.
@@ -393,5 +399,25 @@ test("live thread events reach a restricted device subscribed to a conversation 
     r.c.close();
     ctx.runtime.agentRuns.delete("thr-a3");
     ctx.runtime.agentRuns.delete("thr-b3");
+  }
+});
+
+test("a conversation call naming two different conversations, or another Space, is refused", async () => {
+  ctx.runtime.agentRuns.set("run-a9", fakeRun("run-a9", A));
+  ctx.runtime.agentRuns.set("run-b9", fakeRun("run-b9", B));
+  const check = (method: string, params: unknown) => authorizeSpaceCall(ctx, [A.id], method, params, ["agents"]);
+  const denied = (e: unknown) => (e as { code?: string }).code === "permission_denied";
+  try {
+    await check("agents.sendMessage", { runId: "run-a9" });
+    await check("agents.sendMessage", { runId: "run-a9", threadId: "run-a9" });
+    await assert.rejects(check("agents.sendMessage", { threadId: "run-a9", runId: "run-b9" }), denied);
+    await assert.rejects(check("agents.history", { threadId: "run-a9", runId: "run-b9" }), denied);
+    await assert.rejects(check("agents.setPermission", { runId: "run-b9", threadId: "run-a9" }), denied);
+    await assert.rejects(check("agents.sendMessage", { runId: "run-a9", spaceId: B.id }), denied);
+    await assert.rejects(check("agents.importSession", { threadId: "run-a9" }), denied);
+    await assert.rejects(check("agents.sendMessage", { runId: "run-b9" }), denied);
+  } finally {
+    ctx.runtime.agentRuns.delete("run-a9");
+    ctx.runtime.agentRuns.delete("run-b9");
   }
 });
