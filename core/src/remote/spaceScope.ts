@@ -44,6 +44,8 @@ export const SPACE_PATCH_ALLOW = new Set(["name", "icon", "accent", "accent2", "
 const SPACE_BY_ID = /^spaces\.(get|update|open|close|saveLayout)$/;
 /** Methods whose Space is the owning Space of the terminal `params.id`. */
 const PTY_BY_ID = /^pty\.(attach|resize|kill)$/;
+/** `agents.*` methods whose handler acts on `spaceId`: they need one, whatever else they carry. */
+const AGENTS_BY_SPACE = /^agents\.(start|nativeSessions|searchSessions|importSession|subscribeSpace|unsubscribeSpace|platforms|authStatus|providerAction|detectModels)$/;
 
 const denied = (method: string, why = "not allowed for this device"): RpcError =>
   new RpcError("permission_denied", `${method}: ${why}`);
@@ -213,8 +215,13 @@ export async function authorizeSpaceCall(
   if (SPACE_BY_ID.test(method)) spaceId = params?.id;
   else if (PTY_BY_ID.test(method)) spaceId = typeof params?.id === "string" ? ctx.runtime.ptySpaces.get(params.id) : undefined;
   else if (method.startsWith("agents.") && (params?.runId !== undefined || params?.threadId !== undefined)) {
-    const id = params.threadId ?? params.runId;
-    spaceId = typeof id === "string" ? runSpace(ctx, id) : undefined;
+    // Handlers read one of the two names, so both must be the same conversation, and a `spaceId` sent along must be
+    // allowed as well.
+    const ids = [params.threadId, params.runId].filter((x) => x !== undefined);
+    if (ids.some((x) => typeof x !== "string") || new Set(ids).size > 1) throw denied(method, "conflicting conversation ids");
+    spaceId = runSpace(ctx, ids[0] as string);
+    if (params.spaceId !== undefined && method !== "agents.move" && !allowed.includes(String(params.spaceId))) throw denied(method, "Space not shared with this device");
+    if (AGENTS_BY_SPACE.test(method) && typeof params.spaceId !== "string") throw denied(method, "no Space this device may use");
   }
   else spaceId = params?.spaceId;
   // A terminal id this server doesn't know (it exited, the server restarted): say so, not "forbidden".
