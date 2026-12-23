@@ -17,7 +17,7 @@ import {
 } from "@melon/types";
 import { RpcError } from "@melon/rpc-protocol";
 import type { Config } from "../config.js";
-import { logUnlessMissing } from "../log.js";
+import { logUnlessMissing, logWarn } from "../log.js";
 
 const isSpaceId = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_][\w.-]{0,127}$/.test(id);
 
@@ -239,23 +239,63 @@ export class SpaceStore {
     return join(this.config.profilesDir, "profiles.json");
   }
 
-  async listProfiles(): Promise<Profile[]> {
+  /** The profiles in `file`: null when there is no such file, "damaged" when it's there and isn't that. */
+  private async readProfiles(file: string): Promise<Profile[] | null | "damaged"> {
+    let raw: string;
     try {
-      return JSON.parse(await readFile(this.profilesIndex(), "utf8")) as Profile[];
+      raw = await readFile(file, "utf8");
     } catch (e) {
-      logUnlessMissing("spaces", "profiles.json unreadable", e);
-      return [];
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e; // not ours to read just now: neither empty nor damaged
     }
+    try {
+      const all = JSON.parse(raw) as Profile[];
+      if (Array.isArray(all) && all.every((p) => p && typeof p.id === "string")) return all;
+    } catch {
+      /* not JSON */
+    }
+    return "damaged";
+  }
+
+  /** The named profiles, from the copy of the last list when the file is damaged. */
+  async listProfiles(): Promise<Profile[]> {
+    const main = await this.readProfiles(this.profilesIndex());
+    if (main !== "damaged" && main !== null) return main;
+    const copy = await this.readProfiles(`${this.profilesIndex()}.bak`);
+    if (main === "damaged") logWarn("spaces", `profiles.json is damaged${Array.isArray(copy) ? ": using its copy" : ""}`, "");
+    return Array.isArray(copy) ? copy : [];
+  }
+
+  /** Changes to the list, one after another: two at once each wrote the list without the other's change. */
+  private profileChanges: Promise<unknown> = Promise.resolve();
+  private changeProfiles<T>(change: (all: Profile[]) => Promise<{ list: Profile[] | null; result: T }>): Promise<T> {
+    const run = this.profileChanges.then(async () => {
+      const file = this.profilesIndex();
+      const was = await this.readProfiles(file);
+      const { list, result } = await change(await this.listProfiles());
+      if (!list) return result;
+      // What's in a damaged file may still be worth something: kept beside the new one.
+      if (was === "damaged") await rename(file, `${file}.damaged-${Date.now()}`);
+      const body = JSON.stringify(list, null, 2);
+      for (const to of [file, `${file}.bak`]) {
+        const tmp = `${to}.${randomUUID()}.tmp`;
+        await writeFile(tmp, body);
+        await rename(tmp, to);
+      }
+      return result;
+    });
+    this.profileChanges = run.catch(() => undefined);
+    return run;
   }
 
   /** Remove a named profile from the list (its web data stays on disk). Refused while a Space still uses it. */
   async deleteProfile(id: string): Promise<boolean> {
     if ((await this.listSpaces()).some((s) => (s.profileId as string) === id)) return false;
-    const all = await this.listProfiles();
-    const rest = all.filter((p) => (p.id as string) !== id);
-    if (rest.length === all.length) return false;
-    await writeFile(this.profilesIndex(), JSON.stringify(rest, null, 2));
-    return true;
+    return this.changeProfiles(async (all) => {
+      const rest = all.filter((p) => (p.id as string) !== id);
+      const found = rest.length !== all.length;
+      return { list: found ? rest : null, result: found };
+    });
   }
 
   async createProfile(name: string): Promise<Profile> {
@@ -267,9 +307,6 @@ export class SpaceStore {
       createdAt: Date.now(),
     };
     await mkdir(profile.partitionDir, { recursive: true });
-    const all = await this.listProfiles();
-    all.push(profile);
-    await writeFile(this.profilesIndex(), JSON.stringify(all, null, 2));
-    return profile;
+    return this.changeProfiles(async (all) => ({ list: [...all, profile], result: profile }));
   }
 }
