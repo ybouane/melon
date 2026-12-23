@@ -18,6 +18,8 @@ struct PairView: View {
 
     enum Phase: Equatable {
         case scanning, connecting
+        /// Opened from a link in another app or a web page: nothing is sent to that server before the person agrees.
+        case confirm(link: String)
         case waiting(words: String, fingerprint: String, expiresAt: Date?)
         case paired(String)
         case failed(String)
@@ -28,6 +30,10 @@ struct PairView: View {
             switch phase {
             case .scanning:
                 scanner
+            case .confirm(let link):
+                StateView(symbol: "link", title: "Pair with \(serverName.map { "“\($0)”" } ?? "This Server")?",
+                          message: "A link asked to pair this phone with a Melon Server. Continue only if you just made this link yourself.",
+                          actionTitle: "Pair") { pair(link) }
             case .connecting:
                 StateView(symbol: "lock.shield", title: "Connecting…", message: "Checking \(serverName ?? "the server")'s identity.", progress: true)
             case .waiting(let words, let fingerprint, let expiresAt):
@@ -45,7 +51,9 @@ struct PairView: View {
         .navigationTitle("Pair a Server")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
-            if let initialLink, !initialLink.isEmpty { pair(initialLink) }
+            guard phase == .scanning, let initialLink, !initialLink.isEmpty else { return }
+            serverName = (try? PairLink(initialLink))?.name
+            phase = .confirm(link: initialLink)
         }
         .onDisappear { task?.cancel() }
 
