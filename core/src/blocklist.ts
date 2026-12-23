@@ -62,12 +62,21 @@ export function parseBlocklist(text: string): string[] {
 async function fetchFeed(url: string, fetchImpl: typeof fetch): Promise<string> {
   const res = await fetchImpl(url, { signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (res.url && !res.url.startsWith("https:")) throw new Error("not over HTTPS");
   const text = await res.text();
   if (text.length > MAX_FEED_BYTES) throw new Error("feed too large");
   return text;
 }
 
-/** Download every feed and atomically rewrite `file`. Feeds that fail are skipped (the old list stays if all fail). */
+/**
+ * The feeds aren't signed by who makes them: what protects them is HTTPS, `NEVER_BLOCK`, and this. A list that suddenly
+ * loses most of its hosts (an error page, a takeover that lets bad sites through) or grows many times over (one that
+ * blocks the web) isn't taken. The worst a feed can do is block or not block a site: nothing in it is ever run.
+ */
+const plausible = (list: string[], last: string[]): boolean =>
+  list.length > 0 && (last.length < 1000 || (list.length > last.length / 3 && list.length < last.length * 5));
+
+/** Download every feed and atomically rewrite `file`. A feed that fails keeps its last list (the old file stays if all fail). */
 export async function refreshBlocklist(
   file: string,
   feeds: string[] = BLOCKLIST_FEEDS,
@@ -75,16 +84,30 @@ export async function refreshBlocklist(
 ): Promise<number> {
   const hosts = new Set<string>();
   let ok = 0;
-  for (const url of feeds) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  for (const [i, url] of feeds.entries()) {
+    // Each feed's last good list, for when it can't be had, or what comes isn't it.
+    const kept = `${file}.feed${i}`;
+    let last: string[] = [];
     try {
-      for (const h of parseBlocklist(await fetchFeed(url, fetchImpl))) hosts.add(h);
+      const [from, ...list] = fs.readFileSync(kept, "utf8").split("\n");
+      if (from === `# ${url}`) last = list.filter(Boolean);
+    } catch {
+      /* first run */
+    }
+    try {
+      const list = parseBlocklist(await fetchFeed(url, fetchImpl));
+      if (!plausible(list, last)) throw new Error(`${list.length} hosts after ${last.length}: not this feed's list`);
+      fs.writeFileSync(`${kept}.tmp`, `# ${url}\n${list.join("\n")}\n`, { mode: 0o600 });
+      fs.renameSync(`${kept}.tmp`, kept);
+      last = list;
       ok++;
     } catch (err) {
-      logWarn("blocklist", `feed failed (${url})`, err);
+      logWarn("blocklist", `feed failed (${url})${last.length ? "; its last list is kept" : ""}`, err);
     }
+    for (const h of last) hosts.add(h);
   }
   if (ok === 0) return 0;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(
     tmp,
