@@ -24,11 +24,7 @@
 #include "base/logging.h"
 #include "base/time/time.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
-#include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/navigation_throttle.h"
-#include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/common/content_switches.h"
-#include "url/origin.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/google_services.h"
 #include "melon/desktop_shell/shell/shell_view.h"
@@ -131,26 +127,6 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
 };
 
-// melon:// is Melon's own pages. A web page can't send itself or a popup there.
-class MelonSchemeThrottle : public content::NavigationThrottle {
- public:
-  using content::NavigationThrottle::NavigationThrottle;
-  ThrottleCheckResult WillStartRequest() override { return Check(); }
-  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
-  const char* GetNameForLogging() override { return "MelonSchemeThrottle"; }
-
- private:
-  ThrottleCheckResult Check() {
-    content::NavigationHandle* handle = navigation_handle();
-    if (handle->GetURL().SchemeIs("melon") && handle->IsRendererInitiated() &&
-        (!handle->GetInitiatorOrigin() ||
-         handle->GetInitiatorOrigin()->scheme() != "melon")) {
-      return CANCEL_AND_IGNORE;
-    }
-    return PROCEED;
-  }
-};
-
 // Chromium asks for its content decryption modules here: Widevine comes from an installed Google Chrome (Edge on Windows without it).
 class DesktopContentClient : public MelonContentClient {
  public:
@@ -165,12 +141,6 @@ class DesktopContentClient : public MelonContentClient {
 
 class DesktopBrowserClient : public MelonContentBrowserClient {
  public:
-  void CreateThrottlesForNavigation(
-      content::NavigationThrottleRegistry& registry) override {
-    MelonContentBrowserClient::CreateThrottlesForNavigation(registry);
-    registry.AddThrottle(std::make_unique<MelonSchemeThrottle>(registry));
-  }
-
   std::unique_ptr<content::BrowserMainParts> CreateBrowserMainParts(
       bool is_integration_test) override {
     auto parts = MelonContentBrowserClient::CreateBrowserMainParts(

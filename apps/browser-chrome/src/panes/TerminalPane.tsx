@@ -29,6 +29,7 @@ declare global {
 import type { IDockviewPanelProps } from "dockview";
 import { useClient } from "@melon/client";
 import { useApp } from "../store.js";
+import { typedCommand } from "./terminalCommand.js";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { LineIcon } from "./gitIcons.js";
@@ -504,9 +505,10 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
               }),
             );
           });
-          // Don't re-run the launch command when the session is being REVIVED (its output is already in the restored
+          // Don't type the launch command again when the session is being REVIVED (its output is already in the restored
           // buffer), only on the very first open.
-          if (firstConnect && command && !restored) client.sendStream(created.id, command + "\n");
+          // Typed, never run: the address may have come from a link (see typedCommand).
+          if (firstConnect && command && !restored) client.sendStream(created.id, typedCommand(command));
           firstConnect = false;
           // A silent shell must not leave the connecting state up. A remote one gets longer: ssh can take a while.
           liveTimer = setTimeout(markLive, remote ? 15000 : 3000);

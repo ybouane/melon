@@ -18,8 +18,15 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "url/gurl.h"
+#include "url/origin.h"
 
 namespace melon {
+
+// Whether a page of `initiator` may send a tab, frame or window to `target`. melon:// is Melon's own pages (a terminal,
+// the file tools, the shell's app page), so only another melon:// page may. A sandboxed frame inside one is not: its
+// origin is opaque.
+bool PageMayOpen(const GURL& target, const std::optional<url::Origin>& initiator);
 
 class MelonContentBrowserClient : public ChromeContentBrowserClient {
  public:
@@ -40,6 +47,21 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
 
   // Chrome's throttles + Melon's local blocklist (the Safe Browsing replacement).
   void CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) override;
+
+  // A web page can't open Melon's own pages in a new tab or window either (window.open, target=_blank).
+  bool CanCreateWindow(content::RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source_origin,
+                       content::mojom::WindowContainerType container_type,
+                       const GURL& target_url,
+                       const content::Referrer& referrer,
+                       const std::string& frame_name,
+                       ui::mojom::WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool user_gesture,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override;
 
 #if BUILDFLAG(IS_MAC)
   // HTTP 401 auth: show a native username/password dialog (defined in melon_engine.mm so it can use

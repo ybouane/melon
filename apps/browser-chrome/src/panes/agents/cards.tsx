@@ -288,15 +288,15 @@ export function FailureCard({ text, failure, rowKey }: { text: string; failure: 
   else if (failure.action === "install" && pl?.managedInstall)
     fix = { label: "Install", run: () => own.run(pl.id, "install") };
   else if (failure.action === "signin" && pl?.authHint)
-    fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
+    fix = { label: "Sign In", title: `Puts ${pl.authHint} in a terminal: press Return to run it`, run: () => runInTerminal(pl.authHint!) };
   else if (failure.action === "install" && pl?.installHint)
     fix = {
       label: pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install",
-      title: `Runs ${pl.installHint}`,
+      title: `Puts ${pl.installHint} in a terminal: press Return to run it`,
       run: () => runInTerminal(installAndSignIn(pl)),
     };
   else if (failure.action === "update" && pl?.updateHint)
-    fix = { label: `Update ${pl.label}`, title: `Runs ${pl.updateHint}`, run: () => runInTerminal(pl.updateHint!) };
+    fix = { label: `Update ${pl.label}`, title: `Puts ${pl.updateHint} in a terminal: press Return to run it`, run: () => runInTerminal(pl.updateHint!) };
   else if (failure.action === "reconnect" && spaceId)
     fix = {
       label: "Reconnect",

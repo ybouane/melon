@@ -5,6 +5,8 @@
 #include "melon/embedder/melon_content_browser_client.h"
 
 #include "build/build_config.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "melon/embedder/melon_blocklist.h"
@@ -17,6 +19,33 @@
 #endif
 
 namespace melon {
+
+namespace {
+
+// Keeps web pages out of melon:// (see PageMayOpen): links, redirects, form posts, frames, and a popup opened blank and
+// then pointed there. Browser-started navigations (the shell opening a tool) have no page behind them and go through.
+class MelonSchemeThrottle : public content::NavigationThrottle {
+ public:
+  using content::NavigationThrottle::NavigationThrottle;
+  ThrottleCheckResult WillStartRequest() override { return Check(); }
+  ThrottleCheckResult WillRedirectRequest() override { return Check(); }
+  const char* GetNameForLogging() override { return "MelonSchemeThrottle"; }
+
+ private:
+  ThrottleCheckResult Check() {
+    content::NavigationHandle* handle = navigation_handle();
+    if (handle->IsRendererInitiated() && !PageMayOpen(handle->GetURL(), handle->GetInitiatorOrigin())) {
+      return CANCEL_AND_IGNORE;
+    }
+    return PROCEED;
+  }
+};
+
+}  // namespace
+
+bool PageMayOpen(const GURL& target, const std::optional<url::Origin>& initiator) {
+  return !target.SchemeIs(kMelonScheme) || (initiator && initiator->scheme() == kMelonScheme);
+}
 
 MelonContentBrowserClient::MelonContentBrowserClient() = default;
 MelonContentBrowserClient::~MelonContentBrowserClient() = default;
@@ -52,7 +81,29 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
 
 void MelonContentBrowserClient::CreateThrottlesForNavigation(content::NavigationThrottleRegistry& registry) {
   ChromeContentBrowserClient::CreateThrottlesForNavigation(registry);
+  registry.AddThrottle(std::make_unique<MelonSchemeThrottle>(registry));
   MaybeAddBlocklistThrottle(registry);
+}
+
+bool MelonContentBrowserClient::CanCreateWindow(content::RenderFrameHost* opener,
+                                                const GURL& opener_url,
+                                                const GURL& opener_top_level_frame_url,
+                                                const url::Origin& source_origin,
+                                                content::mojom::WindowContainerType container_type,
+                                                const GURL& target_url,
+                                                const content::Referrer& referrer,
+                                                const std::string& frame_name,
+                                                ui::mojom::WindowOpenDisposition disposition,
+                                                const blink::mojom::WindowFeatures& features,
+                                                bool user_gesture,
+                                                bool opener_suppressed,
+                                                bool* no_javascript_access) {
+  if (!PageMayOpen(target_url, source_origin)) {
+    return false;
+  }
+  return ChromeContentBrowserClient::CanCreateWindow(
+      opener, opener_url, opener_top_level_frame_url, source_origin, container_type, target_url, referrer, frame_name,
+      disposition, features, user_gesture, opener_suppressed, no_javascript_access);
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)

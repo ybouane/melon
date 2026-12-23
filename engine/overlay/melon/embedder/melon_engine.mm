@@ -1603,6 +1603,16 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
                  ? params.unfiltered_link_url.spec()
                  : params.link_url.spec();
   _srcURL = params.src_url.is_valid() ? params.src_url.spec() : std::string();
+  // The menu's "Open Link in…" items open the address themselves, with no page behind it: a web page's link to one of
+  // Melon's own pages is treated as no link at all.
+  const std::optional<url::Origin> page =
+      frame ? std::make_optional(frame->GetLastCommittedOrigin()) : std::nullopt;
+  if (!melon::PageMayOpen(GURL(_linkURL), page)) {
+    _linkURL.clear();
+  }
+  if (!melon::PageMayOpen(GURL(_srcURL), page)) {
+    _srcURL.clear();
+  }
   _pageURL = params.page_url.is_valid() ? params.page_url.spec() : std::string();
   _selectionText = params.selection_text;
   _suggestedFilename = params.suggested_filename;
@@ -4745,6 +4755,11 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       base::OnceCallback<void(content::NavigationHandle&)> navigation_handle_callback)
       override {
     if (!source || !params.url.is_valid()) {
+      return nullptr;
+    }
+    // A ⌘-click or middle-click on a melon:// link in a web page: the shell opens new tabs itself, so the navigation
+    // throttle never sees this one.
+    if (params.is_renderer_initiated && !PageMayOpen(params.url, params.initiator_origin)) {
       return nullptr;
     }
     // A NEW-tab/window navigation (our "Open Link in New Tab", "Open Image in New Tab", "Search the

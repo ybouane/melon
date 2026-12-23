@@ -3076,7 +3076,7 @@ function SetupCard(props: {
           {pl.installHint && (
             <button
               className="mln-btn mln-btn--primary"
-              title={pl.authHint ? `Runs ${pl.installHint}, then ${pl.authHint}` : `Runs ${pl.installHint}`}
+              title={pl.authHint ? `Puts ${pl.installHint}, then ${pl.authHint} in a terminal: press Return to run it` : `Puts ${pl.installHint} in a terminal: press Return to run it`}
               onClick={() => runInTerminal(installAndSignIn(pl))}
             >
               {pl.auth === "oauth" && pl.authHint ? "Install and Sign In" : "Install in Terminal"}
