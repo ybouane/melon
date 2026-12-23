@@ -166,6 +166,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const ring: { seq: number; event: string; payload: unknown }[] = [];
   const rpcLimiter = new RateLimiter(3000, 60_000);
   const conns = new Set<Conn>();
+  /** Every admitted session, from before its hello: a revocation reaches one that only forwards ports too. */
+  const sessions = new Set<Conn>();
   const pendingSockets = new Set<SecureChannel>();
   const denialNotices = new DenialThrottle();
 
@@ -375,6 +377,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
 
   function dropConn(c: Conn, reason: "revoked" | "access changed" | "shutdown"): void {
     conns.delete(c);
+    sessions.delete(c);
     if (reason === "revoked") sendApp(c, { t: "revoked", reason: "device revoked" });
     c.ch.close(reason === "revoked" ? 4401 : reason === "shutdown" ? 1001 : 4012, reason);
   }
@@ -383,11 +386,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   // its own access (narrowing account access) still gets the answer to that call. Every later call re-reads the row.
   const onRevoked = (rowId: string) =>
     setImmediate(() => {
-      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "revoked");
+      for (const c of sessions) if (c.device.rowId === rowId) dropConn(c, "revoked");
     });
   const onChanged = (rowId: string) => setImmediate(() => changedNow(rowId));
   const changedNow = (rowId: string) => {
-    for (const c of conns) {
+    for (const c of sessions) {
       if (c.device.rowId !== rowId) continue;
       const now = o.authority.current(rowId);
       if (!now) dropConn(c, "revoked");
@@ -398,14 +401,14 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   // Account access was re-keyed (a device left the account): account devices reconnect and prove the new key.
   const onReauth = (rowId: string) =>
     setImmediate(() => {
-      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "access changed");
+      for (const c of sessions) if (c.device.rowId === rowId) dropConn(c, "access changed");
     });
   o.authority.on("revoked", onRevoked);
   o.authority.on("changed", onChanged);
   o.authority.on("reauth", onReauth);
   // Belt and braces: a periodic re-check catches changes made by another process (the CLI) on the same database.
   const recheck = setInterval(() => {
-    for (const c of conns) {
+    for (const c of sessions) {
       const now = o.authority.current(c.device.rowId);
       if (!now) dropConn(c, "revoked");
     }
@@ -519,6 +522,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   }
 
   function attach(c: Conn): void {
+    sessions.add(c);
     let welcomed = false;
     const pending = new Map<number, AbortController>();
     c.ch.on("close", ({ code, reason }: { code?: number; reason?: string } = {}) => {
@@ -526,6 +530,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       // the close couldn't be sent, e.g. a full send queue).
       o.audit.write({ event: "session.closed", deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source, detail: `${code ?? ""} ${reason ?? ""}`.trim() });
       conns.delete(c);
+      sessions.delete(c);
       o.ctx.runtime.agentSubs.drop(subId(c));
       for (const a of pending.values()) a.abort();
       for (const s of c.forwards.values()) s.destroy();
@@ -616,6 +621,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const fail = (why: string) => c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ closed: { code: why } }));
     if (spec.kind !== "tcp") return fail("unsupported");
     const port = Number(spec.port);
+    const now = o.authority.current(c.device.rowId); // as it is now, like any call
+    if (!now) return dropConn(c, "revoked");
+    c.device = now;
     if (c.device.spaces || !hasScope(c, "ports")) return fail("permission_denied");
     if (!Number.isInteger(port) || port < 1 || port > 65535) return fail("invalid_params");
     // Never bridge back into this very server (a `ports` device must not reach anything trusting loopback through us).
@@ -675,7 +683,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       o.authority.off("reauth", onReauth);
       streamClosed = true;
       if (o.ctx.streamOut === ourStream) o.ctx.streamOut = prevStream;
-      for (const c of conns) dropConn(c, "shutdown");
+      for (const c of sessions) dropConn(c, "shutdown");
       for (const p of pendingSockets) p.close(1001, "shutdown");
       await new Promise<void>((res) => {
         wss.close();
