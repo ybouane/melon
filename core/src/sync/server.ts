@@ -1009,7 +1009,8 @@ function serveFramedConn(
   sock: Socket,
   serve: (method: string, url: string, headers: Record<string, string>, body: Buffer, w: RespWriter) => Promise<void>,
 ): void {
-  let acc = Buffer.alloc(0);
+  const parts: Buffer[] = []; // received and not used yet
+  let held = 0;
   let phase: "headlen" | "head" | "body" | "done" = "headlen";
   let headLen = 0;
   let bodyLen = 0;
@@ -1088,10 +1089,26 @@ function serveFramedConn(
     sock.destroy();
   };
   sock.on("data", (chunk: Buffer) => {
-    acc = Buffer.concat([acc, chunk]);
+    // Joined once there is enough for the next part, not on every chunk: that copied a large upload over and over (16 MB
+    // held every terminal and agent up for two seconds).
+    parts.push(chunk);
+    held += chunk.length;
+    const need = phase === "headlen" ? 4 : phase === "head" ? headLen : bodyLen;
+    if (phase === "done") {
+      parts.length = held = 0; // the request is in: nothing more is expected
+      return;
+    }
+    if (held < need) return;
+    let acc = parts.length === 1 ? parts[0]! : Buffer.concat(parts);
+    parts.length = 0;
+    // Whatever this pass doesn't use waits for the next chunk.
+    const keep = () => {
+      if (acc.length) parts.push(acc);
+      held = acc.length;
+    };
     for (;;) {
       if (phase === "headlen") {
-        if (acc.length < 4) return;
+        if (acc.length < 4) return keep();
         headLen = acc.readUInt32BE(0);
         if (headLen > 1024 * 1024) {
           sock.destroy();
@@ -1100,7 +1117,7 @@ function serveFramedConn(
         acc = acc.subarray(4);
         phase = "head";
       } else if (phase === "head") {
-        if (acc.length < headLen) return;
+        if (acc.length < headLen) return keep();
         try {
           head = JSON.parse(acc.subarray(0, headLen).toString("utf8"));
         } catch {
@@ -1117,7 +1134,7 @@ function serveFramedConn(
         }
         phase = "body";
       } else if (phase === "body") {
-        if (acc.length < bodyLen) return;
+        if (acc.length < bodyLen) return keep();
         const body = Buffer.from(acc.subarray(0, bodyLen));
         acc = acc.subarray(bodyLen);
         phase = "done";
