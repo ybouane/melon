@@ -96,8 +96,15 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       mkdirSync(scrollDir, { recursive: true });
       writeFileSync(sbPath(sid), sealText(ctx.config.home, recent(r.buf)), { mode: 0o600 });
     } catch (e) {
+      r.dirty = true;
       logWarn("pty", `could not persist scrollback for ${sid}`, e);
     }
+  };
+  /** A terminal ended: its output is on disk, so it needn't stay in memory (unless another took over its place, or it
+   *  couldn't be saved). */
+  const forget = (sid: string) => {
+    flush(sid);
+    if (!rings.get(sid)?.dirty && ![...terms.values()].some((t) => t.sid === sid)) rings.delete(sid);
   };
   /** The same while the Core runs, without holding it up: a busy terminal is saved twice a second. */
   const save = async (sid: string): Promise<void> => {
@@ -389,11 +396,11 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         p.onExit(({ exitCode }) => {
           session.alive = false;
           send();
-          if (sid) flush(sid);
           ctx.bus.emit("pty.exited", { spaceId, id, sid, exitCode });
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
           ctx.runtime.ptySpaces.delete(id);
+          if (sid) forget(sid);
         });
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
         // Hand back the prior scrollback so the view can paint history before the fresh shell runs (and a warm shell's
