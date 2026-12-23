@@ -4,11 +4,12 @@
  * returns NAMES only, never values; the agent layer reads the decrypted values directly from the store to
  * inject them as env into agent processes (local + remote).
  */
+import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { assertSecretName, deleteSecret, getSecret, listSecretNames, setSecret } from "../secrets-store.js";
 
-/** Melon's own keys and tokens (`melon.*`: device keys, the cloud session and account key) are never readable or writable over RPC. */
+/** Melon's own keys and tokens (`melon.*`: device keys, the cloud session and account key) are never read, written or deleted over RPC. */
 const internal = (name: unknown): boolean => typeof name === "string" && name.startsWith("melon.");
 
 export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
@@ -22,6 +23,7 @@ export const secretsModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
       setSecret(ctx.config.home, name, value);
     },
     "secrets.delete": ({ name }) => {
+      if (internal(name)) throw new RpcError("permission_denied", "Melon's own keys can't be deleted here");
       deleteSecret(ctx.config.home, name);
     },
   },
