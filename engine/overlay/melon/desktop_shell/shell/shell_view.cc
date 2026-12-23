@@ -686,6 +686,35 @@ class HoverBubble : public StatusBubbleViews {
   GURL url_;
 };
 
+// Loads a page whose renderer died once more. Once a minute at most: one that dies on every load is left as it is.
+void ReloadAfterCrash(content::WebContents* contents, base::TerminationStatus status, base::TimeTicks& last) {
+  if (status == base::TERMINATION_STATUS_NORMAL_TERMINATION || status == base::TERMINATION_STATUS_STILL_RUNNING ||
+      (!last.is_null() && base::TimeTicks::Now() - last < base::Minutes(1))) {
+    return;
+  }
+  last = base::TimeTicks::Now();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<content::WebContents> page) {
+                       if (page && page->IsCrashed()) {
+                         page->GetController().Reload(content::ReloadType::NORMAL, false);
+                       }
+                     },
+                     contents->GetWeakPtr()));
+}
+
+// The window's own page: without it the window is blank.
+class UIRevive : public content::WebContentsObserver {
+ public:
+  explicit UIRevive(content::WebContents* contents) : content::WebContentsObserver(contents) {}
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override {
+    ReloadAfterCrash(web_contents(), status, reloaded_);
+  }
+
+ private:
+  base::TimeTicks reloaded_;
+};
+
 class Page : public content::WebContentsObserver,
              public MediaStreamCaptureIndicator::Observer,
              public media_session::mojom::MediaSessionObserver {
@@ -876,22 +905,9 @@ class Page : public content::WebContentsObserver,
     }
     shell_->SendEvent(EventOf("page.session").Set("page", id_).Set("entries", std::move(entries)).Set("index", current - first));
   }
-  // The renderer died (crash, out of memory, killed). Melon's window has no "Aw, snap" page, so the page is loaded
-  // again, once a minute at most: one that dies on every load is left for the reload button.
+  // The renderer died (crash, out of memory, killed). Melon's window has no "Aw, snap" page.
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override {
-    if (status == base::TERMINATION_STATUS_NORMAL_TERMINATION || status == base::TERMINATION_STATUS_STILL_RUNNING ||
-        (!reloaded_after_crash_.is_null() && base::TimeTicks::Now() - reloaded_after_crash_ < base::Minutes(1))) {
-      return;
-    }
-    reloaded_after_crash_ = base::TimeTicks::Now();
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(
-                       [](base::WeakPtr<content::WebContents> contents) {
-                         if (contents && contents->IsCrashed()) {
-                           contents->GetController().Reload(content::ReloadType::NORMAL, false);
-                         }
-                       },
-                       web_contents()->GetWeakPtr()));
+    ReloadAfterCrash(web_contents(), status, reloaded_after_crash_);
   }
   void DidChangeVisibleSecurityState() override { SendState(); }
   void DidStartLoading() override { SendState(); }
@@ -1276,6 +1292,7 @@ void ShellView::Populate() {
   ui_ = AddChildView(std::make_unique<views::WebView>(profile_));
   ui_->SetWebContents(ui_contents_.get());
   ui_contents_->SetDelegate(UIContentsDelegate());
+  ui_revive_ = std::make_unique<UIRevive>(ui_contents_.get());
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
   ui_contents_->GetNativeView()->SetEventTargeter(

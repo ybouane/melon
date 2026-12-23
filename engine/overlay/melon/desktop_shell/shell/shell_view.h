@@ -67,6 +67,7 @@ inline constexpr int kGuideWidth = 920;
 inline constexpr int kGuideHeight = 640;
 
 class Page;
+class UIRevive;
 struct PeekOptions;
 
 // What a window is (macOS MainWindowController.Role): the first one, which keeps the session; another of the same
@@ -298,6 +299,7 @@ class ShellView : public views::View,
   std::optional<gfx::Rect> browser_bounds_;
   bool browser_maximized_ = false;
   std::unique_ptr<content::WebContents> ui_contents_;
+  std::unique_ptr<UIRevive> ui_revive_;
   raw_ptr<views::WebView> ui_ = nullptr;
   std::map<std::string, std::unique_ptr<Page>> pages_;
   std::string focused_page_;
