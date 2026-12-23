@@ -78,6 +78,7 @@ import { legacyThread } from "./agents/legacy.js";
 import { coreSpeaksV2, useThreadSubscription, v2command } from "./agents/useThread.js";
 import { BannerStack, ImportBar, QueueStrip, SubagentBar, ThreadNow, ownershipBanner, retryBanner, usageLimitBanner, type Banner } from "./agents/banners.js";
 import { TIMELINE_CSS } from "./agents/styles.js";
+import { TrustBanner } from "./TrustBanner.js";
 import type { DispatchMode, ThreadInfo } from "./agents/threadTypes.js";
 
 /** A v2 thread's usage in the shape the meters read. */
@@ -2381,6 +2382,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     <ProseCtx.Provider value={prose}>
     <div className="ag">
       <main className="ag-main">
+        <TrustBanner spaceId={spaceId} />
         {!creating && current && (
           <header className="mln-bar ag-head">
             {/* The tab's own header already names the session, so this bar is about its state. */}
@@ -3580,6 +3582,7 @@ ${folderChoiceCss}
 .ag-prose table{border-collapse:collapse;margin:0}
 .ag-prose .ag-table{max-width:100%;overflow-x:auto;margin:.5em 0}
 .ag-prose img{max-width:min(100%,30rem);max-height:30rem;border-radius:8px;cursor:zoom-in}
+.ag-loadimg{font:inherit;font-size:12px;padding:4px 10px;border:1px dashed var(--border);border-radius:8px;background:transparent;color:var(--text-muted);cursor:pointer}
 .ag-prose .ag-img--missing{display:inline-flex}
 .ag-pre{position:relative}
 .ag-codecopy{position:absolute;top:6px;right:6px;display:grid;place-items:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;color:var(--text-muted);background:var(--bg-raised);box-shadow:inset 0 0 0 .5px var(--border);opacity:0;transition:opacity .12s,color .12s,background-color .12s;cursor:default}.ag-codecopy:hover{color:var(--text)}.ag-codecopy.is-copied{opacity:1;color:var(--accent,#2f9e6a)}

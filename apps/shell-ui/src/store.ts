@@ -17,11 +17,23 @@ const CLOSED_KEY = "melon.shell.closed";
 type Session = { entries: SessionEntry[]; index: number };
 type Closed = { url: string; space: string; session?: Session };
 
+/** A saved value that doesn't read back is kept aside (`<key>.corrupt`), as the next save writes over it. */
+function setAside(key: string): void {
+  const raw = localStorage.getItem(key);
+  if (!raw) return;
+  try {
+    localStorage.setItem(`${key}.corrupt`, raw);
+  } catch {
+    // No room for a second copy.
+  }
+}
+
 function load<T>(key: string, fallback: T): T {
   if (WINDOW_ROLE !== "primary") return fallback;
   try {
     return (JSON.parse(localStorage.getItem(key) ?? "") as T) ?? fallback;
   } catch {
+    setAside(key);
     return fallback;
   }
 }
@@ -58,6 +70,7 @@ function restore(): TabsState {
   } catch {
     // Nothing saved yet, or not readable: start empty.
   }
+  if (WINDOW_ROLE === "primary") setAside(KEY);
   fresh = WINDOW_ROLE === "primary";
   return emptyTabs("");
 }

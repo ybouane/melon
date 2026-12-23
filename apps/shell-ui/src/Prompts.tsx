@@ -3,6 +3,7 @@ import { forwardRef, useCallback, useEffect, useRef, useState, type CSSPropertie
 import { Icon } from "./icons.js";
 import "./prompts.css";
 import { onLinux } from "./os";
+import { answerExtensionAsk, pendingExtensionAsks, SYNC_EXTENSION_EVENT, type SyncedExtensionAsk } from "./syncExtras.js";
 
 /**
  * The questions the engine and the browser ask in a card or an alert, as macOS asks them:
@@ -178,6 +179,13 @@ export function usePrompts(
   const [install, setInstall] = useState<{ page: string; text: string } | null>(null);
   const [asks, setAsks] = useState<Ask[]>([]);
   const [installError, setInstallError] = useState<string | null>(null);
+  // Extensions another device added: installed only once the person here says so.
+  const [synced, setSynced] = useState<SyncedExtensionAsk[]>(pendingExtensionAsks);
+  useEffect(() => {
+    const read = () => setSynced(pendingExtensionAsks());
+    window.addEventListener(SYNC_EXTENSION_EVENT, read);
+    return () => window.removeEventListener(SYNC_EXTENSION_EVENT, read);
+  }, []);
   useEffect(
     () =>
       host.listen((e) => {
@@ -231,7 +239,13 @@ export function usePrompts(
     host.send({ type: "extension.confirm.respond", request: ask.request, accept });
     setAsks((all) => all.filter((a) => a.request !== ask.request));
   };
-  const active = !!(offer || hung.length || notify || install || installError || ask || discard);
+  const fromSync = synced[0];
+  const answerSync = (accept: boolean) => {
+    if (!fromSync) return;
+    answerExtensionAsk(host, fromSync, accept);
+    setSynced(pendingExtensionAsks());
+  };
+  const active = !!(offer || hung.length || notify || install || installError || ask || fromSync || discard);
   return {
     active,
     checkNotifications(origin) {
@@ -303,6 +317,20 @@ export function usePrompts(
             buttons={[
               { label: ask.kind === "remove" ? "Remove" : "Add extension", run: () => answer(true) },
               { label: "Cancel", run: () => answer(false) },
+            ]}
+          />
+        );
+      if (fromSync)
+        return (
+          <AlertDialog
+            key={`${fromSync.profile}:${fromSync.id}`}
+            ref={ref}
+            careful
+            title={`Add “${fromSync.name}” to Melon?`}
+            message="It was added on another of your devices. Add it here only if you recognise it."
+            buttons={[
+              { label: "Add extension", run: () => answerSync(true) },
+              { label: "Don't Add", run: () => answerSync(false) },
             ]}
           />
         );

@@ -746,6 +746,21 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
               <span className="git-err__msg mln-scroll">{actionError?.message ?? statusError}</span>
             </span>
             <span className="git-err__actions">
+              {/* The Core's words for a repository that names its own programs (modules/gitSafe.ts). */}
+              {/Trust the folder/.test(actionError?.message ?? statusError ?? "") && spaceId && (
+                <button
+                  className="git-act"
+                  style={{ width: "auto", padding: "0 8px" }}
+                  onClick={() =>
+                    void client.call("trust.set", { spaceId, trusted: true }).then(
+                      () => (actionError?.retry ? actionError.retry() : refresh()),
+                      (e) => setStatusError(errorText(e)),
+                    )
+                  }
+                >
+                  Trust folder
+                </button>
+              )}
               <button
                 className="git-act"
                 title="Try again"

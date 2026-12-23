@@ -84,10 +84,12 @@ export function footerState(
 export function parseOsc7(data: string): string | null {
   const m = /^file:\/\/[^/]*(\/.*)$/.exec(data.trim());
   if (!m) return null;
+  // "/C:/…" is the drive's own "C:/…".
+  const drive = (p: string): string => p.replace(/^\/(?=[A-Za-z]:)/, "");
   try {
-    return decodeURIComponent(m[1]!);
+    return drive(decodeURIComponent(m[1]!));
   } catch {
-    return m[1]!;
+    return drive(m[1]!);
   }
 }
 
@@ -129,7 +131,8 @@ export function displayCwd(cwd: string, root: string | null): string {
 /** The Space-relative directory for the Files tool, or undefined outside the Space or at its root. */
 export function spaceRelative(path: string, root: string | null): string | undefined {
   if (!root || !isInside(path, root)) return undefined;
-  const rel = trimEnd(path).slice(trimEnd(root).length + 1);
+  const r = trimEnd(root);
+  const rel = trimEnd(path).slice(/[\\/]$/.test(r) ? r.length : r.length + 1);
   return rel || undefined;
 }
 
@@ -147,13 +150,20 @@ function normalize(path: string): string {
  * and anything inside the Space becomes Space-relative, which is what the editor expects.
  */
 export function resolveLinkPath(link: string, cwd: string | null, root: string | null): string {
-  const abs = link.startsWith("/") ? normalize(link) : cwd ? normalize(`${cwd}/${link}`) : normalize(link);
-  return (abs.startsWith("/") && spaceRelative(abs, root)) || abs;
+  // A Windows host: `C:\…` is absolute, and "\" separates folders too.
+  const windows = [link, cwd, root].some((p) => !!p && DRIVE.test(p));
+  const forward = (p: string): string => (windows ? p.replace(/\\/g, "/") : p);
+  const to = forward(link);
+  const absolute = to.startsWith("/") || DRIVE.test(to);
+  const abs = normalize(!absolute && cwd ? `${forward(cwd)}/${to}` : to);
+  return ((abs.startsWith("/") || DRIVE.test(abs)) && spaceRelative(abs, root ? forward(root) : null)) || abs;
 }
+const DRIVE = /^[A-Za-z]:[\\/]/;
 
 // file or file:line[:col]. Needs either a slash OR a trailing :line, so plain words and versions (1.2.3) don't match.
+// "\" and a drive letter count, for Windows.
 const FILE_RE =
-  /(?:\.{0,2}\/)?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z]\w{0,8}(?::\d+(?::\d+)?)?|[\w.-]+\.[A-Za-z]\w{0,8}:\d+(?::\d+)?/g;
+  /(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.-]+[\\/])+[\w.-]+\.[A-Za-z]\w{0,8}(?::\d+(?::\d+)?)?|(?:(?<![A-Za-z])[A-Za-z]:[\\/])?[\w.-]+\.[A-Za-z]\w{0,8}:\d+(?::\d+)?/g;
 const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 
 export interface FileLink {
@@ -172,7 +182,9 @@ export function findFileLinks(text: string): FileLink[] {
     const start = m.index ?? 0;
     const end = start + m[0].length;
     if (text[start - 1] === "@" || urls.some(([a, b]) => start < b && end > a)) continue;
-    const [path = "", line] = m[0].split(":");
+    const drive = /^[A-Za-z]:/.test(m[0]) ? 2 : 0;
+    const [rest = "", line] = m[0].slice(drive).split(":");
+    const path = m[0].slice(0, drive) + rest;
     links.push({ start, end, path, line: line ? Number(line) : undefined });
   }
   return links;

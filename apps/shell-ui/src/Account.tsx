@@ -30,14 +30,15 @@ export interface CloudStatus {
     outbox: number;
     pending: number;
     live: boolean;
+    heldDeletes?: number;
   };
 }
 interface VaultState {
-  phase: "off" | "checking" | "setup" | "waiting" | "declined" | "ready" | "failed";
+  phase: "off" | "checking" | "setup" | "waiting" | "declined" | "changed" | "ready" | "failed";
   holdsKey: boolean;
   myWords?: string | string[] | null;
   recoveryReminder?: boolean;
-  requests?: { deviceId: string; name: string; platform?: string; words?: string | string[] }[];
+  requests?: { deviceId: string; name: string; platform?: string; words?: string | string[]; unsigned?: boolean }[];
   failure?: string | null;
   notice?: string | null;
 }
@@ -434,6 +435,8 @@ export function Account({
           case "waiting":
           case "declined":
             return "Waiting for one of your devices to approve this computer";
+          case "changed":
+            return "Sync was reset on another device";
           case "failed":
             return "Sync is paused: this computer doesn't have your sync key";
           default:
@@ -480,6 +483,23 @@ export function Account({
               set={(on) => void call("cloud.sync.pause", { paused: !on })}
             />
           </Row>
+          {enabled && !!sync?.heldDeletes && (
+            <Row
+              icon="exclamationmark.triangle.fill"
+              iconColor={WARN}
+              title={`Another device deleted ${sync.heldDeletes} synced items`}
+              detail="Delete them here too, or keep them and put them back everywhere."
+            >
+              <span className="sd-buttons">
+                <SoftButton disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: false })}>
+                  Keep
+                </SoftButton>
+                <SoftButton destructive disabled={busy} onClick={() => void call("cloud.sync.heldDeletes", { apply: true })}>
+                  Delete
+                </SoftButton>
+              </span>
+            </Row>
+          )}
           {enabled && vault && (
             <VaultRows
               vault={vault}
@@ -655,7 +675,7 @@ function VaultRows({
             key={r.deviceId}
             icon={deviceGlyph(r.platform)}
             title={`${r.name} wants to sync`}
-            detail={r.words ? `Approve only if it shows ${spaced(r.words)}.` : undefined}
+            detail={r.words ? `Approve only if it shows ${spaced(r.words)}.${r.unsigned ? " It runs an older Melon that doesn't sign its key: update it first if you can." : ""}` : undefined}
           >
             <span className="sd-buttons">
               <SoftButton
@@ -677,6 +697,19 @@ function VaultRows({
           </Row>
         ))}
       </>
+    );
+  else if (phase === "changed")
+    rows = (
+      <Row
+        icon="exclamationmark.triangle.fill"
+        iconColor={WARN}
+        title="Sync was reset on another device"
+        detail="Your account has a new sync key. Nothing syncs from this computer until you use it. If you didn't reset sync, check your devices and your email first."
+      >
+        <SoftButton prominent tint={ACCENT} disabled={busy} onClick={() => void call("cloud.vault.acceptNewKey")}>
+          Use New Key
+        </SoftButton>
+      </Row>
     );
   else if (phase === "setup")
     rows = (

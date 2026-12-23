@@ -60,6 +60,14 @@ describe("paths", () => {
     expect(aboveRoot("/var/projects")).toBe("/var");
     expect(aboveRoot("/")).toBe(null);
     expect(aboveRoot("~")).toBe(null);
+    expect(aboveRoot("C:\\Users\\a\\proj")).toBe("C:/Users/a");
+    expect(aboveRoot("C:\\Users")).toBe("C:/");
+    expect(aboveRoot("C:\\")).toBe(null);
+    expect(aboveRoot("\\\\server\\share")).toBe(null);
+    expect(toSpacePath("C:/Users/a/proj/src/x.ts", "C:\\Users\\a\\proj")).toBe("src/x.ts");
+    expect(toSpacePath("C:/Users/a/proj", "C:\\Users\\a\\proj")).toBe(".");
+    expect(toSpacePath("C:/", "C:\\Users\\a\\proj")).toBe("C:/");
+    expect(toSpacePath("C:/Users/a", "C:\\Users\\a\\proj")).toBe("C:/Users/a");
   });
   it("tidies typed destinations", () => {
     expect(cleanRelPath("  ./a/b/ ")).toBe("a/b");

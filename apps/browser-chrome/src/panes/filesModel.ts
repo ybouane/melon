@@ -28,18 +28,23 @@ export const isInside = (p: string, dir: string): boolean =>
 /** Name a path the way the Files tool does: relative when it's inside the Space's folder (`root`, absolute), as given
  *  otherwise. Without a known root the path stays as it is. */
 export function toSpacePath(p: string, root: string | null | undefined): string {
-  const r = root?.replace(/\/+$/, "");
-  if (!r || !p.startsWith("/")) return p || ".";
-  const clean = p.length > 1 ? p.replace(/\/+$/, "") : p;
+  const r = root && forward(root).replace(/\/+$/, "");
+  const abs = forward(p);
+  if (!r || !isDiskPath(abs)) return p || ".";
+  const clean = abs.length > 1 ? abs.replace(/\/+$/, "") : abs;
   if (clean === r) return ".";
-  if (r === "") return clean;
-  return clean.startsWith(`${r}/`) ? clean.slice(r.length + 1) : clean;
+  if (clean.startsWith(`${r}/`)) return clean.slice(r.length + 1);
+  return /^[A-Za-z]:$/.test(clean) ? `${clean}/` : clean;
 }
+// A Windows path (`C:\…`, `\\server\…`) is compared and named with "/".
+const forward = (p: string): string => (/^([A-Za-z]:|\\\\)/.test(p) ? p.replace(/\\/g, "/") : p);
+const isDiskPath = (p: string): boolean => p.startsWith("/") || /^[A-Za-z]:\//.test(p);
 
 /** The folder above the Space's own (absolute), or null at the top of the disk or without a known absolute root. */
 export function aboveRoot(root: string | null | undefined): string | null {
-  const r = root?.replace(/\/+$/, "");
-  if (!r || !r.startsWith("/")) return null;
+  const r = root && forward(root).replace(/\/+$/, "");
+  // A network share (`//server/share`) is its own top.
+  if (!r || !isDiskPath(`${r}/`) || r.startsWith("//") || /^[A-Za-z]:$/.test(r)) return null;
   return parentOf(r) === r ? null : parentOf(r);
 }
 
@@ -589,17 +594,13 @@ export function saveBlob(blob: Blob, name: string): void {
 /** A Files/Editor path ("." = the Space's folder, relative inside it, absolute outside) as a full path on its machine. */
 export function absolutePath(p: string, rootPath: string | null): string {
   if (p === "." || p === "") return rootPath ?? ".";
-  if (p.startsWith("/") || p.startsWith("~")) return p;
+  if (isAbsolutePath(p) || p.startsWith("~")) return p;
   return rootPath ? `${rootPath.replace(/\/+$/, "")}/${p}` : p;
 }
 /** The same path relative to the Space's folder ("." for the folder itself); a path outside it stays as it is. */
 export function relativePath(p: string, rootPath: string | null): string {
   if (p === "" || p === ".") return ".";
-  if (!p.startsWith("/")) return p;
-  const root = rootPath?.replace(/\/+$/, "");
-  if (root && p === root) return ".";
-  if (root && p.startsWith(`${root}/`)) return p.slice(root.length + 1);
-  return p;
+  return isDiskPath(forward(p)) && rootPath ? toSpacePath(p, rootPath) : p;
 }
 /** Copy paths, one per line. */
 export function copyPaths(paths: string[]): void {

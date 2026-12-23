@@ -45,6 +45,7 @@ interface VaultRequest {
   words?: string | string[];
   requestedAt?: number;
   expiresAt?: number;
+  unsigned?: boolean;
 }
 /** A device asking again is a new request: closing one card doesn't silence the next (CloudVault `requestKey`). */
 const vaultKey = (r: VaultRequest) => `${r.deviceId}@${Math.floor((r.requestedAt ?? 0) / 1000)}`;
@@ -575,6 +576,7 @@ function VaultCard({ request: r, approve, decline, close }: { request: VaultRequ
         <div className="ac-words">
           <b>{words}</b>
           <small>Approve only if {r.name} shows these same words. Approving lets it read your synced Spaces and tabs.</small>
+          {r.unsigned && <small>It runs an older Melon that doesn&apos;t sign its key: update it first if you can.</small>}
         </div>
       </div>
     </ApprovalCard>

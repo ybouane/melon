@@ -10,6 +10,7 @@ import type { CoreMethod, Host } from "@melon/bridge";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
 import { Icon, type IconName } from "./icons.js";
+import { revokeDevice } from "./revokeDevice.js";
 import "./connections-window.css";
 
 // MARK: - Wire types (ConnectionsModel.swift)
@@ -74,6 +75,8 @@ interface Device {
   revokedAt?: number;
   approvedBy?: string;
   online?: number;
+  publicKey?: string;
+  basis?: string;
 }
 interface PairingRequest {
   requestId: string;
@@ -424,7 +427,9 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
         action: "Trust and Connect",
         run: () =>
           void (async () => {
-            await callCore(host, "ssh.trust" as never, { host: name }, 45_000).catch((e: Error) => m.setError(e.message));
+            // Only the keys shown above are trusted; anything else (or none shown) is refused.
+            const trusted = await callCore<{ ok: boolean; kind?: string; error?: string }>(host, "ssh.trust" as never, { host: name, fingerprints: keys.map((k) => k.fingerprint) }, 45_000).catch((e: Error) => ({ ok: false, kind: "ssh", error: e.message }));
+            if (!trusted.ok && trusted.kind === "ssh") return m.setError(trusted.error ?? `Couldn't trust ${name}.`);
             await m.addSsh(name, installService);
           })(),
       });
@@ -580,7 +585,7 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
           />
           <ThisComputer m={m} />
 
-          <Header title="Authorized devices" icon="checkmark.shield" sub="Devices that can use this computer as a server. Revoking cuts their connection immediately." />
+          <Header title="Authorized devices" icon="checkmark.shield" sub="Devices that can use this computer as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this computer, even if only some Spaces are shared with it." />
           <div className="cw-group">
             <div className="cw-stack">
               {m.devices.length === 0 && <p className="cw-callout">No devices have paired with this computer.</p>}
@@ -596,9 +601,12 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
                       revoke={() =>
                         setConfirm({
                           title: `Revoke ${d.name}?`,
-                          message: "Its open terminals and agent sessions on this computer close at once. Pairing it again needs a new invitation and your approval.",
+                          message:
+                            d.basis === "account"
+                              ? "Its open terminals and agent sessions on this computer close at once. It is also signed out of your Melon account, so it can't come back on its own."
+                              : "Its open terminals and agent sessions on this computer close at once. Pairing it again needs a new invitation and your approval.",
                           action: "Revoke Access",
-                          run: () => void m.run(`dev:${d.deviceId}`, "devices.revoke", { deviceId: d.deviceId }),
+                          run: () => void revokeDevice(<T,>(method: string, params: object) => m.run<T>(`dev:${d.deviceId}`, method, params), d),
                         })
                       }
                     />

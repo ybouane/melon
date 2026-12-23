@@ -169,7 +169,17 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
       }
     })();
 
+    // A closed or reloaded tab never unmounts: push what's pending while the page can still send it.
+    const flush = () => void session.flush();
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", flush);
+
     return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", flush);
       cancelled = true;
       sessionRef.current = null;
       crepeRef.current = null;

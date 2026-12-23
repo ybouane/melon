@@ -128,6 +128,19 @@ export function filterLanguages(all: string[], current: string, query: string): 
   return list.filter((id) => id.includes(q) || languageLabel(id).toLowerCase().includes(q));
 }
 
+// ── What is on disk ──────────────────────────────────────────────────────────────────────────────────
+const BOM = "\uFEFF";
+/** A file's text apart from its byte order mark, which the editor drops and a save has to put back. */
+export function splitBom(content: string): { text: string; bom: string } {
+  return content.startsWith(BOM) ? { text: content.slice(1), bom: BOM } : { text: content, bom: "" };
+}
+
+/** Whether saving `mine` would lose a change made on disk: not what was opened, what is being saved, or one the person
+ *  chose to write over. */
+export function changedBeneath(disk: string, saved: string, mine: string, keeping: string | null): boolean {
+  return disk !== saved && disk !== mine && disk !== keeping;
+}
+
 // ── Errors ───────────────────────────────────────────────────────────────────────────────────────────
 /** "Not found" as Node (ENOENT) and a remote `cat` ("No such file or directory") each put it. */
 export const isNotFound = (msg: string): boolean => /ENOENT|no such file/i.test(msg);

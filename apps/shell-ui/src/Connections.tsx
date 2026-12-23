@@ -1,6 +1,7 @@
 import type { Host } from "@melon/bridge";
 import { useCallback, useEffect, useState } from "react";
 import { callCore } from "./core.js";
+import { revokeDevice } from "./revokeDevice.js";
 
 interface Route {
   id: string;
@@ -34,6 +35,8 @@ interface Device {
   lastSeenAt: number;
   revokedAt?: number;
   online?: number;
+  publicKey?: string;
+  basis?: string;
 }
 interface Pairing {
   requestId: string;
@@ -213,6 +216,7 @@ export function Connections({ host }: { host: Host }) {
         </div>
       ))}
       <h4>Devices that can connect</h4>
+      <p className="note">A device with Terminal or Agents can reach everything on this computer, even if only some Spaces are shared with it.</p>
       {devices.filter((d) => !d.revokedAt).length === 0 && <p className="note">None yet.</p>}
       <ul className="servers">
         {devices
@@ -226,7 +230,7 @@ export function Connections({ host }: { host: Host }) {
                   {d.platform ?? "device"} · {d.online ? "online" : `seen ${ago(d.lastSeenAt)}`}
                 </small>
               </div>
-              <button className="danger" onClick={() => void run(`x${d.deviceId}`, "devices.revoke", { deviceId: d.deviceId })}>
+              <button className="danger" onClick={() => void revokeDevice(<T,>(method: string, params: object) => run(`x${d.deviceId}`, method, params) as Promise<T | undefined>, d)}>
                 Revoke
               </button>
             </li>

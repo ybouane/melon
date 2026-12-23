@@ -58,6 +58,16 @@ const host = (origin: string) => {
   }
 };
 
+/** Who is asking for a permission: an address that isn't https says so (the port shows in either case when unusual). */
+const asker = (origin: string) => {
+  try {
+    const u = new URL(origin);
+    return u.protocol === "https:" ? u.host : u.origin;
+  } catch {
+    return origin;
+  }
+};
+
 export const PageControls = forwardRef<HTMLDivElement, Props>(function PageControls(props, ref) {
   const { page } = props;
   const web = !!page.url && /^https?:/.test(page.url);
@@ -71,13 +81,13 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
   return (
     <div ref={ref} className="controls-pop panel-glass" role="dialog" aria-label="Controls and Extensions" style={props.at}>
       {props.request && (
-        <div className="ask" role="alert" aria-label={`Permission request: ${host(props.request.origin)} wants to ${phrase(props.request.kinds)}`}>
+        <div className="ask" role="alert" aria-label={`Permission request: ${asker(props.request.origin)} wants to ${phrase(props.request.kinds)}`}>
           <div className="what">
             <span>
               <Icon name={describe(props.request.kinds[0] ?? "").icon} size={15} weight="medium" />
             </span>
             <span>
-              <b>{host(props.request.origin)}</b> wants to {phrase(props.request.kinds)}
+              <b>{asker(props.request.origin)}</b> wants to {phrase(props.request.kinds)}
             </span>
           </div>
           <div className="answer">

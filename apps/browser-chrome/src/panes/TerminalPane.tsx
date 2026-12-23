@@ -507,7 +507,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           // Don't re-run the launch command when the session is being REVIVED (its output is already in the restored
           // buffer), only on the very first open.
           if (firstConnect && !restored) {
-            const send = (run: string | null) => run && client.sendStream(created.id, run + "\n");
+            // Enter is "\r": a Windows shell leaves "\n" sitting on the line.
+            const send = (run: string | null) => run && client.sendStream(created.id, run + "\r");
             if (command) send(command);
             else if (ticket) void client.call("pty.takeCommand", { ticket }).then((r) => send(r.command), () => {});
           }

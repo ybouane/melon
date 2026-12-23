@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  changedBeneath,
+  splitBom,
   editorCrumbs,
   filterLanguages,
   indentLabel,
@@ -10,6 +12,19 @@ import {
   selectionSummary,
   toMonacoHex,
 } from "./editorModel.js";
+
+describe("saving", () => {
+  it("keeps a byte order mark aside", () => {
+    expect(splitBom("\uFEFFa")).toEqual({ text: "a", bom: "\uFEFF" });
+    expect(splitBom("a")).toEqual({ text: "a", bom: "" });
+  });
+  it("asks only about a change the save would lose", () => {
+    expect(changedBeneath("theirs", "opened", "mine", null)).toBe(true);
+    expect(changedBeneath("opened", "opened", "mine", null)).toBe(false);
+    expect(changedBeneath("mine", "opened", "mine", null)).toBe(false);
+    expect(changedBeneath("theirs", "opened", "mine", "theirs")).toBe(false);
+  });
+});
 
 describe("colours", () => {
   it("reads every computed form a token can take", () => {

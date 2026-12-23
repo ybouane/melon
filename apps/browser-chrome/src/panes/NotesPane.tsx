@@ -492,7 +492,8 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     } else if (e.key === "F2") {
       e.preventDefault();
       setRenamingId(n.id);
-    } else if ((e.key === "Backspace" || e.key === "Delete") && e.metaKey) {
+    } else if (e.key === "Delete" || (e.key === "Backspace" && (e.metaKey || e.ctrlKey))) {
+      // Windows and Linux delete with Del alone or Ctrl+Backspace; it asks first either way.
       e.preventDefault();
       setConfirm(n);
     } else if (e.key === "Escape") {
@@ -1078,7 +1079,13 @@ function NotePage(props: {
     pendingTitle.current = null;
     if (t !== null) onTitle.current(t);
   };
-  useEffect(() => () => flushTitle(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    window.addEventListener("pagehide", flushTitle);
+    return () => {
+      window.removeEventListener("pagehide", flushTitle);
+      flushTitle();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = titleEl.current;

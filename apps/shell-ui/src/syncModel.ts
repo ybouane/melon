@@ -278,6 +278,10 @@ export function rankedByOrder(ids: readonly string[], orders: Record<string, num
   return sortedInGroups(ids, () => "", (id) => orders[id], (id) => String(ids.indexOf(id)).padStart(6, "0"));
 }
 
+/** A synced address a tab may open: the web, a blank or the start page. Anything else (file:, chrome:, javascript:, …) isn't. */
+export const webAddress = (url: string | undefined): string | undefined =>
+  url && /^(https?:\/\/|about:blank$|melon:\/\/start(\/|\?|$))/i.test(url) ? withoutCommand(url) : undefined;
+
 /** What other devices changed in tabs, tool tabs, folders and splits, as the tab model takes it. */
 export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending, tabs: TabsState, spaces: readonly Space[]): TabsAction {
   const up = (c: string) => changes.filter((x) => x.collection === c && x.data);
@@ -292,7 +296,8 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     const mine = current.get(c.id);
     // What the other device didn't change stays as it is here: a tab only moved or renamed there may have gone on since.
     const same = (k: string) => !!mine && !!c.previous && c.previous[k] === d[k];
-    const url = same("url") ? (mine!.syncedUrl ?? mine!.url) : withoutCommand(str(d.url) ?? "");
+    // Only a web address is taken from another device; a tab is kept either way (dropping it would read as closing it).
+    const url = same("url") ? (mine!.syncedUrl ?? mine!.url) : (webAddress(str(d.url)) ?? mine?.url ?? "about:blank");
     return {
       id: c.id,
       space: str(d.spaceId) ?? "",
@@ -304,7 +309,7 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
       filed: d.everywhere === true ? str(d.spaceId) : undefined,
       pinned: pinned || undefined,
       // A record without a pinned address (an older build) keeps this computer's.
-      home: favorite || pinned ? (str(d.pinnedURL) ? withoutCommand(str(d.pinnedURL)!) : (mine?.home ?? url)) : undefined,
+      home: favorite || pinned ? (webAddress(str(d.pinnedURL)) ?? mine?.home ?? url) : undefined,
       folder,
       name: str(d.customTitle),
       // A pinned tab or Favorite from elsewhere arrives asleep.

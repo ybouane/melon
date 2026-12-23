@@ -311,6 +311,8 @@ export function ConfirmSheet({
   title,
   detail,
   confirmLabel,
+  cancelLabel = "Cancel",
+  other,
   danger,
   onConfirm,
   onCancel,
@@ -318,12 +320,16 @@ export function ConfirmSheet({
   title: string;
   detail?: string;
   confirmLabel: string;
+  cancelLabel?: string;
+  /** A third choice, between cancelling and confirming; it takes the focus (the safe one). */
+  other?: { label: string; run: () => void };
   danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }): ReactNode {
   const ok = useRef<HTMLButtonElement>(null);
-  useEffect(() => ok.current?.focus(), []);
+  const middle = useRef<HTMLButtonElement>(null);
+  useEffect(() => (middle.current ?? ok.current)?.focus(), []);
   return (
     <div className="fx-scrim" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       <div
@@ -339,8 +345,13 @@ export function ConfirmSheet({
         {detail && <div className="fx-sheet-detail">{detail}</div>}
         <div className="fx-sheet-actions">
           <button className="mln-btn mln-btn--ghost" onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </button>
+          {other && (
+            <button ref={middle} className="mln-btn mln-btn--primary" onClick={other.run}>
+              {other.label}
+            </button>
+          )}
           <button ref={ok} className={`mln-btn ${danger ? "fx-btn-danger" : "mln-btn--primary"}`} onClick={onConfirm}>
             {confirmLabel}
           </button>

@@ -27,12 +27,45 @@ export const HTML_PREVIEW_CSP = [
   "form-action 'none'",
 ].join("; ");
 
-/** A path in the page that points at a file of the Space (not a URL, not an anchor). */
+/**
+ * A path in the page that names a file beside it. The page is not trusted and may send what it is given away through
+ * an image address, so only relative paths count: never `/…`, `~…`, `file:` or a drive letter.
+ */
 export function isLocalRef(ref: string | null | undefined): ref is string {
   if (!ref) return false;
   const r = ref.trim();
-  if (!r || r.startsWith("#") || r.startsWith("//")) return false;
-  return !/^[a-z][a-z0-9+.-]*:/i.test(r) || /^file:/i.test(r);
+  if (!r || r.startsWith("#") || r.startsWith("/") || r.startsWith("\\") || r.startsWith("~")) return false;
+  return !/^[a-z][a-z0-9+.-]*:/i.test(r);
+}
+
+/** What each kind of reference may name. */
+const EXTENSIONS = {
+  media: /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|apng|mp4|m4v|webm|mov|mp3|wav|ogg|m4a|aac|flac|vtt)$/i,
+  style: /\.css$/i,
+  script: /\.m?js$/i,
+};
+
+/**
+ * The file a page's (decoded) reference stands for, read from the HTML file at `from`; null when it may not be read.
+ * It stays inside the Space (for a page outside it, inside the page's own folder) and never names anything hidden.
+ * `within` is the folder the Core holds the read to, links followed.
+ */
+export function assetPath(ref: string, from: string | undefined): { path: string; within: string } | null {
+  if (!from || !isLocalRef(ref)) return null;
+  const parts = ref.split(/[\\/]/);
+  if (parts.some((p) => p.startsWith(".") && p !== "." && p !== "..")) return null;
+  const outside = from.startsWith("/") || from.startsWith("~") || /^[a-z]:\//i.test(from);
+  const base = from.includes("/") ? from.slice(0, from.lastIndexOf("/")) : "";
+  const out = base ? base.split("/") : [];
+  const floor = outside ? out.length : 0;
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part !== "..") out.push(part);
+    else if (out.length > floor) out.pop();
+    else return null;
+  }
+  if (out.length <= floor) return null;
+  return { path: out.join("/"), within: outside ? base || "/" : "." };
 }
 
 export interface LocalAssets {
@@ -42,7 +75,19 @@ export interface LocalAssets {
   text(ref: string): Promise<string | null>;
 }
 
-const cleanRef = (ref: string) => ref.trim().replace(/^file:\/\//i, "").split(/[?#]/)[0]!;
+const cleanRef = (ref: string) => ref.trim().split(/[?#]/)[0]!;
+
+const decoded = (ref: string): string => {
+  try {
+    return decodeURIComponent(ref);
+  } catch {
+    return ref;
+  }
+};
+
+/** `ref` as a file of the right kind, or null. */
+const assetRef = (ref: string | null, kind: keyof typeof EXTENSIONS): string | null =>
+  isLocalRef(ref) && EXTENSIONS[kind].test(decoded(cleanRef(ref))) ? cleanRef(ref) : null;
 
 /** The page ready for the sandboxed iframe's `srcDoc`: policy first, local files inlined, navigation tricks removed. */
 export async function sandboxedHtml(source: string, assets?: LocalAssets): Promise<string> {
@@ -55,16 +100,16 @@ export async function sandboxedHtml(source: string, assets?: LocalAssets): Promi
     const jobs: Promise<void>[] = [];
     for (const el of Array.from(doc.querySelectorAll<HTMLElement>("img[src], source[src], video[src], audio[src], video[poster], input[src]"))) {
       for (const attr of ["src", "poster"]) {
-        const ref = el.getAttribute(attr);
-        if (!isLocalRef(ref)) continue;
-        jobs.push(assets.dataUrl(cleanRef(ref)).then((url) => url && el.setAttribute(attr, url)).then(() => undefined));
+        const ref = assetRef(el.getAttribute(attr), "media");
+        if (!ref) continue;
+        jobs.push(assets.dataUrl(ref).then((url) => url && el.setAttribute(attr, url)).then(() => undefined));
       }
     }
     for (const el of Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]'))) {
-      const ref = el.getAttribute("href");
-      if (!isLocalRef(ref)) continue;
+      const ref = assetRef(el.getAttribute("href"), "style");
+      if (!ref) continue;
       jobs.push(
-        assets.text(cleanRef(ref)).then((css) => {
+        assets.text(ref).then((css) => {
           if (css == null) return;
           const style = doc.createElement("style");
           style.textContent = css;
@@ -73,10 +118,10 @@ export async function sandboxedHtml(source: string, assets?: LocalAssets): Promi
       );
     }
     for (const el of Array.from(doc.querySelectorAll<HTMLScriptElement>("script[src]"))) {
-      const ref = el.getAttribute("src");
-      if (!isLocalRef(ref)) continue;
+      const ref = assetRef(el.getAttribute("src"), "script");
+      if (!ref) continue;
       jobs.push(
-        assets.text(cleanRef(ref)).then((js) => {
+        assets.text(ref).then((js) => {
           if (js == null) return;
           el.removeAttribute("src");
           el.textContent = js.replace(/<\/script/gi, "<\\/script");

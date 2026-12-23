@@ -125,6 +125,12 @@ describe("paths", () => {
     expect(resolveLinkPath("/w/proj/c.ts", null, "/w/proj")).toBe("c.ts");
     expect(resolveLinkPath("/etc/hosts.conf", "/w/proj", "/w/proj")).toBe("/etc/hosts.conf");
     expect(resolveLinkPath("./a.ts", null, null)).toBe("a.ts");
+    expect(resolveLinkPath("src\\a.ts", "C:\\w\\proj", "C:\\w\\proj")).toBe("src/a.ts");
+    expect(resolveLinkPath("C:\\w\\proj\\c.ts", "C:\\tmp", "C:\\w\\proj")).toBe("c.ts");
+    expect(resolveLinkPath("D:\\x\\c.ts", "C:\\w\\proj", "C:\\w\\proj")).toBe("D:/x/c.ts");
+    expect(findFileLinks("at C:\\w\\proj\\a.ts:3:1").map((l) => [l.path, l.line])).toEqual([["C:\\w\\proj\\a.ts", 3]]);
+    expect(findFileLinks("error:/w/a.ts:2").map((l) => l.path)).toEqual(["/w/a.ts"]);
+    expect(parseOsc7("file://pc/C:/Users/me")).toBe("C:/Users/me");
   });
 });
 

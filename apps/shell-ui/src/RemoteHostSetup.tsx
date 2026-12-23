@@ -118,7 +118,8 @@ export function RemoteHostSetup(p: {
       setKeys([]);
     }
     const res = call<SshResolved | null>("ssh.resolve", { host: h }, 15_000).catch(() => null);
-    void call<SshCheck>(trust ? "ssh.trust" : "ssh.check", { host: h }, 45_000)
+    // Trusting names the fingerprints that were on screen.
+    void call<SshCheck>(trust ? "ssh.trust" : "ssh.check", trust ? { host: h, fingerprints: keys.map((k) => k.fingerprint) } : { host: h }, 45_000)
       .catch((e: Error) => ({ ok: false, error: e.message, kind: "ssh" }) as SshCheck)
       .then(async (r) => {
         const rr = await res;
@@ -272,7 +273,7 @@ export function RemoteHostSetup(p: {
             </div>
           )}
           <div className="rh-row">
-            <button type="button" className="se-button prominent" onClick={() => connect(true)}>
+            <button type="button" className="se-button prominent" disabled={keys.length === 0} onClick={() => connect(true)}>
               Trust and Connect
             </button>
             {retry}

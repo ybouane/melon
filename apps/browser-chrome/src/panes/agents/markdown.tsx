@@ -15,6 +15,7 @@ import { CopyButton, ImageStrip, imagePathsIn } from "./ui.js";
 import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "../codeBlock.js";
+import { drawsRemote, loadImage, sanitizeReply } from "./safeHtml.js";
 
 export { ProseCtx, getHljs, loadHljs };
 
@@ -52,7 +53,7 @@ marked.use({
 });
 
 export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+  return sanitizeReply(marked.parse(text, { async: false }) as string);
 }
 
 /** Rendered finished blocks by text (an LRU): a block is parsed once, however often its row mounts. */
@@ -173,6 +174,7 @@ async function drawMermaid(root: HTMLElement): Promise<void> {
     try {
       // The source is the block's own code text (the fallback that stays visible if drawing fails).
       const src = el.querySelector("code")?.textContent ?? "";
+      if (drawsRemote(src)) throw new Error("it would load something from another site");
       const { svg } = await mermaid.render(`ag-mmd-${++mermaidSeq}`, src);
       el.innerHTML = DOMPurify.sanitize(svg, {
         USE_PROFILES: { svg: true, svgFilters: true, html: true },
@@ -243,6 +245,12 @@ export function AssistantText(props: {
   );
   const onClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
+    const remote = target.closest(".ag-loadimg");
+    if (remote) {
+      e.preventDefault();
+      loadImage(remote);
+      return;
+    }
     const copyBtn = target.closest<HTMLButtonElement>(".ag-codecopy");
     if (copyBtn) {
       copyCodeFrom(copyBtn);

@@ -44,7 +44,7 @@ import {
 import { keepInUrl, openToolPage, toolURL, type OpenModifiers } from "../toolUrl.js";
 import { EDITOR_CSS } from "./editorCss.js";
 import { MarkdownSync } from "./mdSync.js";
-import { editorCrumbs, isNotFound, isPermission, selectionSummary } from "./editorModel.js";
+import { changedBeneath, editorCrumbs, isNotFound, isPermission, selectionSummary, splitBom } from "./editorModel.js";
 import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
@@ -62,7 +62,7 @@ const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: "preview", label: "Preview", icon: "eye" },
 ];
 type Status = "loading" | "ready" | "missing" | "error";
-type Disk = { t: "changed"; content: string } | { t: "deleted" } | null;
+type Disk = { t: "changed"; content: string; bom: string; lossy: boolean } | { t: "deleted" } | null;
 
 const DISK_CHECK_MS = 3000; // don't stat on every focus flicker
 const SKELETON_WIDTHS = [34, 58, 46, 72, 28, 64, 52, 38, 66, 44, 24, 56];
@@ -103,6 +103,12 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const [readOnly, setReadOnly] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [disk, setDisk] = useState<Disk>(null);
+  const diskRef = useRef(disk);
+  diskRef.current = disk;
+  /** The file isn't UTF-8: shown, never saved (the text read from it has lost some of it). */
+  const [lossy, setLossy] = useState(false);
+  const locked = readOnly || lossy;
+  const bomRef = useRef(""); // the file's byte order mark, put back on save
   const [loadNonce, setLoadNonce] = useState(0);
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -236,13 +242,16 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           if (!alive) return;
           if (looksBinary(res.content)) return asMedia("binary");
           setMedia(null);
-          setValue(res.content);
-          savedRef.current = res.content;
+          const { text, bom } = splitBom(res.content);
+          bomRef.current = bom;
+          setLossy(!!res.lossy);
+          setValue(text);
+          savedRef.current = text;
           ignoredDiskRef.current = null;
           setDirty(false);
           // No language from the filename (extension-less / unknown): sniff the content (shebang, markers).
           if (languageForPath(path) === "plaintext") {
-            const sniffed = languageForContent(res.content);
+            const sniffed = languageForContent(text);
             if (sniffed) setLang(sniffed);
           }
           setStatus("ready");
@@ -261,11 +270,21 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
 
   // ── Save ──
   const save = useCallback(async () => {
-    if (!spaceId || !path || MEDIA_KINDS.includes(kind) || readOnly) return;
+    if (!spaceId || !path || MEDIA_KINDS.includes(kind) || locked) return;
     const content = valueRef.current;
     writingRef.current = content;
     try {
-      await client.call("fs.write", { spaceId, path, content });
+      // Changed on disk since it was read (an agent, another editor; an SSH Space has no watcher to say so): ask first.
+      const before = await fsStat(client, spaceId, path);
+      if (before?.exists && (before.mtime !== mtimeRef.current || diskRef.current?.t === "changed")) {
+        const res = await client.call("fs.read", { spaceId, path });
+        const there = splitBom(res.content);
+        if (changedBeneath(there.text, savedRef.current, content, ignoredDiskRef.current)) {
+          setDisk({ t: "changed", content: there.text, bom: there.bom, lossy: !!res.lossy });
+          return;
+        }
+      }
+      await client.call("fs.write", { spaceId, path, content: bomRef.current + content });
       savedRef.current = content;
       ignoredDiskRef.current = null;
       setSaveError(null);
@@ -279,7 +298,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     } finally {
       if (writingRef.current === content) writingRef.current = null;
     }
-  }, [client, spaceId, path, kind, readOnly]);
+  }, [client, spaceId, path, kind, locked]);
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -313,11 +332,17 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const statusRef = useRef(status);
   statusRef.current = status;
   const checking = useRef(false);
+  const recheck = useRef(false);
+  const checkAgain = useRef<(force: boolean) => Promise<void>>(async () => {});
   const lastCheck = useRef(0);
   const checkDisk = useCallback(
     async (force: boolean) => {
       if (!spaceId || !path || statusRef.current !== "ready" || MEDIA_KINDS.includes(kind)) return;
-      if (checking.current) return;
+      // A change reported while a check is running is looked at again after it.
+      if (checking.current) {
+        if (force) recheck.current = true;
+        return;
+      }
       if (!force && Date.now() - lastCheck.current < DISK_CHECK_MS) return;
       checking.current = true;
       lastCheck.current = Date.now();
@@ -332,15 +357,18 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           setDisk((d) => (d?.t === "deleted" ? null : d));
           return;
         }
-        const { content } = await client.call("fs.read", { spaceId, path });
+        const res = await client.call("fs.read", { spaceId, path });
+        const { text: content, bom } = splitBom(res.content);
         if (st) mtimeRef.current = st.mtime;
         if (looksBinary(content)) return;
         setDisk((d) => (d?.t === "deleted" ? null : d));
         if (content === savedRef.current || content === writingRef.current || content === ignoredDiskRef.current)
           return;
         if (dirtyRef.current) {
-          setDisk({ t: "changed", content });
+          setDisk({ t: "changed", content, bom, lossy: !!res.lossy });
         } else {
+          bomRef.current = bom;
+          setLossy(!!res.lossy);
           savedRef.current = content;
           setValue(content);
           setDisk(null);
@@ -349,10 +377,15 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         if (isNotFound(errorText(e))) setDisk({ t: "deleted" });
       } finally {
         checking.current = false;
+        if (recheck.current) {
+          recheck.current = false;
+          setTimeout(() => void checkAgain.current(true), 0);
+        }
       }
     },
     [client, spaceId, path, kind],
   );
+  checkAgain.current = checkDisk;
   useCoreEvent("fs.changed", (p) => {
     const changed = (p.event as { path?: string }).path;
     // ("<folder>/.": many things in that folder changed at once, this file maybe among them.)
@@ -371,7 +404,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [checkDisk]);
 
-  const reloadFromDisk = (content: string) => {
+  const reloadFromDisk = ({ content, bom, lossy }: { content: string; bom: string; lossy: boolean }) => {
+    bomRef.current = bom;
+    setLossy(lossy);
     savedRef.current = content;
     ignoredDiskRef.current = null;
     setValue(content);
@@ -502,10 +537,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         horizontalSliderSize: 6,
       },
       wordWrap: kind === "markdown" ? "on" : "off",
-      readOnly,
+      readOnly: locked,
       readOnlyMessage: { value: "This file is read-only." },
     }),
-    [minimap, view, kind, readOnly],
+    [minimap, view, kind, locked],
   );
 
   const chooseView = (v: View) => {
@@ -587,7 +622,10 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const createMissing = async () => {
     if (!spaceId || !path) return;
     try {
-      await client.call("fs.write", { spaceId, path, content: "" });
+      // One that has come back in the meantime is opened, not emptied.
+      await client.call("fs.write", { spaceId, path, content: "", exclusive: true }).catch((e) => {
+        if (!/already exists/.test(errorText(e))) throw e;
+      });
       setLoadNonce((n) => n + 1);
     } catch (e) {
       setLoadError(errorText(e));
@@ -700,9 +738,11 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
         </Popover>
       )}
 
-      {readOnly && status === "ready" && !isMedia && (
+      {locked && status === "ready" && !isMedia && (
         <Banner tone="info" icon="lock">
-          This file is read-only. You can read it here, but changes can't be saved.
+          {lossy
+            ? "This file isn't UTF-8 text, so it is open read-only: saving it here would damage it."
+            : "This file is read-only. You can read it here, but changes can't be saved."}
         </Banner>
       )}
       {disk?.t === "changed" && (
@@ -711,7 +751,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           icon="warning"
           actions={
             <>
-              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk.content)}>
+              <button className="fx-banner-btn" onClick={() => reloadFromDisk(disk)}>
                 Reload
               </button>
               <button
@@ -892,7 +932,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
               errors={problems.errors}
               warnings={problems.warnings}
               lsp={lsp}
-              readOnly={readOnly}
+              readOnly={locked}
               minimap={minimap}
               onGoToLine={() => runAction("editor.action.gotoLine")}
               onNextProblem={() => runAction("editor.action.marker.next")}

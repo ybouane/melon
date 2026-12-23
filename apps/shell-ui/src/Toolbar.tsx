@@ -68,15 +68,20 @@ export function useHistoryMenu(open: ((dir: "back" | "forward", at: { clientX: n
   });
 }
 
+/** Percent-decoded, except for control and direction-changing characters, which could rearrange what is read. */
+function readable(part: string): string {
+  return decodeURIComponent(part).replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, (c) => encodeURIComponent(c));
+}
+
 /** The site (no scheme, no "www.") and then its path and query, as macOS's PaneHeader.addressParts. */
 export function addressParts(url: string): { site: string; path: string } {
   try {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") return { site: url, path: "" };
     const site = u.hostname.replace(/^www\./, "") + (u.port ? `:${u.port}` : "");
-    let path = decodeURIComponent(u.pathname);
+    let path = readable(u.pathname);
     if (path === "/") path = "";
-    if (u.search) path += decodeURIComponent(u.search);
+    if (u.search) path += readable(u.search);
     return { site, path };
   } catch {
     return { site: url, path: "" };
@@ -137,6 +142,8 @@ export function Toolbar(props: Props) {
   const pins = usePinnedExtensions();
   const pinned = props.extensions.filter((x) => pins.has(x.id) && x.enabled !== false);
   const url = active?.url ?? "";
+  // Plain http, or https whose certificate or content didn't hold up (page.secure).
+  const insecure = isInsecure(url) || (/^https:/i.test(url) && !page?.loading && page?.secure === false);
   const tool = active ? toolFor(url) : undefined;
   const web = !!active && !isToolURL(url) && !isShellURL(url) && !!url;
   const [copied, copy] = useCopied();
@@ -186,12 +193,12 @@ export function Toolbar(props: Props) {
             style={{ "--progress": fill ? Math.max(0.06, Math.min(1, progress ?? 0.06)) : 0 } as React.CSSProperties}
           />
         )}
-        <span className={isInsecure(url) ? "slot insecure" : "slot"}>
+        <span className={insecure ? "slot insecure" : "slot"}>
           {extras.split ? (
             <SplitFocusGlyph node={extras.split.tree} focused={extras.split.focused} />
           ) : !active || isStartURL(url) || !url ? (
             <Icon name="magnifyingglass" size={10} />
-          ) : isInsecure(url) ? (
+          ) : insecure ? (
             <span title="Not secure" aria-label="Not secure">
               <Icon name="exclamationmark.triangle.fill" size={10} />
             </span>

@@ -4,7 +4,7 @@ import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import { FILE_MANAGER, onLinux } from "./os";
 
-type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share";
+type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" | "keep";
 
 interface Props {
   items: readonly DownloadState[];
@@ -30,6 +30,8 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
     out.push({ label: "Show in folder", icon: "folder", run: () => act(d.id, "show") });
     if (!onLinux) out.push(null, { label: "Share…", icon: "square.and.arrow.up", run: () => act(d.id, "share") });
     out.push(null, { label: "Copy", icon: "doc.on.doc", keys: "Ctrl+C", run: () => act(d.id, "copy") }, null);
+  } else if (going && d.dangerous) {
+    out.push({ label: "Keep", icon: "checkmark", run: () => act(d.id, "keep") }, { label: "Discard", icon: "trash", destructive: true, run: () => act(d.id, "remove") }, null);
   } else if (going) {
     out.push(
       d.state === "paused"
@@ -240,8 +242,11 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
         {shown.map((d) => {
           const going = d.state === "active" || d.state === "paused";
           const speed = speedOf(d);
-          const status =
-            d.state === "active"
+          // Held until the person says: the kind of file, or how it came, can harm the computer.
+          const blocked = going && d.dangerous;
+          const status = blocked
+            ? "This file may harm your computer"
+            : d.state === "active"
               ? [
                   d.total > 0 ? `${bytes(d.received)} of ${bytes(d.total)}` : bytes(d.received),
                   speed > 0 ? `${bytes(Math.round(speed))}/s` : "",
@@ -286,10 +291,20 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                     <div style={{ width: `${Math.min(100, (d.received / d.total) * 100)}%` }} />
                   </div>
                 )}
-                <small className={d.state === "failed" ? "warn" : undefined}>{status}</small>
+                <small className={d.state === "failed" || blocked ? "warn" : undefined}>{status}</small>
               </div>
               <span className="actions" onClick={(e) => e.stopPropagation()}>
-              {going && (
+              {blocked && (
+                <>
+                  <button className="pill" onClick={() => act(d.id, "keep")}>
+                    Keep
+                  </button>
+                  <button className="pill" onClick={() => act(d.id, "remove")}>
+                    Discard
+                  </button>
+                </>
+              )}
+              {going && !blocked && (
                 <>
                   <button
                     className="round"

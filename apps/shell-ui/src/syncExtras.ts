@@ -39,6 +39,43 @@ export const profileOf = (s: Space) => s.profileId || s.id;
 
 const DEFAULT_PROFILE = "default";
 
+/** An extension another device added, waiting for the person here (usePrompts listens for `SYNC_EXTENSION_EVENT`). */
+export interface SyncedExtensionAsk {
+  profile: string;
+  id: string;
+  name: string;
+}
+export const SYNC_EXTENSION_EVENT = "melon:sync-extension";
+const ASKS = "melon.sync.extensionAsks";
+const DECLINED = "melon.sync.declinedExtensions";
+const askKey = (a: { profile: string; id: string }) => `${a.profile}:${a.id}`;
+function stored<T>(key: string): T[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown;
+    return Array.isArray(v) ? (v as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+const store = (key: string, v: unknown[]) => localStorage.setItem(key, JSON.stringify(v));
+
+/** Questions not answered yet (kept across restarts: the change that brought them is already acknowledged). */
+export const pendingExtensionAsks = (): SyncedExtensionAsk[] => stored<SyncedExtensionAsk>(ASKS);
+
+export function answerExtensionAsk(host: Host, a: SyncedExtensionAsk, accept: boolean): void {
+  store(ASKS, pendingExtensionAsks().filter((x) => askKey(x) !== askKey(a)));
+  if (accept) host.send({ type: "sync.extension.install", profile: a.profile, id: a.id });
+  // Declined here only: it is never reported as removed, so other devices keep it.
+  else store(DECLINED, [...stored<string>(DECLINED).filter((k) => k !== askKey(a)), askKey(a)].slice(-500));
+}
+
+function askToInstall(a: SyncedExtensionAsk): void {
+  if (stored<string>(DECLINED).includes(askKey(a))) return;
+  const asks = pendingExtensionAsks();
+  if (!asks.some((x) => askKey(x) === askKey(a))) store(ASKS, [...asks, a]);
+  window.dispatchEvent(new CustomEvent(SYNC_EXTENSION_EVENT));
+}
+
 export class SyncExtras {
   private history = new Map<string, readonly SyncVisit[]>();
   private passwords = new Map<string, readonly SyncLogin[]>();
@@ -181,7 +218,8 @@ export class SyncExtras {
       void this.readDefaultProfile();
     }
     const synced = [...new Set(spaces.filter((s) => s.sync?.enabled !== false).map(profileOf))];
-    const visits = changes.filter((c) => c.collection === "history" && c.data).map((c) => c.data as unknown as SyncVisit);
+    // Web addresses only: another device doesn't get to put a file: or chrome: address into this one's history.
+    const visits = changes.filter((c) => c.collection === "history" && /^https?:\/\//i.test(str(c.data?.url))).map((c) => c.data as unknown as SyncVisit);
     if (visits.length) for (const p of synced) this.host.send({ type: "sync.history.import", profile: p, items: visits });
     const have = (p: string, id: string) => this.extensions.get(p)?.some((x) => x.id === id);
     const login = (d: Record<string, unknown>): SyncLogin => ({ origin: str(d.origin), username: str(d.username), password: str(d.password), blocked: d.blocked === true });
@@ -195,7 +233,7 @@ export class SyncExtras {
         if (!id) continue;
         if (c.data && !have(profile, id) && !installing.has(`${profile}:${id}`)) {
           installing.add(`${profile}:${id}`);
-          this.host.send({ type: "sync.extension.install", profile, id });
+          askToInstall({ profile, id, name: str(d.name) || id });
         } else if (!c.data && have(profile, id)) this.host.send({ type: "sync.extension.remove", profile, id });
       } else if (c.collection === "passwords") {
         this.host.send({ type: c.data ? "sync.passwords.import" : "sync.passwords.remove", profile, items: [login(d)] });

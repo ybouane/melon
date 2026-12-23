@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { HTML_PREVIEW_CSP, isLocalRef, sandboxedHtml } from "./htmlSandbox.js";
+import { assetPath, HTML_PREVIEW_CSP, isLocalRef, sandboxedHtml } from "./htmlSandbox.js";
 
 describe("htmlSandbox", () => {
   it("puts the policy first and keeps connections shut", async () => {
@@ -32,10 +32,25 @@ describe("htmlSandbox", () => {
   });
   it("tells local references from URLs", () => {
     expect(isLocalRef("a/b.png")).toBe(true);
-    expect(isLocalRef("/abs.png")).toBe(true);
-    expect(isLocalRef("https://x.test/a.png")).toBe(false);
-    expect(isLocalRef("//x.test/a.png")).toBe(false);
-    expect(isLocalRef("data:image/png;base64,AA==")).toBe(false);
-    expect(isLocalRef("#top")).toBe(false);
+    for (const ref of ["/abs.png", "~/a.png", "file:///a.png", "C:\\a.png", "https://x.test/a.png", "//x.test/a.png", "data:image/png;base64,AA==", "#top"])
+      expect(isLocalRef(ref)).toBe(false);
+  });
+  it("keeps a page's files inside the Space, or inside its own folder outside it", () => {
+    expect(assetPath("../img/a.png", "site/pages/index.html")).toEqual({ path: "site/img/a.png", within: "." });
+    expect(assetPath("../../a.png", "site/index.html")).toBeNull();
+    expect(assetPath("a.png", "/tmp/out/index.html")).toEqual({ path: "/tmp/out/a.png", within: "/tmp/out" });
+    expect(assetPath("../a.png", "/tmp/out/index.html")).toBeNull();
+    expect(assetPath(".git/x.css", "index.html")).toBeNull();
+    expect(assetPath("../.ssh/id.png", "a/index.html")).toBeNull();
+    expect(assetPath("a.png", undefined)).toBeNull();
+  });
+  it("reads only files of the kind the tag takes", async () => {
+    const asked: string[] = [];
+    const ask = async (ref: string) => (asked.push(ref), null);
+    await sandboxedHtml(
+      '<img src="key.pem"><img src="ok.png?v=1"><script src=".env"></script><script src="notes.txt"></script><link rel="stylesheet" href="secrets.json">',
+      { dataUrl: ask, text: ask },
+    );
+    expect(asked).toEqual(["ok.png"]);
   });
 });

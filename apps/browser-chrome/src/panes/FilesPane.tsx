@@ -41,6 +41,7 @@ import {
   aboveRoot,
   saveBlob,
   absolutePath,
+  isAbsolutePath,
   copyPaths,
   crumbsFor,
   filesTitle,
@@ -148,19 +149,21 @@ async function uploadOne(
   path: string,
   file: File,
   onProgress: (sent: number) => void,
+  /** False: a file that is there is left, and the call fails with "already exists". */
+  overwrite: boolean,
 ): Promise<void> {
   if (file.size === 0) {
-    await call("fs.upload", { spaceId, path, dataBase64: "" });
+    await call("fs.upload", { spaceId, path, dataBase64: "", overwrite });
     return;
   }
   for (let offset = 0; offset < file.size; offset += UPLOAD_CHUNK) {
     const piece = file.slice(offset, offset + UPLOAD_CHUNK);
     const dataBase64 = await readBase64(piece);
     try {
-      await call("fs.uploadChunk", { spaceId, path, dataBase64, offset, final: offset + piece.size >= file.size });
+      await call("fs.uploadChunk", { spaceId, path, dataBase64, offset, final: offset + piece.size >= file.size, overwrite });
     } catch (e) {
       if (offset === 0 && file.size <= UPLOAD_CHUNK && /unknown method|not found|unsupported/i.test(String((e as Error)?.message))) {
-        await call("fs.upload", { spaceId, path, dataBase64 });
+        await call("fs.upload", { spaceId, path, dataBase64, overwrite });
         return;
       }
       throw e;
@@ -209,7 +212,12 @@ function Highlighted({ parts }: { parts: TextPart[] }): ReactNode {
   return <>{parts.map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>))}</>;
 }
 
-type Sheet = { t: "delete"; paths: string[] } | { t: "move"; path: string } | { t: "moveMany"; paths: string[] };
+type Upload = { file: File; rel: string };
+type Sheet =
+  | { t: "delete"; paths: string[] }
+  | { t: "move"; path: string }
+  | { t: "moveMany"; paths: string[] }
+  | { t: "replace"; items: Upload[]; dest: string };
 type Creating = { kind: "file" | "dir"; parent: string };
 
 const percent = (done: number, total: number): number => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0);
@@ -395,9 +403,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         rootPathRef.current = root;
         setRootPath(root);
         const start = initialDirRef.current;
-        if (root && start?.startsWith("/") && (start === root || start.startsWith(root + "/"))) {
-          setNav(navInit(toSpacePath(start, root)));
-        }
+        // Only a folder inside the Space's: toSpacePath leaves any other one absolute.
+        const inside = root && start ? toSpacePath(start, root) : start;
+        if (inside && inside !== start && !isAbsolutePath(inside)) setNav(navInit(inside));
       })
       .catch(() => {});
   }, [client, spaceId]);
@@ -1092,7 +1100,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     try {
       if (c.kind === "dir") await client.call("fs.mkdir", { spaceId, path });
       else {
-        await client.call("fs.write", { spaceId, path, content: "" });
+        await client.call("fs.write", { spaceId, path, content: "", exclusive: true });
         openEditor(path);
       }
       selectOnly(path);
@@ -1102,18 +1110,33 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     reloadDirs([c.parent, parentOf(path)]);
   };
 
+  // Files that are there already are not replaced: they are asked about once the rest are up.
   const uploadFiles = useCallback(
-    async (items: { file: File; rel: string }[], dest: string) => {
+    async (items: Upload[], dest: string, replace = false) => {
       if (!spaceId || items.length === 0) return;
       setUploading({ done: 0, total: items.length });
       const failed: string[] = [];
-      for (const [i, { file, rel }] of items.entries()) {
+      const clashes: Upload[] = [];
+      // (The listings too: a server not yet updated replaces without being asked.)
+      const listed = new Map<string, Promise<Set<string> | null>>();
+      const isThere = async (path: string) => {
+        const parent = parentOf(path);
+        if (!listed.has(parent)) listed.set(parent, namesIn(parent).catch(() => null));
+        return !!(await listed.get(parent))?.has(baseName(path));
+      };
+      for (const [i, item] of items.entries()) {
+        const { file, rel } = item;
+        const path = joinPath(dest, rel);
         try {
-          await uploadOne(client.call.bind(client) as UploadCall, spaceId, joinPath(dest, rel), file, (sent) =>
-            setUploading({ done: i, total: items.length, sent, size: file.size }),
-          );
+          if (!replace && (await isThere(path))) clashes.push(item);
+          else
+            await uploadOne(client.call.bind(client) as UploadCall, spaceId, path, file, (sent) =>
+              setUploading({ done: i, total: items.length, sent, size: file.size }),
+              replace,
+            );
         } catch (e) {
-          failed.push(`${file.name}: ${errorText(e)}`);
+          if (!replace && /already exists/.test(errorText(e))) clashes.push(item);
+          else failed.push(`${file.name}: ${errorText(e)}`);
         }
         setUploading({ done: i + 1, total: items.length });
       }
@@ -1121,13 +1144,29 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       if (failed.length) {
         setBanner({
           text: failed.length === 1 ? `Couldn't upload ${failed[0]}` : `Couldn't upload ${failed.length} files.`,
-          retry: () => void uploadFiles(items, dest),
+          retry: () => void uploadFiles(items, dest, replace),
         });
       }
+      if (clashes.length) setSheet({ t: "replace", items: clashes, dest });
       reloadDirs([dest]);
     },
-    [client, spaceId, reloadDirs],
+    [client, spaceId, reloadDirs, namesIn],
   );
+
+  /** Keep both: each under a free name beside the one that is there. */
+  const uploadBeside = async (items: Upload[], dest: string) => {
+    const names = new Map<string, Set<string>>();
+    const renamed: Upload[] = [];
+    for (const { file, rel } of items) {
+      const parent = parentOf(joinPath(dest, rel));
+      const taken = names.get(parent) ?? new Set((await namesIn(parent)) ?? []);
+      names.set(parent, taken);
+      const name = duplicateName(baseName(rel), taken);
+      taken.add(name);
+      renamed.push({ file, rel: `${rel.slice(0, rel.length - baseName(rel).length)}${name}` });
+    }
+    await uploadFiles(renamed, dest);
+  };
 
   const confirmDelete = async (list: string[]) => {
     if (!spaceId) return;
@@ -1245,7 +1284,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         if (!spaceId || !repoState.root) break;
         // A file: its diff in its repository. A folder: Source Control on the repository it's in (or is).
         if (isFile) openSourceControl(spaceId, repoState.repo, pathInRepo(e.path, repoState.root, rootPath));
-        else openSourceControl(spaceId, e.path === "." ? repoState.repo : e.path.startsWith("/") ? e.path : rootPath ? `${rootPath}/${e.path}` : e.path);
+        else openSourceControl(spaceId, e.path === "." ? repoState.repo : absolutePath(e.path, rootPath));
         break;
       case "newFile":
         beginCreate("file", e.path);
@@ -2383,6 +2422,36 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           confirmLabel="Delete"
           danger
           onConfirm={() => void confirmDelete(sheet.paths)}
+          onCancel={() => {
+            setSheet(null);
+            focusBody();
+          }}
+        />
+      )}
+      {sheet?.t === "replace" && (
+        <ConfirmSheet
+          title={
+            sheet.items.length === 1
+              ? `“${baseName(sheet.items[0]!.rel)}” already exists.`
+              : `${sheet.items.length} files already exist.`
+          }
+          detail="Replacing can't be undone."
+          confirmLabel="Replace"
+          danger
+          other={{
+            label: "Keep Both",
+            run: () => {
+              setSheet(null);
+              focusBody();
+              void uploadBeside(sheet.items, sheet.dest);
+            },
+          }}
+          cancelLabel="Skip"
+          onConfirm={() => {
+            setSheet(null);
+            focusBody();
+            void uploadFiles(sheet.items, sheet.dest, true);
+          }}
           onCancel={() => {
             setSheet(null);
             focusBody();
