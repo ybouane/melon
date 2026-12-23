@@ -158,3 +158,31 @@ test("a page that stopped reading is cut off, the others go on", async () => {
   stuck.sock.resume();
   await until(() => gone, "cut off");
 });
+
+test("a terminal that ended keeps its history on disk, and one that took its place keeps going", async () => {
+  const sid = "ended-one";
+  const make = () => router.dispatch("pty.create", { spaceId: spaceId as never, cols: 80, rows: 24, sid } as never) as Promise<{ id: string; scrollback?: string }>;
+  const first = await make();
+  router.routeStreamData(first.id, "echo first-$((40+2))\n");
+  const until = async (what: () => Promise<boolean>) => {
+    for (let i = 0; i < 150; i++) {
+      if (await what()) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.fail("timed out");
+  };
+  const shown = async (id: string) => ((await router.dispatch("pty.attach", { id } as never)) as { scrollback?: string }).scrollback ?? "";
+  await until(async () => (await shown(first.id)).includes("first-42"));
+  const ended = new Promise<void>((r) => ctx.bus.subscribe((e, p) => void (e === "pty.exited" && (p as { id: string }).id === first.id && r())));
+  router.routeStreamData(first.id, "exit\n");
+  await ended;
+  const second = await make();
+  assert.match(second.scrollback ?? "", /first-42/);
+  router.routeStreamData(second.id, "echo second-$((40+2))\n");
+  await until(async () => (await shown(second.id)).includes("second-42"));
+  // Killed and opened again before the old shell is gone: what the old one printed is still there.
+  await router.dispatch("pty.kill", { id: second.id } as never);
+  const third = await make();
+  assert.match(third.scrollback ?? "", /first-42[\s\S]*second-42/);
+  await router.dispatch("pty.kill", { id: third.id } as never);
+});

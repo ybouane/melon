@@ -283,6 +283,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const lib = await ptyLib();
         const id = randomUUID();
         // Seed the ring from any prior scrollback for this stable sid, so new output continues it.
+        if (sid) flush(sid); // the last words of one just closed may not be on disk yet
         const priorScrollback = sid ? loadScroll(sid) : "";
         if (sid) rings.set(sid, { buf: priorScrollback, dirty: false, timer: null });
         const remote = space.folder?.ssh;
