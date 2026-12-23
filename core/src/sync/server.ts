@@ -532,7 +532,7 @@ export async function startSyncServer(
       delete headers["x-melon-context"];
       const denied = tcpDenial(headers);
       if (denied) return deny403(w, denied);
-    } else if (path.startsWith("/__melon/") || path === "/shot" || path === "/clip") {
+    } else if (/^\/(__melon|shot|clip|models)(\/|$)/.test(path)) {
       const denied = unixOriginDenial(headers["x-melon-origin"]);
       if (denied) return deny403(w, denied);
     }
