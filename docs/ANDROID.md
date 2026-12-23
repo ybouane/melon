@@ -78,7 +78,14 @@ If the trial fails, first look at reusing the TypeScript crypto and sync code in
 
 ## Trial setup
 
-- Android Studio's SDK Manager: a current SDK Platform, **NDK (Side by side) 30**, Command-line Tools.
-- The open-source Swift toolchain and Swift SDK for Android, **same version** (6.4.4 when written; Xcode's toolchain
-  can't be used). Install it without changing the shell `PATH`, so Mac and iOS builds stay on Xcode's Swift.
-  See [Getting started](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html).
+Set up on the development Mac on 2026-12-23; a Swift program using Observation and `FoundationEssentials` builds and
+runs on the phone emulator.
+
+- Android SDK packages: `platforms/android-37.2`, `build-tools/37.0.0`, `ndk/30.0.16248370`, `emulator`,
+  `platform-tools`, `system-images/android-37.2/google_apis/arm64-v8a` (installed with `cmdline-tools/latest/bin/android sdk install`).
+- The open-source Swift toolchain 6.4.4 (via swiftly, shell `PATH` untouched, so Mac and iOS builds stay on Xcode's Swift)
+  and the matching [Swift SDK for Android](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html).
+  Both versions must be the same.
+- Once, link the NDK: run the SDK bundle's `swift-android/scripts/setup-android-sdk.sh` with `ANDROID_NDK_HOME` set.
+- Build: `~/.swiftly/bin/swiftly run swift build --swift-sdk swift-6.4.4-RELEASE_android --triple aarch64-unknown-linux-android28 --static-swift-stdlib +6.4.4`
+- Emulators `Melon_Phone` (Pixel 10) and `Melon_Tablet` (Pixel Tablet).
