@@ -35,7 +35,7 @@ MODES="$SRC/chrome/install_static/chromium_install_modes.h"
 grep -q 'kProductPathName\[\] = L"Chromium"' "$MODES" &&
   sed -i '' -e 's/kProductPathName\[\] = L"Chromium"/kProductPathName[] = L"Melon"/' \
     -e 's/\.base_app_name = L"Chromium"/.base_app_name = L"Melon"/' -e 's/\.base_app_id = L"Chromium"/.base_app_id = L"Melon"/' "$MODES"
-[ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
+"$REPO/tooling/desktop-args.sh" write "$WIN_TOOLS/args.gn" "$ARCH" "$OUT"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
 # The shell UI, served from the folder beside the program.
 if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then

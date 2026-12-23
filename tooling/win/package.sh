@@ -4,6 +4,7 @@
 #   tooling/win/package.sh            (MELON_WIN_ARCH=arm64|x64; MELON_STAGE_NAME = the stage folder name, default chrome)
 source "$(dirname "$0")/common.sh"
 tool_env
+"$REPO/tooling/desktop-args.sh" check "$OUT"
 D=$("$WIN_TOOLS/stage.sh" //chrome:chrome "${MELON_STAGE_NAME:-chrome}" | tail -1)
 # MELON_PACKAGE_OUT: where the package goes (default dist/). An official build (MELON_OFFICIAL=1) must have been staged
 # with the cloud's configuration (tooling/cloud-json.sh), or the zip is refused.

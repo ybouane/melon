@@ -22,7 +22,7 @@ MAC_BUNDLE_ID=org.chromium.Chromium
 MAC_CREATOR_CODE=Cr24
 MAC_TEAM_ID="
 [ "$(cat "$SRC/chrome/app/theme/chromium/BRANDING")" = "$BRANDING" ] || printf '%s\n' "$BRANDING" > "$SRC/chrome/app/theme/chromium/BRANDING"
-[ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$LIN_TOOLS/args.gn" > "$OUT/args.gn"
+"$REPO/tooling/desktop-args.sh" write "$LIN_TOOLS/args.gn" "$ARCH" "$OUT"
 # Chromium's Debian bullseye sysroot for the target (setup.sh's hooks fetch arm64's; x64 is amd64's).
 SYSROOT_ARCH=arm64; [ "$ARCH" = x64 ] && SYSROOT_ARCH=amd64
 [ -d "$SRC/build/linux/debian_bullseye_$SYSROOT_ARCH-sysroot/usr" ] || (cd "$SRC" && python3 build/linux/sysroot_scripts/install-sysroot.py --arch="$SYSROOT_ARCH")

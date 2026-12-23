@@ -4,6 +4,7 @@
 # The program goes to /opt/melon, with the desktop entry, icons and the AppArmor profile that lets its sandbox run on
 # Ubuntu 23.10+; the postinst loads the profile. The tarball's install.sh does the same for one user. x64: MELON_LINUX_ARCH=x64 with a matching build.
 source "$(dirname "$0")/common.sh"
+"$REPO/tooling/desktop-args.sh" check "$OUT"
 STAGE="${1:-$OUT/stage/melon}/out/linux"
 [ -x "$STAGE/chrome" ] || die "no staged program at $STAGE (run dev.sh first)"
 VERSION="$("$REPO/tooling/melon-version.sh" | head -1 | tr -d ' \n')"; VERSION="${VERSION:-0.0.0}"

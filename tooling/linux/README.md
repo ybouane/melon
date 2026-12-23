@@ -53,7 +53,9 @@ Results land in `engine/build/out/linux-run/<name>/<time>/`.
 
 ## Official build
 
-`MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: the watermelon mark (program icon, shell
+`MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: optimized and in one piece (`is_official_build`,
+no component build; `tooling/desktop-args.sh`), so it needs an out folder of its own (`MELON_LINUX_OUT=out/linux-<arch>-release`, for
+`stage.sh` and `package.sh` too; a development one is refused); the watermelon mark (program icon, shell
 `appicon.png`, chrome:// product logos; `tooling/desktop-brand.sh`) and Melon Cloud's configuration written to `cloud.json`
 beside the program (`tooling/cloud-json.sh`). `MELON_CLOUD_URL`, `MELON_CLOUD_PUBKEY` and `MELON_CLOUD_BUILD_KEY` come from
 the environment only, and the version must be `<chromium>-<MAJOR.MINOR.PATCH>` (`tooling/melon-version.sh`). Without
