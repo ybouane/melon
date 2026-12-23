@@ -11,13 +11,34 @@ export interface Ticker {
   size(): number;
 }
 
+/** A timer that stops while the page is hidden, and ticks at once when it comes back. */
+export const whileVisible = {
+  set(fn: () => void, ms: number): () => void {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const look = (): void => {
+      if (document.visibilityState === "hidden") {
+        if (timer) clearInterval(timer);
+        timer = null;
+      } else if (!timer) {
+        timer = setInterval(fn, ms);
+        fn();
+      }
+    };
+    document.addEventListener("visibilitychange", look);
+    if (document.visibilityState !== "hidden") timer = setInterval(fn, ms);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      if (timer) clearInterval(timer);
+      timer = null;
+    };
+  },
+  clear: (stop: unknown): void => (stop as () => void)(),
+};
+
 /** A tick that runs only while someone listens. `schedule` is injectable for tests. */
 export function createTicker(
   periodMs = 1000,
-  schedule: { set: (fn: () => void, ms: number) => unknown; clear: (h: unknown) => void } = {
-    set: (fn, ms) => setInterval(fn, ms),
-    clear: (h) => clearInterval(h as ReturnType<typeof setInterval>),
-  },
+  schedule: { set: (fn: () => void, ms: number) => unknown; clear: (h: unknown) => void } = whileVisible,
 ): Ticker {
   const listeners = new Set<Listener>();
   let handle: unknown = null;

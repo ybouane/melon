@@ -60,7 +60,7 @@ import {
 import { DraftSync } from "./agents/composer/draftSync.js";
 import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
-import { tickTextContent } from "./agents/tick.js";
+import { tickTextContent, whileVisible } from "./agents/tick.js";
 import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
 import { attachmentPath, toBase64, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
 
@@ -1916,15 +1916,13 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         busy = false;
       }
     };
-    const timer = window.setInterval(look, 2500);
+    const stop = whileVisible.set(() => void look(), 2500);
     const onFront = () => void look();
     window.addEventListener("focus", onFront);
-    document.addEventListener("visibilitychange", onFront);
     return () => {
       stopped = true;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", onFront);
-      document.removeEventListener("visibilitychange", onFront);
     };
   }, [waitingOn, waitingInstalled, client, spaceId, recheck]);
   const changedCount = git?.files.length ?? 0;
