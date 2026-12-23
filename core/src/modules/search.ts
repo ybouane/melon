@@ -147,7 +147,35 @@ function fuzzyFilter(files: string[], query: string, limit: number): string[] {
   return scored.slice(0, limit).map((x) => x.f);
 }
 
+/** How long a list of a folder's files answers for: while a name is being typed, not longer. */
+const FILES_TTL_MS = 4_000;
+
 export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
+  // Every letter typed used to list the whole folder again (over SSH, too). A file made or removed meanwhile ends it.
+  const lists = new Map<string, { spaceId: string; files: Promise<string[]>; timer: ReturnType<typeof setTimeout> }>();
+  const drop = (key: string): void => {
+    clearTimeout(lists.get(key)?.timer);
+    lists.delete(key);
+  };
+  function filesOf(space: Space): Promise<string[]> {
+    const key = JSON.stringify([space.id, space.folder?.ssh, space.folder?.path]);
+    const had = lists.get(key);
+    if (had) return had.files;
+    const files = space.folder?.ssh
+      ? remoteFiles(space.folder.ssh, space.folder.path ?? "~")
+      : rgFiles(rgPath(ctx.config.home), space.folder!.path);
+    const timer = setTimeout(() => drop(key), FILES_TTL_MS);
+    timer.unref?.();
+    lists.set(key, { spaceId: space.id, files, timer });
+    files.catch(() => drop(key));
+    return files;
+  }
+  ctx.bus.subscribe((event, payload) => {
+    if (event !== "fs.changed") return;
+    const { spaceId, event: what } = payload as { spaceId: string; event?: { t?: string } };
+    if (what?.t !== "change") for (const [key, l] of lists) if (l.spaceId === spaceId) drop(key);
+  });
+
   async function query(
     space: Space,
     q: string,
@@ -201,10 +229,7 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const space = await ctx.requireSpace(spaceId);
         if (!space.folder?.path && !space.folder?.ssh) return [];
         // Remote spaces: list files over ssh (rg/find on the host); local: ripgrep.
-        const files = space.folder?.ssh
-          ? await remoteFiles(space.folder.ssh, space.folder.path ?? "~")
-          : await rgFiles(rgPath(ctx.config.home), space.folder!.path);
-        return fuzzyFilter(files, q, limit ?? 50);
+        return fuzzyFilter(await filesOf(space), q, limit ?? 50);
       },
       // ripgrep needs no index — there is nothing to (re)build (VS Code parity).
       "search.reindex": async ({ spaceId }) => {
