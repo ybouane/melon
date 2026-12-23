@@ -62,5 +62,11 @@ test("keys typed while one is being sent go together, in order, each to its term
     release = [];
     await settle();
   }
-  expect(sent.map((s) => `${s.streamId}:${s.data.length > 9 ? s.data.length : s.data}`)).toEqual(["a:1", "a:2345", "b:x", "a:6", "a:70000"]);
+  expect(sent.map((s) => `${s.streamId}:${s.data.length > 9 ? s.data.length : s.data}`)).toEqual([
+    "a:1",
+    "a:2345",
+    "b:x",
+    "a:6",
+    "a:70000",
+  ]);
 });

@@ -4,11 +4,16 @@
  * have left something half done: a Melon Server ends, for the service manager to start it clean (`keepGoing` false); the
  * desktop's Core goes on, since ending it is what loses the work, unless such errors keep coming.
  */
-export function surviveStrayErrors(o: { keepGoing?: () => boolean; max?: number; windowMs?: number; exit?: (code: number) => void } = {}): (err: unknown) => void {
+export function surviveStrayErrors(
+  o: { keepGoing?: () => boolean; max?: number; windowMs?: number; exit?: (code: number) => void } = {},
+): (err: unknown) => void {
   const { keepGoing = () => false, max = 20, windowMs = 60_000, exit = (c) => process.exit(c) } = o;
   let recent: number[] = [];
   process.on("unhandledRejection", (reason) => {
-    console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
+    console.error(
+      "[melon-service] unhandled rejection:",
+      reason instanceof Error ? (reason.stack ?? reason.message) : reason,
+    );
   });
   const onError = (err: unknown): void => {
     const code = (err as NodeJS.ErrnoException | undefined)?.code;

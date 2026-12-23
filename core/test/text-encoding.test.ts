@@ -17,7 +17,8 @@ test("every byte survives being read and saved", () => {
   assert.equal(detectEncoding(all), "windows-1252");
   assert.deepEqual(encodeText(decodeText(all), "windows-1252"), all);
   assert.equal(decodeText(Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x80])), "café €");
-  for (const text of ["\ufeffhé\u{1f348}", "plain", "", "é日本"]) assert.equal(decodeText(encodeText(text, "utf8")), text);
+  for (const text of ["\ufeffhé\u{1f348}", "plain", "", "é日本"])
+    assert.equal(decodeText(encodeText(text, "utf8")), text);
   for (const enc of ["utf16le", "utf16be"] as const) {
     const bytes = encodeText("\ufeffhé\u{1f348}\n", enc);
     assert.equal(detectEncoding(bytes), enc);
@@ -36,7 +37,8 @@ test("saving through the Core", async () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const m = fsModule(ctx) as any;
   const read = (path: string) => m.handlers["fs.read"]({ spaceId, path });
-  const write = (path: string, content: string, base?: string) => m.handlers["fs.write"]({ spaceId, path, content, base });
+  const write = (path: string, content: string, base?: string) =>
+    m.handlers["fs.write"]({ spaceId, path, content, base });
 
   await writeFile(join(dir, "old.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
   const a = await read("old.txt");

@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 
 export const DEADLINE_DAYS = 7;
 const DAY = 86_400_000;
-const FEED = "https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions/all/releases?order_by=version%20desc&page_size=200";
+const FEED =
+  "https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions/all/releases?order_by=version%20desc&page_size=200";
 
 export function compareVersions(a, b) {
   const [x, y] = [a, b].map((v) => v.split(".").map(Number));
@@ -49,11 +50,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { releases } = await res.json();
   if (!Array.isArray(releases) || !releases.length) throw new Error("Chrome's version list is empty");
   const r = judge(pinned, releases, Date.now(), days);
-  const latest = r.newer.map((n) => n.version).sort(compareVersions).pop();
+  const latest = r.newer
+    .map((n) => n.version)
+    .sort(compareVersions)
+    .pop();
   if (r.state === "current") console.log(`Chromium ${pinned} is current.`);
   else {
     const line = `Chromium ${pinned} is ${r.newer.length} release${r.newer.length === 1 ? "" : "s"} behind Chrome stable (${latest}); the first one missed came out ${r.age} day${r.age === 1 ? "" : "s"} ago (deadline: ${days}).`;
-    console.log(r.state === "overdue" ? `${process.env.GITHUB_ACTIONS ? "::error::" : ""}${line} Update it: docs/guide/updating-chromium.md` : line);
+    console.log(
+      r.state === "overdue"
+        ? `${process.env.GITHUB_ACTIONS ? "::error::" : ""}${line} Update it: docs/guide/updating-chromium.md`
+        : line,
+    );
     if (r.state === "overdue") process.exitCode = 1;
   }
 }

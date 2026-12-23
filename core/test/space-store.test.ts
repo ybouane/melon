@@ -25,10 +25,16 @@ test("a damaged profile list is read from its copy, and kept aside", async () =>
   const { s, config, index } = await store();
   await s.createProfile("Work");
   await writeFile(index, '[{"id": "ab');
-  assert.deepEqual((await s.listProfiles()).map((p) => p.name), ["Default", "Work"]);
+  assert.deepEqual(
+    (await s.listProfiles()).map((p) => p.name),
+    ["Default", "Work"],
+  );
   await new SpaceStore(config).init();
   await s.createProfile("Home");
-  assert.deepEqual((await s.listProfiles()).map((p) => p.name), ["Default", "Work", "Home"]);
+  assert.deepEqual(
+    (await s.listProfiles()).map((p) => p.name),
+    ["Default", "Work", "Home"],
+  );
   assert.ok((await readdir(config.profilesDir)).some((f) => f.startsWith("profiles.json.damaged-")));
   JSON.parse(await readFile(index, "utf8"));
   await rm(index);
@@ -42,7 +48,13 @@ test("a rename made while Spaces are reordered isn't undone", async () => {
   for (let round = 0; round < 10; round++) {
     const ids = made.map((m) => m.id as string).sort(() => (round % 2 ? 1 : -1));
     await Promise.all([s.reorderSpaces(ids), ...made.map((m) => s.updateSpace(m.id, { name: `r${round}` }))]);
-    assert.ok((await s.listSpaces()).every((x) => x.name === `r${round}`), `round ${round}`);
-    assert.deepEqual((await s.listSpaces()).map((x) => x.id), ids);
+    assert.ok(
+      (await s.listSpaces()).every((x) => x.name === `r${round}`),
+      `round ${round}`,
+    );
+    assert.deepEqual(
+      (await s.listSpaces()).map((x) => x.id),
+      ids,
+    );
   }
 });

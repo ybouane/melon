@@ -25,7 +25,10 @@ before(async () => {
   log = join(bin, "log");
   await writeFile(log, "");
   const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
-  await writeFile(join(bin, "git"), `#!/bin/sh\ncase " $* " in *" status "*) echo x >> "${log}"; "${real}" "$@"; r=$?; sleep 0.2; exit $r;; esac\nexec "${real}" "$@"\n`);
+  await writeFile(
+    join(bin, "git"),
+    `#!/bin/sh\ncase " $* " in *" status "*) echo x >> "${log}"; "${real}" "$@"; r=$?; sleep 0.2; exit $r;; esac\nexec "${real}" "$@"\n`,
+  );
   await chmod(join(bin, "git"), 0o755);
   process.env.PATH = `${bin}:${PATH}`;
   const config = loadConfig();

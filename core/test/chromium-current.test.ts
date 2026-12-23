@@ -8,7 +8,11 @@ import { compareVersions, judge, pinnedVersion } from "../../tooling/check-chrom
 
 const day = 86_400_000;
 const now = Date.parse("2026-12-23T00:00:00Z");
-const out = (version: string, daysAgo: number, fraction = 1) => ({ version, fraction, serving: { startTime: new Date(now - daysAgo * day).toISOString() } });
+const out = (version: string, daysAgo: number, fraction = 1) => ({
+  version,
+  fraction,
+  serving: { startTime: new Date(now - daysAgo * day).toISOString() },
+});
 
 test("versions compare by number, and the pin is read from engine/config.env", () => {
   assert.ok(compareVersions("159.0.8154.108", "159.0.8154.58") > 0);

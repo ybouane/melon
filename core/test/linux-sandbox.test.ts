@@ -9,7 +9,12 @@ import { test } from "node:test";
 
 const script = fileURLToPath(new URL("../../packaging/linux/appimage/AppRun", import.meta.url));
 
-function start(o: { restricted: boolean; dialog?: "on" | "without" | "quit"; env?: Record<string, string>; home?: string }) {
+function start(o: {
+  restricted: boolean;
+  dialog?: "on" | "without" | "quit";
+  env?: Record<string, string>;
+  home?: string;
+}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "melon-apprun-")));
   const home = o.home ?? join(dir, "home");
   const bin = join(dir, "bin");
@@ -22,11 +27,21 @@ function start(o: { restricted: boolean; dialog?: "on" | "without" | "quit"; env
   put(join(bin, "unshare"), "exit 0");
   put(join(bin, "notify-send"), "exit 0");
   put(join(bin, "pkexec"), "exit 1");
-  if (o.dialog) put(join(bin, "zenity"), o.dialog === "on" ? "exit 0" : o.dialog === "without" ? 'echo "Run Without It"; exit 1' : "exit 1");
+  if (o.dialog)
+    put(
+      join(bin, "zenity"),
+      o.dialog === "on" ? "exit 0" : o.dialog === "without" ? 'echo "Run Without It"; exit 1' : "exit 1",
+    );
   writeFileSync(join(dir, "userns"), o.restricted ? "1\n" : "0\n");
   const r = spawnSync("/bin/sh", [join(dir, "AppRun"), "https://example.com"], {
     encoding: "utf8",
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, MELON_TEST_USERNS_FILE: join(dir, "userns"), ...(o.dialog ? { DISPLAY: ":0" } : {}), ...o.env },
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: home,
+      MELON_TEST_USERNS_FILE: join(dir, "userns"),
+      ...(o.dialog ? { DISPLAY: ":0" } : {}),
+      ...o.env,
+    },
   });
   return { ...r, home };
 }

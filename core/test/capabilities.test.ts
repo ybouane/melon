@@ -39,7 +39,8 @@ function modules(entry: string, seen = new Set<string>()): Set<string> {
 
 /** In the store every page loads, but called only from the shell's own page, which may call anything. */
 const SHELL_ONLY = new Set(["spaces.create"]);
-const NAME = /"((?:fs|git|agents|pty|lsp|notes|tasks|search|secrets|ssh|spaces|profiles|activity|terminal|models|remote|cloud)\.[A-Za-z]+)"/g;
+const NAME =
+  /"((?:fs|git|agents|pty|lsp|notes|tasks|search|secrets|ssh|spaces|profiles|activity|terminal|models|remote|cloud)\.[A-Za-z]+)"/g;
 
 for (const [tool, files] of Object.entries(PANES))
   test(`${tool}: every call its pane makes is allowed`, () => {
@@ -50,7 +51,8 @@ for (const [tool, files] of Object.entries(PANES))
         for (const line of readFileSync(m, "utf8").split("\n")) {
           if (/useCoreEvent|\.on\(/.test(line)) continue;
           if (!/call|rpc/i.test(line) && !/^\s*"/.test(line)) continue;
-          for (const [, name] of line.matchAll(NAME)) if (!SHELL_ONLY.has(name!) && !isAllowed(tool, name!)) missing.add(`${name} (${m.slice(src.length + 1)})`);
+          for (const [, name] of line.matchAll(NAME))
+            if (!SHELL_ONLY.has(name!) && !isAllowed(tool, name!)) missing.add(`${name} (${m.slice(src.length + 1)})`);
         }
     }
     assert.deepEqual([...missing], []);
@@ -58,8 +60,18 @@ for (const [tool, files] of Object.entries(PANES))
 
 test("no tool may do what it has no use for", () => {
   for (const [tool, method] of [
-    ["notes", "pty.create"], ["notes", "secrets.list"], ["search", "fs.write"], ["git", "agents.launch"], ["terminal", "fs.write"], ["tasks", "spaces.saveLayout"],
-    ["editor", "git.push"], ["agents", "git.discard"], ["screenshot", "fs.read"], ["terminal", "ssh.hosts"], ["notes", "activity.snapshot"], ["files", "pty.create"],
+    ["notes", "pty.create"],
+    ["notes", "secrets.list"],
+    ["search", "fs.write"],
+    ["git", "agents.launch"],
+    ["terminal", "fs.write"],
+    ["tasks", "spaces.saveLayout"],
+    ["editor", "git.push"],
+    ["agents", "git.discard"],
+    ["screenshot", "fs.read"],
+    ["terminal", "ssh.hosts"],
+    ["notes", "activity.snapshot"],
+    ["files", "pty.create"],
   ] as const)
     assert.equal(isAllowed(tool, method), false, `${tool} → ${method}`);
   for (const tool of Object.keys(PANES)) {
