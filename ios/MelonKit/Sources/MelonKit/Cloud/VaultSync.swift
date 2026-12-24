@@ -385,7 +385,7 @@ enum VaultSyncError: Error, Equatable, LocalizedError {
         case .badDeviceKey: "That device's keys aren't registered."
         case .unknownIssuer: "The key came from a device that isn't on your account."
         case .badSignature: "The key's signature doesn't check out, so Melon didn't use it."
-        case .badEnvelope: "The key couldn't be opened on this iPhone."
+        case .badEnvelope: "The key couldn't be opened on this \(MelonPlatform.name == "ios" ? "iPhone" : "device")."
         case .refused: "The key doesn't open your synced data, so Melon didn't use it."
         case .badRecovery: "These words don't open this account's sync. Check that they're the latest recovery key."
         case .noRecovery: "This account has no recovery key."

@@ -248,6 +248,7 @@ public struct DeviceApprovalRequest: Identifiable, Hashable, Sendable {
         switch platform.lowercased() {
         case "macos", "mac", "darwin": "Mac"
         case "ios": "iPhone"
+        case "android": "Android"
         case "ipados": "iPad"
         case "linux": "Linux"
         case "windows", "win32": "Windows"

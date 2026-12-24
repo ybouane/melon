@@ -192,7 +192,7 @@ final class SyncService: SyncImpl {
             if let refused = cache.refused?.values, !refused.isEmpty {
                 store?.status = .failed(refused.contains { $0.error == "quota_exceeded" }
                     ? "Your Melon Cloud storage is full: some changes aren't synced."
-                    : "Some changes aren't synced: check this iPhone's date and time.")
+                    : "Some changes aren't synced: check this \(MelonPlatform.name == "ios" ? "iPhone" : "device")'s date and time.")
             } else {
                 store?.status = .upToDate(at: Date())
             }
@@ -865,12 +865,11 @@ final class SyncService: SyncImpl {
                 guard let self, self.active else { return }
                 do {
                     let ws = try await self.api.webSocket("/v1/sync/live")
-                    ws.resume()
-                    defer { ws.cancel(with: .goingAway, reason: nil) }
+                    defer { ws.shut(code: 1001, reason: nil) }
                     while !Task.isCancelled {
-                        let msg = try await ws.receive()
+                        let msg = try await ws.receiveMessage()
                         backoff = 2
-                        guard case .string(let s) = msg else { continue }
+                        guard case .text(let s) = msg else { continue }
                         if s.contains("\"changed\"") { self.syncSoon(); self.onCloudChanged?() }
                         if s.contains("\"vault-"), let m = try? JSON.parse(s), m["type"]?.string?.hasPrefix("vault-") == true {
                             self.vault?.live(m)

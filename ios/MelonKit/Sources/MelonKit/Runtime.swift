@@ -8,7 +8,7 @@ import Foundation
     services.environments.impl = env
     // The app looks for its servers on the local network (Bonjour; needs NSBonjourServices `_melon._tcp`). Not in the
     // macOS test runs.
-    #if os(iOS)
+    #if os(iOS) || os(Android)
     env.discoversNearby = true
     #endif
     services.runtime.environments = env

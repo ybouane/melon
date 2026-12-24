@@ -251,7 +251,12 @@ enum Transport {
         req.setValue("application/json", forHTTPHeaderField: "accept")
         let clock = ContinuousClock()
         let t0 = clock.now
-        let (data, response) = try await session.data(for: req)
+        let (data, response): (Data, URLResponse)
+        if let send = MelonPlatform.httpSender {
+            (data, response) = try await send(req)
+        } else {
+            (data, response) = try await session.data(for: req)
+        }
         let took = clock.now - t0
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 64 * 1024, let j = try? JSON.parse(data),
               j["melon"]?.bool == true else {

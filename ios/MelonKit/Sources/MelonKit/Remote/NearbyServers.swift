@@ -162,13 +162,44 @@ final class NearbyBrowser {
     }
 }
 #else
-/// No Bonjour here yet: Android's discovery (NsdManager) will feed `onChange`.
+/// Over the platform's own search (`MelonPlatform.nearbySearch`, NsdManager on Android).
 @MainActor
 final class NearbyBrowser {
-    var wanted: Set<String> = []
+    var wanted: Set<String> = [] { didSet { if wanted != oldValue { publish() } } }
     var onChange: (([String: [Route]]) -> Void)?
     private(set) var isRunning = false
-    func start() {}
-    func stop() {}
+    private var found: [MelonNearbyService] = []
+    private var published: [String: [Route]] = [:]
+
+    func start() {
+        guard !isRunning, let search = MelonPlatform.nearbySearch else { return }
+        isRunning = true
+        search.start { [weak self] services in
+            guard let self, self.isRunning else { return }
+            self.found = services
+            self.publish()
+        }
+    }
+
+    func stop() {
+        if isRunning { MelonPlatform.nearbySearch?.stop() }
+        isRunning = false
+        found = []
+        publish()
+    }
+
+    private func publish() {
+        var out: [String: [Route]] = [:]
+        for s in found where s.version == "1" {
+            let sid = s.sid.lowercased()
+            guard wanted.contains(sid), let url = NearbyServers.url(host: s.host, port: s.port) else { continue }
+            let route = Route(kind: .direct, url: url, source: .bonjour, via: .lan)
+            if !(out[sid]?.contains(route) ?? false) { out[sid, default: []].append(route) }
+        }
+        for sid in out.keys { out[sid]?.sort { $0.url < $1.url } }
+        guard out != published else { return }
+        published = out
+        onChange?(out)
+    }
 }
 #endif

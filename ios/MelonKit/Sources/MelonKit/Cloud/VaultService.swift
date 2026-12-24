@@ -357,9 +357,9 @@ final class VaultService: VaultImpl {
     // MARK: Device profile (§3a)
 
     /// This phone's name and platform as the other devices show them. Melon Cloud only ever gets them sealed.
-    private var myProfile: DeviceProfile { DeviceProfile(name: DeviceInfo.name, platform: "ios") }
+    private var myProfile: DeviceProfile { DeviceProfile(name: DeviceInfo.name, platform: MelonPlatform.name) }
     /// With this phone's own keys: what goes in the profile sealed with the account key.
-    private var myKeyedProfile: DeviceProfile { DeviceProfile(name: DeviceInfo.name, platform: "ios", edPub: device.publicKey, encPub: device.encPublicKey) }
+    private var myKeyedProfile: DeviceProfile { DeviceProfile(name: DeviceInfo.name, platform: MelonPlatform.name, edPub: device.publicKey, encPub: device.encPublicKey) }
     static func profileAccount(_ accountId: String) -> String { "vault-profile-\(accountId)" }
 
     /// Stores this phone's profile sealed with the account key (`PUT /v1/account/device-profile`), again whenever the

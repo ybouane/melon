@@ -121,9 +121,10 @@ enum MelonPaths {
 // MARK: - Secure store
 
 /// Small secrets (device key, cloud tokens, paired environments). The Keychain on device
-/// (`AfterFirstUnlockThisDeviceOnly`); a 0600 file under `MELON_MOCK_KEYCHAIN=1`, or memory in tests.
+/// (`AfterFirstUnlockThisDeviceOnly`); the platform's store on Android (`MelonPlatform.secureValues`); a 0600 file under
+/// `MELON_MOCK_KEYCHAIN=1`, or memory in tests.
 final class SecureStore: Sendable {
-    enum Backend: Sendable { case keychain(service: String), file(URL), memory }
+    enum Backend: Sendable { case keychain(service: String), custom(any MelonSecureValues), file(URL), memory }
     let backend: Backend
     private let mem = Mutex<[String: Data]>([:])
 
@@ -133,12 +134,14 @@ final class SecureStore: Sendable {
         if ProcessInfo.processInfo.environment["MELON_MOCK_KEYCHAIN"] == "1" {
             return SecureStore(.file(MelonPaths.support.appendingPathComponent("mock-keychain", isDirectory: true)))
         }
+        if let values = MelonPlatform.secureValues { return SecureStore(.custom(values)) }
         return SecureStore(.keychain(service: "surf.melon.mobile"))
     }
 
     func data(_ account: String) -> Data? {
         switch backend {
         case .memory: return mem.withLock { $0[account] }
+        case .custom(let values): return values.value(for: account)
         case .file(let dir): return try? Data(contentsOf: dir.appendingPathComponent(account))
         case .keychain(let service):
             #if canImport(Security)
@@ -148,7 +151,7 @@ final class SecureStore: Sendable {
             var out: CFTypeRef?
             return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
             #else
-            return nil   // Android: the app hands the kit a Keystore-backed store (`.custom`), still to come
+            return nil
             #endif
         }
     }
@@ -156,6 +159,7 @@ final class SecureStore: Sendable {
     func set(_ data: Data?, for account: String) {
         switch backend {
         case .memory: mem.withLock { $0[account] = data }
+        case .custom(let values): values.setValue(data, for: account)
         case .file(let dir):
             let f = dir.appendingPathComponent(account)
             guard let data else { try? FileManager.default.removeItem(at: f); return }
@@ -270,7 +274,7 @@ final class DeviceIdentity: Sendable {
     var fingerprintWords: String { fingerprint.split(separator: "-").prefix(3).joined(separator: " ").uppercased() }
 
     /// The session identity for a handshake.
-    func session(name: String, platform: String = "ios") -> SecureIdentity {
+    func session(name: String, platform: String = MelonPlatform.name) -> SecureIdentity {
         SecureIdentity(role: .device, id: deviceId, signing: signing, noiseStatic: noiseStatic, encryption: encryption,
                        name: name, platform: platform)
     }
@@ -295,7 +299,7 @@ enum Ed25519 {
         #if canImport(UIKit) && !os(macOS)
         return UIDevice.current.name
         #elseif os(Android)
-        return "Android"   // the app passes the device's name
+        return MelonPlatform.deviceName ?? "Android"
         #else
         return Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         #endif

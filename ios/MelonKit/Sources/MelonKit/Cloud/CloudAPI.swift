@@ -77,7 +77,7 @@ actor CloudAPI {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("Melon/\(config.version) (iOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("Melon/\(config.version) (\(MelonPlatform.name == "ios" ? "iOS" : "Android"))", forHTTPHeaderField: "User-Agent")
         for (k, v) in buildHeaders(method: method, url: url) { req.setValue(v, forHTTPHeaderField: k) }
         if let body {
             req.httpBody = body.data()
@@ -85,7 +85,14 @@ actor CloudAPI {
         }
         if auth { req.setValue("Bearer \(try await accessToken(forceRefresh: forceRefresh))", forHTTPHeaderField: "Authorization") }
         let data: Data, resp: URLResponse
-        do { (data, resp) = try await urlSession.data(for: req) } catch { throw CloudError.offline }
+        do {
+            if let send = MelonPlatform.httpSender {
+                req.timeoutInterval = 20
+                (data, resp) = try await send(req)
+            } else {
+                (data, resp) = try await urlSession.data(for: req)
+            }
+        } catch { throw CloudError.offline }
         let http = resp as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         let json = data.isEmpty ? JSON.null : ((try? JSON.parse(data)) ?? .null)
@@ -123,10 +130,11 @@ actor CloudAPI {
         return c.url
     }
 
-    func webSocket(_ path: String) async throws -> URLSessionWebSocketTask {
+    func webSocket(_ path: String) async throws -> any MelonSocket {
         guard let url = webSocketURL(path) else { throw CloudError(status: 0, code: "bad_path", message: path) }
         var req = URLRequest(url: url)
         for (k, v) in try await webSocketHeaders(url: url) { req.setValue(v, forHTTPHeaderField: k) }
+        if let open = MelonPlatform.liveSocketOpener { return try await open(req) }
         return urlSession.webSocketTask(with: req)
     }
 

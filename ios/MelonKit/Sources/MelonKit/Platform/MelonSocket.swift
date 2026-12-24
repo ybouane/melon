@@ -23,14 +23,89 @@ public protocol MelonSocket: AnyObject, Sendable {
     var closedReason: String? { get }
 }
 
-/// What a platform without a usable URLSession WebSocket provides. Unset on Apple platforms.
+/// Small secrets where there is no Keychain (Android: the Keystore). Called from any thread.
+public protocol MelonSecureValues: Sendable {
+    func value(for account: String) -> Data?
+    /// Nil removes it.
+    func setValue(_ data: Data?, for account: String)
+}
+
+/// A Melon Server's advertisement found on the local network.
+public struct MelonNearbyService: Hashable, Sendable {
+    /// The TXT record's `v` and `sid` (`NearbyServers`).
+    public var version: String
+    public var sid: String
+    public var host: String
+    public var port: UInt16
+
+    public init(version: String, sid: String, host: String, port: UInt16) {
+        self.version = version
+        self.sid = sid
+        self.host = host
+        self.port = port
+    }
+}
+
+/// Looking for `_melon._tcp` where there is no Network framework. `found` gets the whole list each time it changes.
+@MainActor
+public protocol MelonNearbySearch: AnyObject {
+    func start(found: @escaping @MainActor ([MelonNearbyService]) -> Void)
+    func stop()
+}
+
+/// What a platform without the Apple frameworks provides. All unset on Apple platforms; set before `MelonServices()`.
 public enum MelonPlatform {
     public typealias SocketOpener = @Sendable (_ url: URL, _ subprotocols: [String], _ timeout: Duration) async throws -> any MelonSocket
-    private static let opener = Mutex<SocketOpener?>(nil)
+    /// One HTTP request (Melon Cloud, a server's `/v2/hello`), honoring the request's `timeoutInterval`.
+    public typealias HTTPSender = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    /// A signed-in WebSocket upgrade with the request's headers (Melon Cloud's live socket), open when it returns.
+    public typealias LiveSocketOpener = @Sendable (URLRequest) async throws -> any MelonSocket
+
+    private struct Hooks: Sendable {
+        var socketOpener: SocketOpener?
+        var httpSender: HTTPSender?
+        var liveSocketOpener: LiveSocketOpener?
+        var secureValues: (any MelonSecureValues)?
+        var deviceName: String?
+    }
+
+    private static let hooks = Mutex(Hooks())
 
     public static var socketOpener: SocketOpener? {
-        get { opener.withLock { $0 } }
-        set { opener.withLock { $0 = newValue } }
+        get { hooks.withLock { $0.socketOpener } }
+        set { hooks.withLock { $0.socketOpener = newValue } }
+    }
+
+    public static var httpSender: HTTPSender? {
+        get { hooks.withLock { $0.httpSender } }
+        set { hooks.withLock { $0.httpSender = newValue } }
+    }
+
+    public static var liveSocketOpener: LiveSocketOpener? {
+        get { hooks.withLock { $0.liveSocketOpener } }
+        set { hooks.withLock { $0.liveSocketOpener = newValue } }
+    }
+
+    public static var secureValues: (any MelonSecureValues)? {
+        get { hooks.withLock { $0.secureValues } }
+        set { hooks.withLock { $0.secureValues = newValue } }
+    }
+
+    /// The name this device pairs and signs in with.
+    public static var deviceName: String? {
+        get { hooks.withLock { $0.deviceName } }
+        set { hooks.withLock { $0.deviceName = newValue } }
+    }
+
+    @MainActor public static var nearbySearch: (any MelonNearbySearch)?
+
+    /// What this device calls itself to servers and Melon Cloud.
+    public static var name: String {
+        #if os(Android)
+        "android"
+        #else
+        "ios"
+        #endif
     }
 }
 
