@@ -166,10 +166,13 @@ final class HistoryStore: ObservableObject {
 
     init() { load() }
 
-    func record(url: String, title: String, favicon: String?, now: Double) {
+    /// `visit: false` when the page was only renamed since (its title came in, or changes while it is open).
+    func record(url: String, title: String, favicon: String?, now: Double, visit: Bool = true) {
         guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else { return }
+        let was = items.first { $0.url == url }
         items.removeAll { $0.url == url }
-        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now), at: 0)
+        let visits = was.map { ($0.visitCount ?? 1) + (visit ? 1 : 0) } ?? 1
+        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now, visitCount: visits), at: 0)
         if items.count > cap { items.removeLast(items.count - cap) }
         save()
     }

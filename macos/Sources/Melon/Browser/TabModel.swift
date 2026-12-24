@@ -2476,8 +2476,9 @@ final class BrowserModel: ObservableObject {
                     history?.remove(e, forgetIntent: false)
                 }
             }
+            let sameVisit = recordedURL[info.id]?.hasPrefix(info.url + "\u{1}") == true
             recordedURL[info.id] = key
-            history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now)
+            history?.record(url: info.url, title: info.title, favicon: info.faviconURL, now: now, visit: !sameVisit)
             FaviconCache.shared.warm(for: info.url)   // so the back/forward history menu has its favicon
             FaviconStore.shared.warm(pageURL: info.url) // the site's own icon, for the start page's recent tiles
         }

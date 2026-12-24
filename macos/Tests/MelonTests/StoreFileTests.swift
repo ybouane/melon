@@ -65,6 +65,18 @@ final class StoreFileTests: XCTestCase {
         }
     }
 
+    func testVisitsAreCountedAndANewTitleIsNotAVisit() {
+        let h = HistoryStore()
+        h.clear()
+        h.record(url: "https://a.dev/", title: "", favicon: nil, now: 1)
+        h.record(url: "https://a.dev/", title: "A", favicon: nil, now: 2, visit: false)
+        XCTAssertEqual(h.items.map(\.visitCount), [1])
+        h.record(url: "https://b.dev/", title: "B", favicon: nil, now: 3)
+        h.record(url: "https://a.dev/", title: "A", favicon: nil, now: 4)
+        XCTAssertEqual(h.items.map(\.title), ["A", "B"])
+        XCTAssertEqual(h.items.map(\.visitCount), [2, 1])
+    }
+
     func testTestsNeverSeeTheRealFolder() {
         guard ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"] == nil else { return }
         XCTAssertTrue(AppPaths.support.path.hasPrefix(FileManager.default.temporaryDirectory.path))
