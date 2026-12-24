@@ -1,16 +1,16 @@
-# Swift shell build check (macos/ SwiftPM package).
+# The Mac shell and the shared sync library: build and tests. The app needs the macOS 26 SDK.
 name: Swift
 on:
   push:
     branches: [main]
-    paths: ["macos/**", ".github/workflows/swift.yml"]
+    paths: ["macos/**", "packages/swift/**", "core/test/fixtures/**", ".github/workflows/swift.yml"]
   pull_request:
-    paths: ["macos/**", ".github/workflows/swift.yml"]
+    paths: ["macos/**", "packages/swift/**", "core/test/fixtures/**", ".github/workflows/swift.yml"]
 permissions:
   contents: read
 jobs:
   swift-build:
-    runs-on: macos-14
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -21,3 +21,10 @@ jobs:
       - name: swift build
         working-directory: macos
         run: swift build
+      - name: Sync library tests
+        working-directory: packages/swift/MelonVault
+        run: swift test
+      # In a support folder of their own, as on a developer's Mac: some tests write window and tab files.
+      - name: swift test
+        working-directory: macos
+        run: MELON_APP_SUPPORT="$RUNNER_TEMP/melon-support" swift test
