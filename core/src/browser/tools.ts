@@ -405,8 +405,4 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
   },
 ];
 
-export const BROWSER_INSTRUCTIONS =
-  "Melon's browser: open your own tab (browser_tabs open), read it (browser_snapshot for things to click, browser_read for articles), act on it (browser_act with a ref from the snapshot), then snapshot again. " +
-  SECURITY_NOTE;
-
 export { clean };

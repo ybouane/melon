@@ -11,7 +11,6 @@ import { useState, type ReactNode } from "react";
 import { LineIcon } from "../gitIcons.js";
 import { CopyButton, Spinner } from "./ui.js";
 import { Elapsed } from "./timeline/rows.js";
-import { formatElapsed } from "./presentation.js";
 import type { AvailabilityState, ThreadItem, ThreadLive, ThreadTurn } from "./threadTypes.js";
 import type { PlanWindow } from "../agentModel.js";
 

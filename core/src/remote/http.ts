@@ -2,7 +2,7 @@
 import { request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { connect as tlsConnect } from "node:tls";
-import { RpcError, type RpcErrorCode } from "@melon/rpc-protocol";
+import { RpcError } from "@melon/rpc-protocol";
 import { sha256hex } from "./crypto.js";
 
 /**
@@ -102,10 +102,3 @@ export function httpJson(url: string, o: HttpOptions = {}): Promise<HttpResult> 
   });
 }
 
-/** Unwrap a `{ok,result}|{ok:false,error}` envelope or throw the typed error. */
-export function unwrap<T>(r: HttpResult): T {
-  if (r.json && r.json.ok === true) return r.json.result as T;
-  const e = r.json?.error;
-  if (e?.code) throw new RpcError(e.code as RpcErrorCode, e.message ?? "error", e.details);
-  throw new RpcError(r.status === 401 ? "unauthenticated" : "unavailable", `HTTP ${r.status}`);
-}

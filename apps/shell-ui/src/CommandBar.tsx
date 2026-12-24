@@ -4,7 +4,7 @@ import { Favicon, Icon, type IconName } from "./icons.js";
 import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } from "./keywordEngines.js";
 import { askURL, isQuestion } from "./settings.js";
 import { track } from "./telemetry.js";
-import { TOOLS, isShellURL, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
+import { isShellURL, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 import { IS_PRIVATE } from "./windowRole.js";
 import { onLinux } from "./os";
 

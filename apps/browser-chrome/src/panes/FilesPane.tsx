@@ -21,7 +21,7 @@ import {
 } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
+import type { FsEntry } from "@melon/types";
 import type { RpcResult } from "@melon/rpc-protocol";
 import { FILE_MANAGER, REVEAL_LABEL } from "./keyHints.js";
 import { paneParams } from "./util.js";
@@ -194,16 +194,6 @@ async function collectDropped(dt: DataTransfer): Promise<{ file: File; rel: stri
   };
   for (const root of roots) await walk(root, "");
   return out;
-}
-
-function saveBase64(dataBase64: string, name: string): void {
-  const bytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes]));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 function Highlighted({ parts }: { parts: TextPart[] }): ReactNode {
@@ -1931,7 +1921,6 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   );
 
   const listClass = `fx-list ${git ? "" : "no-git"} ${hasMeta && !searching ? "" : "no-meta"}`;
-  const q = query.trim();
 
   return (
     <div

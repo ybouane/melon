@@ -3,9 +3,6 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Ico } from "./filesIcons.js";
 import { FONT_GROUPS, STUDIO_FONTS } from "./studioFonts.js";
 
-/** Every face the studios offer (bundled locally, see studioFonts). */
-export const EDITOR_FONTS = STUDIO_FONTS.map((f) => f.family);
-
 /** A font menu grouped by style, each name drawn in its own face. Closes on Escape / outside click; arrows move. */
 export function FontPicker({ value, onChange }: { value: string; onChange: (f: string) => void }): ReactNode {
   const [open, setOpen] = useState(false);

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
 import type { BackgroundTask, CommandResult, ThreadId, Turn } from "@melon/types";
 import { asAgentRunId, asSpaceId } from "@melon/types";
-import { type AgentCommand, type Caller, CONTINUE_PROMPT, CORE, idleAvailability, type ThreadRow } from "./model.js";
+import { type AgentCommand, type Caller, CORE, idleAvailability, type ThreadRow } from "./model.js";
 import {
   activeTurn,
   addItem,
@@ -753,5 +753,4 @@ export function lostWorkPrompt(lost: BackgroundTask[], why: string): string {
   ].join("\n");
 }
 
-export const continuePrompt = (): string => CONTINUE_PROMPT;
 export type { ThreadId };

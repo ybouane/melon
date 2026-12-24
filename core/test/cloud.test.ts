@@ -25,7 +25,7 @@ import { cloudModule } from "../src/modules/cloud.js";
 import { secretsModule } from "../src/modules/secrets.js";
 import { loadOrCreateDevice } from "../src/remote/device.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
-import { envelopeStatement, newKeyring, sealEnvelope, sealRecord, type Keyring } from "../src/secure/vault.js";
+import { envelopeStatement, newKeyring, sealEnvelope, sealRecord } from "../src/secure/vault.js";
 import { displayFingerprint } from "../src/secure/session.js";
 
 delete process.env.MELON_SOCK;

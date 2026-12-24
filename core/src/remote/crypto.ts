@@ -4,9 +4,7 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
-  randomBytes,
   sign as nodeSign,
-  timingSafeEqual,
   verify as nodeVerify,
   type KeyObject,
 } from "node:crypto";
@@ -14,7 +12,6 @@ import {
 export const b64u = (b: Buffer | Uint8Array): string => Buffer.from(b).toString("base64url");
 export const fromB64u = (s: string): Buffer => Buffer.from(s, "base64url");
 export const sha256hex = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
-export const randomToken = (bytes = 32): string => randomBytes(bytes).toString("base64url");
 
 // RFC 8410 SPKI prefix for an Ed25519 public key: lets us convert raw 32-byte keys <-> KeyObject.
 const SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -60,8 +57,3 @@ export function verifyMessage(publicKeyRaw: string, message: string | Buffer, si
 /** Fingerprint = SHA-256 (hex) of the raw public key — what a user compares / a client pins. */
 export const fingerprintOf = (publicKeyRaw: string): string => sha256hex(fromB64u(publicKeyRaw));
 
-export function constantTimeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}

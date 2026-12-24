@@ -7,7 +7,7 @@
 // FAKE_SSH_PASSWORD=<pw>: the host takes only that password (no key): BatchMode refuses at once, otherwise the askpass
 // helper is asked (each ask is logged as `auth: "password"`), as with a real password-only host.
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import net from "node:net";
 
 const argv = process.argv.slice(2);

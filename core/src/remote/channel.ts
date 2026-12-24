@@ -3,7 +3,7 @@
  * newest of dev and stable together). MELON_UPDATE_CHANNEL wins, else `melon-service config set update-channel dev`
  * (stored in the data home's config.json), else stable. Melon Cloud also accepts the old name `beta` for dev.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const UPDATE_CHANNELS = ["stable", "dev"] as const;
@@ -33,8 +33,6 @@ export function writeConfig(home: string, cfg: Record<string, unknown>): void {
   writeFileSync(tmp, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
   renameSync(tmp, f);
 }
-
-export const hasConfig = (home: string): boolean => existsSync(configFile(home));
 
 /** The channel this server updates from. `home` defaults to MELON_HOME (set by the CLI for every command). */
 export function updateChannel(home = process.env.MELON_HOME): UpdateChannel {

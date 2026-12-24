@@ -15,7 +15,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
-import { homedir, arch, platform } from "node:os";
+import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import { RpcError, REMOTE_MIN_PROTOCOL_VERSION, REMOTE_PROTOCOL_VERSION, type Scope } from "@melon/rpc-protocol";
 import QRCode from "qrcode";

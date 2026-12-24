@@ -129,7 +129,7 @@ Notes:
 - `35-build-framework.sh` re-syncs `engine/overlay/melon/embedder/` into the tree and touches the files on every run,
   so you edit the overlay in the repo, never in the Chromium tree.
 - `25-configure.sh` builds `args.gn` from ungoogled's `flags.gn` files plus `target_cpu` and an optional cache
-  wrapper. `engine/build/args.gn` is not read by the current scripts; treat it as reference.
+  wrapper.
 - `40-package.sh` and `branding/apply-branding.sh` package a standalone Chromium-style app. They are not needed to
   produce `dist/Melon.app`.
 - `engine/toolkit` is an interactive menu over the same steps (`./toolkit map` prints where you are).

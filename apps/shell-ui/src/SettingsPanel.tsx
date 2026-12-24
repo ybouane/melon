@@ -541,7 +541,6 @@ function SpacesPane({ host, spaces, currentSpace, tabCounts, switchSpace, editSp
           <Card>
             {list.map((s, index) => {
               const active = s.id === currentSpace;
-              const n = tabCounts[s.id] ?? 0;
               const lifted = drag?.id === s.id;
               return (
                 <div

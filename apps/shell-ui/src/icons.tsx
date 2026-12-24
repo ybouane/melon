@@ -448,8 +448,6 @@ const GLYPHS = {
 
 export type IconName = keyof typeof GLYPHS;
 
-export const ICON_NAMES = Object.keys(GLYPHS) as IconName[];
-
 export function Icon({
   name,
   size = 16,

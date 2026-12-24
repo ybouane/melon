@@ -285,13 +285,6 @@ export function turnItems(state: Pick<ThreadState, "items" | "appends">, turnId:
   return out.sort((a, b) => a.ordinal - b.ordinal);
 }
 
-/** A turn's top-level items that an earlier branch left behind (Claude `/rewind`: `superseded`, §9.3), in order. */
-export function supersededItems(state: Pick<ThreadState, "items">, turnId: string): ThreadItem[] {
-  return Object.values(state.items)
-    .filter((it) => it.turnId === turnId && !it.parentItemId && it.payload.superseded)
-    .sort((a, b) => a.ordinal - b.ordinal);
-}
-
 /** A subagent's children (§10.2 `parentItemId`). */
 export function childItems(state: Pick<ThreadState, "items">, parentId: string): ThreadItem[] {
   return Object.values(state.items)

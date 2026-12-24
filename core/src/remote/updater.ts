@@ -15,7 +15,6 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -176,5 +175,3 @@ export function newestFor(index: IndexEntry[], os: string, arch: string): IndexE
 
 export const readIndex = (dir: string): IndexEntry[] =>
   JSON.parse(readFileSync(join(dir, "index.json"), "utf8")) as IndexEntry[];
-export const writeIndex = (dir: string, idx: IndexEntry[]): void =>
-  writeFileSync(join(dir, "index.json"), JSON.stringify(idx, null, 2));

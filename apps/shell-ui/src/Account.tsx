@@ -78,30 +78,6 @@ function deviceGlyph(platform?: string): IconName {
   if (p === "win32" || p === "windows") return "pc";
   return "laptopcomputer";
 }
-function platformName(platform?: string): string {
-  switch (platform?.toLowerCase()) {
-    case "darwin":
-    case "macos":
-    case "mac":
-      return "Mac";
-    case "ios":
-    case "iphone":
-      return "iPhone";
-    case "ipados":
-    case "ipad":
-      return "iPad";
-    case "linux":
-      return "Linux";
-    case "win32":
-    case "windows":
-      return "Windows";
-    case undefined:
-    case "":
-      return "Unknown device";
-    default:
-      return platform!;
-  }
-}
 /** CloudAccount.Device.lastSeenText: whole days, as macOS says it. */
 function lastSeen(d: CloudDevice): string {
   if (d.current) return "Active now";

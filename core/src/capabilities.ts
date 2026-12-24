@@ -229,4 +229,3 @@ export function mcpAllowed(access: McpAccess | null, tool: string, action?: stri
 
 /** The receipt/turn `client` of an MCP caller. */
 export const mcpCaller = (clientId: string): string => `mcp:${clientId}`;
-export const isMcpCaller = (client: string | undefined): boolean => !!client && client.startsWith("mcp:");

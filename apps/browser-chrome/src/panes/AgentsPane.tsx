@@ -62,7 +62,7 @@ import { Timeline } from "./agents/timeline/Timeline.js";
 import { Elapsed, createThreadStore } from "./agents/timeline/rows.js";
 import { tickTextContent, whileVisible } from "./agents/tick.js";
 import { TurnChangesPanel, type TurnDiff } from "./agents/TurnChanges.js";
-import { attachmentPath, toBase64, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
+import { attachmentPath, uploadAttachment, type UploadProgress } from "./agents/composer/uploads.js";
 
 /** Something attached to the message being written: an image, a big paste, a terminal's output. `path` once uploaded. */
 interface Attachment {

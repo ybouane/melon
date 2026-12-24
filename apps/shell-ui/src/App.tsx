@@ -6,7 +6,7 @@ import { useMenus, type MenuBase } from "./menus/useMenus.js";
 import "./menus/menus.css";
 import type { Host, Material } from "@melon/bridge";
 import { useBrowserAgent } from "./browserAgent.js";
-import { canSplitPane, isAwayFromHome, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
+import { canSplitPane, isAwayFromHome, leaves, onScreen, paneFrames, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";

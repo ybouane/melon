@@ -38,12 +38,3 @@ export async function recognize(image: HTMLCanvasElement): Promise<OcrLine[]> {
   return lines;
 }
 
-export async function stopOcr(): Promise<void> {
-  const w = worker;
-  worker = null;
-  try {
-    await (await w)?.terminate();
-  } catch {
-    /* already gone */
-  }
-}

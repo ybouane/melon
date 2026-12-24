@@ -144,10 +144,6 @@ export async function registerServer(base: string, userToken: string, a: Attesta
   return api<{ serverToken: string }>(base, "POST", "/v1/servers", userToken, { serverId, edPub, issuedAt, signature }, f);
 }
 
-export async function unregisterServer(base: string, userToken: string, serverId: string, f: typeof fetch = fetch): Promise<void> {
-  await api(base, "DELETE", `/v1/servers/${encodeURIComponent(serverId)}`, userToken, undefined, f);
-}
-
 /** The signed-in account's id (what a server's registration statement names). */
 export async function accountId(base: string, userToken: string, f: typeof fetch = fetch): Promise<string> {
   return (await api<{ account: { id: string } }>(base, "GET", "/v1/account", userToken, undefined, f)).account.id;

@@ -27,7 +27,7 @@ import { captionAt, mapCaptions, toSrt, type Caption } from "./captions.js";
 import { captionBox, DEFAULT_LOOK, parseCaptionLook, type CaptionLook } from "./captionStyles.js";
 import type { HideBox } from "./videoScene.js";
 import { KIND_LABEL } from "./sensitive.js";
-import { HIDE_MODES, type HideMode } from "./hideRegions.js";
+import { HIDE_MODES } from "./hideRegions.js";
 import {
   hasEdits,
   indexAt,
@@ -993,7 +993,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         "#000000",
         kept(segsRef.current),
       );
-      const t0 = performance.now();
       const eta = createEtaTracker();
       let lastUi = 0;
       const onProgress = (f: number) => {

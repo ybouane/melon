@@ -14,7 +14,6 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ServiceStatus } from "@melon/rpc-protocol";
 import { entryPath, isCompiled } from "../host-runtime.js";
-import { readInstance } from "./instance.js";
 
 const exec = promisify(execFile);
 const run = async (cmd: string, args: string[], timeout = 30_000): Promise<{ ok: boolean; out: string }> => {
@@ -322,5 +321,3 @@ async function windows(action: ServiceAction, s: ServiceSpec, winSw?: string): P
   };
 }
 
-/** Is a running process described by instance.json a service? (used by `status`) */
-export const instanceManagedBy = (home: string): string | undefined => readInstance(home)?.managedBy;

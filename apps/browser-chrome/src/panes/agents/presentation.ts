@@ -8,7 +8,7 @@
  * test"), the latest thought, and "Working for 1m 05s" with the phase. Once it settles, its work folds into one row.
  */
 import { baseName, describeTool, parseUnifiedDiff, shortPath } from "../agentModel.js";
-import { childItems, orderedTurns, type ThreadState } from "./threadClient.js";
+import { orderedTurns, type ThreadState } from "./threadClient.js";
 import type { FileChangeEntry, ItemType, LivePhase, ThreadInfo, ThreadItem, ThreadRequest, ThreadTurn } from "./threadTypes.js";
 
 /** Item types that are "work": folded into a work group. */
@@ -951,9 +951,6 @@ export function liveSubagents(state: ThreadState): ThreadItem[] {
   liveSubagentCache.set(state.items, out);
   return out;
 }
-
-/** The children of a subagent row, for its expanded view. */
-export const subagentChildren = childItems;
 
 /** Pending requests ("needs you"), newest last. */
 export function pendingRequests(state: ThreadState): ThreadRequest[] {

@@ -156,15 +156,4 @@ export function resetIdentity(home: string, name?: string): EnvironmentIdentityS
   return loadOrCreateIdentity(home, name);
 }
 
-/** Remove the identity (tests). */
-export function destroyIdentity(home: string): void {
-  deleteSecret(home, SECRET);
-  deleteSecret(home, STATIC_SECRET);
-  try {
-    writeFileSync(fileOf(home), "");
-  } catch {
-    /* ignore */
-  }
-}
-
 export const runtimeFacts = (): { platform: string; arch: string } => ({ platform: platform(), arch: arch() });

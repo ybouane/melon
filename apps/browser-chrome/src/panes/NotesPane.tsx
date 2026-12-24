@@ -36,7 +36,6 @@ import {
   childrenOf,
   computeMove,
   descendantIds,
-  findItem,
   parentOfIn,
   visibleRows,
   type DropPosition,
