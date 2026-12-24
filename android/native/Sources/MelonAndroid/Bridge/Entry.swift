@@ -20,11 +20,26 @@ nonisolated struct StartOptions: Decodable {
     setenv("HOME", options.filesDir, 1)
     setenv("TMPDIR", options.cacheDir, 1)
     setenv("MELON_MOBILE_HOME", options.filesDir + "/MelonKit", 1)
-    setenv("MELON_MOCK_KEYCHAIN", "1", 1)   // TODO(account): an Android Keystore store instead of a file
     for (key, value) in options.env where key.hasPrefix("MELON_") { setenv(key, value, 1) }
     MelonPlatform.socketOpener = { try await HostSocket.open(url: $0, subprotocols: $1, timeout: $2) }
     melon_install_main_loop()
-    MainActor.assumeIsolated { AppHost.start(options) }
+    MainActor.assumeIsolated {
+        PlatformSetup.install()
+        AppHost.start(options)
+    }
+}
+
+/// A question answered at once (`Bridge.immediate`). Only from the UI thread, which is the MainActor's.
+@_cdecl("melon_query") public nonisolated func melonQuery(_ name: UnsafePointer<CChar>, _ bytes: UnsafePointer<UInt8>, _ length: Int32,
+                                                          _ outLength: UnsafeMutablePointer<Int32>) -> UnsafeMutablePointer<UInt8>? {
+    let name = String(cString: name)
+    let payload = Data(bytes: bytes, count: Int(length))
+    let answer = MainActor.assumeIsolated { Bridge.answer(name, payload) }
+    outLength.pointee = Int32(answer?.count ?? 0)
+    guard let answer, !answer.isEmpty, let out = malloc(answer.count) else { return nil }
+    let pointer = out.assumingMemoryBound(to: UInt8.self)
+    answer.copyBytes(to: pointer, count: answer.count)
+    return pointer
 }
 
 @_cdecl("melon_command") public nonisolated func melonCommand(_ kind: Int32, _ id: Int32, _ name: UnsafePointer<CChar>, _ bytes: UnsafePointer<UInt8>, _ length: Int32) {

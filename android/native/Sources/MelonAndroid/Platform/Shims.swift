@@ -47,20 +47,8 @@ enum MeshTone {
     private static var cache: [String: SpaceColors.RGB] = [:]
 }
 
-/// Unread agent work. TODO(agents): a notification badge.
-final class AppIconBadge {
-    static let shared = AppIconBadge()
-    func follow(_ activity: AgentActivity) {}
-}
-
 /// The demo's pictures, drawn by Kotlin the way iOS draws them.
 nonisolated enum DemoImages {
     static func card(_ path: String) -> Data { Bridge.sync("demo.image", Data(path.utf8)) ?? Data() }
     static var sample: Data { Bridge.sync("demo.image.sample") ?? Data() }
-}
-
-/// Site icons. TODO(browser): fetch and keep them as iOS's FaviconStore does.
-final class FaviconStore {
-    static let shared = FaviconStore()
-    func clear() { Bridge.host("favicons.clear") }
 }

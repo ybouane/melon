@@ -2,6 +2,7 @@ package surf.melon.mobile.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -17,7 +18,7 @@ fun symbolIcon(name: String?): ImageVector? = when (name?.removeSuffix(".fill"))
     "briefcase" -> Icons.Outlined.WorkOutline
     "hammer", "wrench.and.screwdriver" -> Icons.Outlined.Build
     "paintbrush", "paintpalette" -> Icons.Outlined.Palette
-    "book", "books.vertical" -> Icons.Outlined.MenuBook
+    "book", "books.vertical", "book.closed" -> Icons.Outlined.MenuBook
     "server.rack" -> Icons.Outlined.Dns
     "cloud", "icloud" -> Icons.Outlined.Cloud
     "icloud.slash" -> Icons.Outlined.CloudOff
@@ -44,5 +45,18 @@ fun symbolIcon(name: String?): ImageVector? = when (name?.removeSuffix(".fill"))
     "graduationcap" -> Icons.Outlined.School
     "music.note" -> Icons.Outlined.MusicNote
     "airplane" -> Icons.Outlined.Flight
+    "chevron.left.forwardslash.chevron.right" -> Icons.Outlined.Code
+    "eye" -> Icons.Outlined.Visibility
+    "eye.slash" -> Icons.Outlined.VisibilityOff
+    "text.alignleft" -> Icons.AutoMirrored.Outlined.Notes
+    "arrow.up.right" -> Icons.Outlined.NorthEast
+    "clock" -> Icons.Outlined.Schedule
+    "square.on.square" -> Icons.Outlined.FilterNone
+    "mic" -> Icons.Outlined.Mic
+    "location" -> Icons.Outlined.LocationOn
+    "bell" -> Icons.Outlined.Notifications
+    "doc.on.clipboard" -> Icons.Outlined.ContentPaste
+    "iphone" -> Icons.Outlined.Smartphone
+    "ipad" -> Icons.Outlined.TabletAndroid
     else -> null
 }

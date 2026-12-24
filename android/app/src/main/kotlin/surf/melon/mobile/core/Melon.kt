@@ -54,6 +54,10 @@ object Melon {
 
     fun send(name: String, params: JsonObject = JsonObject(emptyMap())) = command(CALL, 0, name, params.toString())
 
+    /** A decision Swift makes on the spot (`Bridge.immediate`), for callbacks that can't wait. UI thread only. */
+    inline fun <reified R> now(name: String, params: JsonObject = JsonObject(emptyMap())): R? =
+        Native.query(name, params.toString().toByteArray())?.let { json.decodeFromString<R>(String(it)) }
+
     suspend fun callRaw(name: String, params: JsonObject = JsonObject(emptyMap())): String {
         val id = nextId++
         val answer = CompletableDeferred<String>()

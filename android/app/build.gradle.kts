@@ -9,6 +9,16 @@ plugins {
 // The iPhone app's version (ios/Version.xcconfig, written by tooling/versions.mjs): the two apps are the same Melon.
 val melonVersion = Regex("MARKETING_VERSION = (\\d+)\\.(\\d+)\\.(\\d+)")
     .find(rootDir.resolve("../ios/Version.xcconfig").readText())!!.destructured.toList().map(String::toInt)
+// Melon Cloud, configured as the iPhone app is: the address from ios/Cloud.xcconfig, and this build's key from the
+// environment or a Gradle property (never committed). For tests, MELON_ANDROID_CLOUD_URL (or -PmelonCloudUrl) bakes
+// in another address, and a debug build also takes MELON_CLOUD_URL at launch.
+val cloudUrl = providers.environmentVariable("MELON_ANDROID_CLOUD_URL")
+    .orElse(providers.gradleProperty("melonCloudUrl"))
+    .orElse(Regex("MELON_CLOUD_URL = (\\S+)").find(rootDir.resolve("../ios/Cloud.xcconfig").readText())!!
+        .groupValues[1].replace("$()", ""))
+    .get()
+val cloudBuildKey = providers.environmentVariable("MELON_ANDROID_CLOUD_BUILD_KEY")
+    .orElse(providers.gradleProperty("melonCloudBuildKey")).orElse("").get()
 // The upload key, if this machine has it: android/keystore.properties (never committed; see docs/ANDROID-RELEASE.md).
 val uploadKey = rootDir.resolve("keystore.properties").takeIf { it.exists() }?.let { file ->
     Properties().apply { file.inputStream().use { load(it) } }
@@ -25,6 +35,8 @@ android {
         versionCode = melonVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
         // x86_64 (emulators, Chromebooks) is added by build-native.sh when it is built.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        buildConfigField("String", "CLOUD_URL", "\"$cloudUrl\"")
+        buildConfigField("String", "CLOUD_BUILD_KEY", "\"$cloudBuildKey\"")
     }
     signingConfigs {
         uploadKey?.let { key ->
@@ -57,6 +69,8 @@ val iosAssets = tasks.register<Copy>("iosAssets") {
     from(ios.resolve("Assets.xcassets/AppIcon.appiconset/AppIcon.png")) { rename { "app-icon.png" } }
     from(ios.resolve("Notes/emoji-data.json"))
     from(ios.resolve("Notes/Editor")) { into("notes-editor") }
+    // What the browser adds to web pages (the iPhone app's own scripts).
+    from(ios.resolve("Browser/Scripts")) { into("page-scripts") }
 }
 tasks.named("preBuild") { dependsOn(iosAssets) }
 

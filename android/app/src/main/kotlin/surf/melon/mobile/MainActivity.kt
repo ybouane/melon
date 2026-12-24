@@ -64,6 +64,8 @@ class MainActivity : FragmentActivity() {
     /** Links from other apps, and pairing links. */
     private fun handle(intent: Intent) {
         val url = intent.dataString ?: return
+        // Reopened from Recents after the app was closed: the link was opened the first time.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (intent.action == Intent.ACTION_VIEW) Melon.send("app.openURL", params("url" to url))
         intent.data = null
     }

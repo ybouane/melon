@@ -8,6 +8,7 @@
 
 extern void melon_start(const char *files_dir);
 extern void melon_command(int32_t kind, int32_t id, const char *name, const uint8_t *bytes, int32_t length);
+extern uint8_t *melon_query(const char *name, const uint8_t *bytes, int32_t length, int32_t *out_length);
 extern void melon_socket_opened(int32_t id);
 extern void melon_socket_failed(int32_t id, const char *message);
 extern void melon_socket_data(int32_t id, const uint8_t *bytes, int32_t length, bool text);
@@ -145,6 +146,20 @@ JNIEXPORT void JNICALL JNI(command)(JNIEnv *env, jclass c, jint kind, jint id, j
   melon_command(kind, id, n, (const uint8_t *)bytes, length);
   (*env)->ReleaseByteArrayElements(env, payload, bytes, JNI_ABORT);
   free(n);
+}
+
+JNIEXPORT jbyteArray JNICALL JNI(query)(JNIEnv *env, jclass c, jstring name, jbyteArray payload) {
+  char *n = copy_string(env, name);
+  jsize length = (*env)->GetArrayLength(env, payload);
+  jbyte *bytes = (*env)->GetByteArrayElements(env, payload, NULL);
+  int32_t out_length = 0;
+  uint8_t *out = melon_query(n, (const uint8_t *)bytes, length, &out_length);
+  (*env)->ReleaseByteArrayElements(env, payload, bytes, JNI_ABORT);
+  free(n);
+  if (!out) return NULL;
+  jbyteArray answer = bytes_of(env, out, out_length);
+  free(out);
+  return answer;
 }
 
 JNIEXPORT void JNICALL JNI(socketOpened)(JNIEnv *env, jclass c, jint id) { melon_socket_opened(id); }

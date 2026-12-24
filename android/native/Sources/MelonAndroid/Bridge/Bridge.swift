@@ -55,6 +55,22 @@ enum Bridge {
         register(name) { try encoder.encode(try await run(try decode($0))) }
     }
 
+    private static var immediates: [String: (Data) throws -> Data] = [:]
+
+    /// Kotlin asks on the UI thread and has the answer on return: for decisions a platform callback can't wait for (a
+    /// navigation's policy, whether a touch is a swipe). No waiting and no calls back into Kotlin.
+    static func immediate<P: Decodable, R: Encodable>(_ name: String, _ run: @escaping @MainActor (P) -> R) {
+        precondition(immediates[name] == nil, "Bridge: \(name) registered twice")
+        immediates[name] = { try encoder.encode(run(try decode($0))) }
+    }
+
+    static func answer(_ name: String, _ payload: Data) -> Data? {
+        do { return try immediates[name]?(payload) } catch {
+            emit(MELON_EVENT_ERROR, name: name, Data(error.localizedDescription.utf8))
+            return nil
+        }
+    }
+
     private static func register(_ name: String, _ handler: @escaping (Data) async throws -> Data?) {
         precondition(handlers[name] == nil, "Bridge: \(name) registered twice")
         handlers[name] = handler

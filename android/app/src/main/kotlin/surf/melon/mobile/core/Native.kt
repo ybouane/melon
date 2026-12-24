@@ -17,6 +17,8 @@ object Native {
     /** Call once, on the UI thread: Swift's MainActor runs there. */
     external fun start(options: String)
     external fun command(kind: Int, id: Int, name: String, payload: ByteArray)
+    /** A `Bridge.immediate` answer. UI thread only. */
+    external fun query(name: String, payload: ByteArray): ByteArray?
     external fun socketOpened(id: Int)
     external fun socketFailed(id: Int, message: String)
     external fun socketData(id: Int, data: ByteArray, text: Boolean)

@@ -70,7 +70,7 @@ fun ToolScreen(app: AppState, route: RouteState) {
             "terminal" -> TerminalTool(app, tabId, tool)
             "files", "editor" -> FilesTool(app, tabId, tool)
             "git" -> GitTool(app, tabId, tool)
-            "notes" -> NotesScreen(app, tool.spaceId)
+            "notes" -> NotesScreen(app, tool.spaceId, tabId)
         }
         return
     }
@@ -110,6 +110,7 @@ fun ToolScaffold(
     title: String = tool.title,
     navigation: @Composable () -> Unit = { SpacesButton() },
     actions: @Composable RowScope.() -> Unit = {},
+    titleContent: (@Composable () -> Unit)? = null,
     bottomBar: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -117,7 +118,10 @@ fun ToolScaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+                title = {
+                    if (titleContent != null) titleContent()
+                    else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                },
                 navigationIcon = navigation,
                 actions = actions,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),

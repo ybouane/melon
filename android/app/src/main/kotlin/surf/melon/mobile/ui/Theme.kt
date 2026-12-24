@@ -45,7 +45,9 @@ fun MelonTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
     } else {
         lightColorScheme(
             primary = MelonColors.accentLight, onPrimary = Color.White, background = Color.White, onBackground = Color.Black,
-            surface = Color.White, onSurface = Color.Black, surfaceVariant = Color(0xFFF2F2F7), onSurfaceVariant = Color(0x993C3C43),
+            // surfaceVariant differs from surfaceContainer by a hair: Material picks a surface's text colour by matching its
+            // fill, and would give every surfaceContainer card the grey of surfaceVariant.
+            surface = Color.White, onSurface = Color.Black, surfaceVariant = Color(0xFFF2F2F6), onSurfaceVariant = Color(0x993C3C43),
             surfaceContainer = Color(0xFFF2F2F7), surfaceContainerHigh = Color(0xFFE5E5EA), surfaceContainerLow = Color(0xFFF2F2F7),
             outlineVariant = Color(0x2E3C3C43), secondaryContainer = Color(0xFFE5E5EA), onSecondaryContainer = Color.Black,
         )

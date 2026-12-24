@@ -4,10 +4,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import surf.melon.mobile.settings.SheetLock
 import surf.melon.mobile.browser.ArchiveSheet
 import surf.melon.mobile.browser.DownloadsSheet
 import surf.melon.mobile.browser.FavoritesSheet
@@ -31,10 +34,17 @@ fun closeSheet() = Melon.send("app.closeSheet")
 fun SheetHost(app: AppState) {
     val sheet = app.sheet ?: return
     key(sheet.kind, sheet.arg) {
+        // A sheet showing something that must not be lost to a stray swipe (the sync key's steps) sets `SheetLock`.
         ModalBottomSheet(
-            onDismissRequest = ::closeSheet,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = sheet.kind != "pageOptions"),
+            onDismissRequest = { if (!SheetLock.locked) closeSheet() },
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = sheet.kind != "pageOptions",
+                confirmValueChange = { it != SheetValue.Hidden || !SheetLock.locked },
+            ),
+            properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !SheetLock.locked),
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            // Named: the light theme's surfaceContainer equals surfaceVariant, so it would be inferred as the grey text color.
+            contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = if (sheet.kind == "pageOptions") Modifier else Modifier.fillMaxSize(),
         ) {
             when (sheet.kind) {

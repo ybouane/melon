@@ -1,0 +1,1 @@
+../../../../../ios/MelonMobile/Shared/FaviconStore.swift
