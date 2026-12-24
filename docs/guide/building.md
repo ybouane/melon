@@ -25,6 +25,12 @@ Workspace and shell:
 - Nothing to install for Bun either: `tooling/bun.mjs` downloads the pinned Bun (1.4.4, SHA-256-checked) into
   `dist/.bun-cache` when the single-binary Melon Server is built or the tests run under Bun.
 
+### Parts list (SBOM)
+
+`node tooling/sbom.mjs [out.json]` writes what Melon ships as CycloneDX JSON: the npm packages of the Core and the web
+tools, and Chromium, Bun, Node.js and cloudflared at their pinned versions. CI makes one for every change, and the
+Melon Server workflow puts it beside the runtimes. Publish it with a release.
+
 ### Melon Server runtimes (`tooling/package-core.mjs`)
 
 Each target builds in two flavors. The default (`--runtime bun`) is a **single binary**: the Core compiled with Bun into

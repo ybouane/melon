@@ -64,6 +64,10 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level high
+      - name: Parts list (SBOM)
+        run: node tooling/sbom.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: melon-sbom, path: dist/melon.sbom.json }
       - run: pnpm audit --audit-level high
         if: always()
         continue-on-error: true
