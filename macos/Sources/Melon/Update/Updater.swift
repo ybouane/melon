@@ -234,10 +234,17 @@ final class Updater: ObservableObject {
         guard phase == .ready, let staged, let release else { return }
         let app = Bundle.main.bundleURL
         writeInstallRecord(to: release.version)
+        // The update was checked when it was downloaded, maybe days ago: checked again here, right before it replaces Melon.
         let script = """
-        pid="$1"; app="$2"; new="$3"; relaunch="$4"
+        pid="$1"; app="$2"; new="$3"; relaunch="$4"; req="$5"
         i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
         kill -0 "$pid" 2>/dev/null && exit 1
+        if /usr/bin/codesign --verify --deep --strict --all-architectures ${req:+-R"$req"} "$new"; then ok=1; else ok=0; fi
+        if [ $ok = 0 ]; then
+          rm -rf "$(dirname "$new")"
+          [ "$relaunch" = 1 ] && /usr/bin/open -n "$app"
+          exit 1
+        fi
         old="$app.old-$$"
         mv "$app" "$old" || exit 1
         if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
@@ -247,7 +254,8 @@ final class Updater: ObservableObject {
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", script, "melon-update", String(getpid()), app.path, staged.path, relaunchAfterInstall ? "1" : "0"]
+        p.arguments = ["-c", script, "melon-update", String(getpid()), app.path, staged.path, relaunchAfterInstall ? "1" : "0",
+                       Self.ownRequirement().map { "=" + $0 } ?? ""]
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice

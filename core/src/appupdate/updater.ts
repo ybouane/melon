@@ -8,7 +8,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -282,8 +282,8 @@ export class Updater {
         rmSync(stage, { recursive: true, force: true });
         renameSync(inner, stage);
       }
+      await this.armSwap(stage, false);
       this.set({ phase: "ready" });
-      this.armSwap(stage, false);
     } catch (e) {
       rmSync(stage, { recursive: true, force: true });
       throw e;
@@ -320,8 +320,8 @@ export class Updater {
       if (r.size && got !== r.size) throw new Error("The download was incomplete. It will be fetched again.");
       if (hash.digest("hex") !== r.sha256.toLowerCase()) throw new Error(`The download of Melon ${r.version} was damaged. It will be fetched again.`);
       chmodSync(part, 0o755);
+      await this.armSwap(part, false, target);
       this.set({ phase: "ready" });
-      this.armSwap(part, false, target);
     } catch (e) {
       rmSync(part, { force: true });
       throw e;
@@ -331,7 +331,7 @@ export class Updater {
   private swapFlag?: string;
 
   /** Starts the helper that waits for Melon to quit and then swaps the folders; `restart` also reopens Melon. */
-  private armSwap(stage: string, restart: boolean, appImage?: string): void {
+  private async armSwap(stage: string, restart: boolean, appImage?: string): Promise<void> {
     mkdirSync(this.o.home, { recursive: true });
     this.swapFlag = join(this.o.home, "update-restart.flag");
     rmSync(this.swapFlag, { force: true });
@@ -358,8 +358,27 @@ export class Updater {
     } catch {
       /* not readable: it reopens with no arguments */
     }
-    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version, ...(appImage ? { TARGET: appImage } : {}) }, argv));
+    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version, SUMS: await this.writeSums(stage), ...(appImage ? { TARGET: appImage } : {}) }, argv));
     (this.o.launch ?? launchDetachedLinux)(script, job);
+  }
+
+  /** The checksums of everything staged, for the helper: Melon may quit days later, and what it swaps in is checked again. */
+  private async writeSums(stage: string): Promise<string> {
+    const files = statSync(stage).isDirectory()
+      ? readdirSync(stage, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name))
+      : [stage];
+    // sha256sum's own format; it would misread a backslash or a line break in a name (Melon has none).
+    const odd = files.find((f) => /[\\\n\r]/.test(f));
+    if (odd) throw new Error(`The update has a file with an unusable name: ${JSON.stringify(odd)}`);
+    let sums = "";
+    for (const f of files) {
+      const hash = createHash("sha256");
+      await pipeline(createReadStream(f), hash);
+      sums += `${hash.digest("hex")}  ${f}\n`;
+    }
+    const file = join(this.o.home, "update.sha256");
+    writeFileSync(file, sums, { mode: 0o600 });
+    return file;
   }
 
   /** The update is staged; it is installed when Melon quits. `restart` makes the helper open Melon again after. */
@@ -430,6 +449,8 @@ while true; do
   sleep 1
 done
 [ -x "$STAGE/chrome" ] || { note "staged update is gone"; exit 1; }
+# Only what was downloaded and checked: every file as it was then, and none added.
+[ "$(find "$STAGE" -type f | wc -l)" -eq "$(wc -l < "$SUMS")" ] && sha256sum --status -c "$SUMS" || { note "the staged update was changed: not installed"; rm -rf "$STAGE"; exit 1; }
 OLD="$APP.old"
 rm -rf "$OLD"
 mv "$APP" "$OLD" || { note "could not move the program aside"; exit 1; }
@@ -461,6 +482,7 @@ while true; do
   sleep 1
 done
 [ -x "$STAGE" ] || { note "staged update is gone"; exit 1; }
+sha256sum --status -c "$SUMS" || { note "the staged update was changed: not installed"; rm -f "$STAGE"; exit 1; }
 mv -f "$STAGE" "$TARGET" || { note "could not replace the AppImage"; exit 1; }
 note "installed $VERSION"
 if [ -f "$FLAG" ]; then

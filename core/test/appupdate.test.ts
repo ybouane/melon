@@ -1,7 +1,7 @@
 /** Melon's own update on Windows: a signed release is looked up, downloaded, verified and unpacked beside the program. */
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign as edSign } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -211,4 +211,74 @@ test("Linux: the helper's job file quotes every value for the shell", () => {
   const out = shellJob({ APP: "/home/it's me/melon" }, ["--user-data-dir=/a b", "it's"]);
   assert.equal(out, "APP='/home/it'\\''s me/melon'\nARGS=('--user-data-dir=/a b' 'it'\\''s')\n");
   assert.match(APPLY_SCRIPT_SH, /mv "\$STAGE" "\$APP"/);
+});
+
+test("Linux: the helper installs what was staged, and nothing that was changed since", async (t) => {
+  if (spawnSync("sha256sum", ["--version"]).error) return t.skip("no sha256sum here");
+  const gone = String(spawnSync("sh", ["-c", "exit 0"]).pid); // a process that has ended
+  const arm = async (kind: "folder" | "image") => {
+    const file = kind === "folder" ? tarOf("158.0.1.1-0.9.50") : Buffer.from("new image");
+    const r = { version: "158.0.1.1-0.9.50", url: `${base}/Melon.tgz`, size: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+    release = { ...r, sig: edSign(null, Buffer.from(releaseMessage(r, "linux", "arm64")), privateKey).toString("base64url") };
+    tarball = file;
+    const root = mkdtempSync(join(work, "it's a swap-"));
+    const app = join(root, "melon");
+    mkdirSync(app);
+    writeFileSync(join(app, "chrome"), "old");
+    writeFileSync(join(app, "version.txt"), "158.0.1.1-0.9.48");
+    const image = join(root, "Melon.AppImage");
+    writeFileSync(image, "old image");
+    let run = (): number | null => null;
+    const updater = new Updater({
+      appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "linux", parentPid: Number(gone), packageHint: () => undefined,
+      ...(kind === "image" ? { appImage: image } : {}),
+      launch: (script, job) => (run = () => spawnSync("bash", [script, job], { stdio: "ignore" }).status),
+    });
+    await updater.check();
+    assert.equal(updater.state.phase, "ready", updater.state.error);
+    return { app, image, stage: kind === "folder" ? join(root, ".Melon-update-158.0.1.1-0.9.50") : `${image}.melon-update`, run: () => run() };
+  };
+  const version = (app: string) => readFileSync(join(app, "version.txt"), "utf8");
+
+  const good = await arm("folder");
+  assert.equal(good.run(), 0);
+  assert.equal(version(good.app), "158.0.1.1-0.9.50");
+
+  const changed = await arm("folder");
+  writeFileSync(join(changed.stage, "chrome"), "#!/bin/sh\nsomething else\n");
+  assert.equal(changed.run(), 1);
+  assert.equal(version(changed.app), "158.0.1.1-0.9.48", "the installed Melon stays");
+  assert.ok(!existsSync(changed.stage));
+
+  const added = await arm("folder");
+  writeFileSync(join(added.stage, "extra.so"), "x");
+  assert.equal(added.run(), 1);
+  assert.equal(version(added.app), "158.0.1.1-0.9.48");
+
+  const image = await arm("image");
+  assert.equal(image.run(), 0);
+  assert.equal(readFileSync(image.image, "utf8"), "new image");
+  const badImage = await arm("image");
+  writeFileSync(badImage.stage, "not it");
+  assert.equal(badImage.run(), 1);
+  assert.equal(readFileSync(badImage.image, "utf8"), "old image");
+});
+
+test("the release key comes with the program, never from the environment", async () => {
+  release = signed();
+  process.env.MELON_RELEASE_PUBKEY = pubkey;
+  try {
+    const { app, root } = install();
+    const make = () => new Updater({ appDir: app, home: join(root, "home"), arch: "arm64", os: "windows", launch: () => {} });
+    writeFileSync(join(app, "update.json"), JSON.stringify({ feed: base }));
+    const official = make();
+    await official.check();
+    assert.match(official.state.error!, /isn't signed/);
+    writeFileSync(join(app, "update.json"), JSON.stringify({ feed: base, pubkey }));
+    const fork = make();
+    await fork.check();
+    assert.equal(fork.state.phase, "ready", fork.state.error);
+  } finally {
+    delete process.env.MELON_RELEASE_PUBKEY;
+  }
 });
