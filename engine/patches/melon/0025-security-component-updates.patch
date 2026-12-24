@@ -1,0 +1,100 @@
+--- a/components/component_updater/component_updater_url_constants.cc
++++ b/components/component_updater/component_updater_url_constants.cc
+@@ -15,9 +15,9 @@
+ // The value of |kDefaultUrlSource| can be overridden with
+ // --component-updater=url-source=someurl.
+ const char kUpdaterJSONDefaultUrl[] =
+-    "https://update.9oo91eapis.qjz9zk/service/update2/json";
++    "https://update.googleapis.com/service/update2/json";
+ 
+ const char kUpdaterJSONFallbackUrl[] =
+-    "http://update.9oo91eapis.qjz9zk/service/update2/json";
++    "https://update.googleapis.com/service/update2/json";
+ 
+ }  // namespace component_updater
+--- a/components/component_updater/component_updater_service.cc
++++ b/components/component_updater/component_updater_service.cc
+@@ -378,7 +378,7 @@
+                                      base::OnceClosure callback) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   const auto it = components_.find(id);
+-  if (it != components_.end()) {
++  if (it != components_.end() && update_client::MelonAllowsUpdateCheck(id)) {
+     if (OnDemandUpdateWithCooldown(id)) {
+       ready_callbacks_.insert(std::make_pair(id, std::move(callback)));
+       return;
+@@ -444,6 +444,13 @@
+ 
+   UMA_HISTOGRAM_ENUMERATION("ComponentUpdater.Calls", UPDATE_TYPE_MANUAL,
+                             UPDATE_TYPE_COUNT);
++
++  // Melon: answer for the others here, so they never wait in the update queue.
++  if (!update_client::MelonAllowsUpdateCheck(id)) {
++    OnUpdateComplete(std::move(callback), base::TimeTicks::Now(),
++                     update_client::Error::UPDATE_CHECK_ERROR);
++    return;
++  }
+ 
+   update_client_->Update(
+       {id},
+@@ -468,7 +475,10 @@
+   UMA_HISTOGRAM_ENUMERATION("ComponentUpdater.Calls", UPDATE_TYPE_AUTOMATIC,
+                             UPDATE_TYPE_COUNT);
+ 
+-  if (components_order_.empty()) {
++  std::vector<std::string> melon_ids;
++  std::ranges::copy_if(components_order_, std::back_inserter(melon_ids),
++                       &update_client::MelonAllowsUpdateCheck);
++  if (melon_ids.empty()) {
+     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+         FROM_HERE, std::move(on_finished));
+     return true;
+@@ -477,7 +487,7 @@
+   config_->GetCrxCache()->RemoveIfNot(
+       components_order_,
+       base::BindOnce(
+-          &UpdateClient::Update, update_client_, components_order_,
++          &UpdateClient::Update, update_client_, melon_ids,
+           base::BindOnce(&CrxUpdateService::GetCrxComponents,
+                          weak_ptr_factory_.GetWeakPtr()),
+           base::DoNothing(), false,
+--- a/components/update_client/update_checker.cc
++++ b/components/update_client/update_checker.cc
+@@ -104,7 +104,11 @@
+     scoped_refptr<UpdateContext> context,
+     const base::flat_map<std::string, std::string>& additional_attributes,
+     UpdateCheckCallback update_check_callback) {
+-  return;
++  // Melon: everything but the security components stays unfetched.
++  if (!std::ranges::all_of(context->components_to_check_for_updates,
++                           &MelonAllowsUpdateCheck)) {
++    return;
++  }
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+   update_check_callback_ = std::move(update_check_callback);
+--- a/components/update_client/update_client.h
++++ b/components/update_client/update_client.h
+@@ -11,6 +11,7 @@
+ #include <memory>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ #include <vector>
+ 
+ #include "base/functional/callback_forward.h"
+@@ -144,6 +145,14 @@
+ 
+ namespace update_client {
+ 
++// Melon: the only components whose updates are fetched. All three carry security data: CRLSet (revoked
++// certificates), PKI metadata (certificate transparency logs, key pins, root store) and the TLS error rules.
++inline bool MelonAllowsUpdateCheck(std::string_view id) {
++  return id == "hfnkpimlhhgieaddgfemjhofmfblmnib" ||
++         id == "efniojlnjndmcbiieegkicadnoecjjef" ||
++         id == "giekcmmlnklenlaomppkphknjmnnpneh";
++}
++
+ class Configurator;
+ enum class Error;
+ struct CrxUpdateItem;
