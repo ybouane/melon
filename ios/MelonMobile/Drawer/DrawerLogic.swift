@@ -80,7 +80,11 @@ extension AppModel {
 
     func archivePhoneTab(id: String) {
         let ref = TabRef.phone(id)
-        if currentRef == ref { close(ref) }
+        if currentRef == ref, let tab = phone.tabs.first(where: { $0.id == id }) {
+            // Closing the current tab takes it off the list; the Archive still needs it there.
+            close(ref)
+            phone.reinsert(tab)
+        }
         phone.archiveTab(id: id)
         snapshots.remove(id)
     }
