@@ -213,8 +213,19 @@ export function filterRules(lists: string[]): Omit<DnrRule, "id">[] {
   return [...all.filter((r) => r.action.type !== "block"), ...all.filter((r) => r.action.type === "block")];
 }
 
+/** Melon's own rules, there with or without a list. */
+export function melonRules(): Omit<DnrRule, "id">[] {
+  return [
+    {
+      priority: PRIORITY.block,
+      action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: CLICK_IDS } } } },
+      condition: { resourceTypes: ["main_frame"], domainType: "thirdParty", requestMethods: ["get"] },
+    },
+  ];
+}
+
 export function buildRules(lists: string[]): DnrRule[] {
-  return filterRules(lists)
+  return [...melonRules(), ...filterRules(lists)]
     .slice(0, MAX_RULES)
     .map((rule, i) => ({ id: FIRST_RULE_ID + i, ...rule }));
 }
