@@ -267,3 +267,19 @@ ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos releas
   `IsMatchCase`/`SetMatchCase`. Patch 0021 lost its `settings_utils.cc` hunk (null checks are upstream now).
 - **Compile every platform before calling it done:** `--check` on macOS doesn't see Linux-only code.
   `NotificationHandler::Type::NEARBY_SHARE` was removed and only the Linux shell used it.
+
+## Point releases within a milestone: update the trees in place
+
+No fresh sync is needed when only the patch number moves. Before moving the pin, copy the old `patches/` of
+ungoogled-chromium (`uc-patches/`) and of the macOS repo (`mac-patches/`) and `domain_substitution.list` to a scratch
+folder; on Windows also keep the old `uc-windows/patches` and clone the new tag of ungoogled-chromium-windows. Then move
+the pin, check it out (`source config.env build/_repo.sh; checkout_uc`) and run, once per tree (mac, win, linux):
+
+```bash
+python3 build/point-update.py <mac|win|linux> <src> <old-version> <new-version> --old <scratch>
+```
+
+It redoes only the files that changed (dawn and ffmpeg included), so Windows and Linux rebuild incrementally, and it
+refuses if DEPS moved another repository. Then swap `uc-windows` for the new clone (`prepare.sh` only clones a missing
+folder). The macOS official build still recompiles everything when `chrome/build/mac*.pgo.txt` changes: download the
+named profiles into `chrome/build/pgo_profiles/` first (both CPUs; no reconfigure needed).
