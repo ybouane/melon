@@ -36,6 +36,7 @@ import { authorize } from "../remote/authz.js";
 import type { CoreContext } from "../ctx.js";
 import type { Router } from "../router.js";
 import { logDebug } from "../log.js";
+import { CallBudget } from "./callBudget.js";
 import { parseByteRange, tcpDenial, unixOriginDenial } from "./guard.js";
 import { SUBSCRIBER_ID, THREAD_EVENTS } from "../agents/subscriptions.js";
 
@@ -284,6 +285,7 @@ export async function startSyncServer(
    *  that tool's capabilities (`eventAllowed`, `streamAllowed`). */
   const sinkTool = new Map<RespWriter, string | null>();
   const subs = ctx.runtime.agentSubs;
+  const budget = new CallBudget();
   /** Terminal → the downlinks showing it, from their `pty.create` / `pty.attach` calls: its output goes to those, not to
    *  every open tool. One nobody claimed yet (it printed before its call was answered) goes to all, so none is lost. */
   const viewers = new Map<string, Set<string>>();
@@ -613,6 +615,7 @@ export async function startSyncServer(
           return;
         }
         try {
+          if (callerTool && !budget.take(callerTool)) throw new RpcError("rate_limited", "this tool is asking too much at once; try again in a few seconds");
           let p = params as unknown;
           if ((rpcMethod === "pty.create" || rpcMethod === "pty.attach") && p && typeof p === "object" && "sub" in p) {
             const { sub: _sub, ...rest } = p as Record<string, unknown>; // for `noteViewer`, not for the terminal's machine
