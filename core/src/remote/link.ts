@@ -470,14 +470,13 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   /** Wait `ms`, or less when woken (network change, Retry Now, stop). */
   private pause(ms: number): Promise<void> {
     return new Promise<void>((r) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        if (this.wake === done) this.wake = null;
+        r();
+      };
       const timer = setTimeout(done, ms);
       timer.unref?.();
-      const self = this;
-      function done(): void {
-        clearTimeout(timer);
-        if (self.wake === done) self.wake = null;
-        r();
-      }
       this.wake = done;
     });
   }

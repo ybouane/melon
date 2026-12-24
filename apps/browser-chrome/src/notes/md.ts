@@ -2,7 +2,7 @@
 
 /** Split an imported file: a leading `# heading` becomes the title, the rest the note. */
 export function splitTitle(markdown: string, fallbackTitle: string): { title: string; body: string } {
-  const text = markdown.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  const text = markdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   // YAML front matter stays in the body (Milkdown shows it as text); only a first-line H1 is taken.
   const m = /^\s*#[ \t]+([^\n]+?)[ \t#]*(?:\n+|$)/.exec(text);
   if (m) return { title: m[1]!.trim(), body: text.slice(m[0].length) };

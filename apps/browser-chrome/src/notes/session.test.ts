@@ -12,6 +12,7 @@ class FakeServer {
   private listeners = new Map<string, (u: string) => void>();
 
   host(client: string): NoteHost & { closed: boolean } {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the host's getters read the live test fields
     const self = this;
     return {
       closed: false,

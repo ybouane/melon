@@ -66,7 +66,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
         resetIdentity(config.home);
         runtime = new RemoteRuntime(ctx, CORE_VERSION);
       } catch (e2) {
-        e = e2;
+        e = e2; // eslint-disable-line no-ex-assign -- report the later failure instead
       }
     }
     if (!runtime) {

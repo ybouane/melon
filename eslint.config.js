@@ -13,6 +13,8 @@ export default tseslint.config(
       "dist-fallback/**",
       "engine/**",
       "macos/**",
+      "ios/**",
+      "android/**",
       "**/*.tsbuildinfo",
       "connect/**",
       "tooling/**",
