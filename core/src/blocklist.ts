@@ -15,6 +15,9 @@ export const BLOCKLIST_FEEDS = [
   // whole domains like gravatar.com and sites.google.com.
   "https://malware-filter.gitlab.io/malware-filter/urlhaus-filter-hosts.txt",
   "https://malware-filter.gitlab.io/malware-filter/phishing-filter-hosts.txt",
+  // Poland's national CERT: scam sites its staff confirmed, some 20,000 new ones a month (tooling/check-phishing.mjs
+  // measures what the lists catch, and that they leave the most visited sites alone).
+  "https://hole.cert.pl/domains/v2/domains.txt",
 ];
 
 /**
@@ -131,7 +134,7 @@ export async function refreshBlocklist(
   const { lists, fresh } = await readFeeds(file, feeds, parseBlocklist, fetchImpl);
   if (fresh === 0) return 0;
   const hosts = new Set(lists.flat());
-  writeWhole(file, `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].join("\n")}\n`);
+  writeWhole(file, `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].sort().join("\n")}\n`); // sorted: quicker for the engine to load
   return hosts.size;
 }
 
