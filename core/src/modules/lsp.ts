@@ -12,8 +12,8 @@
  * server) — which is correct as long as rootUri + every document URI are the server-side paths.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { posix } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isAbsolute, posix, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createMessageConnection,
   StreamMessageReader,
@@ -27,7 +27,7 @@ import { backoffDelay } from "../retry.js";
 import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { SSH_NETWORK_EXIT } from "./remote-pty.js";
-import { findProgram, programPath } from "../programs.js";
+import { findServerProgram, programPath } from "../programs.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 /** languageId (Monaco's id) → server binary + args. One binary may serve several language ids. */
@@ -68,6 +68,7 @@ class LspServer {
   readonly opened = new Set<string>(); // canonical uris currently open
   private disposed = false;
   private userDisposed = false;
+  private tsserver?: string;
   private markGone: () => void = () => {};
   /** Latest text of every open document, so a reconnect can replay didOpen with current (unsaved) content. */
   readonly docs = new Map<string, { languageId: string; version: number; text: string }>();
@@ -103,7 +104,15 @@ class LspServer {
         { stdio: ["pipe", "pipe", "pipe"], env: sshEnv(ssh) },
       );
     } else {
-      this.proc = spawn(programPath(bin), args, { cwd: rootDirFromUri(rootUri), stdio: ["pipe", "pipe", "pipe"] });
+      const cwd = rootDirFromUri(rootUri);
+      const found = findServerProgram(bin, cwd);
+      this.tsserver = found?.tsserver;
+      this.proc = spawn(found?.command ?? programPath(bin), [...(found?.args ?? []), ...args], {
+        cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+        // Windows: the server starts its helpers (python, npm, shellcheck) by name, and must not find them in the project.
+        ...(process.platform === "win32" ? { env: { ...process.env, NoDefaultCurrentDirectoryInExePath: "1" }, windowsHide: true } : {}),
+      });
     }
     this.proc.on("error", () => {
       this.markGone();
@@ -148,6 +157,7 @@ class LspServer {
     const result = (await this.conn.sendRequest("initialize", {
       processId: process.pid,
       rootUri: this.rootUri,
+      ...(this.tsserver ? { initializationOptions: { tsserver: { path: this.tsserver } } } : {}),
       workspaceFolders: [{ uri: this.rootUri, name: "workspace" }],
       capabilities: {
         textDocument: {
@@ -254,7 +264,10 @@ class LspServer {
 }
 
 function rootDirFromUri(uri: string): string {
-  return uri.startsWith("file://") ? decodeURIComponent(uri.slice("file://".length)) : uri;
+  if (!uri.startsWith("file://")) return uri;
+  // `file:///C:/…` is `C:\…` there, not what follows the scheme.
+  if (process.platform === "win32" && /^file:\/\/\/[a-z](:|%3a)/i.test(uri)) return fileURLToPath(uri);
+  return decodeURIComponent(uri.slice("file://".length));
 }
 
 function summarizeCaps(c: Record<string, unknown>): LspCapabilities {
@@ -295,11 +308,15 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   function relFor(space: Space, uri: string): string {
     const abs = rootDirFromUri(uri);
     const base = root(space);
+    if (process.platform === "win32" && !space.folder?.ssh) {
+      const rel = relative(base, abs);
+      return rel.startsWith("..") || isAbsolute(rel) ? abs : rel.replace(/\\/g, "/");
+    }
     return abs.startsWith(base + "/") ? abs.slice(base.length + 1) : abs;
   }
 
   async function available(space: Space, bin: string): Promise<boolean> {
-    if (!space.folder?.ssh) return !!findProgram(bin);
+    if (!space.folder?.ssh) return !!findServerProgram(bin, root(space));
     if (!isSafeSshHost(space.folder.ssh)) return false;
     const key = `${space.folder.ssh}::${bin}`;
     const cached = remoteAvail.get(key);
