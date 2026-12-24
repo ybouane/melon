@@ -100,7 +100,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   profiles.current = IS_PRIVATE ? {} : Object.fromEntries(spaces.map((s) => [s.id, s.profileId]));
   const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
   // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
-  const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean }>());
+  const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean; recorded: boolean }>());
   const sessions = useRef<Record<string, Session>>(load<Record<string, Session>>(SESSIONS_KEY, {}));
   const saveSessions = useRef<ReturnType<typeof setTimeout>>();
   const keepSessions = useCallback(() => {
@@ -131,13 +131,16 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       }
       if (action.type === "close") {
         const tab = state.tabs.find((t) => t.id === action.id);
+        // A tab that only goes to sleep is still there: reopening it would make a second one.
+        const sleeps = !action.force && !!(tab?.pinned || tab?.favorite || tab?.everywhere);
+        // A tool tab is not brought back: its session is gone with it.
+        const record = !!tab && !sleeps && !tab.pinned && !!tab.url && !tab.url.startsWith("melon:");
         if (tab) {
           const at = state.tabs.indexOf(tab);
-          lastClosed.current.set(tab.id, { before: state.tabs[at + 1]?.id, favorite: !!tab.favorite, pinned: !!tab.pinned });
+          lastClosed.current.set(tab.id, { before: state.tabs[at + 1]?.id, favorite: !!tab.favorite, pinned: !!tab.pinned, recorded: record });
           if (lastClosed.current.size > 20) lastClosed.current.delete(lastClosed.current.keys().next().value!);
         }
-        // A tool tab is not brought back: its session is gone with it.
-        if (tab && !tab.pinned && tab.url && !tab.url.startsWith("melon:")) {
+        if (tab && record) {
           closed.current.push({ url: tab.url, space: tab.space, session: sessions.current[tab.id] });
           keepSessions();
         }
@@ -372,7 +375,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           const was = event.kept ? lastClosed.current.get(event.page) : undefined;
           if (was) {
             dispatch({ type: "reorder", id: event.page, before: was.before, favorite: was.favorite, pinned: was.pinned });
-            if (closed.current.at(-1)?.url === event.url) closed.current.pop();
+            if (was.recorded && closed.current.at(-1)?.url === event.url) closed.current.pop();
           }
         } else if (event.type === "page.dirty") {
           const ask = dirtyAsk.current;
