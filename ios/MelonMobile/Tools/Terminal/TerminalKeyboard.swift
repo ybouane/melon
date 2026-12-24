@@ -1,12 +1,5 @@
 import UIKit
 
-/// A modifier of the terminal keyboard. Ctrl and Alt are applied by the terminal surface (so they also work for the system
-/// keyboard and hardware keys); the others live in the keyboard.
-enum ModKind: Hashable { case shift, ctrl, alt, cmd, fn }
-
-/// Off; on for the next key; on until switched off.
-enum ModState { case off, once, locked }
-
 /// The look of the terminal keyboard: flat graphite keys, one green accent for what is active.
 private enum KB {
     static func hex(_ v: UInt32, _ a: CGFloat = 1) -> UIColor {
@@ -21,46 +14,6 @@ private enum KB {
     static let muted = hex(0x858B91)
     static let accent = hex(0x51FFA1)
     static let activeFill = hex(0x163126)
-}
-
-// MARK: Key definitions
-
-struct KeyDef {
-    enum Action {
-        case char                    // types `label` (shifted: `shifted`, or the capital)
-        case send(TerminalKey)
-        case mod(ModKind)
-        case caps                    // Caps Lock, or Ctrl / Esc when remapped
-        case page(Int)               // iPhone: 0 letters, 1 symbols, 2 more symbols
-        case shortcut(Int)           // a customizable key of the Fn layer
-        case space
-        case spacer
-    }
-    var id: String
-    var label = ""
-    /// Shown small above the label.
-    var top: String?
-    /// Typed on a flick down.
-    var flick: String?
-    var shifted: String?
-    var symbol: String?
-    var action: Action = .char
-    var weight: CGFloat = 1
-    var isModifier = false
-    var repeats = false
-    var longPress: TerminalKey?
-    /// Two half-height keys, one above the other (the arrow cluster's up and down).
-    var stack: [KeyDef] = []
-    /// The top text is big and the label small (⌃ over "control").
-    var bigTop = false
-    var a11y: String?
-}
-
-private struct Row {
-    var keys: [KeyDef]
-    var height: CGFloat = 1
-    /// The row scrolls sideways when its keys do not fit (iPhone function keys).
-    var scrolls = false
 }
 
 // MARK: Key cap
@@ -269,25 +222,14 @@ private final class KeyCap: UIView {
 
 // MARK: The keyboard
 
-/// The terminal keyboard. iPad: a MacBook-style ANSI keyboard (function row, number row, modifiers both sides, an
-/// inverted-T of arrows) scaled to the width. iPhone: QWERTY with the terminal keys above and navigation below. Fn swaps
-/// the function row (iPad) or the top and bottom rows (iPhone). Shift, Ctrl, Alt, Cmd and Fn each tap for the next key,
-/// double-tap to lock, or hold to use while held.
+/// The terminal keyboard: draws the rows of a `TerminalKeyboardModel` and hands it the touches.
 final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIContextMenuInteractionDelegate {
     var enableInputClicksWhenVisible: Bool { true }
 
-    static let capsActionKey = "terminal.capsAction"
-    static let shortcutsKey = "terminal.fnShortcuts"
-    static let defaultShortcuts = ["^C", "^D", "^Z", "^L", "^R", "copy", "paste", "home", "end", "pgup", "pgdn", "del"]
-
-    private let onKey: (TerminalKey) -> Void
+    private let model: TerminalKeyboardModel
     private let isPad = UIDevice.current.userInterfaceIdiom == .pad
-    private var states: [ModKind: ModState] = [:]
-    private var lastTap: [ModKind: Date] = [:]
-    private var pressActivated: Set<ModKind> = []
-    private var page = 0
     private var pool: [String: KeyCap] = [:]
-    private var rows: [Row] = []
+    private var rows: [TerminalKeyRow] = []
     private let content = UIView()
     private let topScroll = UIScrollView()
     private let haptic = UIImpactFeedbackGenerator(style: .light)
@@ -295,8 +237,10 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIConte
     private lazy var heightConstraint = heightAnchor.constraint(equalToConstant: 300)
 
     init(onKey: @escaping (TerminalKey) -> Void) {
-        self.onKey = onKey
+        model = TerminalKeyboardModel(isPad: UIDevice.current.userInterfaceIdiom == .pad, onKey: onKey)
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 300), inputViewStyle: .default)
+        model.onRebuild = { [weak self] in self?.rebuild() }
+        model.onRefresh = { [weak self] in self?.refresh() }
         allowsSelfSizing = true
         translatesAutoresizingMaskIntoConstraints = false
         heightConstraint.priority = .init(999)
@@ -319,288 +263,21 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIConte
         if window != nil { rebuild() }   // picks up a changed caps-lock setting or shortcut list
     }
 
-    // MARK: State
-
-    private func state(_ k: ModKind) -> ModState { states[k] ?? .off }
-
-    /// Ctrl and Alt are owned by the terminal; it tells the keyboard when they change or are used up.
-    func setMod(_ kind: ModKind, _ s: ModState) {
-        guard state(kind) != s else { return }
-        states[kind] = s
-        refresh()
-    }
-
-    private func change(_ kind: ModKind, to s: ModState) {
-        guard state(kind) != s else { return }
-        states[kind] = s
-        if kind == .ctrl || kind == .alt { onKey(.setMod(kind, s)) }
-        if kind == .fn { rebuild() }
-        refresh()
-    }
-
-    private func modDown(_ k: ModKind) {
-        let now = Date()
-        switch state(k) {
-        case .off:
-            pressActivated.insert(k)
-            change(k, to: .once)
-        case .once:
-            if let t = lastTap[k], now.timeIntervalSince(t) < 0.4 { change(k, to: .locked) } else { change(k, to: .off) }
-        case .locked:
-            change(k, to: .off)
-        }
-        lastTap[k] = now
-    }
-
-    private func modUp(_ k: ModKind, held: TimeInterval) {
-        defer { pressActivated.remove(k) }
-        // Held: the modifier was only for as long as the finger stayed.
-        if held > 0.4, pressActivated.contains(k), state(k) == .once { change(k, to: .off) }
-    }
-
-    /// A key was typed: what was on for one key goes off.
-    private func used() {
-        for k in [ModKind.shift, .cmd, .fn] where state(k) == .once { change(k, to: .off) }
-    }
+    func setMod(_ kind: ModKind, _ s: ModState) { model.setMod(kind, s) }
 
     private func refresh() {
-        let shiftOn = state(.shift) != .off
         for cap in pool.values {
-            cap.symbolOverride = nil
-            switch cap.def.action {
-            case .mod(let k):
-                cap.modState = state(k)
-                if k == .shift { cap.symbolOverride = state(.shift) == .locked ? "capslock.fill" : state(.shift) == .once ? "shift.fill" : "shift" }
-            case .caps:
-                cap.modState = capsAction == "ctrl" ? state(.ctrl) : (state(.shift) == .locked ? .locked : .off)
-            case .char:
-                cap.modState = .off
-                cap.uppercase = shiftOn
-            default:
-                cap.modState = .off
-            }
+            let look = model.look(cap.def)
+            cap.symbolOverride = look.symbol
+            cap.modState = look.mod
+            if case .char = cap.def.action { cap.uppercase = look.uppercase }
         }
-    }
-
-    private var capsAction: String { UserDefaults.standard.string(forKey: Self.capsActionKey) ?? "caps" }
-
-    // MARK: Layouts
-
-    private static func key(_ c: String, flick: String? = nil, weight: CGFloat = 1) -> KeyDef {
-        var k = KeyDef(id: "k." + c, label: c, top: flick, flick: flick, shifted: flick, weight: weight)
-        k.a11y = c
-        return k
-    }
-
-    private static func letters(_ s: String, digits: Bool = false) -> [KeyDef] {
-        let nums = Array("1234567890")
-        return s.enumerated().map { i, ch in
-            var k = KeyDef(id: "k." + String(ch), label: String(ch))
-            if digits, i < nums.count { k.top = String(nums[i]); k.flick = String(nums[i]) }
-            return k
-        }
-    }
-
-    private static func send(_ id: String, _ label: String, _ key: TerminalKey, weight: CGFloat = 1, symbol: String? = nil,
-                             a11y: String? = nil, repeats: Bool = false, modifier: Bool = true) -> KeyDef {
-        var k = KeyDef(id: id, label: symbol == nil ? label : "", symbol: symbol, action: .send(key), weight: weight)
-        k.isModifier = modifier
-        k.repeats = repeats
-        k.a11y = a11y ?? label
-        return k
-    }
-
-    private static func mod(_ id: String, _ kind: ModKind, label: String, top: String? = nil, symbol: String? = nil,
-                            weight: CGFloat, a11y: String) -> KeyDef {
-        var k = KeyDef(id: id, label: label, top: top, symbol: symbol, action: .mod(kind), weight: weight)
-        k.isModifier = true
-        k.bigTop = top != nil
-        k.a11y = a11y
-        return k
-    }
-
-    static func shortcut(_ id: String) -> (label: String, key: TerminalKey) {
-        if id.hasPrefix("^"), let c = id.dropFirst().first { return (id, .control(Character(c.lowercased()))) }
-        switch id {
-        case "copy": return ("Copy", .copy)
-        case "paste": return ("Paste", .paste)
-        case "selectall": return ("Select", .selectAll)
-        case "home": return ("Home", .home)
-        case "end": return ("End", .end)
-        case "pgup": return ("PgUp", .pageUp)
-        case "pgdn": return ("PgDn", .pageDown)
-        case "del": return ("Del", .delete)
-        case "tab": return ("Tab", .tab)
-        case "esc": return ("Esc", .esc)
-        default: return (id, .text(id))
-        }
-    }
-
-    private var shortcuts: [String] {
-        let s = UserDefaults.standard.stringArray(forKey: Self.shortcutsKey) ?? []
-        return s.count == 12 ? s : Self.defaultShortcuts
-    }
-
-    private func makeRows() -> [Row] {
-        isPad ? padRows() : phoneRows()
-    }
-
-    private func shortcutKeys() -> [KeyDef] {
-        shortcuts.enumerated().map { i, id in
-            let s = Self.shortcut(id)
-            var k = KeyDef(id: "sc\(i)", label: s.label, action: .shortcut(i))
-            k.isModifier = true
-            k.a11y = s.label + " shortcut"
-            return k
-        }
-    }
-
-    private func padRows() -> [Row] {
-        let fnOn = state(.fn) != .off
-        var fRow: [KeyDef] = [Self.send("esc", "esc", .esc, weight: 1.5, a11y: "Escape")]
-        if fnOn {
-            fRow += shortcutKeys()
-        } else {
-            for n in 1...12 {
-                var k = Self.send("F\(n)", "F\(n)", .fn(n), a11y: "F\(n)")
-                k.isModifier = true
-                fRow.append(k)
-            }
-        }
-        var board = Self.send("board", "", .systemKeyboard, weight: 1.5, symbol: "keyboard", a11y: "Letters keyboard, hold to hide")
-        board.longPress = .hide
-        fRow.append(board)
-
-        let numbers: [(String, String)] = [("`", "~"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"), ("7", "&"),
-                                           ("8", "*"), ("9", "("), ("0", ")"), ("-", "_"), ("=", "+")]
-        var r1 = numbers.map { Self.key($0.0, flick: $0.1) }
-        r1.append(Self.send("delete", "", .backspace, weight: 2, symbol: "delete.left", a11y: "Delete", repeats: true))
-
-        var r2: [KeyDef] = [Self.send("tab", "tab", .tab, weight: 1.5, a11y: "Tab")]
-        r2 += Self.letters("qwertyuiop")
-        r2 += [Self.key("[", flick: "{"), Self.key("]", flick: "}"), Self.key("\\", flick: "|", weight: 1.5)]
-
-        var caps = KeyDef(id: "caps", label: capsLabel, action: .caps, weight: 1.75)
-        caps.isModifier = true
-        caps.a11y = "Caps lock"
-        var r3: [KeyDef] = [caps]
-        r3 += Self.letters("asdfghjkl")
-        r3 += [Self.key(";", flick: ":"), Self.key("'", flick: "\"")]
-        r3.append(Self.send("return", "return", .enter, weight: 2.25, a11y: "Return"))
-
-        var r4: [KeyDef] = [Self.mod("shift.l", .shift, label: "", symbol: "shift", weight: 2.25, a11y: "Shift")]
-        r4 += Self.letters("zxcvbnm")
-        r4 += [Self.key(",", flick: "<"), Self.key(".", flick: ">"), Self.key("/", flick: "?")]
-        r4.append(Self.mod("shift.r", .shift, label: "", symbol: "shift", weight: 2.75, a11y: "Shift"))
-
-        var space = KeyDef(id: "space", label: "", action: .space, weight: 5.5)
-        space.a11y = "Space"
-        var up = Self.send("up", "", .up, symbol: "chevron.up", a11y: "Up arrow", repeats: true)
-        var down = Self.send("down", "", .down, symbol: "chevron.down", a11y: "Down arrow", repeats: true)
-        up.isModifier = false; down.isModifier = false
-        var cluster = KeyDef(id: "ud", label: "", action: .spacer, weight: 1)
-        cluster.stack = [up, down]
-        var left = Self.send("left", "", .left, symbol: "chevron.left", a11y: "Left arrow", repeats: true)
-        var right = Self.send("right", "", .right, symbol: "chevron.right", a11y: "Right arrow", repeats: true)
-        left.isModifier = false; right.isModifier = false
-        let r5: [KeyDef] = [
-            Self.mod("fn", .fn, label: "fn", weight: 1, a11y: "Function layer"),
-            Self.mod("ctrl", .ctrl, label: "control", top: "⌃", weight: 1, a11y: "Control"),
-            Self.mod("alt.l", .alt, label: "option", top: "⌥", weight: 1, a11y: "Option"),
-            Self.mod("cmd.l", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: "Command"),
-            space,
-            Self.mod("cmd.r", .cmd, label: "command", top: "⌘", weight: 1.25, a11y: "Command"),
-            Self.mod("alt.r", .alt, label: "option", top: "⌥", weight: 1, a11y: "Option"),
-            left, cluster, right,
-        ]
-        return [Row(keys: fRow, height: 0.62), Row(keys: r1), Row(keys: r2), Row(keys: r3), Row(keys: r4), Row(keys: r5)]
-    }
-
-    private var capsLabel: String {
-        switch capsAction { case "ctrl": return "control"; case "esc": return "esc"; default: return "caps lock" }
-    }
-
-    private func phoneRows() -> [Row] {
-        let fnOn = state(.fn) != .off
-        func spacer(_ w: CGFloat, _ id: String) -> KeyDef { KeyDef(id: id, action: .spacer, weight: w) }
-        var top: [KeyDef]
-        if fnOn {
-            top = (1...12).map { n in
-                var k = Self.send("F\(n)", "F\(n)", .fn(n), a11y: "F\(n)")
-                k.isModifier = true
-                return k
-            }
-        } else {
-            top = [Self.send("esc", "esc", .esc, a11y: "Escape"), Self.send("tab", "tab", .tab, a11y: "Tab"),
-                   Self.mod("ctrl", .ctrl, label: "ctrl", weight: 1, a11y: "Control"),
-                   Self.mod("alt", .alt, label: "alt", weight: 1, a11y: "Alt"),
-                   Self.key("/"), Self.key("|"), Self.key("~")]
-            for i in top.indices where i >= 4 { top[i].isModifier = true }
-        }
-        var rowsOut: [Row] = [Row(keys: top, scrolls: true)]
-        let del = Self.send("delete", "", .backspace, weight: 1.5, symbol: "delete.left", a11y: "Delete", repeats: true)
-        switch page {
-        case 1:
-            rowsOut.append(Row(keys: "1234567890".map { Self.key(String($0)) }))
-            rowsOut.append(Row(keys: ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""].map { Self.key($0) }))
-            var more = KeyDef(id: "shift", label: "#+=", action: .page(2), weight: 1.5)
-            more.isModifier = true
-            rowsOut.append(Row(keys: [more] + [".", ",", "?", "!", "'"].map { Self.key($0, weight: 1.4) } + [del]))
-        case 2:
-            rowsOut.append(Row(keys: ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map { Self.key($0) }))
-            rowsOut.append(Row(keys: [spacer(1.5, "sp1")] + ["_", "\\", "|", "~", "<", ">", "`"].map { Self.key($0) } + [spacer(1.5, "sp2")]))
-            var back = KeyDef(id: "shift", label: "123", action: .page(1), weight: 1.5)
-            back.isModifier = true
-            rowsOut.append(Row(keys: [back] + [".", ",", "?", "!", "'"].map { Self.key($0, weight: 1.4) } + [del]))
-        default:
-            rowsOut.append(Row(keys: Self.letters("qwertyuiop", digits: true)))
-            rowsOut.append(Row(keys: [spacer(0.5, "sp1")] + Self.letters("asdfghjkl") + [spacer(0.5, "sp2")]))
-            let shift = Self.mod("shift", .shift, label: "", symbol: "shift", weight: 1.5, a11y: "Shift")
-            rowsOut.append(Row(keys: [shift] + Self.letters("zxcvbnm") + [del]))
-        }
-        var layer = KeyDef(id: "page", label: page == 0 ? "123" : "ABC", action: .page(page == 0 ? 1 : 0), weight: 1.4)
-        layer.isModifier = true
-        var space = KeyDef(id: "space", label: "space", action: .space, weight: 4.4)
-        space.a11y = "Space"
-        let ret = Self.send("return", "return", .enter, weight: 2.2, a11y: "Return")
-        var comma = Self.key(","); comma.isModifier = true
-        var dot = Self.key("."); dot.isModifier = true
-        rowsOut.append(Row(keys: [layer, comma, space, dot, ret]))
-
-        var nav: [KeyDef] = [Self.mod("fn", .fn, label: "fn", weight: fnOn ? 1 : 1.6, a11y: "Function layer")]
-        if fnOn {
-            nav += [Self.send("home", "Home", .home), Self.send("end", "End", .end), Self.send("pgup", "PgUp", .pageUp, a11y: "Page up"),
-                    Self.send("pgdn", "PgDn", .pageDown, a11y: "Page down"), Self.send("del", "Del", .delete, a11y: "Forward delete")]
-        } else {
-            var board = Self.send("board", "", .systemKeyboard, weight: 2, symbol: "keyboard", a11y: "Letters keyboard, hold to hide")
-            board.longPress = .hide
-            let arrows: [KeyDef] = [Self.send("left", "", .left, weight: 1.6, symbol: "chevron.left", a11y: "Left arrow", repeats: true),
-                                    Self.send("down", "", .down, weight: 1.6, symbol: "chevron.down", a11y: "Down arrow", repeats: true),
-                                    Self.send("up", "", .up, weight: 1.6, symbol: "chevron.up", a11y: "Up arrow", repeats: true),
-                                    Self.send("right", "", .right, weight: 1.6, symbol: "chevron.right", a11y: "Right arrow", repeats: true)]
-            nav += arrows + [board]
-        }
-        rowsOut.append(Row(keys: nav))
-        return rowsOut
     }
 
     // MARK: Building
 
     private func rebuild() {
-        rows = makeRows()
-        // The same character can be on two rows (the "/" above and in the symbols): every key needs its own id.
-        var seen: [String: Int] = [:]
-        func unique(_ d: inout KeyDef) {
-            let n = seen[d.id, default: 0]
-            seen[d.id] = n + 1
-            if n > 0 { d.id += "#\(n)" }
-        }
-        for r in rows.indices {
-            for k in rows[r].keys.indices {
-                unique(&rows[r].keys[k])
-                for s in rows[r].keys[k].stack.indices { unique(&rows[r].keys[k].stack[s]) }
-            }
-        }
+        rows = model.rows()
         var used = Set<String>()
         func place(_ d: KeyDef, in parent: UIView) {
             used.insert(d.id)
@@ -703,75 +380,19 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIConte
     // MARK: Keys
 
     private func handle(_ cap: KeyCap, _ event: KeyCap.Event) {
-        let action: KeyDef.Action = {
-            if case .caps = cap.def.action {
-                switch capsAction {
-                case "ctrl": return .mod(.ctrl)
-                case "esc": return .send(.esc)
-                default: return cap.def.action
-                }
-            }
-            return cap.def.action
-        }()
         switch event {
         case .down:
             haptic.impactOccurred(intensity: 0.5)
-            if case .mod(let k) = action { modDown(k) }
-            if case .caps = action { change(.shift, to: state(.shift) == .locked ? .off : .locked) }
-        case .up(let held):
-            if case .mod(let k) = action { modUp(k, held: held) }
-        case .repeatTick:
-            if case .send(let k) = action { fire(k) }
+            model.down(cap.def)
+        case .up(let held): model.up(cap.def, held: held)
+        case .repeatTick: model.repeatTick(cap.def)
         case .drag(let dx, let dy):
-            for _ in 0..<abs(dx) { fire(dx > 0 ? .right : .left, consume: false) }
-            for _ in 0..<abs(dy) { fire(dy > 0 ? .down : .up, consume: false) }
+            model.drag(dx: dx, dy: dy)
             haptic.impactOccurred(intensity: 0.25)
-        case .long:
-            if let k = cap.def.longPress { onKey(k) }
-        case .flick:
-            if case .char = action, let f = cap.def.flick { type(f) }
-        case .tap:
-            switch action {
-            case .char: type(shifted: cap.def)
-            case .space: type(" ")
-            case .send(let k):
-                if cap.def.repeats { break }   // sent on touch down
-                fire(k)
-            case .shortcut(let i):
-                let s = Self.shortcut(shortcuts[i])
-                fire(s.key)
-            case .page(let n):
-                page = n
-                rebuild()
-            default: break
-            }
+        case .long: model.long(cap.def)
+        case .flick: model.flick(cap.def)
+        case .tap: model.tap(cap.def)
         }
-    }
-
-    private func fire(_ key: TerminalKey, consume: Bool = true) {
-        onKey(key)
-        if consume { used() }
-    }
-
-    private func type(shifted d: KeyDef) {
-        let on = state(.shift) != .off
-        type(on ? (d.shifted ?? d.label.uppercased()) : d.label)
-    }
-
-    private func type(_ text: String) {
-        if state(.cmd) != .off {
-            // Command is for the app, not the shell: copy, paste and select all.
-            switch text.lowercased() {
-            case "c": onKey(.copy)
-            case "v": onKey(.paste)
-            case "a": onKey(.selectAll)
-            default: break
-            }
-            used()
-            return
-        }
-        onKey(.text(text))
-        used()
     }
 
     // MARK: Fn shortcut menu
@@ -780,26 +401,18 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback, UIConte
         guard let cap = interaction.view as? KeyCap, case .shortcut(let index) = cap.def.action else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            let current = self.shortcuts[index]
-            func item(_ id: String, _ title: String) -> UIAction {
-                UIAction(title: title, state: id == current ? .on : .off) { [weak self] _ in
-                    guard let self else { return }
-                    var s = self.shortcuts
-                    s[index] = id
-                    UserDefaults.standard.set(s, forKey: Self.shortcutsKey)
-                    self.rebuild()
+            let current = self.model.shortcuts[index]
+            func item(_ choice: (String, String)) -> UIAction {
+                UIAction(title: choice.1, state: choice.0 == current ? .on : .off) { [weak self] _ in
+                    self?.model.setShortcut(index, to: choice.0)
                 }
             }
-            let ctrl = UIMenu(title: "Control Keys", image: UIImage(systemName: "control"), children:
-                "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map { item("^\($0)", "Ctrl-\($0)") })
-            let nav = UIMenu(title: "Navigation", options: .displayInline, children: [
-                item("home", "Home"), item("end", "End"), item("pgup", "Page Up"), item("pgdn", "Page Down"), item("del", "Delete"),
-                item("tab", "Tab"), item("esc", "Escape"),
-            ])
-            let clip = UIMenu(title: "Clipboard", options: .displayInline, children: [item("copy", "Copy"), item("paste", "Paste"), item("selectall", "Select All")])
+            let ctrl = UIMenu(title: "Control Keys", image: UIImage(systemName: "control"),
+                              children: TerminalKeyboardModel.controlChoices.map(item))
+            let nav = UIMenu(title: "Navigation", options: .displayInline, children: TerminalKeyboardModel.navigationChoices.map(item))
+            let clip = UIMenu(title: "Clipboard", options: .displayInline, children: TerminalKeyboardModel.clipboardChoices.map(item))
             let reset = UIAction(title: "Reset Shortcuts", image: UIImage(systemName: "arrow.counterclockwise"), attributes: .destructive) { [weak self] _ in
-                UserDefaults.standard.removeObject(forKey: Self.shortcutsKey)
-                self?.rebuild()
+                self?.model.resetShortcuts()
             }
             return UIMenu(title: "Shortcut", children: [clip, nav, ctrl, reset])
         }

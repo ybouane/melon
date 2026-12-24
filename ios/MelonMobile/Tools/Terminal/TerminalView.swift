@@ -2,33 +2,13 @@ import UIKit
 import SwiftUI
 import MelonKit
 
-/// ANSI palette (xterm defaults, softened 0–15), resolved for the current appearance.
-enum TermPalette {
-    static let base16: [UInt32] = [
-        0x1D1F21, 0xCC6666, 0x8ABE5A, 0xE0B050, 0x5F9AD8, 0xB48EAD, 0x5FB3B3, 0xC5C8C6,
-        0x666A70, 0xFF7B7B, 0xA6E07A, 0xF5D070, 0x82B8F0, 0xD7A6CF, 0x7FD6D6, 0xFFFFFF,
-    ]
-
-    static func color(_ c: TermColor, foreground: Bool, dark: Bool) -> UIColor {
-        switch c {
-        case .default:
-            return foreground ? (dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.1, alpha: 1)) : .clear
-        case .rgb(let r, let g, let b):
-            return UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: 1)
-        case .palette(let i):
-            let v: UInt32
-            if i < 16 {
-                // On a light background, 7/15 (white) read as dark grey so text stays visible.
-                if !dark && (i == 7 || i == 15) && foreground { v = 0x4A4A4A } else { v = base16[Int(i)] }
-            } else if i < 232 {
-                let n = Int(i) - 16
-                let steps: [UInt32] = [0, 95, 135, 175, 215, 255]
-                v = steps[n / 36] << 16 | steps[(n / 6) % 6] << 8 | steps[n % 6]
-            } else {
-                let g = UInt32(8 + (Int(i) - 232) * 10)
-                v = g << 16 | g << 8 | g
-            }
-            return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+extension TermInk {
+    func uiColor(dark: Bool) -> UIColor {
+        switch self {
+        case .foreground: dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.1, alpha: 1)
+        case .background: dark ? UIColor.black : UIColor.white
+        case .rgb(let v):
+            UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         }
     }
 }
@@ -40,7 +20,7 @@ enum TermPalette {
 /// a terminal keyboard (Esc, Ctrl, Alt, control combos, symbols, navigation), and hardware keys through pressesBegan.
 /// A long press selects the word under the finger (drag on to extend it, or drag either handle afterwards), and Copy
 /// shows above it; a tap clears it. Nothing typed reaches the PTY while a selection is being dragged.
-final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
+final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate, TerminalDisplay {
     enum KeyboardMode: String { case system, terminal }
 
     var grid: TerminalGrid? { didSet { relayout(scrollToBottom: true) } }
@@ -69,8 +49,13 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     private var lineHeight: CGFloat = 15
     private var font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private var boldFont = UIFont.monospacedSystemFont(ofSize: 12, weight: .bold)
-    private var ctrlState = ModState.off { didSet { accessory?.ctrlOn = ctrlState != .off; terminalKeyboard?.setMod(.ctrl, ctrlState) } }
-    private var altState = ModState.off { didSet { accessory?.altOn = altState != .off; terminalKeyboard?.setMod(.alt, altState) } }
+    /// The latched Ctrl and Alt.
+    private var encoder = TerminalEncoder() {
+        didSet {
+            if encoder.ctrl != oldValue.ctrl { accessory?.ctrlOn = encoder.ctrl != .off; terminalKeyboard?.setMod(.ctrl, encoder.ctrl) }
+            if encoder.alt != oldValue.alt { accessory?.altOn = encoder.alt != .off; terminalKeyboard?.setMod(.alt, encoder.alt) }
+        }
+    }
     /// Made once, in `init`, not on first use: building a keyboard makes UIKit ask for `inputView` again, which re-entered a
     /// lazy getter until the stack ran out.
     private var accessory: TerminalAccessoryBar?
@@ -158,7 +143,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         boldFont = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
         cellWidth = ("W" as NSString).size(withAttributes: [.font: font]).width
-        lineHeight = ceil(font.lineHeight * 1.08)
+        lineHeight = CGFloat(TerminalMetrics.lineHeight(fontLineHeight: font.lineHeight))
         relayout(scrollToBottom: isNearBottom)
     }
 
@@ -166,13 +151,14 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     static func fit(width: CGFloat, height: CGFloat, fontSize: CGFloat) -> (cols: Int, rows: Int) {
         let f = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         let cw = ("W" as NSString).size(withAttributes: [.font: f]).width
-        return (max(20, Int((width - 12) / cw)), max(6, Int((height - 8) / ceil(f.lineHeight * 1.08))))
+        return TerminalMetrics.fit(width: width, height: height, cellWidth: cw,
+                                   lineHeight: TerminalMetrics.lineHeight(fontLineHeight: f.lineHeight))
     }
 
-    /// Font size at which `cols` columns fit `width` (small for a very wide PTY: the width never scrolls).
+    /// Font size at which `cols` columns fit `width`.
     static func fontSize(fitting cols: Int, width: CGFloat) -> CGFloat {
         let ratio = ("W" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 100, weight: .regular)]).width / 100
-        return max(3, floor((width - 12) / (CGFloat(max(cols, 1)) * ratio) * 4) / 4)
+        return CGFloat(TerminalMetrics.fontSize(fitting: cols, width: width, ratio: ratio))
     }
 
     /// Tells the controller the grid that fits the visible area, when it changes.
@@ -250,18 +236,13 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
                     if !line[end].continuation { text.append(line[end].ch) }
                     end += 1
                 }
-                var fg = TermPalette.color(attrs.fg, foreground: true, dark: dark)
-                var bg = TermPalette.color(attrs.bg, foreground: false, dark: dark)
-                if attrs.inverse {
-                    let defaultBg = dark ? UIColor.black : UIColor.white
-                    (fg, bg) = (bg == .clear ? defaultBg : bg, fg)
-                }
-                if attrs.bold, case .palette(let i) = attrs.fg, i < 8 { fg = TermPalette.color(.palette(i + 8), foreground: true, dark: dark) }
-                if attrs.dim { fg = fg.withAlphaComponent(0.6) }
+                let style = TermStyle(attrs, dark: dark)
+                var fg = style.fg.uiColor(dark: dark)
+                if style.dim { fg = fg.withAlphaComponent(0.6) }
                 let xPos = CGFloat(col) * cellWidth + 6 - origin.x
                 let runRect = CGRect(x: xPos, y: yPos, width: CGFloat(end - col) * cellWidth, height: lineHeight)
-                if bg != .clear {
-                    ctx.setFillColor(bg.cgColor)
+                if let bg = style.bg {
+                    ctx.setFillColor(bg.uiColor(dark: dark).cgColor)
                     ctx.fill(runRect)
                 }
                 if !text.allSatisfy({ $0 == " " }) {
@@ -305,7 +286,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         case .began: pinchStart = preferredFontSize
         case .changed:
             // Zooming changes how many columns fit: the PTY follows (debounced by the controller).
-            let size = min(24, max(7, (pinchStart * g.scale * 2).rounded() / 2))
+            let size = CGFloat(TerminalMetrics.pinched(from: pinchStart, scale: g.scale))
             if size != preferredFontSize { preferredFontSize = size; onFontSizeChange?(size) }
         default: break
         }
@@ -344,23 +325,9 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     var keyboardAppearance: UIKeyboardAppearance { get { .default } set {} }
     var returnKeyType: UIReturnKeyType { get { .default } set {} }
 
-    func insertText(_ text: String) {
-        var t = text.replacingOccurrences(of: "\n", with: "\r")
-        if ctrlState != .off, let c = t.unicodeScalars.first, t.unicodeScalars.count == 1, let code = Self.controlCode(for: Character(c)) {
-            t = code
-            if ctrlState == .once { ctrlState = .off }
-        }
-        if altState != .off {
-            t = "\u{1B}" + t
-            if altState == .once { altState = .off }
-        }
-        input(t)
-    }
+    func insertText(_ text: String) { input(encoder.typed(text)) }
 
-    func deleteBackward() {
-        input(altState != .off ? "\u{1B}\u{7F}" : "\u{7F}")
-        if altState == .once { altState = .off }
-    }
+    func deleteBackward() { input(encoder.deleteBackward()) }
 
     /// Everything the user sends goes through here.
     private func input(_ text: String) {
@@ -370,36 +337,6 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         onUserInput?()
         send?(text)
     }
-
-    static func controlCode(for ch: Character) -> String? {
-        let s = ch.lowercased()
-        guard let v = s.unicodeScalars.first?.value, s.unicodeScalars.count == 1 else { return nil }
-        switch v {
-        case 0x61...0x7A: return String(UnicodeScalar(UInt8(v - 0x60)))   // a–z → ^A–^Z
-        case 0x40, 0x32: return "\u{00}"                                  // @ / 2 → NUL
-        case 0x5B, 0x33: return "\u{1B}"                                  // [ → ESC
-        case 0x5C, 0x34: return "\u{1C}"
-        case 0x5D, 0x35: return "\u{1D}"
-        case 0x5E, 0x36: return "\u{1E}"
-        case 0x5F, 0x2D, 0x37: return "\u{1F}"
-        case 0x3F, 0x38: return "\u{7F}"
-        default: return nil
-        }
-    }
-
-    /// xterm's F1–F12.
-    private static func functionKey(_ n: Int) -> String {
-        switch n {
-        case 1...4: return "\u{1B}O" + ["P", "Q", "R", "S"][n - 1]
-        case 5: return "\u{1B}[15~"
-        case 6...8: return "\u{1B}[\(11 + n)~"
-        case 9, 10: return "\u{1B}[\(11 + n)~"
-        case 11, 12: return "\u{1B}[\(12 + n)~"
-        default: return ""
-        }
-    }
-
-    private func arrow(_ c: String) -> String { (grid?.applicationCursorKeys ?? false) ? "\u{1B}O\(c)" : "\u{1B}[\(c)" }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var unhandled = Set<UIPress>()
@@ -413,27 +350,24 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     private func hardwareKey(_ key: UIKey) -> String? {
         let mods = key.modifierFlags
         if mods.contains(.command) { return nil }   // ⌘ shortcuts stay with the system (copy, paste…)
-        switch key.keyCode {
-        case .keyboardUpArrow: return arrow("A")
-        case .keyboardDownArrow: return arrow("B")
-        case .keyboardRightArrow: return mods.contains(.alternate) ? "\u{1B}f" : arrow("C")
-        case .keyboardLeftArrow: return mods.contains(.alternate) ? "\u{1B}b" : arrow("D")
-        case .keyboardEscape: return "\u{1B}"
-        case .keyboardTab: return mods.contains(.shift) ? "\u{1B}[Z" : "\t"
-        case .keyboardHome: return "\u{1B}[H"
-        case .keyboardEnd: return "\u{1B}[F"
-        case .keyboardPageUp: return "\u{1B}[5~"
-        case .keyboardPageDown: return "\u{1B}[6~"
-        case .keyboardDeleteForward: return "\u{1B}[3~"
-        default: break
+        let name: TerminalHardwareKey = switch key.keyCode {
+        case .keyboardUpArrow: .up
+        case .keyboardDownArrow: .down
+        case .keyboardRightArrow: .right
+        case .keyboardLeftArrow: .left
+        case .keyboardEscape: .escape
+        case .keyboardTab: .tab
+        case .keyboardHome: .home
+        case .keyboardEnd: .end
+        case .keyboardPageUp: .pageUp
+        case .keyboardPageDown: .pageDown
+        case .keyboardDeleteForward: .deleteForward
+        case .keyboardReturnOrEnter: .enter
+        default: .other
         }
-        if mods.contains(.control), let ch = key.charactersIgnoringModifiers.first {
-            return Self.controlCode(for: ch)
-        }
-        if mods.contains(.alternate), !key.charactersIgnoringModifiers.isEmpty, key.keyCode != .keyboardReturnOrEnter {
-            return "\u{1B}" + key.charactersIgnoringModifiers   // Meta
-        }
-        return nil
+        return TerminalEncoder.hardware(name, characters: key.charactersIgnoringModifiers, shift: mods.contains(.shift),
+                                        control: mods.contains(.control), alternate: mods.contains(.alternate),
+                                        applicationCursorKeys: grid?.applicationCursorKeys ?? false)
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -450,14 +384,13 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
 
     override func selectAll(_ sender: Any?) {
         guard let grid, grid.lineCount > 0 else { return }
-        selection = TerminalSelection(anchor: .init(line: 0, col: 0), head: .init(line: grid.lineCount - 1, col: max(0, grid.cols - 1)))
+        selection = .all(lines: grid.lineCount, cols: grid.cols)
         showEditMenu()
     }
 
     override func paste(_ sender: Any?) {
         guard let s = UIPasteboard.general.string else { return }
-        let text = s.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
-        input((grid?.bracketedPaste ?? false) ? "\u{1B}[200~\(text)\u{1B}[201~" : text)
+        input(TerminalEncoder.paste(s, bracketed: grid?.bracketedPaste ?? false))
     }
 
     // MARK: Selection
@@ -474,10 +407,8 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
 
     var selectedText: String? {
         guard let selection, let grid else { return nil }
-        return selection.text(lines: grid.lineCount) { Self.characters(grid.line($0)) }
+        return selection.text(lines: grid.lineCount) { TerminalSelection.characters(grid.line($0)) }
     }
-
-    private static func characters(_ cells: [TermCell]) -> [Character?] { cells.map { $0.continuation ? nil : $0.ch } }
 
     /// The cell under a point of this view (clamped to the lines and columns there are).
     private func position(at p: CGPoint) -> TerminalSelection.Position {
@@ -500,7 +431,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         switch g.state {
         case .began:
             let at = position(at: p)
-            let word = TerminalSelection.word(at: at, in: Self.characters(grid.line(at.line)))
+            let word = TerminalSelection.word(at: at, in: TerminalSelection.characters(grid.line(at.line)))
             pressWord = word
             isDraggingSelection = true
             editMenu.dismissMenu()
@@ -520,11 +451,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     /// Long press then drag: the selection grows from the pressed word towards the finger, either way.
     private func extendFromPress(to p: CGPoint) {
         guard let word = pressWord else { return }
-        let at = position(at: p)
-        let next: TerminalSelection
-        if at > word.end { next = TerminalSelection(anchor: word.start, head: at) }
-        else if at < word.start { next = TerminalSelection(anchor: word.end, head: at) }
-        else { next = word }
+        let next = TerminalSelection.dragged(from: word, to: position(at: p))
         if next != selection { selection = next; UISelectionFeedbackGenerator().selectionChanged() }
     }
 
@@ -535,7 +462,7 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         case .began:
             // The dragged end moves; the other stays put.
             let marks = handle.isStart ? sel.start : sel.end
-            selection = TerminalSelection(anchor: handle.isStart ? sel.end : sel.start, head: marks)
+            selection = sel.grabbing(start: handle.isStart)
             let cell = rect(of: marks)
             handleGrab = CGPoint(x: cell.midX - p.x, y: cell.midY - p.y)
             pressWord = nil
@@ -659,29 +586,13 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
 
     private func accessoryKey(_ key: TerminalKey) {
         switch key {
-        case .esc: input("\u{1B}")
-        case .tab: input("\t")
-        case .ctrl: ctrlState = ctrlState == .off ? .once : .off
-        case .alt: altState = altState == .off ? .once : .off
+        case .ctrl: encoder.ctrl = encoder.ctrl == .off ? .once : .off
+        case .alt: encoder.alt = encoder.alt == .off ? .once : .off
         case .setMod(let kind, let s):
-            if kind == .ctrl { ctrlState = s } else if kind == .alt { altState = s }
-        case .fn(let n): input(Self.functionKey(n))
-        case .delete: input("\u{1B}[3~")
+            if kind == .ctrl { encoder.ctrl = s } else if kind == .alt { encoder.alt = s }
         case .copy: copy(nil)
         case .selectAll: selectAll(nil)
-        case .up: input(arrow("A"))
-        case .down: input(arrow("B"))
-        case .left: input(arrow("D"))
-        case .right: input(arrow("C"))
-        case .home: input("\u{1B}[H")
-        case .end: input("\u{1B}[F")
-        case .pageUp: input("\u{1B}[5~")
-        case .pageDown: input("\u{1B}[6~")
-        case .control(let ch):
-            if let code = Self.controlCode(for: ch) {
-                if ctrlState == .once { ctrlState = .off }
-                input(code)
-            }
+        case .control(let ch): if let code = encoder.control(ch) { input(code) }
         case .backspace: deleteBackward()
         case .enter: insertText("\r")
         case .text(let s): insertText(s)
@@ -689,6 +600,8 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         case .hide: _ = resignFirstResponder()
         case .systemKeyboard: keyboardMode = .system
         case .terminalKeyboard: keyboardMode = .terminal
+        default:
+            if let out = TerminalEncoder.sequence(key, applicationCursorKeys: grid?.applicationCursorKeys ?? false) { input(out) }
         }
         UIDevice.current.playInputClick()
     }
@@ -735,19 +648,6 @@ private final class SelectionHandle: UIView {
         stem.backgroundColor = tintColor
         knob.backgroundColor = tintColor
     }
-}
-
-/// A key of the accessory row or the terminal keyboard.
-enum TerminalKey: Equatable {
-    case esc, tab, ctrl, alt, up, down, left, right, home, end, pageUp, pageDown, backspace, enter, paste, hide
-    case control(Character)
-    case text(String)
-    case fn(Int), delete, copy, selectAll
-    case setMod(ModKind, ModState)
-    case systemKeyboard, terminalKeyboard
-
-    /// Held down, it repeats (arrows, delete).
-    var repeats: Bool { [.up, .down, .left, .right, .backspace].contains(self) }
 }
 
 /// One key cap, shared by the accessory row and the terminal keyboard.
@@ -856,13 +756,13 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
             stack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             stack.heightAnchor.constraint(equalToConstant: keyHeight),
         ])
-        typealias K = (String, TerminalKey, String)
-        func add(_ keys: [K], width: CGFloat) {
-            for (label, key, a11y) in keys {
-                let b = makeKeyButton(label, key: key, a11y: a11y, fontSize: pad ? 17 : 15, onKey: onKey)
-                b.widthAnchor.constraint(greaterThanOrEqualToConstant: width).isActive = true
-                if key == .ctrl { ctrlButton = b }
-                if key == .alt { altButton = b }
+        func add(_ keys: [TerminalAccessoryKey]) {
+            for k in keys {
+                let narrow = if case .text = k.key, pad { true } else { false }
+                let b = makeKeyButton(k.label, key: k.key, a11y: k.a11y, fontSize: pad ? 17 : 15, onKey: onKey)
+                b.widthAnchor.constraint(greaterThanOrEqualToConstant: pad ? (narrow ? 34 : 44) : 40).isActive = true
+                if k.key == .ctrl { ctrlButton = b }
+                if k.key == .alt { altButton = b }
                 stack.addArrangedSubview(b)
             }
         }
@@ -873,25 +773,10 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
             v.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
             stack.addArrangedSubview(v)
         }
-        if pad {
-            // Full width: modes and modifiers left, the symbols a shell needs in the middle, arrows, paste and hide right.
-            stack.widthAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -16).isActive = true
-            add([("command.square", .terminalKeyboard, "Terminal keyboard"),
-                 ("esc", .esc, "Escape"), ("tab", .tab, "Tab"), ("ctrl", .ctrl, "Control"), ("alt", .alt, "Alt")], width: 44)
-            gap()
-            add([("|", .text("|"), "Pipe"), ("~", .text("~"), "Tilde"), ("/", .text("/"), "Slash"), ("\\", .text("\\"), "Backslash"),
-                 ("-", .text("-"), "Dash"), ("_", .text("_"), "Underscore"), ("$", .text("$"), "Dollar"),
-                 ("[", .text("["), "Open bracket"), ("]", .text("]"), "Close bracket")], width: 34)
-            gap()
-            add([("arrow.left", .left, "Left arrow"), ("arrow.down", .down, "Down arrow"), ("arrow.up", .up, "Up arrow"), ("arrow.right", .right, "Right arrow")], width: 44)
-            gap()
-            add([("doc.on.clipboard", .paste, "Paste"), ("keyboard.chevron.compact.down", .hide, "Hide keyboard")], width: 44)
-        } else {
-            add([("command.square", .terminalKeyboard, "Terminal keyboard"),
-                 ("esc", .esc, "Escape"), ("tab", .tab, "Tab"), ("ctrl", .ctrl, "Control"), ("alt", .alt, "Alt"),
-                 ("arrow.up", .up, "Up arrow"), ("arrow.down", .down, "Down arrow"), ("arrow.left", .left, "Left arrow"), ("arrow.right", .right, "Right arrow"),
-                 ("|", .text("|"), "Pipe"), ("~", .text("~"), "Tilde"), ("/", .text("/"), "Slash"), ("-", .text("-"), "Dash"),
-                 ("doc.on.clipboard", .paste, "Paste"), ("keyboard.chevron.compact.down", .hide, "Hide keyboard")], width: 40)
+        if pad { stack.widthAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -16).isActive = true }
+        for (i, group) in TerminalAccessoryKey.groups(pad: pad).enumerated() {
+            if i > 0 { gap() }
+            add(group)
         }
     }
 
