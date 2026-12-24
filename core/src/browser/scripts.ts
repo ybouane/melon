@@ -262,3 +262,100 @@ export const marksOn = `(() => {
   return { drawn: n };
 })()`;
 export const marksOff = `(() => { const l = document.getElementById("__melon_marks"); if (l) l.remove(); return { removed: !!l }; })()`;
+
+const WATCH = "__melonWatch";
+
+/**
+ * Starts noting what goes wrong on the page: console errors and warnings, exceptions, failed requests, and what is
+ * clicked or typed INTO (never what is typed). Kept in the page, at most 200 of each, and only from the moment it's asked
+ * for; request and response contents and headers are never looked at. `reloaded`: only on a document that hasn't got the
+ * `markScript` mark, so a page on its way out isn't watched. `own`: the script shares the page's own world (macOS). On
+ * Windows and Linux it runs beside it, where the page's console, exceptions and `fetch` can't be seen: files that didn't
+ * load, answers with an error and clicks still can.
+ */
+export function watchScript(o: { reloaded?: boolean; own?: boolean } = {}): string {
+  const own = o.own !== false;
+  return `(() => {
+  if (${o.reloaded ? `window.${WATCH}Old` : "false"}) return { ok: false, old: true };
+  if (window.${WATCH}) return { ok: true, already: true };
+  const MAX = 200, t0 = performance.now();
+  const W = { at: Date.now(), since: Math.round(t0), log: [], net: [], steps: [], missed: 0, console: ${own} };
+  Object.defineProperty(window, "${WATCH}", { value: W, configurable: true });
+  const add = (list, x) => { if (list.length >= MAX) { list.shift(); W.missed++; } x.t = Math.round(performance.now()); list.push(x); };
+  const say = (v) => {
+    try {
+      if (v instanceof Error) return String(v.stack || v.message);
+      if (typeof v === "string") return v;
+      if (v === null || typeof v !== "object") return String(v);
+      if (v instanceof Node) return "<" + v.nodeName.toLowerCase() + ">";
+      return JSON.stringify(v) || String(v);
+    } catch (e) { return Object.prototype.toString.call(v); }
+  };
+  const cut = (s, n) => String(s).slice(0, n);
+  ${own ? "" : "if (false) "}for (const level of ["error", "warn"]) {
+    const real = console[level];
+    console[level] = function (...a) {
+      try { add(W.log, { level, text: cut(a.slice(0, 10).map(say).join(" "), 2000) }); } catch (e) { /* never the page's problem */ }
+      return real.apply(this, a);
+    };
+  }
+  addEventListener("error", (e) => {
+    const el = e.target;
+    if (el && el !== window && el.nodeName) add(W.net, { method: "GET", url: cut(el.currentSrc || el.src || el.href || "", 2000), status: 0, what: el.nodeName.toLowerCase() });
+    else add(W.log, { level: "exception", text: cut(say(e.error) === "undefined" || !e.error ? e.message : say(e.error), 2000), where: cut((e.filename || "") + ":" + (e.lineno || 0), 500) });
+  }, true);
+  addEventListener("unhandledrejection", (e) => add(W.log, { level: "exception", text: cut("Unhandled rejection: " + say(e.reason), 2000) }));
+  const failed = (method, url, status, from, error) => { if (status === 0 || status >= 400) { let u = String(url); try { u = new URL(u, location.href).href; } catch (e) { /* as given */ } add(W.net, { method: cut(method || "GET", 12).toUpperCase(), url: cut(u, 2000), status, ms: Math.round(performance.now() - from), ...(error ? { error: cut(error, 300) } : {}) }); } };
+  const realFetch = window.fetch;
+  if (${own} && realFetch) window.fetch = function (input, init) {
+    const from = performance.now();
+    const asked = input && typeof input === "object" && "url" in input ? input : { url: input, method: "GET" };
+    const method = (init && init.method) || asked.method;
+    const p = realFetch.apply(this, arguments);
+    p.then((r) => { if (r.type !== "opaque" && r.type !== "opaqueredirect") failed(method, asked.url, r.status, from); }, (e) => { if (!e || e.name !== "AbortError") failed(method, asked.url, 0, from, String((e && e.message) || e)); });
+    return p;
+  };
+  const X = window.XMLHttpRequest && XMLHttpRequest.prototype;
+  if (${own} && X) {
+    const open = X.open, send = X.send, asked = new WeakMap();
+    X.open = function (method, url) { asked.set(this, { method, url }); return open.apply(this, arguments); };
+    X.send = function () {
+      const a = asked.get(this), from = performance.now();
+      let aborted = false;
+      if (a) { this.addEventListener("abort", () => (aborted = true)); this.addEventListener("loadend", () => { if (!aborted) failed(a.method, a.url, this.status, from); }); }
+      return send.apply(this, arguments);
+    };
+  }
+  const name = (el) => {
+    const n = el.closest ? el.closest("a,button,input,select,textarea,summary,label,[role]") || el : el;
+    const tag = n.nodeName.toLowerCase(), field = /^(input|select|textarea)$/.test(tag) || n.isContentEditable;
+    const label = n.getAttribute("aria-label") || (field ? (n.labels && n.labels[0] && n.labels[0].textContent) || n.getAttribute("placeholder") || n.getAttribute("name") : n.innerText || n.textContent) || n.id || "";
+    return tag + " " + JSON.stringify(cut(label.trim().replace(/\\s+/g, " "), 80));
+  };
+  addEventListener("click", (e) => { if (e.target && e.target.nodeName) add(W.steps, { did: "Clicked", on: name(e.target) }); }, true);
+  addEventListener("change", (e) => { if (e.target && e.target.nodeName) add(W.steps, { did: "Changed", on: name(e.target) }); }, true);
+  addEventListener("submit", (e) => { if (e.target && e.target.nodeName) add(W.steps, { did: "Submitted", on: "a form" }); }, true);
+  let at = location.href;
+  const moved = () => { if (location.href !== at) { at = location.href; add(W.steps, { did: "Went to", on: cut(at, 2000) }); } };
+  addEventListener("popstate", moved); addEventListener("hashchange", moved);
+  if (window.navigation) navigation.addEventListener("navigatesuccess", moved);
+  return { ok: true };
+})()`;
+}
+
+/** Marks the document that is about to be reloaded, so the next one can be told from it. */
+export const markScript = `(() => { Object.defineProperty(window, "${WATCH}Old", { value: true, configurable: true }); return { ok: true }; })()`;
+
+/** What `watchScript` noted, and what the browser kept by itself: requests that came back with an error since the page began. */
+export const problemsScript = `(() => {
+  const W = window.${WATCH};
+  const nav = performance.getEntriesByType("navigation")[0];
+  const kept = performance.getEntriesByType("resource").filter((r) => r.responseStatus >= 400).slice(-200)
+    .map((r) => ({ method: "", url: String(r.name).slice(0, 2000), status: r.responseStatus, t: Math.round(r.startTime), what: r.initiatorType }));
+  return {
+    url: location.href, title: document.title, status: (nav && nav.responseStatus) || 0, online: navigator.onLine,
+    browser: navigator.userAgent, language: navigator.language, viewport: [innerWidth, innerHeight], scale: devicePixelRatio, age: Math.round(performance.now()),
+    watching: !!W, console: !!W && W.console, since: W ? W.since : 0, missed: W ? W.missed : 0,
+    log: W ? W.log : [], net: W ? W.net : [], steps: W ? W.steps : [], kept,
+  };
+})()`;

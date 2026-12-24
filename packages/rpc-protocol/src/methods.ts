@@ -523,6 +523,12 @@ export interface RpcMethods {
   "models.ensure": { params: { id: string }; result: ModelStatusInfo };
   "models.cancel": { params: { id: string }; result: void };
   "models.remove": { params: { id: string }; result: void };
+  /** Report a broken page (the person's own command): reload the tab and note what goes wrong on it from then on. */
+  "browser.watchPage": { params: { tabId: string }; result: { watching: true } };
+  /** What was found, passwords and tokens taken out, as a note's title and Markdown. `id`: for `browser.savedReport`. */
+  "browser.reportPage": { params: { tabId: string }; result: { id: string; title: string; markdown: string; url?: string; watched: boolean } };
+  /** One of the last reports made since Melon started, fenced as page data, for a new agent session's draft. */
+  "browser.savedReport": { params: { id: string }; result: { title: string; text: string } };
   "browser.respond": { params: { id: string; ok: boolean; result?: unknown; error?: string }; result: void };
   "mcp.list": { params: { spaceId: SpaceId }; result: McpServerInfo[] };
   /** Connect to a configured MCP server and return it with its tool list. */

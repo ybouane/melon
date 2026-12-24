@@ -16,10 +16,27 @@ Settings ▸ Agents). The browser tools show up next to the `melon_*` ones.
 | `browser_read` | readable text of the page (main content), links as `[text](url)` | Auto |
 | `browser_screenshot` | a PNG of the tab; `marks: true` draws the refs' numbers on it | Auto |
 | `browser_wait` | until text appears / a selector exists / the url changes / some ms | Auto |
+| `browser_problems` | `read` what is going wrong on the page; `watch` it from a reload | Auto |
+| `browser_report` | save that as a note in the Space, in the agent's words, optionally with a task | Auto |
 | `browser_eval` | run JavaScript in the page | Full access |
 
 The loop is: open a tab → snapshot → act on a ref → snapshot again. A ref belongs to the snapshot that made it; using an
 older one is an error, never a click on something else.
+
+## Problems on a page
+
+`browser_problems` reads what the browser keeps by itself (requests answered with an error) and, once asked to `watch`, what
+a small script notes in the page: console errors and warnings, exceptions, files that didn't load, requests that failed,
+and what was clicked or changed (its label, never what was typed). Nothing is recorded until asked for, it lives in the
+page and ends with it, and request and response headers and contents are never collected.
+
+- **Secrets.** `core/src/browser/redact.ts` takes passwords, cookies, tokens, keys and card numbers out before an agent sees
+  anything or it is saved. It knows them by the name beside them or by their shape, so a secret that looks like an ordinary
+  word can still get through: read a report before sending it to anyone.
+- **Windows and Linux** run scripts beside the page, not in it, so errors it throws or writes to its console, and requests
+  that got no answer, aren't seen there. The tool and the report say so.
+- **Report a Broken Page** in the command bar does the same for the person, on any of their tabs (`browser.watchPage`,
+  `browser.reportPage`: local shell only). The report is a note; an agent gets it only as a draft the person sends.
 
 ## Trust
 

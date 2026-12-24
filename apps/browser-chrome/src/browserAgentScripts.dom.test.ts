@@ -2,7 +2,7 @@
 // The page-side scripts behind the browser_* MCP tools (core/src/browser/scripts.ts), run against a DOM. happy-dom has no
 // layout, so every element is given a box; what is checked is the logic: refs, names, fill/click/select, stale refs.
 import { beforeEach, describe, expect, it } from "vitest";
-import { actScript, readScript, snapshotScript } from "../../../core/src/browser/scripts.js";
+import { actScript, markScript, problemsScript, readScript, snapshotScript, watchScript } from "../../../core/src/browser/scripts.js";
 
 const run = <T = any>(js: string): T => (0, eval)(js) as T;
 
@@ -129,5 +129,59 @@ describe("read", () => {
     const r = run(readScript({ maxChars: 100, links: false }));
     expect(r.text.length).toBe(100);
     expect(r.truncated).toBe(true);
+  });
+});
+
+describe("problems", () => {
+  it("notes errors, failed requests and clicks from the moment it's asked, and never what is typed", async () => {
+    const w = window as any;
+    const real = { error: console.error, fetch: w.fetch };
+    const shown: unknown[][] = [];
+    console.error = (...a: unknown[]) => void shown.push(a);
+    w.fetch = async (u: string) => {
+      if (String(u).includes("down")) throw new TypeError("Failed to fetch");
+      return { type: "basic", status: String(u).includes("bad") ? 503 : 200 };
+    };
+    try {
+      run(markScript);
+      expect(run(watchScript({ reloaded: true }))).toEqual({ ok: false, old: true });
+      delete w.__melonWatchOld;
+      expect(run(problemsScript).watching).toBe(false);
+      expect(run(watchScript({ reloaded: true }))).toEqual({ ok: true });
+      expect(run(watchScript())).toEqual({ ok: true, already: true });
+
+      console.error("broke", { a: 1 }, new Error("inner"));
+      expect(shown).toHaveLength(1); // the page's own console still works
+      await w.fetch("https://api.example/bad", { method: "post" });
+      await w.fetch("https://api.example/fine");
+      await expect(w.fetch("https://api.example/down")).rejects.toThrow("Failed to fetch"); // and so does its fetch
+      document.getElementById("buy")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const em = document.getElementById("em") as HTMLInputElement;
+      em.value = "dana@example.com";
+      em.dispatchEvent(new Event("change", { bubbles: true }));
+
+      const r = run(problemsScript);
+      expect(r.watching).toBe(true);
+      expect(r.log[0]).toMatchObject({ level: "error" });
+      expect(r.log[0].text).toMatch(/^broke \{"a":1\} .*inner/);
+      expect(r.net.map((x: any) => [x.method, x.url, x.status])).toEqual([
+        ["POST", "https://api.example/bad", 503],
+        ["GET", "https://api.example/down", 0],
+      ]);
+      expect(r.steps.map((s: any) => `${s.did} ${s.on}`)).toEqual(['Clicked button "Buy now"', 'Changed input "Email"']);
+      expect(JSON.stringify(r)).not.toContain("dana@");
+
+      // Beside the page (Windows, Linux) its console and fetch are left alone, and the report says they weren't seen.
+      delete w.__melonWatch;
+      console.error = real.error;
+      w.fetch = real.fetch;
+      expect(run(watchScript({ own: false }))).toEqual({ ok: true });
+      expect(console.error).toBe(real.error);
+      expect(w.fetch).toBe(real.fetch);
+      expect(run(problemsScript)).toMatchObject({ watching: true, console: false });
+    } finally {
+      console.error = real.error;
+      w.fetch = real.fetch;
+    }
   });
 });

@@ -11,7 +11,9 @@ import type { McpAccess } from "@melon/types";
 import { mcpAccessRank } from "../capabilities.js";
 import type { BrowserBridge, BrowserTab } from "./bridge.js";
 import { clean, fence, freshNonce, inline, SECURITY_NOTE } from "./fence.js";
+import { NO_CONSOLE, problemsText } from "./problems.js";
 import { actScript, marksOff, marksOn, readScript, snapshotScript, stateScript, waitProbeScript, type ActKind } from "./scripts.js";
+import { problemsIn, watchTab } from "./watch.js";
 
 type Args = Record<string, unknown>;
 type Json = Record<string, unknown>;
@@ -94,7 +96,7 @@ async function tabsOf(env: BrowserToolEnv): Promise<BrowserTab[]> {
 }
 
 /** The tab a call works on: `tabId`, else the client's most recent agent tab. Another tab needs full access. */
-async function target(a: Args, env: BrowserToolEnv, access: McpAccess): Promise<BrowserTab> {
+export async function target(a: Args, env: BrowserToolEnv, access: McpAccess): Promise<BrowserTab> {
   const b = bridge(env);
   const tabs = await tabsOf(env);
   // Forget agent tabs the person closed.
@@ -317,6 +319,36 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       return {
         data: { tabId: tab.id, length: r.length, truncated: !!r.truncated },
         text: `Tab ${tab.id}\n${fence(`${r.title} — ${r.url}\n\n${r.text}`, nonce)}${r.truncated ? `\n(cut at ${max} characters of ${r.length}: pass selector or a larger maxChars)` : ""}\n${SECURITY_NOTE}`,
+      };
+    },
+  },
+  {
+    name: "browser_problems",
+    title: "Problems on a page",
+    description:
+      "What is going wrong on the page. action read (default): its failed requests, and, once watched, console errors and warnings, exceptions and what was clicked. " +
+      "action watch: reload the page and note all of that from the start (reload: false starts without reloading); then use the page and read. Watching ends when the tab loads another page. Passwords, cookies and tokens are taken out; request and response contents are never collected.",
+    inputSchema: obj({
+      tabId: { type: "string" },
+      action: { type: "string", enum: ["read", "watch"] },
+      reload: { type: "boolean", description: "watch: reload the page first (default true). What was typed into it is lost." },
+    }),
+    readOnly: false,
+    async run(a, env, access) {
+      const tab = await target(a, env, access);
+      const action = str(a, "action") ?? "read";
+      if (action !== "read" && action !== "watch") throw bad("action must be read or watch.");
+      if (action === "watch") {
+        await watchTab(bridge(env), tab.id, a.reload !== false);
+        if (a.reload !== false) await settle(env, tab.id);
+      }
+      const p = await problemsIn(bridge(env), tab.id);
+      return {
+        data: { tabId: tab.id, watching: p.watching, failedRequests: p.requests.length, console: p.log.length },
+        text:
+          `Tab ${tab.id}\n${fence(problemsText(p).slice(0, MAX_TEXT), freshNonce())}\n` +
+          (p.watching ? `Watching since ${p.since} s into the page${p.missed ? `; ${p.missed} older entries dropped` : ""}. Errors before that aren't here.${p.console ? "" : ` ${NO_CONSOLE}`}` : "The page isn't being watched, so its console isn't here: call this with action \"watch\".") +
+          `\n${SECURITY_NOTE}`,
       };
     },
   },

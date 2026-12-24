@@ -5,7 +5,9 @@
  * whose permission mode is broader than its own access, approvals are never answered over MCP, launches record their
  * parent, launch depth is capped at 3 and launches at 10 a minute per client. A thread's own session can't drive itself.
  */
-import { BROWSER_TOOLS } from "../../browser/tools.js";
+import { reportMarkdown, reportTitle } from "../../browser/problems.js";
+import { BROWSER_TOOLS, target as browserTab } from "../../browser/tools.js";
+import { problemsIn } from "../../browser/watch.js";
 import { randomUUID } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
 import type {
@@ -406,7 +408,7 @@ const S = {
 };
 const obj = (properties: Json, required: string[] = []): Json => ({ type: "object", properties, required, additionalProperties: false });
 
-const TOOLS: ToolDef[] = [
+export const TOOLS: ToolDef[] = [
   {
     name: "melon_space_list",
     title: "List Spaces",
@@ -919,6 +921,39 @@ const TOOLS: ToolDef[] = [
       const patch = { ...(title ? { title } : {}), ...(status ? { status } : {}), ...details, ...mine };
       if (!Object.keys(patch).length) throw bad("Nothing to change.");
       return { data: { task: taskRow(await env.call<Task>("tasks.update", { spaceId, id, patch })) } };
+    },
+  },
+  {
+    name: "browser_report",
+    title: "Save a problem report",
+    description:
+      "Save what browser_problems found on a tab as a note in the Space, with a title, summary and steps you write, and optionally a task for it. Use it when the person asks for a report. It stays in Melon: filing it on GitHub, Linear or anywhere else is a separate step the person has to ask for.",
+    inputSchema: obj(
+      {
+        tabId: { type: "string" },
+        spaceId: { type: "string", description: "A Space id (melon_space_list). A session in Melon may omit it for its own Space." },
+        title: { type: "string", description: "What is broken, in a few words." },
+        summary: { type: "string", description: "What happens, what should happen, and the likely cause if you know it." },
+        steps: { type: "array", items: { type: "string" }, description: "How to make it happen, one step each." },
+        task: { type: "boolean", description: "Also add a task linked to the note (default false)." },
+      },
+      ["title", "summary"],
+    ),
+    readOnly: false,
+    async run(a, env, access) {
+      const words = {
+        title: str(a, "title", { required: true, max: 200 })!,
+        summary: str(a, "summary", { required: true, max: 4000 })!,
+        steps: Array.isArray(a.steps) ? a.steps.filter((s): s is string => typeof s === "string" && !!s.trim()).slice(0, 30).map((s) => s.slice(0, 500)) : [],
+      };
+      const spaceId = await spaceOf(a, env);
+      const tab = await browserTab(a, env, access);
+      const p = await problemsIn(env.browser!, tab.id);
+      const title = reportTitle(p, words);
+      const url = /^https?:/.test(p.url) ? { url: p.url } : {};
+      const { node } = await env.call<{ node: { id: string } }>("notes.create", { spaceId, parentId: null, kind: "note", title, markdown: reportMarkdown(p, words), ...url });
+      const task = bool(a, "task") ? await env.call<Task>("tasks.create", { spaceId, title, noteId: node.id, ...url }) : null;
+      return { data: { noteId: node.id, title, ...(task ? { taskId: task.id } : {}) } };
     },
   },
   {
