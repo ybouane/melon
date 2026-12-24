@@ -122,7 +122,7 @@ test("no remote device can let another in, or change how this computer is reache
     await refused(c.call("remote.access", { tunnel: true }), "tunnel on");
     await refused(c.call("remote.access", { direct: true }), "direct on");
     await refused(c.call("remote.discovery", { cloud: null }), "discovery");
-    await refused(c.call("cloud.sessionMaterial", {}), "the cloud session");
+    await refused(c.call("cloud.shareSession", {}), "the cloud session");
     await refused(c.call("local.listDir", { path: "/" }), "the folder browser");
     await c.call("remote.access", {}); // reading it is fine
     assert.ok(!runtime.authority.list().some((d) => d.publicKey === dev.publicKey));

@@ -37,6 +37,7 @@ export function buildModules(
   ctx: CoreContext,
   remote?: { runtime: RemoteRuntime | null; client: RemoteClientHandlers | null; runtimeError?: string | null },
 ): CoreModule[] {
+  const remotes = remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError);
   // activity first so agents can import its snapshot helper at module-eval time; runtime order
   // here only affects init()/handler registration.
   return [
@@ -60,12 +61,13 @@ export function buildModules(
     chromiumImportModule(ctx),
     secretsModule(ctx),
     activityModule(ctx),
-    remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError),
+    remotes,
     appUpdateModule(ctx),
     // Melon Cloud client (account, vault, sync): off unless the build is configured for it (cloud/config.ts).
     cloudModule(ctx, {
       identity: () => remote?.client?.deviceIdentity as VaultIdentity | undefined,
       deviceRemoved: async (edPub) => void (await remote?.client?.accountDeviceRemoved?.(edPub)),
+      shareSession: async (p) => remotes.handlers["remote.cloudSession"]?.(p as never),
     }),
   ];
 }

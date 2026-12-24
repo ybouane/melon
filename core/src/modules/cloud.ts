@@ -4,7 +4,7 @@
  * Capability gating (capabilities.ts): only the trusted shell and the `settings` origin may call `cloud.*`; its events go to
  * the shell only (they carry tab addresses).
  */
-import { RpcError } from "@melon/rpc-protocol";
+import { RpcError, type RpcMethods } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { RemoteChange, SyncSnapshot } from "../cloud/host.js";
 import { CloudService, type CloudServiceOptions } from "../cloud/service.js";
@@ -26,6 +26,8 @@ export interface CloudModuleOptions {
   service?: Partial<Pick<CloudServiceOptions, "client" | "sync" | "profile">>;
   /** Revoke a removed device's access on the servers of the account. */
   deviceRemoved?: (edPub: string) => Promise<void> | void;
+  /** Where `cloud.shareSession` hands the session: this Core's own `remote.cloudSession`. */
+  shareSession?: (p: CloudSessionParams | { signedOut: true }) => Promise<unknown>;
   /** The announcements' pinned key, base64 (tests; default MELON_CLOUD_PUBKEY). */
   publicKey?: () => string | undefined;
   /** Statistics timing (tests). */
@@ -37,6 +39,7 @@ export interface CloudModuleOptions {
 }
 
 type P = Record<string, unknown>;
+type CloudSessionParams = Exclude<RpcMethods["remote.cloudSession"]["params"], { signedOut: true }>;
 
 /** Maps the failures the shell should show as such to typed RPC errors. */
 function wrap<T>(f: () => Promise<T> | T): Promise<T> {
@@ -81,6 +84,8 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
   // Usage statistics and the crash reports' switch, for the same shell (the Mac keeps both in Swift).
   const telemetry = new CloudTelemetry(service.client, { home: ctx.config.home, ...opts.telemetry });
   let launched = false;
+  /** The session last shared with `remote.cloudSession` (`cloud.shareSession`). */
+  let shared: string | null = null;
 
   const handlers = {
     "cloud.status": () => service.status(),
@@ -126,42 +131,51 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.approveDevice": (p: P) => on(async () => (await service.account.approveDevice(str(p.userCode, "userCode")), {})),
 
     /**
-     * What a shell without its own cloud code (Windows, Linux) hands back in `remote.cloudSession`: this Core holds the
-     * session and the keyring, so the shell only asks (the Mac does the same from Swift). `serverIds`: the servers
-     * (`ms2_…`) the account-access keys are derived for. `{signedIn:false}` when signed out or the service is off.
+     * For a shell without its own cloud code (Windows, Linux): share the account's session with the servers and notes sync
+     * (`remote.cloudSession`; the Mac does it from Swift). The page says what is synced, and never sees a token or a key:
+     * `publishLocal` (a synced Space runs here), `serverIds` (the servers, `ms2_…`, that need an account access key) and
+     * `notesSpaces`. Does nothing when nothing changed; signed out, it takes the session back.
      */
-    "cloud.sessionMaterial": (p: P) =>
-      on(async () => {
+    "cloud.shareSession": (p: P) =>
+      wrap(async () => {
         const cfg = service.client.config;
-        if (!cfg || !service.account.session) return { signedIn: false };
-        const token = await service.account.accessToken(false);
-        const k = service.vault.keyring;
-        const out: Record<string, unknown> = {
-          signedIn: true,
+        if (!cfg || !service.account.session) {
+          if (shared !== null) await opts.shareSession?.({ signedOut: true });
+          shared = null;
+          return { signedIn: false };
+        }
+        const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string"))].sort() : []);
+        const params: CloudSessionParams = {
           url: cfg.baseUrl,
-          accessToken: token,
+          accessToken: await service.account.accessToken(false),
           version: cfg.build?.version ?? "",
-          ...(cfg.build ? { buildKey: cfg.build.key } : {}),
+          publishLocal: p?.publishLocal === true,
+          notesSpaces: ids(p?.notesSpaces),
           deviceId: service.account.session.deviceId,
+          ...(cfg.build ? { buildKey: cfg.build.key } : {}),
         };
+        const k = service.vault.keyring;
         if (k) {
-          out.discoveryKey = k.discoveryKey;
+          params.discoveryKey = k.discoveryKey;
           const nk: Record<string, string> = {};
           for (const e of Object.keys(k.keys)) {
             const key = notesKey(k, Number(e));
             if (key) nk[e] = key.toString("base64url");
           }
-          out.notesKeys = nk;
-          const ids = Array.isArray(p?.serverIds) ? (p.serverIds as unknown[]).filter((x): x is string => typeof x === "string" && x.startsWith("ms2_")) : [];
+          if (Object.keys(nk).length) params.notesKeys = nk;
           const keys: Record<string, string> = {};
-          for (const id of ids) {
-            const ak = accountAccessKey(k, id);
+          for (const id of ids(p?.serverIds).filter((x) => x.startsWith("ms2_"))) {
             const raw = k.keys[String(k.epoch)];
-            if (ak && raw) keys[id] = accountAccessSeed(Buffer.from(raw, "base64url"), id).toString("base64url");
+            if (accountAccessKey(k, id) && raw) keys[id] = accountAccessSeed(Buffer.from(raw, "base64url"), id).toString("base64url");
           }
-          if (Object.keys(keys).length) out.accountAccess = { epoch: k.epoch, keys };
+          if (Object.keys(keys).length) params.accountAccess = { epoch: k.epoch, keys };
         }
-        return out;
+        const stamp = JSON.stringify(params);
+        if (stamp !== shared) {
+          await opts.shareSession?.(params);
+          shared = stamp;
+        }
+        return { signedIn: true };
       }),
 
     // ── vault ──

@@ -12,29 +12,16 @@ import { SyncLoop } from "./syncLoop.js";
 import { IS_PRIVATE, WINDOW_ROLE } from "./windowRole.js";
 import { snapshotOf, type Here } from "./syncModel.js";
 
-interface SessionMaterial {
-  signedIn: boolean;
-  url?: string;
-  accessToken?: string;
-  version?: string;
-  buildKey?: string;
-  deviceId?: string;
-  discoveryKey?: string;
-  notesKeys?: Record<string, string>;
-  accountAccess?: { epoch: number; keys: Record<string, string> };
-}
-
 /**
- * Hands the Core the account's Melon Cloud session (`remote.cloudSession`), as CloudSync.swift `updateCloudSession` does on
+ * Has the Core use the account's Melon Cloud session (`cloud.shareSession`), as CloudSync.swift `updateCloudSession` does on
  * the Mac: discovery of the account's servers, this computer's published address while a synced Space runs here, account
- * access keys, notes sync. The Core holds the session and keyring, so `cloud.sessionMaterial` supplies them. Re-sent when the
- * token refreshes, which Spaces sync, or the servers change; signing out (or the Core restarting: `core.ready`) resets it.
+ * access keys, notes sync. The Core holds the session and keyring and keeps them: this page only says which Spaces and servers they
+ * are for. Asked again each minute, when Spaces or servers change, on signing out and when the Core restarts.
  */
 export function useCloudSession(host: Host, spaces: readonly Space[]) {
   const { status } = useCloudStatus(host, 5000);
   const signedIn = !!status?.signedIn && status.configured !== false;
   const me = status?.deviceId ?? undefined;
-  const handed = useRef<string | null>(null);
   const busy = useRef(false);
   /** A change came while a hand-off was on its way: do it again after, or it waits for the minute's poll. */
   const again = useRef(false);
@@ -50,10 +37,7 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
     busy.current = true;
     try {
       if (!signedIn) {
-        if (handed.current !== null && handed.current !== "signedOut") {
-          await callCore(host, "remote.cloudSession", { signedOut: true }, 30_000);
-          handed.current = "signedOut";
-        } else if (handed.current === null) handed.current = "signedOut";
+        await callCore(host, "cloud.shareSession", {}, 30_000);
         return;
       }
       const list = latest.current;
@@ -77,25 +61,8 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
         const loc = locationOf(s)?.serverId;
         if (loc) ids.add(loc);
       }
-      const m = await callCore<SessionMaterial>(host, "cloud.sessionMaterial", { serverIds: [...ids].filter((i) => i.startsWith("ms2_")).sort() }, 30_000);
-      if (!m.signedIn || !m.url || !m.accessToken) return;
-      const notesSpaces = synced.map((s) => s.id).sort();
-      const stamp = JSON.stringify([publishLocal, m.accessToken, m.discoveryKey ?? null, m.accountAccess ?? null, m.notesKeys ?? null, notesSpaces, m.deviceId ?? null]);
-      if (stamp === handed.current) return;
-      const params = {
-        url: m.url,
-        accessToken: m.accessToken,
-        version: m.version ?? "",
-        publishLocal,
-        notesSpaces,
-        ...(m.buildKey ? { buildKey: m.buildKey } : {}),
-        ...(m.discoveryKey ? { discoveryKey: m.discoveryKey } : {}),
-        ...(m.accountAccess ? { accountAccess: m.accountAccess } : {}),
-        ...(m.notesKeys && Object.keys(m.notesKeys).length ? { notesKeys: m.notesKeys } : {}),
-        ...(m.deviceId ? { deviceId: m.deviceId } : {}),
-      };
-      await callCore(host, "remote.cloudSession", params, 60_000);
-      handed.current = stamp;
+      const serverIds = [...ids].filter((i) => i.startsWith("ms2_"));
+      await callCore(host, "cloud.shareSession", { publishLocal, serverIds, notesSpaces: synced.map((s) => s.id) }, 60_000);
     } catch {
       // retried on the next change or poll
     } finally {
@@ -109,7 +76,7 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
 
   rerun.current = update;
 
-  // The token is renewed by the Core; polling the material also picks up a refresh, a new keyring and Space changes.
+  // The token is renewed by the Core; asking each minute also picks up a refresh, a new keyring and Space changes.
   const key = JSON.stringify([signedIn, me, status?.vault?.holdsKey ?? null, spaces.map((s) => [s.id, s.sync?.enabled, s.sync?.ownerDeviceId, s.folder?.environmentId, s.folder?.ssh, !!s.folder?.path])]);
   useEffect(() => {
     void update();
@@ -121,10 +88,7 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
   useEffect(
     () =>
       host.listen((e) => {
-        if (e.type === "core.status" && e.state === "ready") {
-          handed.current = null;
-          void update();
-        }
+        if (e.type === "core.status" && e.state === "ready") void rerun.current();
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
