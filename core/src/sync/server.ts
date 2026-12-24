@@ -218,9 +218,11 @@ export function readBody(
 /// Map any thrown value to the typed wire error body (RpcError keeps its code; everything else is "internal").
 export function toErrorBody(err: unknown): RpcErrorBody {
   if (err instanceof RpcError)
-    return { message: err.message, code: err.code, retryable: err.retryable, details: err.details, stack: err.stack };
+    return { message: err.message, code: err.code, retryable: err.retryable, details: err.details };
   const e = err as Error;
-  return { message: e?.message ?? String(err), code: "internal", retryable: false, stack: e?.stack };
+  // Where in the Core it broke is for the log, not for the page that asked.
+  logDebug("rpc", "a call failed", e);
+  return { message: e?.message ?? String(err), code: "internal", retryable: false };
 }
 
 /// Resolve the built web workspace (apps/browser-chrome/dist). MELON_WEBAPP_DIR overrides it (the
