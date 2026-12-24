@@ -72,13 +72,24 @@
     const w = Math.ceil(document.documentElement.scrollWidth);
     if (vp.desktop && w > innerWidth + 8 && w > target(meta())) { vp.fit = w; vp.apply(); }
   };
+  // Android's WebView keeps the page's scale across a reload, whatever the viewport then says (a desktop site would show
+  // zoomed in): once loaded it is told again, with a value that differs a little and then the real one.
+  vp.rescale = () => {
+    const m = meta();
+    if (!vp.reflow || !vp.active || !m || !m.dataset.melon) return;
+    const t = target(m);
+    if (Math.abs(visualViewport.scale * t - (screen.width || 400)) < 8) return;
+    const content = m.content;
+    m.content = 'width=' + (t + 1) + ', initial-scale=' + (screen.width || 400) / (t + 1);
+    m.content = content;
+  };
   if (!vp.installed) {
     vp.installed = true;
     // The desktop site's viewport wins over the page's, also one the page adds or changes later.
     new MutationObserver(() => { if (vp.active && vp.desktop) vp.apply(); })
       .observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
     addEventListener('DOMContentLoaded', () => { vp.apply(); vp.settle(); }, { once: true });
-    addEventListener('load', () => { vp.settle(); vp.measure(); }, { once: true });
+    addEventListener('load', () => { vp.settle(); vp.measure(); setTimeout(vp.rescale, 100); }, { once: true });
   }
   vp.apply();
 })

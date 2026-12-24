@@ -1,4 +1,5 @@
 import Foundation
+import MelonKit
 
 /// The history, favorites, archive and downloads sheets' rules, free of UI (the Android app links this file).
 
@@ -58,6 +59,42 @@ enum HistoryList {
             case .today: Calendar.current.startOfDay(for: .now)
             case .all: nil
             }
+        }
+    }
+}
+
+enum FavoriteList {
+    /// The favorites added here first, then each imported folder's, in the order they came.
+    static func folders(_ favorites: [Favorite]) -> [(name: String, favorites: [Favorite])] {
+        var order = [""]
+        var by: [String: [Favorite]] = ["": []]
+        for f in favorites {
+            let name = f.folder ?? ""
+            if by[name] == nil { order.append(name) }
+            by[name, default: []].append(f)
+        }
+        return order.compactMap { name in by[name].flatMap { $0.isEmpty ? nil : (name, $0) } }
+    }
+}
+
+extension PhoneStore {
+    /// Reads a picked bookmarks file off the main thread and adds its web bookmarks to the favorites, under their folders'
+    /// names. Returns what to tell the person.
+    func importBookmarks(from url: URL) async -> String {
+        let result = await Task.detached(priority: .userInitiated) { () -> Result<BookmarksFile.Result, Error> in
+            Result { try BookmarksFile.read(url) }
+        }.value
+        switch result {
+        case .failure(let error):
+            return error.localizedDescription
+        case .success(let file):
+            let added = addFavorites(file.bookmarks.map {
+                Favorite(url: $0.url, title: $0.title, folder: $0.path.isEmpty ? nil : $0.path.joined(separator: " / "))
+            })
+            var text = added == 0 ? "They're all in your favorites already." : "Added \(added.formatted()) to your favorites."
+            if file.truncated { text += " Only the first \(BookmarksFile.maxItems.formatted()) bookmarks were read." }
+            if file.skipped > 0 { text += file.skipped == 1 ? " Left out 1 that isn't a web page." : " Left out \(file.skipped.formatted()) that aren't web pages." }
+            return text
         }
     }
 }

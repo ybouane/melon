@@ -122,8 +122,8 @@ internal class Discovery(private val context: Context) {
     private fun start() {
         wanted = true
         Host.scope.launch {
-            LocalNetwork.ensure()
-            if (wanted) browse()
+            // Refused: it silently finds nothing, as on iPhone.
+            if (LocalNetwork.ensure() && wanted) browse()
         }
     }
 

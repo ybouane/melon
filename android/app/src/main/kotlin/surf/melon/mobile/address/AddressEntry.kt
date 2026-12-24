@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -318,13 +320,15 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SuggestionList(state: AddressState, field: Field) {
     val list = rememberLazyListState()
     // The field is under the list: it reads from the bottom.
     LaunchedEffect(state.suggestions.size) { if (state.suggestions.isNotEmpty()) list.scrollToItem(state.suggestions.lastIndex) }
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 10.dp), state = list,
+        // Scrolling takes the keyboard along, as on the iPhone (the panel over a page keeps it).
+        Modifier.fillMaxSize().imeNestedScroll().padding(horizontal = 10.dp), state = list,
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom),
     ) {
         itemsIndexed(state.suggestions, key = { _, r -> r.id }) { i, row ->

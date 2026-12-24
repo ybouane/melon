@@ -83,6 +83,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tablet.isTabletDevice
 import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.controlTint
 
@@ -232,7 +233,9 @@ private fun MenuRow(icon: ImageVector, title: String, onClick: () -> Unit) {
 fun shareLink(context: android.content.Context, state: PageState) {
     val url = state.url ?: return
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, state.title)
-    context.startActivity(Intent.createChooser(send, state.title.ifEmpty { null }))
+    // The share sheet's preview shows the page's title over the address, as iOS's does.
+    if (state.title.isNotEmpty()) send.putExtra(Intent.EXTRA_TITLE, state.title)
+    context.startActivity(Intent.createChooser(send, null))
 }
 
 @Composable
@@ -317,13 +320,16 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabsButton(state: PageState) {
+    // A screen reader can't double tap a button: the quick new tab is one of its actions, named as on the iPhone.
+    val context = LocalContext.current
+    val newTab = remember { "New Tab on This ${if (isTabletDevice(context)) "Tablet" else "Phone"}" }
     CircleControl(
         state, Icons.Outlined.FilterNone, state.tabsLabel,
         Modifier.size(50.dp).combinedClickable(
             role = Role.Button,
             onDoubleClick = { Melon.send("app.quickTab") },
             onClick = { Melon.send("app.drawer", params("on" to true)) },
-        ),
+        ).semantics { customActions = listOf(CustomAccessibilityAction(newTab) { Melon.send("app.quickTab"); true }) },
     )
 }
 

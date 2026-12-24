@@ -14,6 +14,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import surf.melon.mobile.app.Root
+import surf.melon.mobile.browser.WebPages
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.Native
@@ -69,6 +70,11 @@ class MainActivity : FragmentActivity() {
 
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         data.add(AppKeys.group())
+    }
+
+    override fun onStop() {
+        super.onStop()
+        WebPages.flushCookies()
     }
 
     private fun dark(config: Configuration) = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES

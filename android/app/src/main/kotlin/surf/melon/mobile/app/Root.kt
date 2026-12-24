@@ -33,8 +33,12 @@ fun Root() {
     // Tablets in a window wide enough for the sidebar layout (not a narrow split screen).
     val configuration = LocalConfiguration.current
     val pad = configuration.smallestScreenWidthDp >= 600 && configuration.screenWidthDp >= 600
-    // On a tablet the bars are over the Space's own surface, which may be dark in a light system or the reverse.
-    BarIcons(if (pad && app != null) !app.themeOf(app.selectedSpaceId).inkIsDark else dark)
+    // Where a Space's own surface is behind a bar, its icons follow that Space's ink, which may be light in a light system
+    // or the reverse: a tablet's whole window, a Space's start screen, and on a phone the drawer (at the bottom only).
+    val spaceDark = app != null && (private || !app.themeOf(app.selectedSpaceId).inkIsDark)
+    val startOnSpace = app != null && app.route == null && app.selectedSpaceId != "phone"
+    val top = if (app != null && (pad || startOnSpace)) spaceDark else dark
+    BarIcons(top, navigationDark = if (!pad && app?.drawer == true) spaceDark else top)
     MelonTheme(dark) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (app == null) return@Box
@@ -57,8 +61,8 @@ private fun PhoneRoot(app: AppState) {
             "notes" -> NotesScreen(app, route.spaceId)
         }
         if (app.addressActive || route == null) AddressEntry(app)
-        // Under the drawer and the address panel; screens that push their own pages add handlers above this one.
-        BackHandler(enabled = app.addressActive && route != null) { Melon.send("app.address", surf.melon.mobile.core.params("on" to false)) }
+        // Added as the panel comes up, so that back is the panel's and not the page's under it (the last handler wins).
+        if (app.addressActive && route != null) BackHandler { Melon.send("app.address", surf.melon.mobile.core.params("on" to false)) }
         Drawer(app)
     }
 }

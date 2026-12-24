@@ -2,9 +2,13 @@ package surf.melon.mobile.browser
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.icu.text.RelativeDateTimeFormatter
 import android.icu.util.ULocale
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
@@ -55,27 +60,39 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import surf.melon.mobile.app.closeSheet
 import surf.melon.mobile.core.AppState
+import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.IndeterminateBar
 
 @Serializable private data class LibraryEntry(val id: String, val title: String, val url: String, val display: String, val at: Double = 0.0)
 @Serializable private data class HistoryDay(val day: String, val entries: List<LibraryEntry>)
 @Serializable private data class ClearRange(val id: String, val title: String)
 @Serializable private data class HistoryState(val days: List<HistoryDay>, val hasHistory: Boolean, val ranges: List<ClearRange>)
-@Serializable private data class FavoritesState(val entries: List<LibraryEntry>)
+@Serializable private data class FavoriteFolder(val name: String, val entries: List<LibraryEntry>)
+@Serializable private data class FavoritesState(val folders: List<FavoriteFolder>)
 @Serializable private data class ArchiveState(val entries: List<LibraryEntry>, val note: String, val emptyText: String)
 @Serializable private data class DownloadsState(val items: List<DownloadState>, val canClear: Boolean)
 
@@ -101,6 +118,45 @@ private fun EmptyList(icon: ImageVector, title: String, message: String) {
         Icon(icon, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+/** A section's name, as above iOS's list sections. */
+@Composable
+private fun ListHeader(text: String) {
+    Text(
+        text, Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** BookmarksFile.maxBytes (MelonKit): it refuses a larger file, so no more than one byte past it is copied. */
+private const val BOOKMARKS_MAX_BYTES = 32 * 1024 * 1024
+
+/** Copies the picked file where Swift can read it, has it imported, and returns what to say about it. */
+private suspend fun importBookmarks(context: Context, uri: Uri): String {
+    val copy = File(context.cacheDir, "bookmarks-import-${System.nanoTime()}")
+    try {
+        withContext(Dispatchers.IO) {
+            // A file that can't be opened or read stays missing or short, and the reader says it isn't a bookmarks file.
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    copy.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var left = BOOKMARKS_MAX_BYTES + 1
+                        while (left > 0) {
+                            val n = input.read(buffer, 0, minOf(left, buffer.size))
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            left -= n
+                        }
+                    }
+                }
+            }.onFailure { copy.delete() }
+        }
+        return Melon.call<String>("library.favorites.import", params("path" to copy.path))
+    } finally {
+        copy.delete()
     }
 }
 
@@ -173,7 +229,7 @@ private fun LibraryRow(
 @Composable
 private fun LinkMenu(url: String, dismiss: () -> Unit, copy: Boolean = true) {
     val context = LocalContext.current
-    DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
+    DropdownMenuItem(text = { Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
         dismiss()
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
         context.startActivity(Intent.createChooser(send, null))
@@ -214,12 +270,7 @@ fun HistorySheet(app: AppState) {
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 days.forEach { day ->
-                    item(key = "day:${day.day}") {
-                        Text(
-                            day.day, Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    item(key = "day:${day.day}") { ListHeader(day.day) }
                     items(day.entries, key = { it.id }) { entry ->
                         SwipeRow(onDelete = { Melon.send("library.history.delete", params("id" to entry.id)) }) {
                             LibraryRow(entry.title, entry.display, entry.url, { open(entry.url) }) { dismiss -> LinkMenu(entry.url, dismiss) }
@@ -228,7 +279,7 @@ fun HistorySheet(app: AppState) {
                 }
             }
         }
-        TextButton(onClick = { confirmClear = true }, Modifier.padding(horizontal = 12.dp), enabled = state?.hasHistory == true) {
+        TextButton(onClick = { confirmClear = true }, Modifier.align(Alignment.CenterHorizontally), enabled = state?.hasHistory == true) {
             Text("Clear…", color = if (state?.hasHistory == true) MaterialTheme.colorScheme.error else Color.Unspecified)
         }
     }
@@ -255,33 +306,60 @@ fun HistorySheet(app: AppState) {
 fun FavoritesSheet(app: AppState) {
     val state = Melon.topic<FavoritesState>("library.favorites")
     var renaming by remember { mutableStateOf<LibraryEntry?>(null) }
-    var name by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf(TextFieldValue()) }
+    val context = LocalContext.current
+    var imported by rememberSaveable { mutableStateOf<String?>(null) }
+    // Any file: Chrome's own "Bookmarks" file has no extension. The reading goes on if the sheet is closed, as iOS's does.
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) Host.scope.launch { imported = importBookmarks(context.applicationContext, uri) }
+    }
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
-        SheetTitle("Favorites")
-        if (state != null && state.entries.isEmpty()) EmptyList(Icons.Outlined.StarBorder, "No Favorites", "Add a page from its ••• menu.")
+        SheetTitle("Favorites") {
+            IconButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.SaveAlt, "Import", tint = MaterialTheme.colorScheme.primary) }
+        }
+        val folders = state?.folders.orEmpty()
+        if (state != null && folders.isEmpty()) {
+            EmptyList(Icons.Outlined.StarBorder, "No Favorites", "Add a page from its ••• menu, or import a bookmarks file.")
+        }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(state?.entries.orEmpty(), key = { it.id }) { entry ->
-                SwipeRow(onDelete = { Melon.send("library.favorites.delete", params("id" to entry.id)) }) {
-                    LibraryRow(entry.title, entry.display, entry.url, { open(entry.url) }) { dismiss ->
-                        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = {
-                            dismiss()
-                            name = entry.title
-                            renaming = entry
-                        })
-                        LinkMenu(entry.url, dismiss, copy = false)
+            folders.forEach { folder ->
+                if (folder.name.isNotEmpty()) item(key = "folder:${folder.name}") { ListHeader(folder.name) }
+                items(folder.entries, key = { it.id }) { entry ->
+                    SwipeRow(onDelete = { Melon.send("library.favorites.delete", params("id" to entry.id)) }) {
+                        LibraryRow(entry.title, entry.display, entry.url, { open(entry.url) }) { dismiss ->
+                            DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = {
+                                dismiss()
+                                name = TextFieldValue(entry.title, TextRange(entry.title.length))
+                                renaming = entry
+                            })
+                            LinkMenu(entry.url, dismiss, copy = false)
+                        }
                     }
                 }
             }
         }
     }
+    imported?.let { message ->
+        AlertDialog(
+            onDismissRequest = { imported = null },
+            title = { Text("Bookmarks") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { imported = null }) { Text("OK") } },
+        )
+    }
     renaming?.let { favorite ->
         AlertDialog(
             onDismissRequest = { renaming = null },
             title = { Text("Rename Favorite") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }) },
+            text = {
+                // The field has the keyboard as it opens, as an iOS alert's does.
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                OutlinedTextField(name, { name = it }, Modifier.focusRequester(focus), singleLine = true, label = { Text("Name") })
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    Melon.send("library.favorites.rename", params("id" to favorite.id, "title" to name))
+                    Melon.send("library.favorites.rename", params("id" to favorite.id, "title" to name.text))
                     renaming = null
                 }) { Text("Save") }
             },
@@ -335,7 +413,7 @@ fun ArchiveSheet(app: AppState) {
                 }
             }
         }
-        TextButton(onClick = { Melon.send("library.archive.clear") }, Modifier.padding(horizontal = 12.dp), enabled = entries.isNotEmpty()) {
+        TextButton(onClick = { Melon.send("library.archive.clear") }, Modifier.align(Alignment.CenterHorizontally), enabled = entries.isNotEmpty()) {
             Text("Clear Archive", color = if (entries.isNotEmpty()) MaterialTheme.colorScheme.error else Color.Unspecified)
         }
     }
@@ -358,7 +436,7 @@ fun DownloadsSheet(app: AppState) {
                 }
             }
         }
-        TextButton(onClick = { Melon.send("downloads.clear") }, Modifier.padding(horizontal = 12.dp), enabled = state?.canClear == true) { Text("Clear") }
+        TextButton(onClick = { Melon.send("downloads.clear") }, Modifier.align(Alignment.CenterHorizontally), enabled = state?.canClear == true) { Text("Clear") }
     }
 }
 
@@ -385,7 +463,9 @@ private fun DownloadRow(item: DownloadState) {
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.filename, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (item.state == "running") LinearProgressIndicator(progress = { item.fraction.toFloat() }, Modifier.fillMaxWidth())
+                if (item.state == "running") {
+                    if (item.indeterminate) IndeterminateBar() else LinearProgressIndicator(progress = { item.fraction.toFloat() }, Modifier.fillMaxWidth())
+                }
                 Text(
                     item.text, style = MaterialTheme.typography.bodySmall,
                     color = if (item.state == "failed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

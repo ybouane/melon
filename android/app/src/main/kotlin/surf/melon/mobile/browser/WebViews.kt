@@ -47,6 +47,7 @@ import org.json.JSONObject
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.settings.LocalNetwork
 
 /** What Swift's WebPage sends with a command (Platform/WebPage.swift). */
 @Serializable
@@ -118,6 +119,18 @@ object WebPages {
     }
 
     fun profileName(profile: String): String? = if (profile == "default" || !profilesSupported) null else profile
+
+    /** The profiles pages have used in this run, null for the default one: their cookies are the ones to save. */
+    val usedProfiles = mutableSetOf<String?>()
+
+    /** WebView writes cookies to disk only every so often, so a force stop could sign the person out of a site. */
+    fun flushCookies() {
+        for (name in usedProfiles) {
+            val cookies = if (name == null) android.webkit.CookieManager.getInstance()
+            else ProfileStore.getInstance().getProfile(name)?.cookieManager
+            cookies?.flush()
+        }
+    }
 }
 
 /** Chrome's user agent: WebView's own says it is embedded, which many sites answer with a refused sign-in. */
@@ -200,6 +213,7 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
             WebViewCompat.setProfile(webView, it)
         }
         webView.page = this
+        WebPages.usedProfiles.add(WebPages.profileName(profile))
         with(webView.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -383,6 +397,8 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
 
     /** WebView stands the address in for a page without a title; iOS's is empty then. */
     private fun title(): String {
+        // A failed load is titled by WebView's own error page ("Webpage not available"), under Melon's.
+        if (failed) return ""
         val title = webView.title.orEmpty()
         val url = webView.url.orEmpty()
         return if (title.isEmpty() || url == title || url.substringAfter("://") == title || url.substringAfter("://").removeSuffix("/") == title) "" else title
@@ -472,7 +488,13 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
             val code = error.description?.toString().orEmpty()
             if (code.contains("ERR_ABORTED") || error.errorCode == ERROR_UNSUPPORTED_SCHEME) return
             val connect = error.errorCode in listOf(ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO, ERROR_FAILED_SSL_HANDSHAKE)
-            fail(request.url.toString(), if (connect) "connect" else "other", code)
+            val url = request.url.toString()
+            fail(url, if (connect) "connect" else "other", code)
+            // Android 17 keeps the local network behind a permission: asked for when a page there needs it, as the
+            // iPhone does. Refused, the error stays up.
+            if (code.contains("LOCAL_NETWORK_PERMISSION")) Host.scope.launch {
+                if (LocalNetwork.ensure() && WebPages.pages[key] === this@Page && loadingUrl == url) view.loadUrl(url)
+            }
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {

@@ -118,13 +118,15 @@ private fun DrawerPanel(app: AppState) {
     val drag = remember { Animatable(0f) }
     val shape = RoundedCornerShape(topStart = 34.dp, topEnd = 34.dp)
 
-    // The panel has nothing to type in: a keyboard something under it raises is sent away again.
+    // The panel has nothing to type in: a keyboard something under it raises is sent away again. Not once it is on its
+    // way out: the address field takes the keyboard back while the panel is still sliding down.
     val keyboard = WindowInsets.ime.getBottom(density) > 0
-    LaunchedEffect(keyboard) { if (keyboard && app.sheet == null) Host.dispatch("keyboard.dismiss", 0, "") }
+    LaunchedEffect(keyboard) { if (keyboard && app.drawer && app.sheet == null) Host.dispatch("keyboard.dismiss", 0, "") }
     DisposableEffect(Unit) { onDispose { Melon.send("drawer.dismissed") } }
 
-    // The panel follows the back gesture down, and leaves when it completes.
-    PredictiveBackHandler(enabled = app.drawer) { progress ->
+    // The panel follows the back gesture down, and leaves when it completes. The handler is added as the drawer comes up:
+    // the last one added wins, and a page opened after the drawer was first composed would otherwise take back from it.
+    if (app.drawer) PredictiveBackHandler { progress ->
         try {
             progress.collect { drag.snapTo(it.progress * with(density) { 120.dp.toPx() }) }
             close()

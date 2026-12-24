@@ -1,4 +1,3 @@
-import MelonKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -24,23 +23,9 @@ private struct BookmarksImporter: ViewModifier {
     }
 
     private func read(_ url: URL) async {
-        let result = await Task.detached(priority: .userInitiated) { () -> Result<BookmarksFile.Result, Error> in
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return Result { try BookmarksFile.read(url) }
-        }.value
-        switch result {
-        case .failure(let error):
-            message = error.localizedDescription
-        case .success(let file):
-            let added = model.phone.addFavorites(file.bookmarks.map {
-                Favorite(url: $0.url, title: $0.title, folder: $0.path.isEmpty ? nil : $0.path.joined(separator: " / "))
-            })
-            var text = added == 0 ? "They're all in your favorites already." : "Added \(added.formatted()) to your favorites."
-            if file.truncated { text += " Only the first \(BookmarksFile.maxItems.formatted()) bookmarks were read." }
-            if file.skipped > 0 { text += file.skipped == 1 ? " Left out 1 that isn't a web page." : " Left out \(file.skipped.formatted()) that aren't web pages." }
-            message = text
-        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        message = await model.phone.importBookmarks(from: url)
     }
 }
 

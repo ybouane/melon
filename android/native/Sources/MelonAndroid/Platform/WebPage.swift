@@ -289,6 +289,8 @@ final class WebPage {
         case _ where kind == .certificate:
             "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “\(host)” which could put your confidential information at risk."
         case _ where code.contains("INTERNET_DISCONNECTED"): "The Internet connection appears to be offline."
+        case _ where code.contains("LOCAL_NETWORK_PERMISSION"):
+            "Melon isn't allowed to reach devices on your local network. Allow “Nearby devices” for Melon in Settings, then try again."
         case _ where code.contains("NAME_NOT_RESOLVED"): "A server with the specified hostname could not be found."
         case _ where code.contains("TIMED_OUT"): "The request timed out."
         case _ where code.contains("CONNECTION_REFUSED") || code.contains("ADDRESS_UNREACHABLE"): "Could not connect to the server."

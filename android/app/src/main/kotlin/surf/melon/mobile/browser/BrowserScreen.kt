@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,7 +130,7 @@ private fun BrowserContent(app: AppState, state: PageState, primary: Boolean) {
     // The address panel and sheets bring their own keyboards; the page under them keeps its size.
     val follows = !app.addressActive && app.sheet == null && !app.drawer
 
-    // Under the drawer, a sheet or the address panel, back is theirs (their handlers come later, so they win).
+    // Under the drawer, a sheet or the address panel, back is theirs (they add their handlers as they come up, so they win).
     BackHandler(enabled = primary && (state.canGoBack || state.hasOpener)) { state.send("web.back") }
     DisposableEffect(state.key) { onDispose { if (FindBar.key == state.key) FindBar.close() } }
 
@@ -148,7 +149,8 @@ private fun BrowserContent(app: AppState, state: PageState, primary: Boolean) {
             exit = slideOutVertically { -it } + fadeOut(),
         ) { MiniAddressBar(state) }
 
-        val toolbar = !state.collapsed && !state.padLayout && !finding && !(keyboard && follows)
+        // Finding, it stays above the find bar (and its keyboard), as on iPhone.
+        val toolbar = !state.collapsed && !state.padLayout && (finding || !(keyboard && follows))
         Column(Modifier.align(Alignment.BottomCenter)) {
             if (primary) DownloadToast()
             AnimatedVisibility(toolbar, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
@@ -199,7 +201,7 @@ private fun PageNotice(icon: ImageVector, title: String, content: @Composable ()
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, null, Modifier.padding(bottom = 4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         content()
     }

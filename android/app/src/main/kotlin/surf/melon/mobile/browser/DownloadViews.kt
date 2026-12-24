@@ -54,6 +54,7 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.IndeterminateArc
 
 @Serializable
 data class DownloadState(
@@ -62,6 +63,8 @@ data class DownloadState(
     /** "running", "finished", "failed" or "cancelled". */
     val state: String,
     val fraction: Double,
+    /** Running, and the server didn't say how big it is. */
+    val indeterminate: Boolean = false,
     val text: String,
     val path: String? = null,
 )
@@ -159,7 +162,8 @@ private fun StateIcon(item: DownloadState) {
     Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
         when (item.state) {
             "running" -> {
-                CircularProgressIndicator(progress = { maxOf(0.03f, item.fraction.toFloat()) }, Modifier.size(28.dp), strokeWidth = 3.dp)
+                if (item.indeterminate) IndeterminateArc(Modifier.size(28.dp))
+                else CircularProgressIndicator(progress = { maxOf(0.03f, item.fraction.toFloat()) }, Modifier.size(28.dp), strokeWidth = 3.dp)
                 Icon(Icons.Outlined.ArrowDownward, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
             }
             "finished" -> Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF34C759))

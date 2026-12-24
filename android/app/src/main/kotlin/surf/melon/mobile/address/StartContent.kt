@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,6 +57,7 @@ import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.symbolIcon
 
 /** The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StartContent(state: AddressState, hero: MelonHeroField, paused: Boolean) {
     val focus = LocalFocusManager.current
@@ -64,7 +67,8 @@ internal fun StartContent(state: AddressState, hero: MelonHeroField, paused: Boo
         // With little room (keyboard up) the lists show first, next to the field.
         LaunchedEffect(height, state.tabs.size, state.agents.size) { scroll.scrollTo(scroll.maxValue) }
         Column(
-            Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = height).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } },
+            // Scrolling takes the keyboard along, as on the iPhone.
+            Modifier.fillMaxWidth().imeNestedScroll().verticalScroll(scroll).heightIn(min = height).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } },
             // The tablet's start page has no field under it: its content is centered in the pane.
             verticalArrangement = Arrangement.spacedBy(26.dp, if (state.padLayout) Alignment.CenterVertically else Alignment.Bottom),
             horizontalAlignment = Alignment.CenterHorizontally,

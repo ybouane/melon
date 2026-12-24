@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.HapticFeedbackConstants
+import android.webkit.MimeTypeMap
 import android.webkit.WebView
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import surf.melon.mobile.browser.Downloads
 import surf.melon.mobile.browser.Page
 import surf.melon.mobile.browser.PageCommand
 import surf.melon.mobile.core.Host as AppHost
@@ -27,9 +29,9 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.shareLink
 
-/** A long press (or secondary click) on a web page's link: what WebKit offers on the iPhone and iPad on its own. */
+/** A long press (or secondary click) on a web page's link or picture: what WebKit offers on the iPhone and iPad on its own. */
 object LinkMenu {
-    private class Link(val page: Page, val url: String)
+    private class Link(val page: Page, val url: String?, val image: String?)
 
     private var shown by mutableStateOf<Link?>(null)
 
@@ -38,11 +40,13 @@ object LinkMenu {
         web.setOnLongClickListener {
             val hit = web.hitTestResult
             when (hit.type) {
-                WebView.HitTestResult.SRC_ANCHOR_TYPE -> show(page, hit.extra.orEmpty())
+                WebView.HitTestResult.SRC_ANCHOR_TYPE -> show(page, hit.extra, image = null)
+                WebView.HitTestResult.IMAGE_TYPE -> show(page, null, hit.extra)
                 // A linked picture: the result is the picture's address, the link's is asked for.
                 WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                    val image = hit.extra
                     val handler = object : Handler(Looper.getMainLooper()) {
-                        override fun handleMessage(message: Message) = show(page, message.data.getString("url").orEmpty())
+                        override fun handleMessage(message: Message) = show(page, message.data.getString("url"), image)
                     }
                     web.requestFocusNodeHref(handler.obtainMessage())
                 }
@@ -52,10 +56,18 @@ object LinkMenu {
         }
     }
 
-    private fun show(page: Page, url: String) {
-        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+    private fun show(page: Page, url: String?, image: String?) {
+        val link = url?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val picture = image?.takeIf { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("data:") }
+        if (link == null && picture == null) return
         page.webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        shown = Link(page, url)
+        shown = Link(page, link, picture)
+    }
+
+    /** Through the usual download question; the file lands in Downloads (iPhone saves to Photos). */
+    private fun save(page: Page, image: String) {
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(image))
+        Downloads.started(page, image, page.webView.settings.userAgentString, null, type, 0)
     }
 
     @Composable
@@ -77,17 +89,20 @@ object LinkMenu {
         }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(link.url, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) },
+            title = { Text(link.url ?: link.image.orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium) },
             text = {
                 Column {
-                    action("Open Link") {
-                        Melon.now<PageCommand?>("web.version", params("key" to link.page.key, "url" to link.url))
-                            ?.let { link.page.applyVersion(it.desktop, it.viewport) }
-                        link.page.webView.loadUrl(link.url)
+                    link.url?.let { url ->
+                        action("Open Link") {
+                            Melon.now<PageCommand?>("web.version", params("key" to link.page.key, "url" to url))
+                                ?.let { link.page.applyVersion(it.desktop, it.viewport) }
+                            link.page.webView.loadUrl(url)
+                        }
+                        action("Open in New Tab") { Melon.send("web.openWindow", params("key" to link.page.key, "url" to url)) }
+                        action("Copy Link") { AppHost.dispatch("clipboard.copy", 0, params("text" to url).toString()) }
+                        action("Share…") { shareLink(url) }
                     }
-                    action("Open in New Tab") { Melon.send("web.openWindow", params("key" to link.page.key, "url" to link.url)) }
-                    action("Copy Link") { AppHost.dispatch("clipboard.copy", 0, params("text" to link.url).toString()) }
-                    action("Share…") { shareLink(link.url) }
+                    link.image?.let { image -> action("Save Image") { save(link.page, image) } }
                 }
             },
             confirmButton = {},

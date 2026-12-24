@@ -23,7 +23,8 @@ enum BrowserLibraryFeature {
     private struct Day: Encodable { var day: String; var entries: [Entry] }
     private struct History: Encodable { var days: [Day]; var hasHistory: Bool; var ranges: [Range] }
     private struct Range: Encodable { var id: String; var title: String }
-    private struct Favorites: Encodable { var entries: [Entry] }
+    private struct Folder: Encodable { var name: String; var entries: [Entry] }
+    private struct Favorites: Encodable { var folders: [Folder] }
     private struct Archive: Encodable { var entries: [Entry]; var note: String; var emptyText: String }
 
     private struct Download: Encodable {
@@ -32,6 +33,7 @@ enum BrowserLibraryFeature {
         /// "running", "finished", "failed" or "cancelled".
         var state: String
         var fraction: Double
+        var indeterminate: Bool
         var text: String
         var path: String?
 
@@ -40,6 +42,7 @@ enum BrowserLibraryFeature {
             filename = item.filename
             state = item.state.rawValue
             fraction = item.fraction
+            indeterminate = item.state == .running && item.expected <= 0
             path = item.localPath
             text = toast ? item.toastText : Self.row(item)
         }
@@ -120,10 +123,17 @@ enum BrowserLibraryFeature {
         }
 
         Bridge.topic("library.favorites") {
-            Favorites(entries: model.phone.favorites.map { Entry(id: $0.id, title: $0.title, url: $0.url) })
+            Favorites(folders: FavoriteList.folders(model.phone.favorites).map { folder in
+                Folder(name: folder.name, entries: folder.favorites.map { Entry(id: $0.id, title: $0.title, url: $0.url) })
+            })
         }
         Bridge.action("library.favorites.delete") { (p: Identified) in model.phone.removeFavorites([p.id]) }
         Bridge.action("library.favorites.rename") { (p: Rename) in model.phone.renameFavorite(id: p.id, title: p.title) }
+        // Kotlin's copy of the picked file (Swift can't read a content: address). Answers with what to tell the person.
+        struct Picked: Decodable { var path: String }
+        Bridge.query("library.favorites.import") { (p: Picked) -> String in
+            await model.phone.importBookmarks(from: URL(fileURLWithPath: p.path))
+        }
 
         Bridge.topic("library.archive") {
             Archive(entries: model.phone.archive.map { Entry(id: $0.id, title: $0.title, url: $0.url, at: $0.archivedAt) },

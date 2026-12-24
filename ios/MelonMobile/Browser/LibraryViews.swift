@@ -66,22 +66,10 @@ struct FavoritesView: View {
     @State private var newName = ""
     @State private var importing = false
 
-    /// The favorites added here first, then each imported folder's, in the order they came.
-    private var favoriteFolders: [(name: String, favorites: [Favorite])] {
-        var order = [""]
-        var by: [String: [Favorite]] = ["": []]
-        for f in model.phone.favorites {
-            let name = f.folder ?? ""
-            if by[name] == nil { order.append(name) }
-            by[name, default: []].append(f)
-        }
-        return order.compactMap { name in by[name].flatMap { $0.isEmpty ? nil : (name, $0) } }
-    }
-
     var body: some View {
         NavigationStack {
             List {
-                ForEach(favoriteFolders, id: \.name) { group in
+                ForEach(FavoriteList.folders(model.phone.favorites), id: \.name) { group in
                     Section {
                         ForEach(group.favorites) { f in
                             Button { if let u = URL(string: f.url) { model.openFromLibrary(u) } } label: {

@@ -58,9 +58,8 @@ internal object Permissions {
 internal object LocalNetwork {
     private const val PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
-    suspend fun ensure() {
-        if (Build.VERSION.SDK_INT >= 37) Permissions.request(PERMISSION)
-    }
+    /** False once refused (or before the answer): searching then would bring up the system's device picker instead. */
+    suspend fun ensure(): Boolean = Build.VERSION.SDK_INT < 37 || Permissions.request(PERMISSION)
 
     /** Before using a pairing link or address that names a machine on this network. */
     suspend fun ensureFor(link: String) {

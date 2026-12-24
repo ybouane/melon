@@ -210,7 +210,8 @@ private suspend fun location(context: Context): Boolean {
 private fun notify(context: Context, title: String, body: String, tag: String, host: String) {
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return
-    manager.createNotificationChannel(NotificationChannel("websites", "Websites", NotificationManager.IMPORTANCE_DEFAULT))
+    // High, for a banner even with Melon in front (as on the iPhone).
+    manager.createNotificationChannel(NotificationChannel("websites", "Websites", NotificationManager.IMPORTANCE_HIGH))
     val open = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
     )

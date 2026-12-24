@@ -28,15 +28,15 @@ fun BrowserOverlays() {
     FullScreenVideo()
 }
 
-/** The status and navigation bars' icons over a dark or light app. */
+/** The status and navigation bars' icons over dark or light surfaces (the two can differ: the drawer is under one only). */
 @Composable
-fun BarIcons(dark: Boolean) {
+fun BarIcons(dark: Boolean, navigationDark: Boolean = dark) {
     val view = LocalView.current
     SideEffect {
         val window = (view.context as? Activity)?.window ?: return@SideEffect
         val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !dark
-        controller.isAppearanceLightNavigationBars = !dark
+        controller.isAppearanceLightNavigationBars = !navigationDark
     }
 }
 
