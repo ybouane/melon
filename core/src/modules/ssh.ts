@@ -15,7 +15,7 @@
  * - listDir: folders on the host, for choosing a Space's remote project folder.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -84,8 +84,45 @@ function run(cmd: string, args: string[], o: { input?: string; env?: NodeJS.Proc
   });
 }
 
+/** The keys (known_hosts lines) whose fingerprints the person was shown, by host: these are what trusting it means. */
+const shownKeys = new Map<string, string>();
+
+/**
+ * Trust exactly the keys that were shown. Letting the next connection accept "whatever key comes" would trust a key
+ * nobody looked at, had someone stepped in between. They go into the known_hosts file ssh itself uses for this host, so
+ * a different key is then refused as any changed key is.
+ */
+async function trustShown(host: string): Promise<boolean> {
+  const cfg = await sshResolve(host);
+  const alias = cfg.hostkeyalias && cfg.hostkeyalias !== "none" ? cfg.hostkeyalias : null;
+  const lines = (shownKeys.get(host) ?? "")
+    .split(/\r?\n/)
+    .filter((l) => /^[^#\s]\S*\s+(ssh-|ecdsa-|sk-)\S+\s+\S+/.test(l))
+    .map((l) => (alias ? l.replace(/^\S+/, alias) : l));
+  shownKeys.delete(host);
+  if (!lines.length) return false;
+  const file = expandHome((cfg.userknownhostsfile ?? "").split(" ")[0] || "~/.ssh/known_hosts");
+  if (file === "none" || file === "/dev/null") return false;
+  let text = `${lines.join("\n")}\n`;
+  if (cfg.hashknownhosts === "yes") {
+    const dir = await mkdtemp(join(tmpdir(), "melon-hostkey-"));
+    try {
+      const tmp = join(dir, "known_hosts");
+      await writeFile(tmp, text, { mode: 0o600 });
+      if ((await run("ssh-keygen", ["-H", "-f", tmp])).code === 0) text = await readFile(tmp, "utf8");
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+  const was = await readFile(file, "utf8").catch(() => "");
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  await appendFile(file, (was && !was.endsWith("\n") ? "\n" : "") + text, { mode: 0o600 });
+  return true;
+}
+
 /** The host's key fingerprints, as `ssh` would show them on first connection, so the person can compare before trusting. */
 async function hostKeys(host: string): Promise<{ type: string; fingerprint: string }[]> {
+  shownKeys.delete(host);
   const r = await resolveHost(host);
   if (!r || !/^[A-Za-z0-9_.:[\]-]+$/.test(r.hostName)) return [];
   const parse = (out: string) =>
@@ -99,7 +136,10 @@ async function hostKeys(host: string): Promise<{ type: string; fingerprint: stri
   if (scan.stdout.trim()) {
     const fp = await run("ssh-keygen", ["-l", "-f", "-"], { input: scan.stdout });
     const keys = parse(fp.stdout);
-    if (keys.length) return keys;
+    if (keys.length) {
+      shownKeys.set(host, scan.stdout);
+      return keys;
+    }
   }
   // ssh-keyscan can't negotiate with newer servers (Windows' OpenSSH lacks their hybrid key exchange) and doesn't follow a
   // ProxyJump: let ssh itself learn the key into a scratch known_hosts file, which it writes once the key exchange is done.
@@ -112,6 +152,7 @@ async function hostKeys(host: string): Promise<{ type: string; fingerprint: stri
       { timeoutMs: 15_000 },
     );
     const fp = await run("ssh-keygen", ["-l", "-f", file]);
+    shownKeys.set(host, await readFile(file, "utf8").catch(() => ""));
     return parse(fp.stdout);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -311,7 +352,7 @@ export const sshModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     "ssh.check": ({ host }) => checkHost(host),
     "ssh.hostKeys": ({ host }) => (isSafeSshHost(host) ? hostKeys(host) : []),
     /** Trust a host seen for the first time (after the person compared its fingerprint); a changed key still fails. */
-    "ssh.trust": ({ host }) => checkHost(host, true),
+    "ssh.trust": async ({ host }) => (isSafeSshHost(host) && (await trustShown(host)) ? checkHost(host) : checkHost(host, true)),
     "ssh.setupKey": ({ host, password }) => setupKey(host, String(password ?? "")),
     "ssh.listDir": ({ host, path }) => {
       if (!isSafeSshHost(host)) throw new Error("invalid ssh host");
