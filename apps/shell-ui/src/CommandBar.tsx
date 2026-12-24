@@ -1,5 +1,6 @@
-import { resolveInput, type Tab } from "@melon/shell-model";
+import { parseCapture, resolveInput, type Capture, type Tab } from "@melon/shell-model";
 import { Fragment, forwardRef, useMemo, useState } from "react";
+import { captureRow } from "./connected.js";
 import { Favicon, Icon, type IconName } from "./icons.js";
 import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } from "./keywordEngines.js";
 import { askURL, isQuestion } from "./settings.js";
@@ -59,6 +60,10 @@ interface Props {
   select(id: string): void;
   /** Looks at an address in Little Melon. */
   peek(url: string, ask?: { question: string; provider: string }): void;
+  /** `task …`, `remind …`, `note …`: notes it down without leaving the page (absent in a private window). */
+  capture?(c: Capture): void;
+  /** The page in front is a website, which a bare `note` or `remind 4pm` is about. */
+  onPage?: boolean;
   /** Settings ▸ General ▸ Ask questions with ("Off" always searches). */
   ask?: string;
   /** Chrome's search engines (TemplateURLService), when the engine reports them; Melon's own are always there. */
@@ -102,6 +107,13 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     // First, so Return asks it (SettingsDialog's Search footer); the search stays one row down.
     if (askAt) {
       out.unshift({ key: "ask", icon: "sparkles", title: `Ask ${props.ask ?? "ChatGPT"}`, hint: "Quick Ask", run: () => (track("quick_ask", { provider: props.ask ?? "ChatGPT" }), props.peek(askAt, { question: query, provider: props.ask ?? "ChatGPT" })) });
+    }
+    const noted = props.capture ? parseCapture(query) : null;
+    if (noted) {
+      const row: Row = { key: "capture", icon: noted.kind === "note" ? "note.text" : "checklist", ...captureRow(noted, !!props.onPage), run: () => props.capture!(noted) };
+      // A time makes it plain, and so does "task:". Otherwise it may be a search ("task management apps"): that stays first.
+      if (noted.kind === "remind" || /^\w+:/.test(query)) out.unshift(row);
+      else out.splice(1, 0, row);
     }
     if (!query) {
       // Nothing typed, as on macOS: the tabs used last (not the one in front), then the first commands.

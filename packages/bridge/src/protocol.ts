@@ -20,7 +20,7 @@ export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "
  * the MCP clients allowed to manage Melon's agents (Settings ▸ Agents), what runs where (the agents' badges), and a
  * Space's files (Melon's file picker).
  */
-export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "browser" | "activity" | "fs" | "search" | "local"}.${string}`;
+export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "browser" | "activity" | "fs" | "search" | "tasks" | "notes" | "local"}.${string}`;
 
 export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
 

@@ -7,3 +7,4 @@ export * from "./tabs.js";
 export * from "./everywhere.js";
 export * from "./address.js";
 export * from "./selection.js";
+export * from "./capture.js";

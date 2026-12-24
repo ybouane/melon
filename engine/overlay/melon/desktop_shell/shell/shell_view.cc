@@ -3137,7 +3137,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "browser.", "activity.", "fs.", "search.", "profiles.", "local."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "browser.", "activity.", "fs.", "search.", "profiles.", "tasks.", "notes.", "local."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);

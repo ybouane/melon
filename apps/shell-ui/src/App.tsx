@@ -45,6 +45,7 @@ import { StartPage } from "./StartPage.js";
 import { nudgeEditor, SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
+import { noteForTab, runCapture, taskFromTab } from "./connected.js";
 import { DownloadFly, DownloadToast, FLY_MS } from "./DownloadArrival.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { track } from "./telemetry.js";
@@ -752,6 +753,12 @@ const PAGE_RADIUS = settings.pageCorners;
     editPinned: (id) => setEditPinned(id),
     confirmClearHistory: () => setClearAsk(true),
     setConnected: (id, on) => void setSpaceConnected(host, id, on),
+    ...(IS_PRIVATE
+      ? {}
+      : {
+          makeTask: (tab, at) => taskFromTab(host, tab, at),
+          openNote: (tab) => void noteForTab(host, tab, (url) => openTab(url, "tab")),
+        }),
     // macOS openFile: Melon's picker when the Space has a folder, else the system's.
     openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
@@ -1788,6 +1795,8 @@ const PAGE_RADIUS = settings.pageCorners;
               }}
               peek={(url, ask) => activeId && command({ type: "page.peek", page: activeId, url, ...(ask ? { ask } : {}) })}
               ask={settings.askProvider}
+              onPage={!!active && /^https?:/.test(active.url)}
+              capture={IS_PRIVATE || !space ? undefined : (c) => void runCapture(host, space.id, c, active, (url) => openTab(url, "tab"))}
             />
           )}
         </>

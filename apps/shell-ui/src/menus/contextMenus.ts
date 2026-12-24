@@ -1,5 +1,5 @@
 import type { PaneEdge, Tab } from "@melon/shell-model";
-import { canMoveTab, canSplitPane, cleanLink, isAwayFromHome, leaves, moveTabAction, onScreen, remapped, sidebarOrder, splitHolding } from "@melon/shell-model";
+import { canMoveTab, canSplitPane, cleanLink, isAwayFromHome, leaves, moveTabAction, onScreen, reminderChoices, remapped, sidebarOrder, splitHolding } from "@melon/shell-model";
 import type { MenuEntry } from "../menu.js";
 import type { Space } from "../spaces.js";
 import { isToolURL, toolFor } from "../tools.js";
@@ -27,6 +27,10 @@ export interface MenuContext extends CommandContext {
   hideSidebar(): void;
   /** Connects or disconnects a Space on a server. */
   setConnected(space: string, on: boolean): void;
+  /** Makes the tab a task of its Space, or (with a time) a reminder to come back to it. Not in a private window. */
+  makeTask?(tab: Tab, remindAt?: number): void;
+  /** Opens the note about the tab's page, making it when there is none. */
+  openNote?(tab: Tab): void;
   /** Edit Pinned Page ▸ Edit…: the pinned tab's address and name. */
   editPinned?(id: string): void;
   /** History ▸ Clear History…: asks first ("Clear all browsing history?"), as macOS's clearHistoryCommand. */
@@ -87,6 +91,18 @@ function pinnedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
   return rows;
 }
 
+/** Make This a Task, Remind Me, Note on This Page: a website's tab, outside a private window. */
+function connectedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
+  const { makeTask, openNote } = ctx;
+  if (!makeTask || !openNote || !/^https?:/.test(tab.url)) return [];
+  return [
+    { label: "Make This a Task", run: () => makeTask(tab) },
+    { label: "Remind Me About This", submenu: reminderChoices().map((c) => ({ label: c.label, run: () => makeTask(tab, c.at) })) },
+    { label: "Note on This Page", run: () => openNote(tab) },
+    null,
+  ];
+}
+
 /** A tab row of the Pinned or Today section (UI/SidebarView.swift:2657-2713). */
 export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const state = ctx.pages[tab.id];
@@ -106,6 +122,7 @@ export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
     { label: "Duplicate", run: () => duplicate(ctx, tab) },
     ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
     null,
+    ...connectedRows(ctx, tab),
     { label: "Move Up", disabled: !canMoveTab(ctx.tabs, tab.id, -1), run: () => move(ctx, tab.id, -1) },
     { label: "Move Down", disabled: !canMoveTab(ctx.tabs, tab.id, 1), run: () => move(ctx, tab.id, 1) },
     {
@@ -278,6 +295,7 @@ export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
     ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
     ...(spaces.length && !tab.everywhere ? [{ label: "Move to Space", submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
     null,
+    ...connectedRows(ctx, tab),
     { label: "Close Tab", run: () => close(ctx, tab.id) },
     { label: "Remove from Sidebar", destructive: true, run: () => close(ctx, tab.id, true) },
     { label: "Close Other Tabs", run: () => closeOthers(ctx, tab) },
