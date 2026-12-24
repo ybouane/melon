@@ -55,6 +55,7 @@ import {
   promptTooLong,
   saveDraft,
   saveDraftAttachments,
+  takePlanRequest,
   PROMPT_MAX_CHARS,
 } from "./agents/composer/drafts.js";
 import { DraftSync } from "./agents/composer/draftSync.js";
@@ -751,6 +752,8 @@ function EarlierSessions(props: { spaceId: SpaceId | undefined; active: boolean;
 export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId } = paneParams(props);
+  // Before the draft is read below: "Plan My Day" in Tasks opens a new session with its request already written.
+  useState(() => takePlanRequest(spaceId));
 
   const [platforms, setPlatforms] = useState<PlatformInfo[]>([]);
   /** The providers list has come back from the Core (until then the model picker shows a loader, not an empty list). */

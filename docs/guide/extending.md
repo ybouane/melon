@@ -34,7 +34,7 @@ Example: a `tasks.clearDone` method on the existing tasks module.
    `ctx.bus.emit("task.updated", {...})`. Every connected view receives it.
 5. **Capabilities**: check that the calling tool's entry in `TOOL_CAPS` (`core/src/capabilities.ts`) covers the method.
    Entries name methods one by one; `core/test/capabilities.test.ts` reads the panes and says which call is missing.
-   `tasks: [/^tasks\./]` already does. Trusted callers (the Swift shell) need nothing.
+   `tasks: [/^tasks\./, …]` already does. Trusted callers (the Swift shell) need nothing.
 6. **Remote Spaces**: if the method belongs to a new prefix, decide whether it runs on the Space's environment
    (`REMOTE_KEYED`) or always locally (`LOCAL_ONLY`) in `core/src/remote/supervisor.ts`, and map the prefix to a scope in
    `PREFIX_SCOPE` (`core/src/remote/authz.ts`). Unmapped prefixes require the `admin` scope for remote devices.

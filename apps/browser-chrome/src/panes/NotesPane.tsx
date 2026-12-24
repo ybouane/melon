@@ -43,7 +43,8 @@ import {
 } from "../notes/tree.js";
 import { findV1Notes, markV1Imported, v1Imported, type V1Note } from "../notes/v1import.js";
 import { paneParams } from "./util.js";
-import { errorText, InlineError, PaneEmpty, PaneError, RowSkeleton, SMALL_PANE_CSS } from "./WebPanes.js";
+import { shortURL, websiteURL } from "./taskModel.js";
+import { errorText, InlineError, LineIcon, PaneEmpty, PaneError, RowSkeleton, SMALL_PANE_CSS } from "./WebPanes.js";
 
 type Client = ReturnType<typeof useClient>;
 
@@ -128,6 +129,8 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
   const [v1, setV1] = useState<V1Note[]>([]);
   const [importing, setImporting] = useState<string | null>(null);
   const [focusTitleOf, setFocusTitleOf] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
 
   const editorRef = useRef<NoteEditorHandle>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -264,10 +267,11 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
 
   const update = async (
     id: string,
-    patch: { title?: string; icon?: string | null; parentId?: string | null; order?: number },
+    patch: { title?: string; icon?: string | null; url?: string | null; parentId?: string | null; order?: number },
   ) => {
     const before = byId.get(id);
-    if (before) merge({ ...before, ...patch, updatedAt: Date.now() });
+    const { url, ...rest } = patch;
+    if (before) merge({ ...before, ...rest, ...(url !== undefined ? { url: url ?? undefined } : {}), updatedAt: Date.now() });
     try {
       const { node } = await client.call("notes.updateNode", { id, ...patch });
       merge(node);
@@ -302,6 +306,18 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         setOpenId(node.id);
         setFocusTitleOf(node.id);
       } else setRenamingId(node.id);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const makeTask = async (n: NoteNode) => {
+    if (!spaceId) return;
+    try {
+      await client.call("tasks.create", { spaceId, title: titleOf(n), noteId: n.id, ...(n.url ? { url: n.url } : {}) });
+      setNotice("Added to Tasks");
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = window.setTimeout(() => setNotice(null), 2500);
     } catch (e) {
       fail(e);
     }
@@ -409,6 +425,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
       { type: "separator" },
       ...(n.kind === "note"
         ? ([
+            { id: "task", label: "Make a Task" },
             { id: "copy", label: "Copy as Markdown" },
             { id: "export", label: "Export Markdown…" },
           ] as MenuItem[])
@@ -425,7 +442,8 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     else if (picked === "icon") {
       const el = anchor ?? treeEl.current?.querySelector(`[data-id="${n.id}"] .nt-ico`)?.getBoundingClientRect();
       if (el) setPicker({ id: n.id, anchor: el });
-    } else if (picked === "copy") void copyMarkdown(n);
+    } else if (picked === "task") void makeTask(n);
+    else if (picked === "copy") void copyMarkdown(n);
     else if (picked === "export") void exportMarkdown(n);
     else if (picked === "import") pickImport(target);
     else if (picked === "delete") setConfirm(n);
@@ -840,6 +858,7 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
               focusTitle={focusTitleOf === openNode.id}
               onTitleFocused={() => setFocusTitleOf(null)}
               onTitle={(title) => void update(openNode.id, { title })}
+              onWebsite={(url) => void update(openNode.id, { url })}
               onPickIcon={(anchor) => setPicker({ id: openNode.id, anchor })}
               onBack={() => setOpenId(null)}
               onCrumb={(id) => {
@@ -866,6 +885,11 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
         </main>
       </div>
 
+      {notice && (
+        <div className="nt-notice" role="status">
+          {notice}
+        </div>
+      )}
       {confirm && (
         <ConfirmDelete
           node={confirm}
@@ -1045,6 +1069,8 @@ function NotePage(props: {
   focusTitle: boolean;
   onTitleFocused: () => void;
   onTitle: (title: string) => void;
+  /** The website the note is about (null: none). */
+  onWebsite: (url: string | null) => void;
   onPickIcon: (anchor: DOMRect) => void;
   onBack: () => void;
   onCrumb: (id: string) => void;
@@ -1059,6 +1085,14 @@ function NotePage(props: {
   const [phase, setPhase] = useState<{ p: "loading" | "ready" | "error"; error?: string }>({ p: "loading" });
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [attempt, setAttempt] = useState(0);
+  // The website field: null when it isn't being typed.
+  const [site, setSite] = useState<string | null>(null);
+  const saveSite = () => {
+    const text = site?.trim();
+    setSite(null);
+    const url = text ? websiteURL(text) : null;
+    if (url && url !== node.url) props.onWebsite(url);
+  };
   const titleEl = useRef<HTMLTextAreaElement>(null);
   const titleFocused = useRef(false);
   const titleTimer = useRef<number | undefined>(undefined);
@@ -1104,6 +1138,12 @@ function NotePage(props: {
     } else if (e.key === "Escape") el.blur();
   };
 
+  const addSite = !node.url && site === null && (
+    <button className="nt-addicon" title="Link this note to a website" onClick={() => setSite("")}>
+      <LineIcon name="link" size={14} />
+      Add website
+    </button>
+  );
   return (
     <div className="nt-pagewrap">
       <div className="mln-bar nt-pagebar">
@@ -1162,6 +1202,7 @@ function NotePage(props: {
                   <NIcon name="smile" size={14} />
                   Add icon
                 </button>
+                {addSite}
               </div>
             )}
             <textarea
@@ -1186,6 +1227,43 @@ function NotePage(props: {
               }}
               onKeyDown={onTitleKey}
             />
+            {site !== null ? (
+              <input
+                className="nt-siteinput"
+                autoFocus
+                value={site}
+                placeholder="example.com"
+                aria-label="Website"
+                spellCheck={false}
+                aria-invalid={!!site.trim() && !websiteURL(site)}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setSite(e.target.value)}
+                onBlur={saveSite}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.currentTarget.blur();
+                  else if (e.key === "Escape") setSite(null);
+                }}
+              />
+            ) : node.url ? (
+              <div className="nt-site">
+                <button
+                  className="nt-addicon nt-site__open"
+                  title={`Open ${node.url}`}
+                  onClick={() => window.open(node.url, "_blank", "noopener")}
+                >
+                  <LineIcon name="link" size={14} />
+                  <span>{shortURL(node.url)}</span>
+                </button>
+                <button className="nt-act" title="Change website" aria-label="Change website" onClick={() => setSite(node.url ?? "")}>
+                  <LineIcon name="pencil" size={14} />
+                </button>
+                <button className="nt-act" title="Remove website" aria-label="Remove website" onClick={() => props.onWebsite(null)}>
+                  <LineIcon name="close" size={14} />
+                </button>
+              </div>
+            ) : (
+              node.icon && <div className="nt-headacts nt-headacts--under">{addSite}</div>
+            )}
           </header>
           {phase.p === "error" ? (
             <div className="nt-openerr">
@@ -1363,6 +1441,16 @@ button.nt-crumb:focus-visible{outline:none;box-shadow:var(--ring)}
 .nt-title:focus{outline:none}
 .nt-title::placeholder{color:var(--text-faint);opacity:.7}
 .nt-page .nte-root{margin-top:14px}
+.nt-headacts--under{margin:4px 0 0 -7px}
+.nt-site{display:flex;align-items:center;gap:1px;margin:4px 0 0 -7px}
+.nt-site .nt-act{opacity:0}
+.nt-site:hover .nt-act,.nt-site:focus-within .nt-act{opacity:1}
+.nt-site__open{min-width:0;color:var(--text-muted)}
+.nt-site__open span{overflow:hidden;max-width:420px;white-space:nowrap;text-overflow:ellipsis}
+.nt-siteinput{width:min(420px,100%);height:28px;margin-top:4px;padding:0 9px;border:0;border-radius:7px;background:var(--bg-sunken);box-shadow:0 0 0 1px var(--accent);color:var(--text);font:12.5px/1 var(--font-ui)}
+.nt-siteinput:focus{outline:none}
+.nt-siteinput[aria-invalid=true]{box-shadow:0 0 0 1px var(--warning)}
+.nt-notice{position:fixed;left:50%;bottom:18px;z-index:60;padding:8px 14px;transform:translateX(-50%);border-radius:9px;background:var(--text);color:var(--bg);font:500 12.5px/1 var(--font-ui);animation:nt-fade .14s var(--ease)}
 .nt-hidden{display:none}
 .nt-skel{display:flex;flex-direction:column;gap:14px;padding:20px 0}
 .nt-skel--page{max-width:820px;width:100%;margin:0 auto;padding:56px 72px}

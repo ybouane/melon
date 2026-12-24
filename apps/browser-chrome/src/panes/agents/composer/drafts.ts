@@ -3,6 +3,7 @@
  * `composerDraftStore.ts`), prompt history for ArrowUp (T3 `composerPromptHistory.ts`), and the paste and length limits
  * (T3 `textPaste.ts` `PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES`, `chatAttachment.ts`).
  */
+import { keepInUrl, urlParam } from "../../../toolUrl.js";
 
 /** Pasted text this big becomes a `pasted-text.txt` attachment instead of filling the composer. */
 export const PASTE_ATTACHMENT_BYTES = 32 * 1024;
@@ -85,6 +86,23 @@ export function saveDraft(key: string, md: string, kv: KV | null = store(), now 
   } catch {
     /* storage full or blocked: drafts are best effort */
   }
+}
+
+export const PLAN_DAY =
+  "Plan my day in this Space. Use Melon's melon_today tool to see my open tasks, what's due, the sessions waiting for me and my recent notes. " +
+  "Then propose a short plan, in order, with a reason for each step. Don't add or change any task until I say yes.";
+
+/**
+ * `?plan=day` (Tasks ▸ Today ▸ Plan My Day): the request goes into the new session's draft, for the person to send. The
+ * address only says that it's wanted, never what to write, so no link can put words in someone's composer. What was
+ * already being typed stays above it.
+ */
+export function takePlanRequest(spaceId: string | undefined, kv: KV | null = store()): void {
+  if (urlParam("plan") !== "day" || urlParam("run")) return;
+  keepInUrl({ plan: null });
+  const key = draftKey(null, spaceId);
+  const typed = loadDraft(key, kv).trim();
+  if (!typed.includes(PLAN_DAY)) saveDraft(key, typed ? `${typed}\n\n${PLAN_DAY}` : PLAN_DAY, kv);
 }
 
 /** Images and files attached in the composer, kept with the draft (best effort: skipped when too big to store). */

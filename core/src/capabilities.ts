@@ -36,8 +36,9 @@ const TOOL_CAPS: Record<string, Cap[]> = {
     "git.status", "git.diffDetail", "git.log", "git.commit", "git.push", "git.prCreate", "git.repoOf", "git.branches",
     "search.files", "search.query", "remote.connectSpace", "terminal.stageCommand",
   ],
-  notes: [/^notes\./, ...READ_FILES, "search.files"],
-  tasks: [/^tasks\./, "fs.read"],
+  notes: [/^notes\./, "tasks.create", ...READ_FILES, "search.files"],
+  // The day it shows, and what a task can link to: the names of notes and sessions, never what's in them.
+  tasks: [/^tasks\./, "notes.tree", "agents.threads", "fs.read"],
   search: ["search.query", "search.files", "search.find", ...READ_FILES],
   activity: ["activity.snapshot", "fs.read"],
   docs: READ_FILES,
@@ -192,8 +193,8 @@ export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAcces
   melon_thread_read: R,
   melon_thread_wait: R,
   melon_events: R,
-  melon_session_search: R,
   melon_today: R,
+  melon_session_search: R,
   melon_thread_launch: W,
   melon_thread_send: W,
   melon_thread_interrupt: W,
@@ -210,8 +211,8 @@ export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAcces
   browser_screenshot: A,
   browser_wait: A,
   browser_eval: F,
-  melon_queue: { list: R, read: R, "*": W },
   melon_task: { list: R, "*": W },
+  melon_queue: { list: R, read: R, "*": W },
   melon_pending_request: { list: R, read: R, "*": W },
 };
 

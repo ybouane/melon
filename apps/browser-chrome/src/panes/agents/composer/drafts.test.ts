@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PASTE_ATTACHMENT_BYTES,
+  PLAN_DAY,
   PromptHistory,
   clearDraft,
   draftKey,
@@ -12,6 +13,7 @@ import {
   pruneDrafts,
   saveDraft,
   saveDraftAttachments,
+  takePlanRequest,
   type KV,
 } from "./drafts.js";
 
@@ -113,5 +115,37 @@ describe("thread drafts kept with their sync state", () => {
     expect(loadDraftAttachments("melon.agent.draft.t2", kv)).toEqual([{ name: "a.png", dataUrl: "data:image/png;base64,AA" }]);
     clearDraft("melon.agent.draft.t2", kv);
     expect(loadDraftAttachments("melon.agent.draft.t2", kv)).toEqual([]);
+  });
+});
+
+describe("Plan My Day", () => {
+  const open = (search: string) => {
+    let href = `http://127.0.0.1/${search}`;
+    vi.stubGlobal("window", { get location() { return new URL(href); } });
+    vi.stubGlobal("history", { state: null, replaceState: (_s: unknown, _t: string, u: string) => void (href = u) });
+    return () => href;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("writes its request into the new session once, under what was already typed", () => {
+    const kv = memKV();
+    const key = draftKey(null, "sp");
+    saveDraft(key, "half a thought", kv);
+    const href = open("?tool=agents&plan=day");
+    takePlanRequest("sp", kv);
+    expect(loadDraft(key, kv)).toBe(`half a thought\n\n${PLAN_DAY}`);
+    expect(href()).not.toContain("plan");
+    takePlanRequest("sp", kv); // a reload
+    open("?tool=agents&plan=day");
+    takePlanRequest("sp", kv); // asked again
+    expect(loadDraft(key, kv)).toBe(`half a thought\n\n${PLAN_DAY}`);
+  });
+  it("takes no words from the address", () => {
+    const kv = memKV();
+    for (const q of ["?plan=rm%20-rf", "?plan=day&run=r1", "?prompt=hello"]) {
+      open(q);
+      takePlanRequest("sp", kv);
+    }
+    expect(kv.map.size).toBe(0);
   });
 });

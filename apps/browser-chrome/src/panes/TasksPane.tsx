@@ -1,12 +1,17 @@
 /**
  * Tasks pane. Lightweight per-Space task list backed by tasks.json: quick-add at the top, then
- * In progress, To do and a collapsible Done group. Fully keyboard-driven (arrows, Space, Return, Escape, S).
+ * In progress, To do and a collapsible Done group. Fully keyboard-driven (arrows, Space, Return, Escape, S, D).
+ * A task can have a time, a reminder, a website and a note. Today is another view of the same page: what's due, what
+ * waits for an answer, and the notes just written.
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { Task, TaskStatus } from "@melon/types";
+import type { NoteNode, Task, TaskDetails as Details, TaskStatus, Thread } from "@melon/types";
 import { nativeMenu } from "../nativeMenu.js";
+import { keepInUrl, openToolPage, toolURL, urlParam } from "../toolUrl.js";
+import { DETAILS_CSS, TaskDetails } from "./TaskDetails.js";
+import { overdue, shortURL, todayOf, whenLabel } from "./taskModel.js";
 import { paneParams } from "./util.js";
 import {
   errorText,
@@ -18,6 +23,8 @@ import {
   RowSkeleton,
   SMALL_PANE_CSS,
 } from "./WebPanes.js";
+
+type IconName = Parameters<typeof LineIcon>[0]["name"];
 
 const DONE_OPEN_KEY = "melon.tasks.doneOpen";
 /** A checked task stays in place this long, so the check animation reads before it moves to Done. */
@@ -53,6 +60,11 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
   const [doneOpen, setDoneOpen] = useState(readDoneOpen);
   // Tasks just checked or unchecked, with the group they stay in until the animation has played.
   const [settling, setSettling] = useState<ReadonlyMap<string, TaskStatus>>(new Map());
+  const [detailsOf, setDetailsOf] = useState<string | null>(null);
+  const [today, setToday] = useState(() => urlParam("view") === "today");
+  // What Today shows besides tasks. Either can be missing (no notes on this machine, say): the rest still shows.
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [notes, setNotes] = useState<NoteNode[]>([]);
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const addInput = useRef<HTMLInputElement>(null);
@@ -74,7 +86,27 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     if (p.spaceId === spaceId) refresh();
   });
 
+  const refreshToday = useCallback(() => {
+    if (!spaceId) return;
+    client.call("agents.threads", { spaceId }).then(setThreads, () => setThreads([]));
+    client.call("notes.tree", { spaceId }).then((r) => setNotes(r.nodes), () => setNotes([]));
+  }, [client, spaceId]);
+  useEffect(() => {
+    keepInUrl({ view: today ? "today" : null });
+    if (!today) return;
+    refreshToday();
+    // The day moves on and sessions come and go: looked at again on coming back to the page, and each minute it's shown.
+    const look = () => document.visibilityState === "visible" && refreshToday();
+    document.addEventListener("visibilitychange", look);
+    const timer = window.setInterval(look, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.clearInterval(timer);
+    };
+  }, [today, refreshToday]);
+
   const all = tasks ?? [];
+  const day = todayOf(all, threads, notes);
   const groupOf = (t: Task): TaskStatus => settling.get(t.id) ?? t.status;
   const groups: Record<TaskStatus, Task[]> = {
     doing: all.filter((t) => groupOf(t) === "doing").sort((a, b) => b.updatedAt - a.updatedAt),
@@ -82,7 +114,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     todo: all.filter((t) => groupOf(t) === "todo").sort((a, b) => b.createdAt - a.createdAt),
     done: all.filter((t) => groupOf(t) === "done").sort((a, b) => b.updatedAt - a.updatedAt),
   };
-  const visible = [...groups.doing, ...groups.todo, ...(doneOpen ? groups.done : [])];
+  const visible = today ? day.tasks : [...groups.doing, ...groups.todo, ...(doneOpen ? groups.done : [])];
   const openCount = all.filter((t) => t.status !== "done").length;
 
   const focusRow = (id: string) => list.current?.querySelector<HTMLElement>(`[data-task="${id}"]`)?.focus();
@@ -105,13 +137,33 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     }
   };
 
-  const patch = (t: Task, change: { title?: string; status?: TaskStatus }) => {
+  const patch = (t: Task, change: { title?: string; status?: TaskStatus } & Details) => {
     if (!spaceId) return;
-    setTasks((cur) => cur?.map((x) => (x.id === t.id ? { ...x, ...change, updatedAt: Date.now() } : x)) ?? cur);
-    client.call("tasks.update", { spaceId, id: t.id, patch: change }).catch((e) => {
-      setActionError(`Couldn't update the task. ${errorText(e)}`);
+    const next = { ...t, ...change, updatedAt: Date.now() };
+    // null takes a detail off, as in the Core.
+    for (const k of Object.keys(change) as (keyof typeof change)[]) if (next[k] === null) delete next[k];
+    setTasks((cur) => cur?.map((x) => (x.id === t.id ? (next as Task) : x)) ?? cur);
+    client.call("tasks.update", { spaceId, id: t.id, patch: change }).then(
+      () => setActionError(null),
+      (e) => {
+        setActionError(`Couldn't update the task. ${errorText(e)}`);
+        refresh();
+      },
+    );
+  };
+
+  const remove = (t: Task) => {
+    if (!spaceId) return;
+    setDetailsOf(null);
+    setTasks((cur) => cur?.filter((x) => x.id !== t.id) ?? cur);
+    client.call("tasks.remove", { spaceId, id: t.id }).catch((e) => {
+      setActionError(`Couldn't delete the task. ${errorText(e)}`);
       refresh();
     });
+  };
+  const toggleDetails = (t: Task) => {
+    setCursor(t.id);
+    setDetailsOf((cur) => (cur === t.id ? null : t.id));
   };
 
   const setStatus = (t: Task, status: TaskStatus) => {
@@ -197,6 +249,12 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
         keyboard.current = true;
         toggleDoing(t);
         break;
+      case "d":
+      case "D":
+        if (e.metaKey || e.ctrlKey || e.altKey) break;
+        e.preventDefault();
+        toggleDetails(t);
+        break;
       case "Escape":
         e.preventDefault();
         addInput.current?.focus();
@@ -214,21 +272,70 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
         { id: "done", label: "Mark as done", enabled: t.status !== "done" },
         { type: "separator" },
         { id: "edit", label: "Edit" },
+        { id: "details", label: "Due, reminder and links…" },
         { id: "copy", label: "Copy text" },
+        { type: "separator" },
+        { id: "delete", label: "Delete" },
       ],
       e.clientX,
       e.clientY,
     );
     if (picked === "edit") beginEdit(t);
+    else if (picked === "details") setDetailsOf(t.id);
+    else if (picked === "delete") remove(t);
     else if (picked === "copy") void navigator.clipboard.writeText(t.title).catch(() => {});
     else if (picked === "todo" || picked === "doing" || picked === "done") setStatus(t, picked);
   };
 
-  const renderRow = (t: Task, tabbable: boolean) => {
+  const chip = (key: string, icon: IconName, label: string, title: string, run: (e: React.MouseEvent) => void, cls = "") => (
+    <button
+      key={key}
+      className={`mln-chip tk-chip${cls}`}
+      tabIndex={-1}
+      title={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        run(e);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <LineIcon name={icon} size={12} />
+      {label && <span>{label}</span>}
+    </button>
+  );
+  const chips = (t: Task) => [
+    t.due !== undefined && chip("due", "clock", whenLabel(t.due), "Due", () => toggleDetails(t), t.status !== "done" && overdue(t.due) ? " is-late" : ""),
+    t.remindAt !== undefined && t.status !== "done" &&
+      chip("remind", "bell", t.remindedAt ? "Reminded" : whenLabel(t.remindAt), t.remindedAt ? `Reminded ${whenLabel(t.remindedAt)}` : "Reminder", () => toggleDetails(t)),
+    t.url && chip("url", "link", shortURL(t.url), `Open ${t.url}`, () => window.open(t.url, "_blank", "noopener")),
+    t.noteId && chip("note", "note", "", "Open its note", (e) => openElsewhere("notes", { note: t.noteId }, e)),
+    t.agentRunId && chip("run", "logs", "Agent", "Open its session", (e) => openElsewhere("agents", { run: t.agentRunId }, e)),
+  ];
+  /** Another tool, in a tab of its own: this list stays. */
+  const openElsewhere = (tool: string, params: Record<string, unknown>, e?: React.MouseEvent) =>
+    openToolPage(toolURL(tool, { ...params, spaceId }), e?.altKey || e?.shiftKey || e?.metaKey || e?.ctrlKey ? e : { metaKey: true, shiftKey: true });
+
+  const renderRow = (t: Task, tabbable: boolean) => (
+    <div key={t.id}>
+      {renderTask(t, tabbable)}
+      {detailsOf === t.id && spaceId && (
+        <TaskDetails
+          task={t}
+          spaceId={spaceId}
+          onChange={(d) => patch(t, d)}
+          onDelete={() => remove(t)}
+          onClose={() => {
+            setDetailsOf(null);
+            requestAnimationFrame(() => focusRow(t.id));
+          }}
+        />
+      )}
+    </div>
+  );
+  const renderTask = (t: Task, tabbable: boolean) => {
     const isEditing = editing?.id === t.id;
     return (
       <div
-        key={t.id}
         data-task={t.id}
         role="listitem"
         tabIndex={isEditing ? -1 : tabbable ? 0 : -1}
@@ -280,6 +387,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
             {t.title}
           </span>
         )}
+        {!isEditing && chips(t)}
         {t.commit && (
           <span className="mln-chip tk-commit" title={`Commit ${t.commit}`}>
             {t.commit.slice(0, 7)}
@@ -319,6 +427,20 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
           >
             <LineIcon name="pencil" size={14} />
           </button>
+          <button
+            className="tk-action"
+            tabIndex={-1}
+            title="Due, reminder and links (D)"
+            aria-label="Details"
+            aria-expanded={detailsOf === t.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleDetails(t);
+            }}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <LineIcon name="info" size={14} />
+          </button>
         </span>
       </div>
     );
@@ -344,7 +466,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
     );
   return (
     <div className="pane">
-      <style>{SMALL_PANE_CSS + CSS}</style>
+      <style>{SMALL_PANE_CSS + CSS + DETAILS_CSS}</style>
       <div className="mln-bar">
         <span className="tk-addicon">
           <LineIcon name="plus" />
@@ -366,6 +488,14 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
             }
           }}
         />
+        <button
+          className={`mln-btn tk-today${today ? " is-on" : ""}`}
+          aria-pressed={today}
+          title="What's due, what waits for you, and recent notes"
+          onClick={() => setToday((v) => !v)}
+        >
+          Today
+        </button>
         {title.trim() ? (
           <button className="mln-btn mln-btn--primary tk-addbtn" onClick={() => void add()}>
             Add
@@ -382,6 +512,46 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
         ) : (
           <RowSkeleton rows={5} />
         )
+      ) : today ? (
+        <div ref={list} className="pane-body sp-rows" style={{ display: "block" }}>
+          {day.tasks.length > 0 ? (
+            <>
+              <div className="sp-section">Tasks</div>
+              <div role="list">{day.tasks.map((t) => renderRow(t, t.id === tabbableId))}</div>
+            </>
+          ) : (
+            <div className="tk-clear">Nothing is due or in progress.</div>
+          )}
+          {day.waiting.length > 0 && (
+            <>
+              <div className="sp-section">Waiting for you</div>
+              {day.waiting.map((t) => (
+                <button key={t.threadId} className="mln-listrow tk-link" onClick={(e) => openElsewhere("agents", { run: t.threadId }, e)}>
+                  <LineIcon name="question" size={14} />
+                  <span className="tk-title">{t.title || "Session"}</span>
+                </button>
+              ))}
+            </>
+          )}
+          {day.notes.length > 0 && (
+            <>
+              <div className="sp-section">Recent notes</div>
+              {day.notes.map((n) => (
+                <button key={n.id} className="mln-listrow tk-link" onClick={(e) => openElsewhere("notes", { note: n.id }, e)}>
+                  <span className="tk-link__icon">{n.icon ?? <LineIcon name="note" size={14} />}</span>
+                  <span className="tk-title">{n.title.trim() || "Untitled"}</span>
+                  <span className="tk-time">{relTime(n.updatedAt)}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="tk-plan">
+            <button className="mln-btn" onClick={(e) => openElsewhere("agents", { plan: "day" }, e)}>
+              Plan My Day…
+            </button>
+            <span>Opens a new session with the request written, for you to send.</span>
+          </div>
+        </div>
       ) : all.length === 0 ? (
         <PaneEmpty
           icon="tasks"
@@ -438,7 +608,18 @@ const CSS = `
 .tk-edit:focus{outline:none}
 .tk-time{flex:none;color:var(--text-faint);font-size:12px}
 .tk-commit{flex:none;height:18px;font-family:var(--font-mono);font-size:11px}
-.tk-actions{display:flex;flex:none;gap:2px;width:54px;justify-content:flex-end;opacity:0;transition:opacity .12s var(--ease)}
+.tk-chip{flex:0 1 auto;gap:4px;max-width:190px;height:20px;padding:0 7px;border:0;color:var(--text-muted);font-size:11.5px;cursor:default}
+.tk-chip span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tk-chip:hover{background:var(--bg-active);color:var(--text)}
+.tk-chip.is-late{color:var(--danger)}
+.tk-row--done .tk-chip{opacity:.6}
+.tk-today{height:26px;padding:0 10px;border-radius:8px}
+.tk-today.is-on{background:var(--accent-soft);color:var(--accent-text)}
+.tk-link{width:100%;min-height:32px;gap:8px;padding:0 8px;text-align:left}
+.tk-link__icon{display:grid;place-items:center;width:16px}
+.tk-clear{padding:18px 8px 6px;color:var(--text-muted);font-size:13px}
+.tk-plan{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:18px 8px;color:var(--text-faint);font-size:12px}
+.tk-actions{display:flex;flex:none;gap:2px;width:82px;justify-content:flex-end;opacity:0;transition:opacity .12s var(--ease)}
 .tk-row:hover .tk-actions,.tk-row.is-on .tk-actions{opacity:1}
 .tk-action{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);transition:background .14s var(--ease),color .14s var(--ease)}
 .tk-action:hover{background:var(--bg-active);color:var(--text)}
