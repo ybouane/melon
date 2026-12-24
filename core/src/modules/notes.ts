@@ -7,8 +7,8 @@
  *    may be remote or folderless, and these calls never leave this Core (supervisor LOCAL_ONLY).
  */
 import { mkdirSync } from "node:fs";
-import { readFile, readdir, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { lstat, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { isInside } from "../platform.js";
 import { RpcError } from "@melon/rpc-protocol";
 import { NotesStore } from "../notes/store.js";
@@ -20,12 +20,24 @@ import { logUnlessMissing } from "../log.js";
 
 const WIKILINK = /\[\[([^\]]+)\]\]/g;
 
-/** Resolve a note path, refusing anything outside the Space's attached note folders. */
-function resolveInNoteFolders(space: Space, path: string): string {
+/** Where `path` really is, links followed; for a file that isn't there yet, where it would be made. */
+async function realPath(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    // A link to a file that doesn't exist would be written through: refuse it.
+    if (await lstat(path).catch(() => null)) throw e;
+    return join(await realpath(dirname(path)), basename(path));
+  }
+}
+
+/** Resolve a note path, refusing anything outside the Space's attached note folders, also through a link in one. */
+async function resolveInNoteFolders(space: Space, path: string): Promise<string> {
   const abs = resolve(path);
   for (const folder of space.noteFolders) {
     const root = resolve(folder);
-    if (isInside(root, abs)) return abs;
+    if (isInside(root, abs) && isInside(await realPath(root), await realPath(abs))) return abs;
   }
   throw new Error(`path is not inside an attached note folder: ${path}`);
 }
@@ -57,6 +69,7 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       for await (const file of mdFiles(folder)) {
         let content = "";
         try {
+          if (!isInside(await realPath(resolve(folder)), await realPath(file))) continue; // a link out of the folder
           content = await readFile(file, "utf8");
         } catch (e) {
           logUnlessMissing("notes", `cannot read ${file}`, e);
@@ -164,11 +177,11 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "notes.read": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
-        return { content: await readFile(resolveInNoteFolders(space, path), "utf8") };
+        return { content: await readFile(await resolveInNoteFolders(space, path), "utf8") };
       },
       "notes.write": async ({ spaceId, path, content }) => {
         const space = await ctx.requireSpace(spaceId);
-        await writeFile(resolveInNoteFolders(space, path), content, "utf8");
+        await writeFile(await resolveInNoteFolders(space, path), content, "utf8");
         ctx.bus.emit("notes.changed", { spaceId });
       },
     },
