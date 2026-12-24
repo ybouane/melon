@@ -39,8 +39,7 @@ final class WebPage: NSObject {
     private(set) var desktopSite = false
     @ObservationIgnored private var recentCrashes: [Date] = []
     @ObservationIgnored private let permissionBridge: SitePermissionBridge
-    /// "Allow Once" answers, kept until the page navigates (permission rawValue + host).
-    @ObservationIgnored private var onceGrants: Set<String> = []
+    @ObservationIgnored private let gate = SitePermissionGate()
     @ObservationIgnored private var askingToOpenApp = false
 
     @ObservationIgnored weak var host: WebPageHost?
@@ -66,7 +65,7 @@ final class WebPage: NSObject {
         permissionBridge = SitePermissionBridge()
         config.userContentController.addUserScript(SitePermissionBridge.script)
         config.userContentController.addScriptMessageHandler(permissionBridge, contentWorld: .page, name: SitePermissionBridge.handlerName)
-        config.userContentController.addUserScript(DesktopViewport.script(desktop: false, zoom: 1))
+        config.userContentController.addUserScript(Self.viewportScript(desktop: false, zoom: 1))
         webView = WKWebView(frame: .zero, configuration: config)
         pageSwipe = PageSwipeController(webView: webView)
         super.init()
@@ -180,13 +179,23 @@ final class WebPage: NSObject {
         ucc.removeAllUserScripts()
         ucc.addUserScript(PageSwipeController.userScript)
         ucc.addUserScript(SitePermissionBridge.script)
-        ucc.addUserScript(DesktopViewport.script(desktop: desktop, zoom: z))
+        ucc.addUserScript(Self.viewportScript(desktop: desktop, zoom: z))
         let pz = DesktopViewport.pageZoom(desktop: desktop, zoom: z)
         if abs(webView.pageZoom - pz) > 0.001 { webView.pageZoom = pz }
         // The desktop user agent without WebKit's own "Mobile" suffix, which a desktop content mode would still carry.
         let agent = desktop ? SafariUserAgent.desktop : nil
         if (webView.customUserAgent ?? "") != (agent ?? "") { webView.customUserAgent = agent }
-        if live { webView.evaluateJavaScript(DesktopViewport.source(desktop: desktop, zoom: z), completionHandler: nil) }
+        if live { webView.evaluateJavaScript(Self.viewportSource(desktop: desktop, zoom: z), completionHandler: nil) }
+    }
+
+    /// The script for a page at `zoom`, as the desktop site or not. Running it again on a loaded page moves that page to
+    /// the new width.
+    private static func viewportSource(desktop: Bool, zoom: Double) -> String {
+        PageScripts.call("desktop-viewport", DesktopViewport.arguments(desktop: desktop, zoom: zoom))
+    }
+
+    private static func viewportScript(desktop: Bool, zoom: Double) -> WKUserScript {
+        WKUserScript(source: viewportSource(desktop: desktop, zoom: zoom), injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
     /// Nothing has been shown in it yet (a link that turned out to be a download).
     var hasNoHistory: Bool { webView.backForwardList.currentItem == nil }
@@ -297,11 +306,12 @@ extension WebPage: WKNavigationDelegate {
     /// Only the page and its own site's frames can send someone to another app, and only a tapped mail, phone or message
     /// link goes without a question. A page never reaches Melon's own links (pairing with a computer is one of them).
     private func openInAnotherApp(_ url: URL, scheme: String, action: WKNavigationAction) {
-        guard scheme != "melon", scheme != "melon-pair" else { return }
+        let rule = ExternalLink.action(scheme: scheme, tapped: action.navigationType == .linkActivated)
+        guard rule != .ignore else { return }
         let source = action.sourceFrame
         let origin = source.securityOrigin
         guard source.isMainFrame || isPageOrigin(origin) else { return }
-        if action.navigationType == .linkActivated, ["mailto", "tel", "sms"].contains(scheme) {
+        if rule == .open {
             UIApplication.shared.open(url)
             return
         }
@@ -340,7 +350,7 @@ extension WebPage: WKNavigationDelegate {
         blockedHostLocalURL = nil
         lastError = nil
         upgrade = nil
-        onceGrants = []
+        gate.navigated()
         syncFromWebView()
         // The clipboard check is synchronous in the page (see SitePermissionBridge), so the answer goes in as a flag.
         if SiteSettings.shared.permission(.clipboard, for: webView.url) == false {
@@ -400,9 +410,7 @@ extension WebPage: WKUIDelegate {
         return nil
     }
 
-    /// A site asking for the camera, microphone or motion sensors: Melon asks once (Don't Allow / Allow Once / Always Allow)
-    /// and remembers the answer per site (Site Settings), then makes sure iOS itself lets Melon use the hardware. When the
-    /// person has turned it off for Melon in iOS Settings, say so with the way to turn it on instead of failing silently.
+    /// A site asking for the camera, microphone or motion sensors (`SitePermissionGate`).
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
         let needed: [SitePermission] = switch type {
@@ -411,61 +419,53 @@ extension WebPage: WKUIDelegate {
         case .cameraAndMicrophone: [.camera, .microphone]
         @unknown default: []
         }
-        return await decide(needed, origin: origin)
+        return await decideSite(needed, origin: origin)
     }
 
     func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo) async -> WKPermissionDecision {
-        await decide([.motion], origin: origin)
+        await decideSite([.motion], origin: origin)
     }
 
     /// The address a per-site choice is stored under: the page itself, or the frame's own origin when it's another site's.
     func siteURL(_ origin: WKSecurityOrigin) -> URL? {
-        if let u = webView.url, SiteSettings.key(u) == SiteSettings.key(URL(string: "\(origin.protocol)://\(origin.host)")) { return u }
-        return URL(string: "\(origin.protocol)://\(origin.host)") ?? webView.url
+        SitePermissionGate.siteURL(page: webView.url, origin: SiteOrigin(origin))
     }
 
     func decideSite(_ needed: [SitePermission], origin: WKSecurityOrigin) async -> WKPermissionDecision {
-        await decide(needed, origin: origin)
+        await gate.decide(needed, page: webView.url, origin: SiteOrigin(origin), isPrivate: ref.isPrivate, asking: self) ? .grant : .deny
     }
 
-    private func decide(_ needed: [SitePermission], origin: WKSecurityOrigin) async -> WKPermissionDecision {
-        guard !needed.isEmpty else { return .deny }
-        let url = siteURL(origin)
-        let host = origin.host
-        let settings = SiteSettings.shared
-        let remember = !ref.isPrivate
-        // Another site's frame inside the page: both are named, and it can only be allowed once, whatever was saved.
-        let pageSite = SiteSettings.key(webView.url)
-        let embedded = pageSite != SiteSettings.key(URL(string: "\(origin.protocol)://\(origin.host)"))
-        let saved = needed.map { p -> Bool? in
-            let answer = settings.permission(p, for: url)
-            return embedded && answer == true ? nil : answer
-        }
-        if saved.contains(false) {
-            if embedded { return .deny }
-            // A remembered "Don't Allow" used to refuse in silence, which looks like a missing dialog: say so, and offer to allow.
-            let blocked = zip(needed, saved).filter { $0.1 == false }.map(\.0)
-            guard await JSDialogs.blockedBySite(blocked, host: host) else { return .deny }
-            blocked.forEach { settings.setPermission($0, nil, for: url) }
-            return await decide(needed, origin: origin)
-        }
-        if saved.contains(nil) {
-            let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
-            if !pending.isEmpty {
-                switch await JSDialogs.sitePermission(pending, host: host, inside: embedded ? pageSite ?? "this page" : nil) {
-                case .deny:
-                    // Not remembered (an accidental tap would silence the site for ever): the next request asks again.
-                    // Blocking a site for good is the Site Settings picker's job.
-                    return .deny
-                case .once: pending.forEach { onceGrants.insert("\($0.rawValue)@\(host)") }
-                case .always:
-                    if remember { pending.forEach { settings.setPermission($0, true, for: url) } }
-                    else { pending.forEach { onceGrants.insert("\($0.rawValue)@\(host)") } }
-                }
-            }
-        }
-        // iOS's own switch: ask once when undecided, explain when it's off.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
+        await JSDialogs.alert(message: message, host: frame.request.url?.host())
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
+        await JSDialogs.confirm(message: message, host: frame.request.url?.host())
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        await JSDialogs.prompt(message: prompt, defaultText: defaultText, host: frame.request.url?.host())
+    }
+}
+
+private extension SiteOrigin {
+    init(_ origin: WKSecurityOrigin) {
+        self.init(scheme: origin.protocol, host: origin.host, port: origin.port)
+    }
+}
+
+extension WebPage: SitePermissionAsking {
+    func ask(_ what: [SitePermission], host: String, inside: String?) async -> SiteChoice {
+        await JSDialogs.sitePermission(what, host: host, inside: inside)
+    }
+
+    func askAgain(_ what: [SitePermission], host: String) async -> Bool {
+        await JSDialogs.blockedBySite(what, host: host)
+    }
+
+    func turnedOff(_ needed: [SitePermission]) async -> [String] {
         var off: [String] = []
         for p in needed {
             switch p {
@@ -492,24 +492,11 @@ extension WebPage: WKUIDelegate {
             case .motion, .clipboard: break
             }
         }
-        guard off.isEmpty else {
-            JSDialogs.turnedOffInSettings(off, host: host)
-            return .deny
-        }
-        return .grant
+        return off
     }
 
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        await JSDialogs.alert(message: message, host: frame.request.url?.host())
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        await JSDialogs.confirm(message: message, host: frame.request.url?.host())
-    }
-
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-                 initiatedByFrame frame: WKFrameInfo) async -> String? {
-        await JSDialogs.prompt(message: prompt, defaultText: defaultText, host: frame.request.url?.host())
+    func explainTurnedOff(_ titles: [String], host: String) {
+        JSDialogs.turnedOffInSettings(titles, host: host)
     }
 }
 
@@ -556,50 +543,36 @@ enum JSDialogs {
         }
     }
 
-    enum SiteChoice { case deny, once, always }
-
-    /// "host would like to use your Camera and Microphone": the one prompt Melon shows (and remembers) per site.
-    /// `inside` is the page's site when the request comes from another site's frame: that is allowed once or not at all.
     static func sitePermission(_ what: [SitePermission], host: String, inside: String? = nil) async -> SiteChoice {
-        let names = what.map(\.title).joined(separator: " and ")
-        return await withCheckedContinuation { (c: CheckedContinuation<SiteChoice, Never>) in
-            let a = UIAlertController(title: "\"\(host)\" Would Like to Use Your \(names)",
-                                      message: inside.map { "\(host) is a part of the page you're on, \($0)." }
-                                          ?? "Always Allow remembers this for the site. You can change it later in the page's Site Settings.",
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Don't Allow", style: .cancel) { _ in c.resume(returning: .deny) })
-            a.addAction(UIAlertAction(title: "Allow Once", style: .default) { _ in c.resume(returning: .once) })
-            if inside == nil {
-                let always = UIAlertAction(title: "Always Allow", style: .default) { _ in c.resume(returning: .always) }
-                a.addAction(always)
-                a.preferredAction = always
-            }
-            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: .deny) } }
-        }
+        let answer = await choose(.permission(what, host: host, inside: inside))
+        return answer == "Allow Once" ? .once : answer == "Always Allow" ? .always : .deny
     }
 
     static func openInAnotherApp(scheme: String, host: String) async -> Bool {
-        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let a = UIAlertController(title: "Open in Another App?",
-                                      message: "\(host.isEmpty ? "This page" : host) wants to open a \(scheme) link.",
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: false) })
-            a.addAction(UIAlertAction(title: "Open", style: .default) { _ in c.resume(returning: true) })
-            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: false) } }
+        await choose(.openInAnotherApp(scheme: scheme, host: host)) != nil
+    }
+
+    static func blockedBySite(_ what: [SitePermission], host: String) async -> Bool {
+        await choose(.blocked(what, host: host)) != nil
+    }
+
+    /// Asks `prompt` as an alert: the button pressed, or nil for the cancel one (or no way to show it).
+    static func choose(_ prompt: SitePrompt) async -> String? {
+        await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            let a = alertController(prompt) { c.resume(returning: $0) }
+            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: nil) } }
         }
     }
 
-    /// "Camera is blocked for host": the person said Don't Allow before (Always) and the site is asking again.
-    static func blockedBySite(_ what: [SitePermission], host: String) async -> Bool {
-        let names = what.map(\.title).joined(separator: " and ")
-        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let a = UIAlertController(title: "\(names) Is Blocked for \"\(host)\"",
-                                      message: "You chose Don't Allow for this site before. You can change it in the page's Site Settings.",
-                                      preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Keep Blocked", style: .cancel) { _ in c.resume(returning: false) })
-            a.addAction(UIAlertAction(title: "Ask Again", style: .default) { _ in c.resume(returning: true) })
-            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: false) } }
+    private static func alertController(_ prompt: SitePrompt, answer: @escaping (String?) -> Void) -> UIAlertController {
+        let a = UIAlertController(title: prompt.title, message: prompt.message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: prompt.cancel, style: .cancel) { _ in answer(nil) })
+        for title in prompt.actions {
+            let action = UIAlertAction(title: title, style: .default) { _ in answer(title) }
+            a.addAction(action)
+            if title == prompt.preferred { a.preferredAction = action }
         }
+        return a
     }
 
     /// Present on the top view controller, waiting a moment for one that is still dismissing or not up yet.
@@ -615,18 +588,10 @@ enum JSDialogs {
     }
 
     static func turnedOffInSettings(_ names: [String], host: String) {
-        let what = names.joined(separator: " and ")
-        let verb = names.count > 1 ? "are" : "is"
-        let a = UIAlertController(title: "\(what) \(verb) off for Melon",
-                                  message: "\(host) wants to use your \(what.lowercased()). Turn \(names.count > 1 ? "them" : "it") on for Melon in Settings, then try again.",
-                                  preferredStyle: .alert)
-        a.addAction(UIAlertAction(title: "Not Now", style: .cancel))
-        let open = UIAlertAction(title: "Open Settings", style: .default) { _ in
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-        }
-        a.addAction(open)
-        a.preferredAction = open
-        present(a)
+        present(alertController(.turnedOff(names, host: host)) { answer in
+            guard answer != nil, let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+        })
     }
 
     @discardableResult

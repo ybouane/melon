@@ -43,7 +43,7 @@ struct DownloadToast: View {
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.filename).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                Text(subtitle(item)).font(.caption).foregroundStyle(item.state == .failed ? .red : .secondary).lineLimit(1)
+                Text(item.toastText).font(.caption).foregroundStyle(item.state == .failed ? .red : .secondary).lineLimit(1)
                     .contentTransition(.numericText())
             }
             Spacer(minLength: 8)
@@ -102,18 +102,6 @@ struct DownloadToast: View {
             Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
         }
     }
-
-    private func subtitle(_ item: DownloadManager.Item) -> String {
-        let got = ByteCountFormatter.string(fromByteCount: item.received, countStyle: .file)
-        switch item.state {
-        case .running:
-            guard item.expected > 0 else { return "Downloading… \(got)" }
-            return "\(got) of \(ByteCountFormatter.string(fromByteCount: item.expected, countStyle: .file))"
-        case .finished: return "Downloaded · \(got)"
-        case .failed: return item.error ?? "Download failed"
-        case .cancelled: return "Stopped"
-        }
-    }
 }
 
 extension View {
@@ -121,7 +109,7 @@ extension View {
     func downloadPrompt(_ downloads: DownloadManager) -> some View {
         let request = downloads.request
         return alert(
-            request.map { "Do you want to download “\($0.filename)”?" } ?? "",
+            request?.title ?? "",
             // Its buttons answer it; the next download waiting (if any) is asked right after.
             isPresented: Binding(get: { downloads.request != nil }, set: { _ in }),
             presenting: request
@@ -129,8 +117,7 @@ extension View {
             Button("Cancel", role: .cancel) { downloads.answer(r, download: false) }
             Button("Download") { downloads.answer(r, download: true) }
         } message: { r in
-            Text([r.size > 0 ? ByteCountFormatter.string(fromByteCount: r.size, countStyle: .file) : nil, r.host.map { "from \($0)" }]
-                .compactMap { $0 }.joined(separator: " "))
+            Text(r.message)
         }
     }
 }

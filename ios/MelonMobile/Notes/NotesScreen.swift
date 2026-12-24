@@ -55,7 +55,7 @@ struct NotesHomeView: View {
                 NoteTreeRows(items: tree, expanded: $expanded, actions: actions)
             } else {
                 ForEach(store.search(spaceId: spaceId, query: query)) { n in
-                    NoteRow(node: n, isExpanded: false, actions: actions, subtitle: store.snippet(noteId: n.id, query: query) ?? folderPath(n))
+                    NoteRow(node: n, isExpanded: false, actions: actions, subtitle: store.snippet(noteId: n.id, query: query) ?? store.folderPath(of: n))
                 }
             }
         }
@@ -105,7 +105,7 @@ struct NotesHomeView: View {
             Button(n.isFolder ? "Delete Folder" : "Delete Note", role: .destructive) { store.delete(id: n.id); deleting = nil }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: { n in
-            Text(n.isFolder ? "Its notes and folders are deleted too, on every device." : "It's deleted on every device.")
+            Text(n.deleteWarning)
         }
         .sheet(item: $iconFor) { n in
             NoteIconPicker(current: n.icon, isFolder: n.isFolder) { store.setIcon(id: n.id, icon: $0) }
@@ -155,18 +155,6 @@ struct NotesHomeView: View {
         if let parent { expanded.insert(parent) }
         renameText = f.title
         renaming = f
-    }
-
-    /// "Specs › Drafts" for a search result.
-    private func folderPath(_ n: NoteNode) -> String? {
-        var names: [String] = []
-        var seen: Set<String> = [n.id]
-        var cur = n.parentId.flatMap { store.node(id: $0) }
-        while let c = cur, c.isFolder, seen.insert(c.id).inserted {
-            names.insert(c.shownTitle, at: 0)
-            cur = c.parentId.flatMap { store.node(id: $0) }
-        }
-        return names.isEmpty ? nil : names.joined(separator: " › ")
     }
 }
 
@@ -282,31 +270,14 @@ struct NoteGlyph: View {
 private struct SyncFootnote: View {
     let status: NotesSyncStatus
     var body: some View {
-        if let text {
-            Label(text, systemImage: symbol)
+        if let text = status.footnote {
+            Label(text, systemImage: status.footnoteSymbol)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .glassEffect(.regular, in: .capsule)
                 .padding(.bottom, 8)
-        }
-    }
-
-    private var text: String? {
-        switch status {
-        case .locked: "Saved on this phone. Notes sync once this phone has your account key."
-        case .offline: "Offline. Changes sync when you're back online."
-        case .failed(let why): "Couldn't sync notes: \(why)"
-        case .off, .syncing, .upToDate: nil
-        }
-    }
-
-    private var symbol: String {
-        switch status {
-        case .locked: "lock"
-        case .offline: "wifi.slash"
-        default: "exclamationmark.triangle"
         }
     }
 }

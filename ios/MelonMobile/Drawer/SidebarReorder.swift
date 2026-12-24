@@ -2,35 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import MelonKit
 
-/// Long-press and drag to reorder a synced Space's rows (Favorites, the Pinned section and its folders, Today). A row
-/// only moves among its own group; the new place is written as `order` values (`SidebarMove`), so the computers follow.
-@Observable @MainActor
-final class SidebarDragState {
-    struct Row: Equatable {
-        var spaceId: String
-        var group: SidebarMove.Group
-        var id: String
-    }
-    /// Where the dragged row would land: before or after this row.
-    struct Mark: Equatable {
-        var row: Row
-        var after: Bool
-    }
-    /// The row picked up last (kept after a cancelled drag; the next one replaces it).
-    @ObservationIgnored var dragged: Row?
-    var mark: Mark?
-}
-
-extension AppModel {
-    /// Moves a sidebar row before (or after) another of its group.
-    func moveRow(_ moving: String, to target: String, after: Bool, group: SidebarMove.Group, spaceId: String) {
-        let rows = DrawerSections.build(directory: directory, spaceId: spaceId).rows(in: group)
-        let changes = SidebarMove.changes(rows: rows, moving: moving, target: target, after: after)
-        guard !changes.isEmpty else { return }
-        withAnimation(.snappy) { directory.reorder(spaceId: spaceId, changes) }
-        Haptics.success()
-    }
-}
+// The drag's state and its rules are in DrawerLogic.swift, shared with the Android app.
 
 extension View {
     /// The row can be picked up, and other rows of its group dropped before or after it. `draggable` false: a drop
@@ -113,11 +85,7 @@ private struct SidebarReorderModifier: ViewModifier {
     private var nudge: CGFloat { after ? 1 : -1 }
     private var edge: Alignment { horizontal ? (after ? .trailing : .leading) : (after ? .bottom : .top) }
 
-    private func step(_ offset: Int) {
-        let rows = DrawerSections.build(directory: model.directory, spaceId: row.spaceId).rows(in: row.group)
-        guard let i = rows.firstIndex(where: { $0.id == row.id }), rows.indices.contains(i + offset) else { return }
-        model.moveRow(row.id, to: rows[i + offset].id, after: offset > 0, group: row.group, spaceId: row.spaceId)
-    }
+    private func step(_ offset: Int) { model.stepRow(row, by: offset) }
 }
 
 extension EnvironmentValues {
@@ -171,28 +139,11 @@ private struct RowDrop: DropDelegate {
     let horizontal: Bool
     let model: AppModel
 
-    /// Where the dragged row would land from here: beside this row when they share a group, or after the folder around
-    /// this row when the dragged one is from that folder's group.
+    /// Where the dragged row would land from here.
     private func landing(_ info: DropInfo) -> SidebarDragState.Mark? {
-        guard info.hasItemsConforming(to: [sidebarRowType]), let d = state.dragged, d.spaceId == row.spaceId else { return nil }
-        if d.group == row.group {
-            let after = horizontal ? info.location.x > size.width / 2 : info.location.y > size.height / 2
-            return d.id == row.id ? nil : .init(row: row, after: after)
-        }
-        if let folder = folders.first(where: { $0.group == d.group }) { return .init(row: folder, after: true) }
-        // Another section: a web tab dropped on a row of Favorites, Pinned or Today moves into that section.
-        guard Self.movableWebTab(d.id, model: model), row.id.hasPrefix("tab-") else { return nil }
-        switch row.group {
-        case .favorites, .today, .pinned(folderId: nil): break
-        default: return nil
-        }
+        guard info.hasItemsConforming(to: [sidebarRowType]), let d = state.dragged else { return nil }
         let after = horizontal ? info.location.x > size.width / 2 : info.location.y > size.height / 2
-        return .init(row: row, after: after)
-    }
-
-    private static func movableWebTab(_ rowId: String, model: AppModel) -> Bool {
-        guard rowId.hasPrefix("tab-") else { return false }
-        return model.directory.tab(id: String(rowId.dropFirst(4)))?.webURL != nil
+        return model.sidebarLanding(d, over: row, folders: folders, after: after)
     }
 
     func validateDrop(info: DropInfo) -> Bool { landing(info) != nil }
@@ -210,15 +161,7 @@ private struct RowDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         defer { state.mark = nil; state.dragged = nil }
         guard let mark = landing(info), let d = state.dragged else { return false }
-        if d.group != mark.row.group, !mark.row.id.hasPrefix("folder-") {
-            let placement: SidebarPlacement = switch mark.row.group {
-            case .favorites: .favorite
-            case .today: .today
-            default: .pinned
-            }
-            model.directory.setPlacement(id: String(d.id.dropFirst(4)), placement)
-        }
-        model.moveRow(d.id, to: mark.row.id, after: mark.after, group: mark.row.group, spaceId: mark.row.spaceId)
+        model.sidebarDrop(d, at: mark)
         return true
     }
 }

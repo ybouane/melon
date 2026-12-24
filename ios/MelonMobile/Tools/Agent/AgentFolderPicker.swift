@@ -50,8 +50,7 @@ struct AgentFolderPicker: View {
         loading = true
         error = nil
         do {
-            let entries = try await ctx.session.fsTree(spaceId: ctx.spaceId, dir: dir.isEmpty ? "." : dir)
-            dirs = entries.filter(\.isDirectory).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            dirs = try await AgentFolders.list(ctx, dir)
         } catch {
             dirs = []
             self.error = error.localizedDescription
@@ -60,10 +59,8 @@ struct AgentFolderPicker: View {
     }
 
     private func goUp() {
-        if let above = FsPaths.parent(of: dir) { dir = above; return }
-        // The Space's own folder: only its computer knows what is above it.
         Task {
-            if let up = try? await ctx.session.fsResolve(spaceId: ctx.spaceId, path: ".."), up.isDirectory { dir = up.path }
+            if let above = await AgentFolders.up(ctx, dir) { dir = above }
         }
     }
 }

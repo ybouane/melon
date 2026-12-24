@@ -59,14 +59,7 @@ struct AgentStatusDot: View {
     }
 
     /// Words for VoiceOver and status lines.
-    static func label(_ s: AgentAmbient) -> String? {
-        switch s {
-        case .running: "Working"
-        case .needsYou: "Needs you"
-        case .doneUnseen: "Has updates"
-        case .idle: nil
-        }
-    }
+    static func label(_ s: AgentAmbient) -> String? { AgentStatusText.label(s) }
 }
 
 /// A small spinning arc (the badge's "working" glyph).

@@ -1,16 +1,6 @@
 import SwiftUI
 import QuickLook
 
-/// Opens a URL from a library list: in the current page when there is one, else as a new tab.
-@MainActor
-private func openFromLibrary(_ url: URL, model: AppModel) {
-    // Clear the sheet before closing the drawer, so the root doesn't pick the same sheet up again.
-    model.sheet = nil
-    model.isDrawerPresented = false
-    let space = model.isPrivateSelected ? AppModel.privateSpaceId : (model.isPhoneSelected ? AppModel.phoneSpaceId : model.selectedSpaceId)
-    model.newTab(url: url, in: space)
-}
-
 // MARK: - History
 
 struct HistoryView: View {
@@ -26,7 +16,7 @@ struct HistoryView: View {
                 ForEach(groups, id: \.0) { day, entries in
                     Section(day) {
                         ForEach(entries) { e in
-                            Button { if let u = URL(string: e.url) { openFromLibrary(u, model: model) } } label: {
+                            Button { if let u = URL(string: e.url) { model.openFromLibrary(u) } } label: {
                                 LibraryRow(title: e.title.isEmpty ? e.url : e.title, subtitle: URLInput.display(URL(string: e.url)), url: URL(string: e.url))
                             }
                             .buttonStyle(.plain)
@@ -57,24 +47,14 @@ struct HistoryView: View {
                 }
             }
             .confirmationDialog("Clear history", isPresented: $confirmClear) {
-                Button("Last hour", role: .destructive) { model.phone.clearHistory(since: .now.addingTimeInterval(-3600)) }
-                Button("Today", role: .destructive) { model.phone.clearHistory(since: Calendar.current.startOfDay(for: .now)) }
-                Button("All history", role: .destructive) { model.phone.clearHistory() }
+                ForEach(HistoryList.ClearRange.allCases, id: \.self) { range in
+                    Button(range.title, role: .destructive) { model.phone.clearHistory(since: range.since) }
+                }
             }
         }
     }
 
-    private var grouped: [(String, [HistoryEntry])] {
-        let q = query.lowercased()
-        let list = q.isEmpty ? model.phone.history : model.phone.history.filter { $0.title.lowercased().contains(q) || $0.url.lowercased().contains(q) }
-        let f = DateFormatter(); f.dateStyle = .medium; f.doesRelativeDateFormatting = true
-        var out: [(String, [HistoryEntry])] = []
-        for e in list.prefix(800) {
-            let day = f.string(from: e.visitedAt)
-            if out.last?.0 == day { out[out.count - 1].1.append(e) } else { out.append((day, [e])) }
-        }
-        return out
-    }
+    private var grouped: [(String, [HistoryEntry])] { HistoryList.days(model.phone.history, query: query) }
 }
 
 // MARK: - Favorites
@@ -89,7 +69,7 @@ struct FavoritesView: View {
         NavigationStack {
             List {
                 ForEach(model.phone.favorites) { f in
-                    Button { if let u = URL(string: f.url) { openFromLibrary(u, model: model) } } label: {
+                    Button { if let u = URL(string: f.url) { model.openFromLibrary(u) } } label: {
                         LibraryRow(title: f.title.isEmpty ? f.url : f.title, subtitle: URLInput.display(URL(string: f.url)), url: URL(string: f.url))
                     }
                     .buttonStyle(.plain)
@@ -129,10 +109,7 @@ struct ArchiveView: View {
                 Section {
                     ForEach(model.phone.archive) { a in
                         Button {
-                            let t = model.phone.restore(a)
-                            model.sheet = nil
-                            model.isDrawerPresented = false
-                            model.open(.phone(t.id))
+                            model.restoreAndOpen(a)
                         } label: {
                             LibraryRow(title: a.title.isEmpty ? a.url : a.title, subtitle: "Archived \(RelativeTime.string(a.archivedAt))", url: URL(string: a.url))
                         }
@@ -191,9 +168,9 @@ struct DownloadsView: View {
                                 switch item.state {
                                 case .running:
                                     ProgressView(value: item.fraction)
-                                    Text(sizeText(item)).font(.caption).foregroundStyle(.secondary)
+                                    Text(item.progressText).font(.caption).foregroundStyle(.secondary)
                                 case .finished:
-                                    Text(ByteCountFormatter.string(fromByteCount: item.received, countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                                    Text(DownloadManager.size(item.received)).font(.caption).foregroundStyle(.secondary)
                                 case .failed:
                                     Text(item.error ?? "Failed").font(.caption).foregroundStyle(.red)
                                 case .cancelled:
@@ -247,15 +224,7 @@ struct DownloadsView: View {
         case .cancelled: "xmark.circle"
         }
     }
-
-    private func sizeText(_ item: DownloadManager.Item) -> String {
-        let r = ByteCountFormatter.string(fromByteCount: item.received, countStyle: .file)
-        guard item.expected > 0 else { return r }
-        return "\(r) of \(ByteCountFormatter.string(fromByteCount: item.expected, countStyle: .file))"
-    }
 }
-
-struct IdentifiedURL: Identifiable { var url: URL; var id: String { url.absoluteString } }
 
 private struct LibraryRow: View {
     var title: String

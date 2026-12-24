@@ -1,214 +1,6 @@
 import SwiftUI
 import MelonKit
 
-/// One address-field suggestion.
-struct Suggestion: Identifiable, Hashable {
-    enum Kind: Hashable {
-        case open(URL), search(String), switchTo(TabRef), syncedTab(String), history(URL), favorite(URL)
-        /// A new tool tab in the selected Space (on its computer).
-        case newTool(ToolKind)
-        /// Asks for the agent's request next ("New Agent…").
-        case agentMode
-        /// Starts an agent run with the typed request.
-        case agent(OmniAgent, String)
-        /// `> command`: a new terminal running it.
-        case runCommand(String)
-    }
-    var id: String
-    var kind: Kind
-    var title: String
-    var subtitle: String?
-    var symbol: String
-    var url: URL?
-}
-
-extension Suggestion {
-    /// Opens or starts something in the Space's computer rather than a web page.
-    var isTool: Bool {
-        switch kind {
-        case .newTool, .agentMode, .agent, .runCommand: true
-        default: false
-        }
-    }
-}
-
-/// Ranks suggestions from what's typed. In a computer's Space the field is an omnibar for its tools too: `> command`
-/// runs in a new terminal, tool names open that tool, and a sentence can go straight to an agent. Then the direct URL /
-/// search, open tabs, favorites and history.
-@MainActor
-enum SuggestionEngine {
-    /// The tools the address field can open, with the words that find each.
-    static let tools: [(kind: ToolKind, words: [String])] = [
-        (.terminal, ["terminal", "shell", "zsh", "bash", "console", "command"]),
-        (.agents, ["agent", "claude", "codex", "ai", "assistant", "chat"]),
-        (.files, ["files", "finder", "explorer", "folder", "browse"]),
-        (.git, ["git", "commit", "branch", "diff", "changes"]),
-        (.notes, ["notes", "note"]),
-    ]
-
-    static func toolTitle(_ kind: ToolKind) -> String {
-        switch kind {
-        case .terminal: "New Terminal"
-        case .agents: "New Agent"
-        default: kind.title
-        }
-    }
-
-    /// The address to fill in after what's typed (Chrome's inline autocomplete): the most visited site in history, a
-    /// favorite or an open tab whose address starts with it. Up to the host while the host is being typed, the whole
-    /// address once a path is. nil when nothing starts with it, or it's a search (spaces) or a `> command`.
-    static func inlineCompletion(for typed: String, model: AppModel) -> (text: String, url: URL)? {
-        let q = typed.lowercased()
-        guard !q.isEmpty, !q.contains(" "), !q.hasPrefix(">") else { return nil }
-        let typedHost = !q.contains("/")
-        var best: (text: String, url: URL, score: Double)?
-        func consider(_ raw: String, _ weight: Double) {
-            guard let url = URL(string: raw), url.scheme == "https" || url.scheme == "http" else { return }
-            let s = stripScheme(raw)
-            guard s.hasPrefix(q) else { return }
-            var full = typedHost ? String(s.prefix(while: { $0 != "/" })) : s
-            if full.hasSuffix("/") { full.removeLast() }
-            guard full.count > q.count else { return }
-            // Shorter completions first (the site before one of its pages), then how much it's used.
-            let score = weight - Double(full.count) * 0.01
-            if best == nil || score > best!.score {
-                let target = typedHost ? URL(string: "\(url.scheme ?? "https")://\(url.host(percentEncoded: false) ?? full)") ?? url : url
-                best = (typed + full.dropFirst(q.count), target, score)
-            }
-        }
-        for h in model.phone.history.prefix(2000) { consider(h.url, Double(min(h.visits, 40)) + 2) }
-        for f in model.phone.favorites { consider(f.url, 30) }
-        for t in model.phone.sortedTabs { consider(t.url, 10) }
-        return best.map { ($0.text, $0.url) }
-    }
-
-    static func suggestions(for raw: String, model: AppModel, agentMode: Bool = false,
-                            completion: URL? = nil, remote: [String] = []) -> [Suggestion] {
-        let text = raw.trimmingCharacters(in: .whitespaces)
-        let hasTools = model.selectedSpaceHasTools
-        // Notes need no computer: any synced Space offers them.
-        let hasNotes = model.spaceHasNotes(model.selectedSpaceId)
-        let spaceName = model.name(for: model.selectedSpaceId)
-        if agentMode {
-            guard hasTools, !text.isEmpty else { return [] }
-            return OmniAgent.allCases.map {
-                Suggestion(id: "agent-\($0.rawValue)", kind: .agent($0, text), title: text, subtitle: "Ask \($0.title) in \(spaceName)", symbol: "sparkles")
-            }
-        }
-        guard !text.isEmpty else { return [] }
-        let q = text.lowercased()
-        var out: [Suggestion] = []
-        var seen = Set<String>()
-        func add(_ s: Suggestion) {
-            let key = s.url.map(normalize) ?? s.id
-            guard seen.insert(key).inserted else { return }
-            out.append(s)
-        }
-
-        if hasTools, text.hasPrefix(">") {
-            let command = text.dropFirst().trimmingCharacters(in: .whitespaces)
-            if !command.isEmpty {
-                add(Suggestion(id: "run", kind: .runCommand(command), title: command, subtitle: "Run in a new terminal · \(spaceName)",
-                               symbol: "apple.terminal"))
-            }
-        }
-        // The address filled in after what's typed: what Go opens.
-        if let completion {
-            add(Suggestion(id: "complete", kind: .open(completion), title: URLInput.display(completion), subtitle: "Open address",
-                           symbol: "arrow.up.right", url: completion))
-        }
-        let direct = URLInput.directURL(text)
-        if let url = direct {
-            add(Suggestion(id: "open", kind: .open(url), title: URLInput.display(url), subtitle: "Open address", symbol: "arrow.up.right", url: url))
-        }
-        if hasTools || hasNotes, !text.hasPrefix(">"), q.count >= 2 {
-            for tool in tools where (hasTools || tool.kind == .notes) && tool.words.contains(where: { $0.hasPrefix(q) }) {
-                add(Suggestion(id: "tool-\(tool.kind.rawValue)", kind: tool.kind == .agents ? .agentMode : .newTool(tool.kind),
-                               title: toolTitle(tool.kind) + (tool.kind == .agents ? "…" : ""),
-                               subtitle: tool.kind == .agents ? "Claude or Codex in \(spaceName)" : "Open in \(spaceName)", symbol: tool.kind.symbol))
-            }
-        }
-        let engine = model.phone.settings.searchEngine
-        add(Suggestion(id: "search", kind: .search(text), title: text, subtitle: "Search \(engine.title)", symbol: "magnifyingglass"))
-        // The search engine's own suggestions for it.
-        for r in remote.prefix(4) {
-            add(Suggestion(id: "rs-\(r)", kind: .search(r), title: r, subtitle: nil, symbol: "magnifyingglass"))
-        }
-        // A request in words (not an address) can go straight to an agent on the Space's computer.
-        if hasTools, direct == nil, !text.hasPrefix(">"), text.split(separator: " ").count >= 2 {
-            add(Suggestion(id: "agent-claude", kind: .agent(.claude, text), title: text, subtitle: "Ask Claude in \(spaceName)", symbol: "sparkles"))
-        }
-
-        func matches(_ title: String, _ url: String) -> Bool {
-            title.lowercased().contains(q) || stripScheme(url).hasPrefix(q) || url.lowercased().contains(q)
-        }
-
-        // Open tabs: This Phone, then the selected Space.
-        for tab in model.phone.sortedTabs where matches(tab.title, tab.url) {
-            add(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
-                           subtitle: "Switch to tab · \(ThisDevice.spaceName)", symbol: "square.on.square", url: URL(string: tab.url)))
-        }
-        for space in model.directory.spaces {
-            for tab in model.directory.tabs(in: space.id) {
-                if let url = tab.webURL {
-                    guard matches(model.shownTitle(tab), url.absoluteString) else { continue }
-                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: "Switch to tab · \(space.name)", symbol: "square.on.square", url: url))
-                } else if let kind = tab.toolKind, kind.hasMobileView, space.id == model.selectedSpaceId,
-                          model.shownTitle(tab).lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
-                    // The Space's open tools: its terminals, agents and files.
-                    add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun)" : space.name)", symbol: kind.symbol))
-                }
-            }
-        }
-        for fav in model.phone.favorites where matches(fav.title, fav.url) {
-            guard let url = URL(string: fav.url) else { continue }
-            add(Suggestion(id: "fav-\(fav.id)", kind: .favorite(url), title: fav.title, subtitle: URLInput.display(url), symbol: "star", url: url))
-        }
-        let history = model.phone.history
-            .filter { matches($0.title, $0.url) }
-            .sorted { score($0, q) > score($1, q) }
-            .prefix(8)
-        for h in history {
-            guard let url = URL(string: h.url) else { continue }
-            add(Suggestion(id: "h-\(h.id)", kind: .history(url), title: h.title.isEmpty ? URLInput.display(url) : h.title,
-                           subtitle: URLInput.display(url), symbol: "clock", url: url))
-        }
-        return Array(out.prefix(14))
-    }
-
-    /// Nothing typed yet (the address panel): the tabs to jump back to, most recent first, not the one on screen.
-    static func recent(model: AppModel) -> [Suggestion] {
-        var out: [Suggestion] = []
-        for tab in model.phone.sortedTabs where model.currentRef != .phone(tab.id) {
-            out.append(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
-                                  subtitle: nil, symbol: "square.on.square", url: URL(string: tab.url)))
-            if out.count == 5 { break }
-        }
-        return out
-    }
-
-    private static func stripScheme(_ s: String) -> String {
-        var t = s.lowercased()
-        for p in ["https://", "http://"] where t.hasPrefix(p) { t.removeFirst(p.count) }
-        if t.hasPrefix("www.") { t.removeFirst(4) }
-        return t
-    }
-
-    private static func normalize(_ url: URL) -> String {
-        var s = stripScheme(url.absoluteString)
-        if s.hasSuffix("/") { s.removeLast() }
-        return s
-    }
-
-    private static func score(_ h: HistoryEntry, _ q: String) -> Double {
-        let hostMatch = stripScheme(h.url).hasPrefix(q) ? 50.0 : 0
-        let recency = max(0, 30 - Date.now.timeIntervalSince(h.visitedAt) / 86400)
-        return hostMatch + Double(min(h.visits, 40)) + recency
-    }
-}
-
 /// The keyboard-first address field. On launch (and after a long time away) it is the whole screen, like Arc Search;
 /// from a page it slides over it, prefilled with the page's address.
 struct AddressEntryView: View {
@@ -287,9 +79,8 @@ struct AddressEntryView: View {
         .onChange(of: text) { _, new in
             if settingCompletion { settingCompletion = false; return }
             highlighted = 0; failure = nil
-            // Typed a character or two at the end (not a deletion, a paste or an address put in the field): fill in the
-            // rest of an address it starts, selected so the next keystroke replaces it and Delete removes it.
-            let typing = new.count > typed.count && new.count - typed.count <= 2 && new.hasPrefix(typed)
+            // Selected, so the next keystroke replaces what was filled in and Delete removes it.
+            let typing = SuggestionEngine.isTyping(new, after: typed)
             typed = new
             completion = nil
             guard typing, !agentMode, let c = SuggestionEngine.inlineCompletion(for: new, model: model) else { return }
@@ -320,7 +111,7 @@ struct AddressEntryView: View {
             Button("New Terminal on \(ThisDevice.spaceName)") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
             Button("Cancel", role: .cancel) { openTerminals = [] }
         } message: { _ in
-            Text("This Space already has a terminal open. Pick it up, or start a new one that only this \(ThisDevice.noun) lists.")
+            Text(StartPage.terminalChoiceMessage())
         }
         .onChange(of: model.selectedSpaceId) { agentMode = false }
         .onChange(of: model.addressFocusToken) {
@@ -550,11 +341,7 @@ struct AddressEntryView: View {
         .padding(.top, 6)
     }
 
-    private var placeholder: String {
-        if agentMode { return "Ask the agent…" }
-        if model.isPrivateSelected { return "Search privately" }
-        return model.selectedSpaceHasTools ? "Search, address, or > command" : "Search or enter address"
-    }
+    private var placeholder: String { StartPage.placeholder(model, agentMode: agentMode) }
 
     /// In a computer's Space, with nothing typed: its tools, one tap away.
     @ViewBuilder private func toolStrip(_ theme: SpaceTheme) -> some View {
@@ -574,24 +361,22 @@ struct AddressEntryView: View {
                 .lineLimit(2)
                 .padding(.horizontal, 20)
                 .padding(.top, 6)
-        } else if model.selectedSpaceHasTools || model.spaceHasNotes(model.selectedSpaceId), text.isEmpty, !agentMode {
+        } else if !StartPage.toolStrip(model).isEmpty, text.isEmpty, !agentMode {
             ScrollView(.horizontal) {
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        // A Space without a computer to open still has its notes.
-                        ForEach(SuggestionEngine.tools.filter { model.selectedSpaceHasTools || $0.kind == .notes }, id: \.kind) { tool in
+                        ForEach(StartPage.toolStrip(model), id: \.self) { kind in
                             Button {
-                                if tool.kind == .agents { agentMode = true; focused = true } else { openTool(tool.kind) }
+                                if kind == .agents { agentMode = true; focused = true } else { openTool(kind) }
                             } label: {
-                                Label(tool.kind == .agents ? "Agent" : (tool.kind == .terminal ? "Terminal" : tool.kind.title),
-                                      systemImage: tool.kind.symbol)
+                                Label(StartPage.toolLabel(kind), systemImage: kind.symbol)
                                     .font(.subheadline.weight(.medium))
                                     .padding(.horizontal, 14)
                                     .frame(height: 38)
                             }
                             .buttonStyle(.plain)
                             .glassEffect(.regular.tint(theme.style == .liquid ? nil : theme.fieldTint).interactive(), in: .capsule)
-                            .accessibilityLabel(SuggestionEngine.toolTitle(tool.kind))
+                            .accessibilityLabel(SuggestionEngine.toolTitle(kind))
                         }
                     }
                     .padding(.horizontal, 14)
@@ -610,8 +395,8 @@ struct AddressEntryView: View {
         // Notes are the phone's own (synced through Melon Cloud), not a tool tab on the Space's computer.
         if kind == .notes { model.openNotes(in: spaceId); return }
         if kind == .terminal {
-            let open = model.directory.tabs(in: spaceId).filter { $0.toolKind == .terminal && !$0.isPhoneOnly && $0.content.terminalSid != nil }
-            if !open.isEmpty { openTerminals = Array(open.prefix(4)); return }
+            let open = StartPage.openTerminals(model)
+            if !open.isEmpty { openTerminals = open; return }
         }
         model.openNewTool(kind, in: spaceId)
     }
@@ -623,12 +408,8 @@ struct AddressEntryView: View {
     }
 
     private func choose(_ s: Suggestion) {
+        if StartPage.open(s, typed: text, model: model) { return }
         switch s.kind {
-        case .open(let url): model.go(to: url, httpFallback: s.id == "open" ? URLInput.httpFallback(for: text, url: url) : nil)
-        case .history(let url), .favorite(let url): model.go(to: url)
-        case .search(let q): model.go(to: model.phone.settings.searchEngine.url(for: q))
-        case .switchTo(let ref): model.open(ref)
-        case .syncedTab(let id): if let t = model.directory.tab(id: id) { model.open(synced: t) }
         case .newTool(let kind): openTool(kind)
         case .agentMode:
             text = ""
@@ -637,6 +418,7 @@ struct AddressEntryView: View {
             start("Starting \(agent.title)…") { try await model.startAgent(agent, prompt: prompt, in: model.selectedSpaceId) }
         case .runCommand(let command):
             start("Opening a terminal…") { try await model.runInNewTerminal(command, in: model.selectedSpaceId) }
+        default: break
         }
     }
 
@@ -683,28 +465,11 @@ struct AddressEntryView: View {
 
 /// The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into.
 private struct StartContent: View {
-    /// `MELON_DEMO_QUIET=1` (demo, debug builds): the start page without the demo's agents (an App Store screenshot of the
-    /// bare page).
-    static var demoQuiet: Bool {
-        #if DEBUG
-        ProcessInfo.processInfo.environment["MELON_DEMO_QUIET"] == "1"
-        #else
-        false
-        #endif
-    }
-
     var theme: SpaceTheme
     let hero: MelonHeroField
     var heroPaused: Bool
     var dismissKeyboard: () -> Void
     @Environment(AppModel.self) private var model
-
-    /// "Claude Code · Needs you · Website".
-    private func agentDetail(_ a: AgentThreadSummary) -> String {
-        let who = agentProviderName(a.provider)
-        let state = AgentStatusDot.label(a.status) ?? (a.lastTurnStatus == "failed" ? "Failed" : "Idle")
-        return [who, state, model.name(for: a.spaceId)].joined(separator: " · ")
-    }
 
     var body: some View {
         GeometryReader { geo in
@@ -721,7 +486,7 @@ private struct StartContent: View {
                             .foregroundStyle(model.isPrivateSelected ? SpaceTheme.privateBrowsing.mark : theme.mark)
                             .symbolRenderingMode(.hierarchical)
                     }
-                    Text(model.isPrivateSelected ? "Private" : (model.isPhoneSelected ? "Melon" : model.name(for: model.selectedSpaceId)))
+                    Text(StartPage.title(model))
                         .font(.system(.title, design: .rounded, weight: .bold))
                 }
                 if !model.isPrivateSelected, !model.phone.favorites.isEmpty {
@@ -742,11 +507,10 @@ private struct StartContent: View {
                     }
                     .padding(.horizontal, 20)
                 }
-                // Agents first (one that needs you, is working or finished something you haven't seen, then the ones you
-                // used last), then the pages you had open: five rows at most.
-                let agents = model.isPrivateSelected || Self.demoQuiet ? [] : model.agentActivity.recent(limit: 3)
-                let recent = model.phone.sortedTabs.sorted { $0.lastOpened > $1.lastOpened }.prefix(max(2, 5 - agents.count))
-                if !model.isPrivateSelected, !recent.isEmpty || !agents.isEmpty {
+                // Agents first, then the pages you had open: five rows at most.
+                let agents = StartPage.agents(model)
+                let recent = StartPage.recentTabs(model, agentRows: agents.count)
+                if !recent.isEmpty || !agents.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("JUMP BACK IN").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 14)
                         ForEach(agents) { a in
@@ -758,7 +522,7 @@ private struct StartContent: View {
                                         .overlay(alignment: .topTrailing) { AgentStatusDot(summary: a, size: 10).offset(x: 4, y: -4) }
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(a.title.isEmpty ? "Agent session" : a.title).lineLimit(1)
-                                        Text(agentDetail(a)).font(.caption).foregroundStyle(a.status == .needsYou ? AgentStatusDot.needsYou : .secondary).lineLimit(1)
+                                        Text(StartPage.agentDetail(a, model: model)).font(.caption).foregroundStyle(a.status == .needsYou ? AgentStatusDot.needsYou : .secondary).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
                                 }
@@ -767,9 +531,9 @@ private struct StartContent: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("\(a.title), \(agentDetail(a))")
+                            .accessibilityLabel("\(a.title), \(StartPage.agentDetail(a, model: model))")
                         }
-                        ForEach(Array(recent)) { tab in
+                        ForEach(recent) { tab in
                             Button { model.open(.phone(tab.id)) } label: {
                                 HStack(spacing: 12) {
                                     Favicon(url: URL(string: tab.url), size: 18)

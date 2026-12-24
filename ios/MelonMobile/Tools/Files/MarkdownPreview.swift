@@ -14,7 +14,7 @@ struct MarkdownPreview: View {
     let path: String
 
     var body: some View {
-        let blocks = Self.document(Markdown.blocks(source))
+        let blocks = MarkdownDocument.document(Markdown.blocks(source))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if blocks.isEmpty {
@@ -47,7 +47,7 @@ struct MarkdownPreview: View {
                 if level <= 2 { Rectangle().fill(.separator).frame(height: 1) }
             }
         case .paragraph(let s):
-            if let images = Self.images(s) {
+            if let images = MarkdownDocument.images(s) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(images.enumerated()), id: \.offset) { _, img in
                         MarkdownImageView(ref: img, ctx: ctx, baseDir: (path as NSString).deletingLastPathComponent)
@@ -77,66 +77,11 @@ struct MarkdownPreview: View {
         if case .listItem = a, case .listItem = b { return 6 }
         return 14
     }
-
-    // MARK: Document text
-
-    /// A file's blocks as a document: line breaks inside paragraphs and list items join with a space, except a hard
-    /// break (two trailing spaces or a backslash), as Markdown renders them.
-    static func document(_ blocks: [MarkdownBlock]) -> [MarkdownBlock] {
-        blocks.map { b in
-            switch b {
-            case .paragraph(let s): .paragraph(reflow(s))
-            case let .listItem(depth, marker, s): .listItem(depth: depth, marker: marker, text: reflow(s))
-            case .quote(let inner): .quote(document(inner))
-            default: b
-            }
-        }
-    }
-
-    static func reflow(_ s: String) -> String {
-        let lines = s.components(separatedBy: "\n")
-        guard lines.count > 1 else { return s }
-        var out = ""
-        for (i, line) in lines.enumerated() {
-            if i == lines.count - 1 { out += line; break }
-            if line.hasSuffix("  ") {
-                out += line.trimmingCharacters(in: .whitespaces) + "\n"
-            } else if line.hasSuffix("\\") {
-                out += String(line.dropLast()) + "\n"
-            } else {
-                out += line + " "
-            }
-        }
-        return out
-    }
-
-    // MARK: Pictures
-
-    struct ImageRef: Equatable {
-        var alt: String
-        var src: String
-    }
-
-    private static let imageRE = try! NSRegularExpression(pattern: #"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)"#)
-
-    /// The pictures of a paragraph made of nothing but pictures (and the links around them, as READMEs wrap badges and
-    /// screenshots); nil for a paragraph with text, which stays text.
-    static func images(_ s: String) -> [ImageRef]? {
-        let ns = s as NSString
-        let matches = imageRE.matches(in: s, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return nil }
-        var rest = s
-        for m in matches.reversed() { rest = (rest as NSString).replacingCharacters(in: m.range, with: "") }
-        // What's left may only be the links around the pictures: `[](…)`, whitespace, line breaks.
-        let leftover = rest.replacingOccurrences(of: #"\[\s*\]\([^)]*\)"#, with: "", options: .regularExpression)
-        guard leftover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return matches.map { ImageRef(alt: ns.substring(with: $0.range(at: 1)), src: ns.substring(with: $0.range(at: 2))) }
-    }
 }
 
 /// One picture of a Markdown file, at most its own width; a broken or missing one says so in its alt text.
 private struct MarkdownImageView: View {
-    let ref: MarkdownPreview.ImageRef
+    let ref: MarkdownDocument.ImageRef
     let ctx: ToolContext
     let baseDir: String
 
@@ -168,10 +113,10 @@ private struct MarkdownImageView: View {
         if let cached = MarkdownImageCache.shared.object(forKey: key as NSString) { image = cached; return }
         do {
             let data: Data
-            if let url = URL(string: ref.src), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            if let url = MarkdownDocument.webURL(ref.src) {
                 data = try await URLSession.shared.data(from: url).0
             } else {
-                data = try await remoteData()
+                data = try await MarkdownDocument.picture(ref.src, baseDir: baseDir, ctx: ctx)
             }
             guard let img = UIImage(data: data) else { failed = true; return }
             MarkdownImageCache.shared.setObject(img, forKey: key as NSString)
@@ -181,32 +126,7 @@ private struct MarkdownImageView: View {
         }
     }
 
-    private var key: String { "\(ctx.spaceId)|\(resolvedPath ?? ref.src)" }
-
-    /// A picture next to the file: its path on the Space's computer.
-    private var resolvedPath: String? {
-        var src = ref.src.removingPercentEncoding ?? ref.src
-        if src.hasPrefix("file://") { src.removeFirst(7) }
-        if let hash = src.firstIndex(of: "#") { src = String(src[..<hash]) }
-        if let q = src.firstIndex(of: "?") { src = String(src[..<q]) }
-        guard !src.isEmpty, !src.contains("://"), !src.hasPrefix("data:") else { return nil }
-        let joined = src.hasPrefix("/") ? src : (baseDir as NSString).appendingPathComponent(src)
-        return (joined as NSString).standardizingPath
-    }
-
-    private func remoteData() async throws -> Data {
-        guard let p = resolvedPath else { throw CocoaError(.fileReadInvalidFileName) }
-        let stat = try await ctx.session.fsStat(spaceId: ctx.spaceId, path: p)
-        guard stat["exists"]?.bool != false, stat["kind"]?.string != "dir" else { throw CocoaError(.fileNoSuchFile) }
-        let size = Int64(stat["size"]?.number ?? 0)
-        // Pictures in a document are small; a huge one isn't downloaded to draw it inline.
-        guard size <= 20 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
-        let file = RemoteFile(spaceId: ctx.spaceId, path: p, size: size, mtime: stat["mtime"]?.number)
-        let dest = FileManager.default.temporaryDirectory.appending(path: "md-\(UUID().uuidString)-\(file.name)")
-        try await FileDownloader(session: ctx.session).download(file, to: dest)
-        defer { try? FileManager.default.removeItem(at: dest) }
-        return try Data(contentsOf: dest)
-    }
+    private var key: String { "\(ctx.spaceId)|\(MarkdownDocument.localPath(ref.src, baseDir: baseDir) ?? ref.src)" }
 }
 
 private enum MarkdownImageCache {

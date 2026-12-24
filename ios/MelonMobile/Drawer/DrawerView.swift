@@ -66,9 +66,7 @@ struct DrawerView: View {
         }
         .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented || model.padLayout { Haptics.select() } }
         // Fold choices of Spaces that stopped syncing go too, once the list is current.
-        .onChange(of: model.directory.spaces.map(\.id), initial: true) { _, ids in
-            if case .upToDate = model.directory.syncStatus { model.folds.prune(keepingSpaces: Set(ids)) }
-        }
+        .onChange(of: model.directory.spaces.map(\.id), initial: true) { model.pruneFoldSpaces() }
     }
 
     /// The paged view writes its previous page back when its pages change or the drawer goes away (a New Tab in
@@ -237,14 +235,7 @@ struct SpacePage: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { Haptics.tap(); await model.directory.refresh() }
-        .onChange(of: model.directory.folders(in: spaceId).map(\.id), initial: true) { _, ids in pruneFolds(ids) }
-    }
-
-    /// Forgets this phone's fold choices for folders deleted elsewhere, once the Space's list is known to be current
-    /// (never from a cache still loading, which would forget them all).
-    private func pruneFolds(_ ids: [String]) {
-        guard case .upToDate = model.directory.syncStatus, model.directory.space(id: spaceId) != nil else { return }
-        model.folds.prune(spaceId: spaceId, keepingFolders: Set(ids))
+        .onChange(of: model.directory.folders(in: spaceId).map(\.id), initial: true) { model.pruneFolds(spaceId: spaceId) }
     }
 
     // MARK: This Phone
@@ -459,55 +450,10 @@ struct SpaceHeader: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var subtitle: String? {
-        guard let space = model.directory.space(id: spaceId) else {
-            return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this \(ThisDevice.noun) only"
-        }
-        return model.directory.place(of: space).title
-    }
+    private var subtitle: String? { model.drawerSubtitle(for: spaceId) }
 
     /// The Space's connection, the desktop's way: a dot (spinner while connecting) and a short label.
-    /// None for a Space with no folder: there is no server to be connected to.
-    private var status: EnvironmentStatus? {
-        model.directory.space(id: spaceId).flatMap { $0.hasNoFolder ? nil : model.directory.status(for: spaceId) }
-    }
-}
-
-enum EnvironmentStatusText {
-    static func short(_ s: EnvironmentStatus) -> String {
-        switch s {
-        case .notShared: "Not available on this phone"
-        case .notConnected: "Not connected"
-        case .requestingAccess: "Waiting for access"
-        case .waitingForServer: "Waiting for this Space's server"
-        case .connecting: "Connecting…"
-        case .connected: "Connected"
-        case .offline: "Offline"
-        case .revoked: "Access removed"
-        case .keyChanged: "Identity changed"
-        case .needsPairing: "Pair again"
-        }
-    }
-
-    /// How a connected phone reaches the server, as the desktop names its routes, with the latency when known
-    /// ("Local network · 4 ms", "Tailscale", "Tunnel · 85 ms"); nil when not connected.
-    static func route(_ s: EnvironmentStatus, link: LinkRoutes? = nil) -> String? {
-        guard case .connected(let kind) = s else { return nil }
-        guard let link, let active = link.active, active.kind == kind else { return kind == .direct ? "Local network" : "Tunnel" }
-        let name = active.kind == .tunnel ? "Tunnel" : RouteText.name(active)
-        return [name, link.latencyMs.map(RouteText.ms)].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// The whole status for VoiceOver ("Connected, local network · 4 ms").
-    static func accessibility(_ s: EnvironmentStatus, link: LinkRoutes? = nil) -> String {
-        [short(s), route(s, link: link)?.lowercased()].compactMap { $0 }.joined(separator: ", ")
-    }
-
-    /// The menu's connect action: "Connect" before the first connection, "Reconnect" after.
-    static func connectTitle(_ s: EnvironmentStatus) -> String {
-        if case .notConnected = s { return "Connect" }
-        return "Reconnect"
-    }
+    private var status: EnvironmentStatus? { model.drawerStatus(for: spaceId) }
 }
 
 /// The Space's ⋯ menu: quick actions only. Where the Space runs, its connection and who may open it live in Space
@@ -530,14 +476,8 @@ struct SpaceMenu: View {
                 if model.spaceHasNotes(spaceId) {
                     Button("Notes", systemImage: ToolKind.notes.symbol) { model.openNotes(in: spaceId) }
                 }
-                if let title = connectTitle {
-                    Button(title, systemImage: "arrow.clockwise") {
-                        Task {
-                            await model.directory.reconnectAll()
-                            // A Space never connected has no link to re-probe yet: open one.
-                            _ = try? await model.directory.session(for: spaceId)
-                        }
-                    }
+                if let title = model.drawerConnectTitle(for: spaceId) {
+                    Button(title, systemImage: "arrow.clockwise") { model.reconnect(spaceId: spaceId) }
                 }
             }
             Section {
@@ -555,10 +495,7 @@ struct SpaceMenu: View {
             }
             if spaceId == AppModel.phoneSpaceId, model.phone.tabs.contains(where: { !$0.pinned }) {
                 Section {
-                    Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) {
-                        model.phone.closeAllTabs()
-                        if case .web(.phone(let id)) = model.route, !model.exists(.phone(id)) { model.goHome() }
-                    }
+                    Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) { model.closeAllPhoneTabs() }
                 }
             }
             Section {
@@ -576,16 +513,6 @@ struct SpaceMenu: View {
         }
         .modifier(SpaceMenuStyle(flat: model.padLayout))
         .accessibilityLabel("\(model.name(for: spaceId)) options")
-    }
-
-    /// "Connect" / "Reconnect" while the Space's server isn't connected (Space Settings always has it).
-    private var connectTitle: String? {
-        guard let space = model.directory.space(id: spaceId), space.hasServer else { return nil }
-        let status = model.directory.status(for: spaceId)
-        switch status {
-        case .connected, .connecting, .notShared, .requestingAccess, .waitingForServer: return nil
-        default: return EnvironmentStatusText.connectTitle(status)
-        }
     }
 
     /// Only while there's something to do (signed in: the account lives in Settings).
@@ -693,7 +620,7 @@ private struct SyncedTabRow: View {
                 TabGlyph(tab: tab)
             } trailing: {
                 if tab.toolKind == nil { closeButton { model.close(.synced(tab.id)) } }
-                else if tab.isPhoneOnly || tab.toolKind?.hasMobileView != false { closeButton { closeTool() } }
+                else if model.drawerCanClose(tab) { closeButton { model.closeSyncedTool(tab) } }
                 else {
                     Image(systemName: "desktopcomputer").font(.caption).foregroundStyle(.tertiary)
                 }
@@ -705,27 +632,9 @@ private struct SyncedTabRow: View {
         .accessibilityHint(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun), not synced" : "")
     }
 
-    private func closeTool() {
-        closeSyncedTool(tab, in: model)
-    }
+    private var isSelected: Bool { model.isShowing(tabId: tab.id) }
 
-    private var isSelected: Bool {
-        model.route == .web(.synced(tab.id)) || model.route == .tool(tabId: tab.id)
-    }
-
-    private var subtitle: String? {
-        if let url = tab.webURL, HostLocalURL.isHostLocal(url) { return URLInput.display(url) }
-        // Phone-only tool tabs sit with the synced ones: say so, or a phone Terminal reads as a duplicate of the Mac's.
-        if tab.isPhoneOnly { return "Opened on this \(ThisDevice.noun)" }
-        return nil
-    }
-}
-
-/// A tool tab: a synced one closes on every device, like a web tab; one kept on the phone closes here only.
-@MainActor private func closeSyncedTool(_ tab: SyncedTab, in model: AppModel) {
-    let showing = model.route == .tool(tabId: tab.id)
-    model.close(.synced(tab.id))
-    if showing { model.goHome() }
+    private var subtitle: String? { model.drawerSubtitle(of: tab) }
 }
 
 /// A synced tab's long-press menu: on its sidebar row, and on the title strip of the iPad pane showing it.
@@ -741,7 +650,7 @@ struct SyncedTabMenu: View {
             EverywhereToggle(tab: tab)
             Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
         } else {
-            Button("Close Tab", systemImage: "xmark", role: .destructive) { closeSyncedTool(tab, in: model) }
+            Button("Close Tab", systemImage: "xmark", role: .destructive) { model.closeSyncedTool(tab) }
         }
     }
 }
@@ -755,9 +664,8 @@ private struct SplitRow: View {
 
     var body: some View {
         Button { isPresented = true } label: {
-            RowChrome(title: leaves.map(model.shownTitle).joined(separator: " · "), selected: leaves.contains { leaf in
-                model.route == .web(.synced(leaf.id)) || model.route == .tool(tabId: leaf.id)
-            }) {
+            RowChrome(title: leaves.map(model.shownTitle).joined(separator: " · "),
+                      selected: leaves.contains { model.isShowing(tabId: $0.id) }) {
                 Image(systemName: layoutIsVertical ? "rectangle.split.1x2" : "rectangle.split.2x1")
                     .font(.system(size: 15, weight: .medium))
             } trailing: {
@@ -978,12 +886,8 @@ struct SpaceSelector: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
-    /// The slide in progress (nil before it moved far enough sideways, or for a drag that went up or down instead).
-    @State private var slide: SpaceScrub?
-    /// This drag went up or down first: it never becomes a slide.
-    @State private var notASlide = false
-    /// When the last slide ended: the lift that ends a slide over another chip isn't a tap on it.
-    @State private var slideEndedAt = Date.distantPast
+    /// The slide in progress, and whether a lift now is a tap.
+    @State private var gesture = SpaceScrubGesture()
 
     var body: some View {
         if model.padLayout { padRow } else { phoneRow }
@@ -1068,39 +972,21 @@ struct SpaceSelector: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    /// Sideways travel picks the Space linearly from the one selected when the slide started (swipe left = next).
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .local)
             .onChanged { v in
-                let dx = v.translation.width, dy = v.translation.height
-                if slide == nil {
-                    guard !notASlide else { return }
-                    if SpaceScrub.begins(dx: dx, dy: dy) {
-                        slide = SpaceScrub(start: model.spaceIds.firstIndex(of: model.selectedSpaceId) ?? 0, count: model.spaceIds.count)
-                    } else {
-                        if abs(dy) >= SpaceScrub.startDistance { notASlide = true }
-                        return
-                    }
-                }
-                guard let slide else { return }
-                let ids = model.spaceIds
-                // Like paging: swiping left (content moves left) brings in the next Space on the right.
-                let i = slide.index(forTravel: -dx)
-                guard ids.indices.contains(i), ids[i] != model.selectedSpaceId else { return }
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = ids[i] }
+                guard let id = gesture.changed(dx: v.translation.width, dy: v.translation.height,
+                                               ids: model.spaceIds, selected: model.selectedSpaceId) else { return }
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = id }
             }
-            .onEnded { _ in
-                if slide != nil { slideEndedAt = .now }
-                slide = nil
-                notASlide = false
-            }
+            .onEnded { _ in gesture.ended() }
     }
 
     private func item(_ id: String) -> some View {
         let selected = id == model.selectedSpaceId
         let theme = model.theme(for: id)
         return Button {
-            guard slide == nil, Date.now.timeIntervalSince(slideEndedAt) > 0.3 else { return }
+            guard gesture.allowsTap else { return }
             withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
         } label: {
             HStack(spacing: 6) {

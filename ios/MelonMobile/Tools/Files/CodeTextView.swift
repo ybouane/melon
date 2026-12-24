@@ -253,14 +253,9 @@ final class CodeTextView: UITextView {
         return bar
     }
 
-    /// The file's own indent: a tab if it indents with tabs, else four spaces (two when it mostly uses two).
     private func insertIndent() {
         let sample = (textStorage.string as NSString).substring(with: NSRange(location: 0, length: min(textStorage.length, 20_000)))
-        var tabs = 0, two = 0, four = 0
-        for line in sample.split(separator: "\n", omittingEmptySubsequences: true).prefix(400) {
-            if line.hasPrefix("\t") { tabs += 1 } else if line.hasPrefix("    ") { four += 1 } else if line.hasPrefix("  ") { two += 1 }
-        }
-        insertText(tabs > two + four ? "\t" : (two > four ? "  " : "    "))
+        insertText(CodeStyle.indent(for: sample))
     }
 }
 

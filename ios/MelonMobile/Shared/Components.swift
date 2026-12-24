@@ -59,9 +59,7 @@ struct TabGlyph: View {
 
     /// The session this agent tab shows (the one started here, else the desktop's).
     private var badge: AgentBadge {
-        guard tab.toolKind == .agents, let model,
-              let run = AgentTabRuns.run(for: tab.id) ?? tab.content.agentRunId else { return AgentBadge() }
-        return model.agentActivity.badge(forThread: run)
+        model?.agentBadge(of: tab) ?? AgentBadge()
     }
 }
 

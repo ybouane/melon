@@ -28,58 +28,6 @@ struct ConnectionStatusLabel: View {
     }
 }
 
-/// Routes in words: what each way of reaching a server is called, and the live one as a sentence.
-enum RouteText {
-    /// "Local network", "Tailscale", "IPv6", "Router port", "Cloudflare tunnel".
-    static func name(_ r: MelonKit.Route) -> String {
-        switch r.effectiveVia {
-        case .lan: "Local network"
-        case .tailnet: "Tailscale"
-        case .ipv6: "IPv6"
-        case .mapped: "Router port"
-        case nil: "Cloudflare tunnel"
-        }
-    }
-
-    static func symbol(_ r: MelonKit.Route) -> String {
-        switch r.effectiveVia {
-        case .lan: "wifi"
-        case .tailnet: "point.3.connected.trianglepath.dotted"
-        case .ipv6, .mapped: "network"
-        case nil: "globe"
-        }
-    }
-
-    static func ms(_ ms: Int) -> String { ms < 1 ? "<1 ms" : "\(ms) ms" }
-
-    /// "Connected directly · Local network · 4 ms" / "Through the Cloudflare tunnel · 85 ms"; nil when not connected.
-    static func summary(_ link: LinkRoutes?) -> String? {
-        guard let link, let active = link.active else { return nil }
-        let how = active.kind == .tunnel ? "Through the Cloudflare tunnel" : "Connected directly · \(name(active))"
-        return [how, link.latencyMs.map(ms)].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// One route's last check: "In use · 4 ms", "Reachable · 12 ms", "No answer", "Not checked".
-    static func state(_ e: LinkRoutes.Entry, link: LinkRoutes) -> String {
-        switch e.state {
-        case .active: ["In use", link.latencyMs.map(ms)].compactMap { $0 }.joined(separator: " · ")
-        case .reachable(let t): "Reachable · \(ms(t))"
-        case .unreachable(let why): why
-        case .notChecked: "Not checked"
-        }
-    }
-
-    /// Where an address came from.
-    static func source(_ r: MelonKit.Route) -> String {
-        switch r.source {
-        case .pairing: "from the pairing code"
-        case .lease: "announced by the server"
-        case .manual: "added on this phone"
-        case .bonjour: "found on this network"
-        }
-    }
-}
-
 /// The dot alone (or the spinner while connecting).
 struct ConnectionDot: View {
     var status: EnvironmentStatus
@@ -109,8 +57,4 @@ struct ConnectionDot: View {
         case .notConnected, .notShared: nil
         }
     }
-}
-
-extension EnvironmentStatus {
-    var isConnected: Bool { if case .connected = self { true } else { false } }
 }

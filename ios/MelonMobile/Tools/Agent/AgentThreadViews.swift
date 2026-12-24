@@ -5,24 +5,6 @@ import MelonKit
 // `AgentTimelineRow`s: work groups with their steps, live command output, subagents, tasks, plans, the Working row with
 // its clock, banners with the handoff actions, the subagent bar and the queue.
 
-/// Epoch milliseconds now (the Core's clock unit).
-func nowMs() -> Double { Date().timeIntervalSince1970 * 1000 }
-
-extension AgentPresentation.Icon {
-    var symbol: String {
-        switch self {
-        case .file: "doc.text"
-        case .edit: "pencil"
-        case .terminal: "terminal"
-        case .search: "magnifyingglass"
-        case .globe: "globe"
-        case .agent: "person.2"
-        case .list: "checklist"
-        case .tool: "wrench.and.screwdriver"
-        }
-    }
-}
-
 /// "12s", ticking once a second (no re-render of anything else).
 struct ElapsedText: View {
     var since: Double
@@ -110,36 +92,25 @@ struct AgentRowView: View, Equatable {
             TodoCard(steps: item.payload.steps, explanation: item.payload.explanation)
         case let .plan(item, request):
             let rid = request?.requestId ?? item.payload.requestId
-            PlanCard(plan: request?.plan ?? item.payload.text ?? item.payload["plan"]?.string ?? AgentPresentation.previewArgs(item.payload.input),
+            PlanCard(plan: AgentRowText.plan(item, request),
                      pending: rid != nil && AgentConversationModel.pending(request)) { build, askFirst, feedback in
                 if let rid { Task { await model.reviewPlan(rid, build: build, askFirst: askFirst, feedback: feedback) } }
             }
         case let .approval(item, request):
-            let rid = request?.requestId ?? item.payload.requestId ?? item.itemId
-            let tool = request?.tool ?? item.payload.tool ?? "A tool"
-            let args = request?.args ?? item.payload.input
-            let d = AgentPresentation.describeTool(tool, args)
-            ApprovalCard(tool: tool, summary: d.target.isEmpty ? AgentPresentation.previewArgs(args) : d.target,
-                         reason: request?.reason ?? item.payload.text, pending: AgentConversationModel.pending(request)) { allow in
+            let a = AgentRowText.approval(item, request)
+            ApprovalCard(tool: a.tool, summary: a.summary, reason: a.reason, pending: AgentConversationModel.pending(request)) { allow in
                 if allow { Haptics.success() } else { Haptics.tap() }
-                Task { await model.decide(rid, allow: allow) }
+                Task { await model.decide(a.requestId, allow: allow) }
             }
         case let .question(item, request):
-            let rid = request?.requestId ?? item.payload.requestId ?? item.itemId
-            let prompts = (request?.questions.isEmpty == false ? request!.questions : item.payload.questions)
-            QuestionCard(questions: prompts.isEmpty
-                            ? [.init(id: rid, header: nil, text: item.payload.text ?? "The agent has a question.", options: [], multiSelect: false, allowOther: true)]
-                            : prompts.map { q in .init(id: q.id, header: q.header, text: q.question, options: q.options.map { .init(label: $0.label, description: $0.description) },
-                                                       multiSelect: q.multiSelect, allowOther: q.allowOther || q.options.isEmpty) },
-                         pending: AgentConversationModel.pending(request) && (request != nil || item.status == "pending"),
-                         answers: request?.answers ?? item.payload.answers,
-                         skipped: request?.skipped ?? ["declined", "failed"].contains(item.status)) { answers in
-                Task { await model.answer(rid, answers: answers) }
+            let q = AgentRowText.questions(item, request)
+            QuestionCard(questions: q.questions, pending: q.pending, answers: q.answers, skipped: q.skipped) { answers in
+                Task { await model.answer(q.requestId, answers: answers) }
             }
         case let .divider(item, text):
-            DividerRow(text: text, symbol: DividerRow.symbol(item.payload.divider))
+            DividerRow(text: text, symbol: AgentRowText.dividerSymbol(item.payload.divider))
         case .notice(let item):
-            Label(item.payload.failureMessage ?? item.payload.text ?? "Something went wrong.", systemImage: "exclamationmark.triangle.fill")
+            Label(AgentRowText.notice(item), systemImage: "exclamationmark.triangle.fill")
                 .font(.callout).foregroundStyle(.red)
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.red.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
@@ -166,7 +137,7 @@ struct AgentRowView: View, Equatable {
         case let .earlier(_, items):
             EarlierAttempt(items: items, cwd: cwd, model: model, openOutput: openOutput)
         case let .external(_, label, count):
-            DividerRow(text: count > 0 ? "\(count) message\(count == 1 ? "" : "s") added in \(label)" : "Continued in \(label)", symbol: "rectangle.portrait.and.arrow.right")
+            DividerRow(text: AgentRowText.externalRow(label: label, count: count), symbol: "rectangle.portrait.and.arrow.right")
         }
     }
 }
@@ -186,8 +157,7 @@ struct SteerBubble: View {
             Spacer(minLength: 64)
             VStack(alignment: .trailing, spacing: 4) {
                 if first {
-                    Label(status == "sent" ? "Steering…" : status == "unread" ? "Sent as the next message" : "Steered",
-                          systemImage: "arrow.up.forward.circle")
+                    Label(AgentRowText.steerLabel(status), systemImage: "arrow.up.forward.circle")
                         .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                 }
                 if !text.isEmpty {
@@ -221,8 +191,8 @@ private struct UserBubble: View {
         HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
-                if let badge {
-                    Label(badge.0, systemImage: badge.1).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                if let badge = AgentRowText.userBadge(turn) {
+                    Label(badge.text, systemImage: badge.symbol).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                 }
                 if !text.isEmpty {
                     Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
@@ -232,8 +202,7 @@ private struct UserBubble: View {
                 }
                 if !pictures.isEmpty { AgentImageStrip(refs: pictures, model: model, cwd: cwd, height: 150, trailing: true) }
                 ForEach(files.filter { !($0.image && AgentImageRef.drawable($0.path)) }, id: \.path) { f in
-                    Label((f.path as NSString).lastPathComponent.replacingOccurrences(of: #"^\d+-"#, with: "", options: .regularExpression),
-                          systemImage: f.image ? "photo" : "doc")
+                    Label(EntryHelpers.attachmentName(f.path), systemImage: f.image ? "photo" : "doc")
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.quaternary.opacity(0.5), in: .capsule)
@@ -242,7 +211,7 @@ private struct UserBubble: View {
                     HStack(spacing: 6) {
                         Image(systemName: s.status == "unread" ? "arrow.turn.down.right" : "arrow.up.forward.circle")
                         Text(s.text).lineLimit(2)
-                        Text(s.status == "delivered" ? "Steered" : s.status == "unread" ? "Delivered as the next message" : "Sending…")
+                        Text(AgentRowText.steerChipLabel(s.status))
                             .foregroundStyle(.tertiary)
                     }
                     .font(.caption).foregroundStyle(.secondary)
@@ -253,15 +222,6 @@ private struct UserBubble: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("You: \(text)\(files.isEmpty ? "" : ", \(files.count) attached")")
-    }
-
-    private var badge: (String, String)? {
-        switch turn.origin {
-        case "external": ("From \(turn.externalLabel ?? "another app")", "rectangle.portrait.and.arrow.right")
-        case "mcp": ("From another agent", "point.3.connected.trianglepath.dotted")
-        case "continuation": ("Continued after a restart", "arrow.clockwise")
-        default: nil
-        }
     }
 }
 
@@ -348,26 +308,13 @@ private struct WorkGroupView: View {
                 .transition(.opacity)
             } else if !live {
                 // Folded, it still shows the images its steps looked at or made (a screenshot read, a chart written).
-                let refs = Self.images(items)
+                let refs = AgentStepFormat.images(items)
                 if !refs.isEmpty { AgentImageStrip(refs: refs, model: model, cwd: cwd, height: 96).padding(.leading, 26) }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 14, style: .continuous))
-    }
-}
-
-extension WorkGroupView {
-    static func images(_ items: [AgentThreadItem]) -> [AgentImageRef] {
-        var out: [AgentImageRef] = []
-        for it in items where it.status != "running" && it.status != "pending" {
-            // A step's own images (a Read of a picture returns it) stand for the file it read: the path only when it has none.
-            let own = it.payload.images
-            for r in own where !out.contains(r) && (r.path.map(AgentImageRef.drawable) ?? true) { out.append(r) }
-            if own.isEmpty, let r = AgentImageRef.ofStep(type: it.type, path: it.payload.path), !out.contains(r) { out.append(r) }
-        }
-        return Array(out.suffix(8))
     }
 }
 
@@ -384,16 +331,16 @@ private struct StepRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: tap) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: icon(d)).foregroundStyle(item.status == "failed" ? .red : .secondary).frame(width: 18)
+                    Image(systemName: AgentStepFormat.symbol(item, d)).foregroundStyle(item.status == "failed" ? .red : .secondary).frame(width: 18)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(item.isActive && item.type != "reasoning" ? d.present : verb(d)).font(.callout)
+                            Text(AgentStepFormat.title(item, d)).font(.callout)
                             if !d.target.isEmpty {
                                 Text(d.target).font(d.mono ? .caption.monospaced() : .callout).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.middle)
                             }
                         }
-                        if let sub = subtitle { Text(sub).font(.caption).foregroundStyle(.tertiary).lineLimit(2) }
+                        if let sub = AgentStepFormat.subtitle(item) { Text(sub).font(.caption).foregroundStyle(.tertiary).lineLimit(2) }
                     }
                     Spacer(minLength: 4)
                     if let add = d.add, let del = d.del, add + del > 0 {
@@ -406,46 +353,12 @@ private struct StepRow: View {
             }
             .buttonStyle(.plain)
             if !item.isActive {
-                let refs = WorkGroupView.images([item])
+                let refs = AgentStepFormat.images([item])
                 if !refs.isEmpty { AgentImageStrip(refs: refs, model: model, cwd: cwd, height: 120).padding(.leading, 26) }
             }
             if open { detail.padding(.leading, 26) }
         }
         .padding(.vertical, 4)
-    }
-
-    private func verb(_ d: AgentPresentation.ItemDescription) -> String {
-        item.type == "reasoning" ? (item.isActive ? "Thinking" : "Thought") : d.verb
-    }
-
-    private func icon(_ d: AgentPresentation.ItemDescription) -> String {
-        switch item.type {
-        case "reasoning": "brain"
-        case "hook": "link"
-        case "background_task": "gearshape.2"
-        case "image": "photo"
-        default: item.status == "failed" ? "xmark.circle" : d.icon.symbol
-        }
-    }
-
-    private var subtitle: String? {
-        let p = item.payload
-        switch item.type {
-        case "subagent", "background_task":
-            let parts = [p.summary ?? p.lastTool.map { "Last: \($0)" }, p.toolUses.map { "\($0) tool\($0 == 1 ? "" : "s")" },
-                         p.tokens.map { "\(AgentStepFormat.tokens($0)) tokens" }].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        case "command_execution":
-            if item.isActive { return nil }
-            var parts: [String] = []
-            if let c = p.exitCode { parts.append(c == 0 ? "Exit 0" : "Exit \(c)") }
-            if let ms = p.durationMs { parts.append(AgentPresentation.formatElapsed(ms)) }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
-        case "system_notice":
-            return nil
-        default:
-            return nil
-        }
     }
 
     @ViewBuilder private var trailing: some View {
@@ -490,10 +403,6 @@ private struct StepRow: View {
             else { Text(item.isActive ? "Running…" : "No output").font(.caption).foregroundStyle(.secondary) }
         }
     }
-}
-
-enum AgentStepFormat {
-    static func tokens(_ n: Int) -> String { n >= 1000 ? String(format: n >= 10_000 ? "%.0fk" : "%.1fk", Double(n) / 1000) : "\(n)" }
 }
 
 private struct OutputPreview: View {
@@ -586,16 +495,6 @@ private struct DividerRow: View {
     var text: String
     var symbol: String
 
-    static func symbol(_ kind: String?) -> String {
-        switch kind {
-        case "external": "rectangle.portrait.and.arrow.right"
-        case "restart": "arrow.clockwise"
-        case "release": "terminal"
-        case "fork": "arrow.triangle.branch"
-        case "import": "square.and.arrow.down"
-        default: "arrow.triangle.2.circlepath"
-        }
-    }
     var body: some View {
         HStack(spacing: 8) {
             Rectangle().fill(.quaternary).frame(minWidth: 12, maxHeight: 1)
@@ -656,7 +555,7 @@ private struct FilesRow: View {
                 if let diff, !diff.isEmpty {
                     // Its own box: as tall as the diff up to 360pt, scrolling both ways inside and clipped, so a long
                     // diff never spills over the file list or the rest of the conversation. A very long one is cut.
-                    let all = DiffLines.parse(diff).filter { $0.kind != "meta" || $0.content.hasPrefix("+++") }
+                    let all = UnifiedPatch.shown(diff)
                     let shown = Array(all.prefix(Self.maxLines))
                     ScrollView([.horizontal, .vertical]) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -772,7 +671,7 @@ struct AgentBannerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if banner.busy { ProgressView().controlSize(.mini) } else { Image(systemName: symbol).foregroundStyle(tint) }
+                if banner.busy { ProgressView().controlSize(.mini) } else { Image(systemName: AgentRowText.bannerSymbol(banner.tone)).foregroundStyle(tint) }
                 Text(banner.title).font(.subheadline.weight(.semibold)).lineLimit(2)
             }
             if let d = banner.detail {
@@ -803,15 +702,6 @@ struct AgentBannerView: View {
         case .warn: .orange
         case .danger: .red
         case .info: .secondary
-        }
-    }
-
-    private var symbol: String {
-        switch banner.tone {
-        case .accent: "rectangle.portrait.and.arrow.right"
-        case .warn: "exclamationmark.triangle.fill"
-        case .danger: "xmark.octagon.fill"
-        case .info: "info.circle"
         }
     }
 }
@@ -968,28 +858,30 @@ struct AgentStatusLine: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if let line = model.nowLine, line.tone == .needs {
+            switch model.statusLine {
+            case .needs(let text):
                 Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                Text(line.text).lineLimit(1)
-            } else if let turn = model.activeTurn {
+                Text(text).lineLimit(1)
+            case let .working(since, hint):
                 WorkingDot()
-                let hint = model.status.phaseHint
-                if let since = turn.startedAt ?? turn.requestedAt {
+                if let since {
                     ElapsedText(since: since, prefix: "Working for ", suffix: hint.map { " · \($0)" } ?? "").lineLimit(1)
                 } else {
                     Text("Working" + (hint.map { " · \($0)" } ?? "")).lineLimit(1)
                 }
-            } else if let bg = model.background {
+            case .background(let bg):
                 BackgroundWaitLine(background: bg)
-            } else if let line = model.nowLine {
-                Image(systemName: line.tone == .external ? "rectangle.portrait.and.arrow.right" : "gearshape.2").foregroundStyle(Color.accentColor)
-                Text(line.text).lineLimit(1)
-            } else if let last = model.status.lastTurn, last.status == "interrupted" || last.status == "failed" {
-                Image(systemName: last.status == "failed" ? "exclamationmark.triangle.fill" : "stop.circle").foregroundStyle(last.status == "failed" ? .red : .secondary)
-                Text(last.failure ?? (last.status == "failed" ? "Stopped with an error" : "Stopped")).lineLimit(1)
-                if model.status.mode == .v2 {
+            case let .now(external, text):
+                Image(systemName: external ? "rectangle.portrait.and.arrow.right" : "gearshape.2").foregroundStyle(Color.accentColor)
+                Text(text).lineLimit(1)
+            case let .ended(text, failed, canContinue):
+                Image(systemName: failed ? "exclamationmark.triangle.fill" : "stop.circle").foregroundStyle(failed ? .red : .secondary)
+                Text(text).lineLimit(1)
+                if canContinue {
                     Button("Continue") { Task { await model.continueTurn() } }.font(.caption.weight(.semibold)).buttonStyle(.borderless)
                 }
+            case .none:
+                EmptyView()
             }
         }
         .font(.caption.weight(.medium))
@@ -1088,90 +980,27 @@ struct CommandOutputSheet: View {
     }
 }
 
-/// SGR colors and weights from terminal output as an AttributedString; other escape sequences are dropped, and a
-/// carriage return rewrites its line (progress bars).
+/// Terminal output (AnsiParser.swift) as an AttributedString.
 enum AnsiText {
     static func attributed(_ s: String) -> AttributedString {
         var out = AttributedString()
-        var fg: Color?
-        var bold = false, dim = false, italic = false, underline = false
         let palette: [Color] = [.primary, .red, .green, .orange, .blue, .purple, .cyan, .secondary]
-        func append(_ t: String) {
-            guard !t.isEmpty else { return }
-            var a = AttributedString(t)
-            if let fg { a.foregroundColor = fg } else if dim { a.foregroundColor = .secondary }
-            if bold || italic {
+        for span in AnsiParser.spans(s) {
+            var a = AttributedString(span.text)
+            switch span.color {
+            case .basic(let n): a.foregroundColor = palette[n]
+            case .rgb(let r, let g, let b): a.foregroundColor = Color(red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
+            case nil: if span.dim { a.foregroundColor = .secondary }
+            }
+            if span.bold || span.italic {
                 var font = Font.system(.caption, design: .monospaced)
-                if bold { font = font.bold() }
-                if italic { font = font.italic() }
+                if span.bold { font = font.bold() }
+                if span.italic { font = font.italic() }
                 a.font = font
             }
-            if underline { a.underlineStyle = .single }
+            if span.underline { a.underlineStyle = .single }
             out += a
         }
-        // Carriage returns: keep what follows the last one on each line.
-        let lines = s.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
-            .map { l in l.split(separator: "\r", omittingEmptySubsequences: false).last.map(String.init) ?? "" }
-        let text = lines.joined(separator: "\n")
-        var buf = ""
-        var i = text.unicodeScalars.startIndex
-        let scalars = text.unicodeScalars
-        while i < scalars.endIndex {
-            let c = scalars[i]
-            if c == "\u{1B}" {
-                let next = scalars.index(after: i)
-                if next < scalars.endIndex, scalars[next] == "[" {
-                    // CSI: parameters, then a final byte.
-                    var j = scalars.index(after: next)
-                    var params = ""
-                    while j < scalars.endIndex, !(0x40...0x7E).contains(scalars[j].value) { params.unicodeScalars.append(scalars[j]); j = scalars.index(after: j) }
-                    if j < scalars.endIndex, scalars[j] == "m" {
-                        append(buf); buf = ""
-                        var codes = params.split(separator: ";").map { Int($0) ?? 0 }
-                        if codes.isEmpty { codes = [0] }
-                        var k = 0
-                        while k < codes.count {
-                            let n = codes[k]
-                            switch n {
-                            case 0: fg = nil; bold = false; dim = false; italic = false; underline = false
-                            case 1: bold = true
-                            case 2: dim = true
-                            case 3: italic = true
-                            case 4: underline = true
-                            case 22: bold = false; dim = false
-                            case 23: italic = false
-                            case 24: underline = false
-                            case 30...37: fg = palette[n - 30]
-                            case 90...97: fg = palette[n - 90]
-                            case 39: fg = nil
-                            case 38:
-                                // 38;5;n or 38;2;r;g;b: approximate with the nearest basic color.
-                                if k + 1 < codes.count, codes[k + 1] == 5, k + 2 < codes.count { fg = palette[codes[k + 2] % 8]; k += 2 }
-                                else if k + 1 < codes.count, codes[k + 1] == 2, k + 4 < codes.count {
-                                    fg = Color(red: Double(codes[k + 2]) / 255, green: Double(codes[k + 3]) / 255, blue: Double(codes[k + 4]) / 255); k += 4
-                                }
-                            default: break
-                            }
-                            k += 1
-                        }
-                    }
-                    i = j < scalars.endIndex ? scalars.index(after: j) : j
-                    continue
-                } else if next < scalars.endIndex, scalars[next] == "]" {
-                    // OSC: up to BEL or ESC \.
-                    var j = scalars.index(after: next)
-                    while j < scalars.endIndex, scalars[j] != "\u{07}", scalars[j] != "\u{1B}" { j = scalars.index(after: j) }
-                    if j < scalars.endIndex, scalars[j] == "\u{1B}" { j = scalars.index(after: j) }
-                    i = j < scalars.endIndex ? scalars.index(after: j) : j
-                    continue
-                }
-                i = next < scalars.endIndex ? scalars.index(after: next) : next
-                continue
-            }
-            buf.unicodeScalars.append(c)
-            i = scalars.index(after: i)
-        }
-        append(buf)
         return out
     }
 }

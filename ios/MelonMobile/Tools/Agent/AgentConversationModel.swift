@@ -194,6 +194,33 @@ final class AgentConversationModel {
         return "Reply to the agent"
     }
 
+    /// The line over the composer: needs you, working with its clock, held elsewhere, or cut short (with Continue).
+    enum StatusLine: Equatable {
+        case needs(String)
+        case working(since: Double?, hint: String?)
+        case background(AgentBackground)
+        case now(external: Bool, String)
+        case ended(String, failed: Bool, canContinue: Bool)
+        case none
+    }
+
+    var statusLine: StatusLine {
+        if let line = nowLine, line.tone == .needs { return .needs(line.text) }
+        if let turn = activeTurn { return .working(since: turn.startedAt ?? turn.requestedAt, hint: status.phaseHint) }
+        if let background { return .background(background) }
+        if let line = nowLine { return .now(external: line.tone == .external, line.text) }
+        if let last = status.lastTurn, last.status == "interrupted" || last.status == "failed" {
+            let failed = last.status == "failed"
+            return .ended(last.failure ?? (failed ? "Stopped with an error" : "Stopped"), failed: failed, canContinue: status.mode == .v2)
+        }
+        return .none
+    }
+
+    /// Hand the session to its CLI (offered while Melon holds it or nobody does).
+    var canContinueInTerminal: Bool {
+        client.supportsHandoff && (thread?.availability?.availability == "melon" || thread?.availability?.availability == "idle")
+    }
+
     func isPending(_ requestId: String) -> Bool { view.requests[requestId].map { $0.status == "pending" } ?? true }
 
     /// Whether a row's request still waits for an answer (from the row itself, so a row's body doesn't read the thread).

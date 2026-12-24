@@ -1,12 +1,19 @@
-import CryptoKit
+import Foundation
 import MelonKit
 import Observation
-import UIKit
-import WebKit
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// Sites' icons, kept on the device per host so a site seen once shows its icon at once, offline and after a relaunch.
 /// They come from the pages themselves as they load (their `<link rel="icon">`), or for a site not opened here yet from
-/// the site itself; never from a third-party favicon service.
+/// the site itself; never from a third-party favicon service. Pictures are decoded by the platform (`normalized`); the
+/// Android app links this file.
 @MainActor @Observable
 final class FaviconStore {
     static let shared = FaviconStore()
@@ -14,7 +21,7 @@ final class FaviconStore {
     /// Goes up whenever an icon is added or dropped: views looking at the store read it again.
     private(set) var revision = 0
 
-    @ObservationIgnored private let memory = NSCache<NSString, UIImage>()
+    @ObservationIgnored let memory = NSCache<NSString, AnyObject>()
     @ObservationIgnored private var saved: [String: Date]
     @ObservationIgnored private var fetching: Set<String> = []
     /// Sites that had no icon to give, or couldn't be reached: not asked again until this passes.
@@ -28,16 +35,16 @@ final class FaviconStore {
 
     private init() {
         // Application Support, not Caches: iOS empties Caches when space runs low, and the icons would be fetched again.
-        var dir = URL.applicationSupportDirectory.appending(path: "Favicons", directoryHint: .isDirectory)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var dir = support.appending(path: "Favicons", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? dir.setResourceValues(values)
+        Self.excludeFromBackup(&dir)
         directory = dir
         var found: [String: Date] = [:]
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for f in files where f.pathExtension == "png" {
-            found[f.deletingPathExtension().lastPathComponent] = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        for name in files where name.hasSuffix(".png") {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: dir.appending(path: name).path)
+            found[String(name.dropLast(4))] = attributes?[.modificationDate] as? Date ?? .distantPast
         }
         saved = found
         let config = URLSessionConfiguration.ephemeral
@@ -49,27 +56,25 @@ final class FaviconStore {
     }
 
     /// The host an address's icon is kept under (nil: not a website this device would show an icon for).
-    private static func host(_ url: URL?) -> String? {
+    static func host(_ url: URL?) -> String? {
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var host = url.host()?.lowercased(), !HostLocalURL.isHostLocal(url) else { return nil }
         if host.hasPrefix("www.") { host.removeFirst(4) }
         return host.isEmpty ? nil : host
     }
 
-    private static func key(_ host: String) -> String {
+    static func key(_ host: String) -> String {
         SHA256.hash(data: Data(host.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
     private func file(_ key: String) -> URL { directory.appending(path: key + ".png") }
 
-    func image(for url: URL?) -> UIImage? {
+    /// Where the icon kept for `url` is, if there is one.
+    func savedFile(for url: URL?) -> (key: String, file: URL)? {
         _ = revision
         guard let host = Self.host(url) else { return nil }
         let key = Self.key(host)
-        if let hit = memory.object(forKey: key as NSString) { return hit }
-        guard saved[key] != nil, let image = UIImage(contentsOfFile: file(key).path) else { return nil }
-        memory.setObject(image, forKey: key as NSString)
-        return image
+        return saved[key] != nil ? (key, file(key)) : nil
     }
 
     /// Fetches the site's icon when there is none yet, or the one kept is old (which keeps showing meanwhile).
@@ -85,26 +90,26 @@ final class FaviconStore {
         }
     }
 
-    /// A page finished loading in a tab (not a private one): its own icon links are the best word on its icon.
-    func learn(from webView: WKWebView) {
-        guard let url = webView.url, let host = Self.host(url) else { return }
+    /// A page finished loading in a tab (not a private one): its own icon links are the best word on its icon. Whether
+    /// they are worth reading (none kept, or the one kept is a day old).
+    func wantsLinks(for url: URL?) -> Bool {
+        guard let host = Self.host(url) else { return false }
+        if let at = saved[Self.key(host)], Date.now.timeIntervalSince(at) < 86400 { return false }
+        return true
+    }
+
+    /// The page's icon links, as [href, rel, sizes, type] rows (Scripts/favicon-links.js).
+    func learn(page url: URL?, links rows: [[String]]) {
+        guard let host = Self.host(url) else { return }
         let key = Self.key(host)
-        if let at = saved[key], Date.now.timeIntervalSince(at) < 86400 { return }
-        let js = """
-        Array.from(document.querySelectorAll('link[rel~="icon" i], link[rel="apple-touch-icon" i], link[rel="apple-touch-icon-precomposed" i]'))
-          .map(l => [l.href, l.rel, l.getAttribute('sizes') || '', l.type || ''])
-        """
-        webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
-            guard let self, let rows = (try? result.get()) as? [[String]] else { return }
-            let links = rows.compactMap { r -> URL? in
-                guard r.count == 4, !r[3].contains("svg") else { return nil }
-                return URL(string: r[0])
-            }
-            guard !links.isEmpty, self.fetching.insert(key).inserted else { return }
-            Task {
-                defer { self.fetching.remove(key) }
-                if let png = await self.first(of: Self.ranked(links)) { self.keep(png, key: key) }
-            }
+        let links = rows.compactMap { r -> URL? in
+            guard r.count == 4, !r[3].contains("svg") else { return nil }
+            return URL(string: r[0])
+        }
+        guard !links.isEmpty, fetching.insert(key).inserted else { return }
+        Task {
+            defer { fetching.remove(key) }
+            if let png = await first(of: Self.ranked(links)) { keep(png, key: key) }
         }
     }
 
@@ -117,14 +122,14 @@ final class FaviconStore {
     }
 
     private func keep(_ png: Data, key: String) {
-        guard let image = UIImage(data: png), (try? png.write(to: file(key), options: .atomic)) != nil else { return }
+        guard (try? png.write(to: file(key), options: .atomic)) != nil else { return }
         saved[key] = .now
         missedUntil[key] = nil
-        memory.setObject(image, forKey: key as NSString)
+        memory.removeObject(forKey: key as NSString)
         revision += 1
     }
 
-    /// Touch icons first (a proper bitmap at a good size), SVGs never (UIKit can't decode them from data).
+    /// Touch icons first (a proper bitmap at a good size), SVGs never (they can't be decoded from data).
     private static func ranked(_ links: [URL]) -> [URL] {
         let usable = links.filter { $0.pathExtension.lowercased() != "svg" }
         let touch = usable.filter { $0.lastPathComponent.lowercased().contains("apple-touch") }
@@ -177,12 +182,7 @@ final class FaviconStore {
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             data = d
         }
-        guard data.count < Self.maxBytes, let image = UIImage(data: data), image.size.width > 0, image.size.height > 0 else { return nil }
-        let side = min(128, max(image.size.width, image.size.height) * image.scale)
-        let k = side / max(image.size.width, image.size.height)
-        let size = CGSize(width: image.size.width * k, height: image.size.height * k)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).pngData { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard data.count < Self.maxBytes else { return nil }
+        return Self.normalized(data)
     }
 }

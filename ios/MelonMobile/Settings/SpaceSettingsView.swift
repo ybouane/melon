@@ -35,9 +35,9 @@ struct SpaceSettingsView: View {
 
             Section {
                 LabeledContent {
-                    Text(locationKindTitle(space, place: place)).foregroundStyle(.secondary)
+                    Text(SpaceSettingsText.kindTitle(space, place: place)).foregroundStyle(.secondary)
                 } label: {
-                    Label("Kind", systemImage: locationSymbol(space, place: place))
+                    Label("Kind", systemImage: SpaceSettingsText.kindSymbol(space, place: place))
                 }
                 // No folder: it runs on no particular device (each computer opens its tools itself).
                 if !space.hasNoFolder {
@@ -76,13 +76,7 @@ struct SpaceSettingsView: View {
             } header: {
                 Text("Location")
             } footer: {
-                if space.hasNoFolder {
-                    Text("This Space has no project folder, so it doesn't belong to any one device. Its tabs sync everywhere. Terminals, agents and files are available in Melon on your computers, where each opens them in its own home folder.")
-                } else if !hasServer {
-                    Text("This Space has no folder or server: its web tabs sync, but it has no terminals, agents or files.")
-                } else {
-                    Text("Change where it runs from the Space's settings in Melon on any of your Macs.")
-                }
+                Text(SpaceSettingsText.locationFooter(space))
             }
 
             if hasServer {
@@ -107,7 +101,7 @@ struct SpaceSettingsView: View {
                             Label(EnvironmentStatusText.connectTitle(status), systemImage: "arrow.clockwise")
                         }
                     }
-                    if let server = pairedServer(space) {
+                    if let server = SpaceSettingsText.pairedServer(space, model: model) {
                         NavigationLink { ServerDetailView(serverId: server.id) } label: {
                             Label("Server Details", systemImage: "info.circle")
                         }
@@ -115,7 +109,7 @@ struct SpaceSettingsView: View {
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text(connectionFooter(status, place: place, link: link))
+                    Text(SpaceSettingsText.connectionFooter(status, place: place, link: link))
                 }
             }
 
@@ -130,11 +124,7 @@ struct SpaceSettingsView: View {
                 } header: {
                     Text("Access")
                 } footer: {
-                    Text(space.availableOnAllDevices
-                         ? "Any device signed in to your Melon account can open this Space's terminals, agents and files. Turning this off signs out the devices that were let in this way."
-                         : space.environment == .local
-                         ? "Only the computer this Space runs on can share its folder: turn this on there, in the Space's settings."
-                         : "Only devices given access to this Space can open its terminals, agents and files.")
+                    Text(SpaceSettingsText.accessFooter(space))
                 }
             }
 
@@ -143,7 +133,7 @@ struct SpaceSettingsView: View {
                     Label("No longer synced — kept as a copy", systemImage: "link.badge.plus")
                 } else {
                     LabeledContent {
-                        Text(syncSummary).foregroundStyle(.secondary)
+                        Text(SettingsText.spaceSync(model.directory.syncStatus)).foregroundStyle(.secondary)
                     } label: {
                         Label("Synced", systemImage: "arrow.triangle.2.circlepath")
                     }
@@ -151,11 +141,7 @@ struct SpaceSettingsView: View {
             } header: {
                 Text("Sync")
             } footer: {
-                Text(space.isDetached
-                     ? "Its owner stopped syncing this Space and kept the copies. This one no longer updates."
-                     : space.hasNoFolder
-                     ? "To stop syncing this Space, turn on Don't Sync This Space in its settings in Melon on one of your computers."
-                     : "To stop syncing this Space, turn on Don't Sync This Space in its settings on \(owner ?? "the computer that owns it").")
+                Text(SpaceSettingsText.syncFooter(space, owner: owner))
             }
         }
     }
@@ -181,22 +167,8 @@ struct SpaceSettingsView: View {
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
         } footer: {
-            Text(space.hasNoFolder
-                 ? "The name, icon and color are set in Melon on any of your computers."
-                 : "The name, icon and color are set on \(owner ?? "the computer that owns this Space").")
+            Text(SpaceSettingsText.identityFooter(space, owner: owner))
         }
-    }
-
-    /// The three kinds of place, as the Mac's Space editor names them.
-    private func locationKindTitle(_ space: SyncedSpace, place: SpacePlace) -> String {
-        if !space.hasServer { return "No project folder" }
-        if place.isServer { return "Remote server (SSH)" }
-        return "Folder on a device running Melon"
-    }
-
-    private func locationSymbol(_ space: SyncedSpace, place: SpacePlace) -> String {
-        if !space.hasServer { return "square.dashed" }
-        return place.isServer ? "server.rack" : "laptopcomputer"
     }
 
     private func statusDot(_ s: EnvironmentStatus) -> Color {
@@ -205,43 +177,6 @@ struct SpaceSettingsView: View {
         case .offline, .revoked, .keyChanged: .red
         case .connecting, .requestingAccess, .waitingForServer: .orange
         default: .secondary
-        }
-    }
-
-    private func pairedServer(_ space: SyncedSpace) -> PairedServer? {
-        let servers = ServerList.servers(model)
-        if let id = space.serverId { return servers.first { $0.id == id } }
-        // A record that doesn't name its server yet: the paired server that lists this Space.
-        return servers.first { $0.spaceIds.contains(space.id) }
-    }
-
-    private func connectionFooter(_ s: EnvironmentStatus, place: SpacePlace, link: LinkRoutes?) -> String {
-        switch s {
-        case .notShared: "This phone can't open \(place.subject)'s terminals, agents or files for this Space. Turn on Available on All My Devices, or give this phone access from the computer that owns it."
-        case .waitingForServer: "This Space's record doesn't name its server yet. It connects once its owner computer syncs again."
-        case .requestingAccess: "Waiting for another of your devices to let this phone in."
-        case .revoked: "Access to this Space was removed on its server."
-        case .keyChanged: "The server answered with a different identity. Check the server, then pair again."
-        case .needsPairing: "Pair this phone with the server again."
-        case .connected(let route):
-            switch route == .direct ? link?.active?.effectiveVia ?? .lan : nil {
-            case .lan: "Connected directly over your local network."
-            case .tailnet: "Connected directly over Tailscale, end-to-end encrypted."
-            case .ipv6, .mapped: "Connected directly over the internet, end-to-end encrypted."
-            case nil: "Connected through the server's tunnel, end-to-end encrypted. The phone moves to a direct route when one becomes reachable."
-            }
-        case .offline, .notConnected, .connecting: "Terminals, agents and files run on \(place.subject). The phone connects when you open one."
-        }
-    }
-
-    private var syncSummary: String {
-        switch model.directory.syncStatus {
-        case .off: "Off"
-        case .syncing: "Syncing…"
-        case .upToDate(let at): "Up to date · \(RelativeTime.string(at))"
-        case .offline: "Offline"
-        case .failed: "Problem"
-        case .locked: "Needs approval"
         }
     }
 }

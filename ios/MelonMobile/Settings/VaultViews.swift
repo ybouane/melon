@@ -384,7 +384,7 @@ struct SyncSection: View {
                     NavigationLink { NewRecoveryKeyView() } label: { Text("Create New Recovery Key") }
                 default:
                     NavigationLink { SyncKeyFlow() } label: {
-                        LabeledContent("Encrypted Sync", value: summary(vault.state))
+                        LabeledContent("Encrypted Sync", value: SettingsText.vault(vault.state))
                     }
                 }
             } header: {
@@ -413,17 +413,6 @@ struct SyncSection: View {
                     }
                 }
             }
-        }
-    }
-
-    private func summary(_ s: SyncVault.State) -> String {
-        switch s {
-        case .newRecoveryKey: "Set up"
-        case .waitingForApproval(_, _, let declined): declined ? "Declined" : "Waiting for approval"
-        case .failed: "Problem"
-        case .changed: "Reset elsewhere"
-        case .checking, .off: "Checking…"
-        case .ready: "On"
         }
     }
 }

@@ -1,8 +1,16 @@
 import Foundation
 import Observation
-import WebKit
 
-/// WKDownload bookkeeping. Files land in Documents/Downloads, which the Files app shows (UIFileSharingEnabled).
+/// One download under way, as whatever is fetching it reports it (`WKDownload` on the iPhone, OkHttp on Android).
+@MainActor
+protocol DownloadTransfer: AnyObject {
+    func stop()
+    var receivedBytes: Int64 { get }
+    var expectedBytes: Int64 { get }
+}
+
+/// The downloads list, the question asked first and the toast. Where a finished file ends up is the platform's
+/// (`kept`, `delete`, `keep`).
 ///
 /// As Safari, a download is asked about first ("Do you want to download “x.zip”?"). The file comes in meanwhile, to a
 /// staging folder: WebKit cancels a download whose destination isn't given right away. Download moves it to Downloads
@@ -23,6 +31,23 @@ final class DownloadManager: NSObject {
 
         var fraction: Double { expected > 0 ? Double(received) / Double(expected) : 0 }
         var fileURL: URL? { localPath.map { URL(filePath: $0) } }
+
+        /// The second line of its row in Downloads while it comes in.
+        var progressText: String {
+            let got = DownloadManager.size(received)
+            return expected > 0 ? "\(got) of \(DownloadManager.size(expected))" : got
+        }
+
+        /// The second line of its toast.
+        var toastText: String {
+            let got = DownloadManager.size(received)
+            switch state {
+            case .running: return expected > 0 ? "\(got) of \(DownloadManager.size(expected))" : "Downloading… \(got)"
+            case .finished: return "Downloaded · \(got)"
+            case .failed: return error ?? "Download failed"
+            case .cancelled: return "Stopped"
+            }
+        }
     }
 
     /// A download waiting for the person to say yes or no.
@@ -31,7 +56,14 @@ final class DownloadManager: NSObject {
         var filename: String
         var size: Int64
         var host: String?
+
+        var title: String { "Do you want to download “\(filename)”?" }
+        var message: String {
+            [size > 0 ? DownloadManager.size(size) : nil, host.map { "from \($0)" }].compactMap { $0 }.joined(separator: " ")
+        }
     }
+
+    static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 
     private(set) var items: [Item] = [] { didSet { file.save(items.filter { $0.state != .running }) } }
     /// Bumped when a download finishes, for a toolbar badge.
@@ -45,7 +77,7 @@ final class DownloadManager: NSObject {
     var toastItem: Item? { toastId.flatMap { id in items.first { $0.id == id } } }
 
     private struct Entry {
-        let download: WKDownload
+        let transfer: any DownloadTransfer
         var item: Item
         /// Where the file is coming in, until it is moved to Downloads.
         var staged: URL?
@@ -57,39 +89,38 @@ final class DownloadManager: NSObject {
 
     @ObservationIgnored private let file = JSONFile<[Item]>("downloads")
     @ObservationIgnored private var active: [ObjectIdentifier: Entry] = [:]
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var ticking = false
 
     override init() {
         super.init()
-        let fm = FileManager.default
-        items = (file.load() ?? []).compactMap { item in
-            guard var path = item.localPath else { return nil }
-            // Earlier versions kept the path percent-encoded ("My%20File.pdf").
-            if !fm.fileExists(atPath: path), let plain = path.removingPercentEncoding, fm.fileExists(atPath: plain) { path = plain }
-            guard fm.fileExists(atPath: path) else { return nil }
-            var item = item
-            item.localPath = path
-            return item
-        }
+        // Those whose file has since gone are dropped.
+        items = (file.load() ?? []).compactMap(Self.kept)
         try? FileManager.default.removeItem(at: Self.staging)
-    }
-
-    static var directory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = docs.appending(path: "Downloads", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
     }
 
     private static var staging: URL { FileManager.default.temporaryDirectory.appending(path: "Downloading", directoryHint: .isDirectory) }
 
-    func track(_ download: WKDownload) {
-        download.delegate = self
-        let url = download.originalRequest?.url
+    /// A download has started coming in.
+    func begin(_ transfer: any DownloadTransfer, url: URL?) {
         let name = url.map { $0.scheme == "blob" || $0.scheme == "data" ? "" : $0.lastPathComponent } ?? ""
-        active[ObjectIdentifier(download)] = Entry(download: download,
+        active[ObjectIdentifier(transfer)] = Entry(transfer: transfer,
                                                    item: Item(filename: name.isEmpty || name == "/" ? "Download" : name, sourceURL: url?.absoluteString))
         startTimer()
+    }
+
+    /// Its name and size are known: says where the file is to come in, and asks the person about it.
+    func stage(_ transfer: any DownloadTransfer, suggestedFilename: String, expected: Int64, host: String?) -> URL? {
+        let key = ObjectIdentifier(transfer)
+        guard var e = active[key] else { return nil }
+        let name = (suggestedFilename.isEmpty ? e.item.filename : suggestedFilename).replacingOccurrences(of: "/", with: "-")
+        let dir = Self.staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        e.staged = dir.appending(path: name)
+        e.item.filename = name
+        e.item.expected = max(0, expected)
+        active[key] = e
+        ask(Request(id: e.item.id, filename: name, size: e.item.expected, host: host))
+        return e.staged
     }
 
     /// The person's answer to "Do you want to download …?".
@@ -97,7 +128,7 @@ final class DownloadManager: NSObject {
         unask(request.id)
         guard let key = key(of: request.id), var e = active[key] else { return }
         guard yes else {
-            if e.ended == nil { e.download.cancel { _ in } }
+            if e.ended == nil { e.transfer.stop() }
             discard(key)
             return
         }
@@ -110,13 +141,13 @@ final class DownloadManager: NSObject {
 
     func cancel(_ item: Item) {
         guard let key = key(of: item.id), let e = active[key] else { return }
-        e.download.cancel { _ in }
+        e.transfer.stop()
         finish(key, state: .cancelled, error: nil)
     }
 
     func remove(_ item: Item) {
         cancel(item)
-        if let url = item.fileURL { try? FileManager.default.removeItem(at: url) }
+        if let path = item.localPath { Self.delete(path) }
         items.removeAll { $0.id == item.id }
     }
 
@@ -150,21 +181,26 @@ final class DownloadManager: NSObject {
     private func key(of id: String) -> ObjectIdentifier? { active.first { $0.value.item.id == id }?.key }
 
     private func startTimer() {
-        guard timer == nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        guard !ticking else { return }
+        ticking = true
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard let self else { return }
+                if self.active.isEmpty { self.ticking = false; return }
+                self.tick()
+            }
         }
     }
 
     /// Progress of the downloads said yes to, for the list and the toast.
     private func tick() {
-        guard !active.isEmpty else { timer?.invalidate(); timer = nil; return }
         for (_, e) in active where e.accepted == true {
-            let p = e.download.progress
+            let received = e.transfer.receivedBytes, expected = max(e.transfer.expectedBytes, 0)
             guard let i = items.firstIndex(where: { $0.id == e.item.id }) else { continue }
-            if items[i].received != p.completedUnitCount || items[i].expected != max(p.totalUnitCount, 0) {
-                items[i].received = p.completedUnitCount
-                items[i].expected = max(p.totalUnitCount, 0)
+            if items[i].received != received || items[i].expected != expected {
+                items[i].received = received
+                items[i].expected = expected
             }
         }
     }
@@ -179,38 +215,34 @@ final class DownloadManager: NSObject {
     /// The end of a download said yes to: a complete file moves to Downloads.
     private func finish(_ key: ObjectIdentifier, state: Item.State, error: String?) {
         guard let e = active.removeValue(forKey: key) else { return }
-        var state = state, message = error
-        var path: String?
-        if let staged = e.staged {
-            if state == .finished {
-                let dest = uniqueDestination(for: staged.lastPathComponent)
-                do {
-                    try FileManager.default.moveItem(at: staged, to: dest)
-                    path = dest.path(percentEncoded: false)
-                } catch {
-                    state = .failed
-                    message = "Couldn’t save the file."
+        let done = { [weak self] (state: Item.State, message: String?, path: String?, name: String?) in
+            if let staged = e.staged { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+            guard let self else { return }
+            if let i = self.items.firstIndex(where: { $0.id == e.item.id }) {
+                var item = self.items[i]
+                item.state = state
+                item.error = message
+                if let path {
+                    item.localPath = path
+                    item.filename = name ?? item.filename
+                    let size = Self.fileSize(path)
+                    item.received = size ?? max(item.received, item.expected)
+                    item.expected = item.received
                 }
+                self.items[i] = item
             }
-            try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
+            if state == .finished { self.unseenFinished += 1 }
         }
-        if let i = items.firstIndex(where: { $0.id == e.item.id }) {
-            items[i].state = state
-            items[i].error = message
-            if let path {
-                items[i].localPath = path
-                items[i].filename = (path as NSString).lastPathComponent
-                let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? nil
-                items[i].received = size ?? max(items[i].received, items[i].expected)
-                items[i].expected = items[i].received
-            }
+        guard let staged = e.staged, state == .finished else { return done(state, error, nil, nil) }
+        keep(staged) { path, name in
+            guard let path else { return done(.failed, "Couldn’t save the file.", nil, nil) }
+            done(.finished, error, path, name)
         }
-        if state == .finished { unseenFinished += 1 }
     }
 
     /// The download ended: finished now if it was said yes to, else kept until the answer.
-    private func ended(_ download: WKDownload, state: Item.State, error: String?) {
-        let key = ObjectIdentifier(download)
+    func ended(_ transfer: any DownloadTransfer, state: Item.State, error: String?) {
+        let key = ObjectIdentifier(transfer)
         guard var e = active[key] else { return }
         switch e.accepted {
         case true?: finish(key, state: state, error: error)
@@ -219,44 +251,5 @@ final class DownloadManager: NSObject {
             active[key] = e
         default: discard(key)   // failed before it was answered: nothing to ask about any more
         }
-    }
-
-    private func uniqueDestination(for name: String) -> URL {
-        let dir = Self.directory
-        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        var url = dir.appending(path: name)
-        var n = 2
-        while FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-            url = dir.appending(path: ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
-            n += 1
-        }
-        return url
-    }
-}
-
-extension DownloadManager: WKDownloadDelegate {
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        let key = ObjectIdentifier(download)
-        guard var e = active[key] else { return nil }
-        let name = (suggestedFilename.isEmpty ? e.item.filename : suggestedFilename).replacingOccurrences(of: "/", with: "-")
-        let dir = Self.staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        e.staged = dir.appending(path: name)
-        e.item.filename = name
-        e.item.expected = max(0, response.expectedContentLength)
-        active[key] = e
-        let source = download.originalRequest?.url
-        let host = source?.scheme == "blob" || source?.scheme == "data" ? download.webView?.url?.host() : source?.host()
-        ask(Request(id: e.item.id, filename: name, size: e.item.expected, host: host))
-        return e.staged
-    }
-
-    func downloadDidFinish(_ download: WKDownload) {
-        ended(download, state: .finished, error: nil)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        let e = error as NSError
-        ended(download, state: e.code == NSURLErrorCancelled ? .cancelled : .failed, error: e.code == NSURLErrorCancelled ? nil : e.localizedDescription)
     }
 }

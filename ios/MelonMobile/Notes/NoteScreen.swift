@@ -63,11 +63,11 @@ struct NoteScreen: View {
         .onAppear {
             title = node?.title ?? ""
             if bridge == nil {
-                let b = NoteEditorBridge(noteId: noteId, store: model.notes, seed: DemoNotes.seed(for: noteId, isDemo: model.isDemo),
-                                         theme: colorScheme == .dark ? "dark" : "light", accent: model.theme(for: spaceId).accentHex)
-                b.openLink = { [weak model] url in model?.newTab(url: url, in: spaceId) }
-                b.allowsStandInWrites = model.isDemo
-                bridge = b
+                let session = NoteEditorSession(noteId: noteId, store: model.notes, seed: DemoNotes.seed(for: noteId, isDemo: model.isDemo),
+                                                theme: colorScheme == .dark ? "dark" : "light", accent: model.theme(for: spaceId).accentHex)
+                session.openLink = { [weak model] url in model?.newTab(url: url, in: spaceId) }
+                session.allowsStandInWrites = model.isDemo
+                bridge = NoteEditorBridge(session: session)
             }
             // A new note starts with its title.
             if node?.title.isEmpty == true { titleFocused = true }
@@ -86,8 +86,8 @@ struct NoteScreen: View {
                 Button("Move…", systemImage: "folder") { commitTitle(); moving = true }
             }
             Section {
-                Button("Copy as Markdown", systemImage: "doc.on.doc") { UIPasteboard.general.string = markdownExport(node) }
-                ShareLink(item: markdownExport(node), subject: Text(node.shownTitle)) {
+                Button("Copy as Markdown", systemImage: "doc.on.doc") { UIPasteboard.general.string = model.notes.markdownExport(node, title: title) }
+                ShareLink(item: model.notes.markdownExport(node, title: title), subject: Text(node.shownTitle)) {
                     Label("Share…", systemImage: "square.and.arrow.up")
                 }
             }
@@ -98,13 +98,6 @@ struct NoteScreen: View {
             Image(systemName: "ellipsis")
         }
         .accessibilityLabel("More")
-    }
-
-    /// The note as one Markdown document: its title as the heading, then the editor's text.
-    private func markdownExport(_ node: NoteNode) -> String {
-        let body = model.notes.markdown(noteId: node.id) ?? ""
-        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? body : "# \(t)\n\n\(body)"
     }
 
     private func header(_ node: NoteNode) -> some View {

@@ -385,11 +385,7 @@ struct PhoneTabMenu: View {
                 Label("Move to Space", systemImage: "arrow.right.square")
             }
         }
-        Button("Archive", systemImage: "archivebox") {
-            if model.currentRef == ref { model.close(ref) }
-            model.phone.archiveTab(id: tab.id)
-            model.snapshots.remove(tab.id)
-        }
+        Button("Archive", systemImage: "archivebox") { model.archivePhoneTab(id: tab.id) }
         Button("Close Tab", systemImage: "xmark", role: .destructive) {
             if let close { close() } else { model.close(ref) }
         }

@@ -37,13 +37,13 @@ struct SettingsView: View {
                 Section("Melon Account") {
                     NavigationLink { AccountView() } label: {
                         LabeledContent {
-                            Text(accountSummary).foregroundStyle(.secondary)
+                            Text(SettingsText.account(model)).foregroundStyle(.secondary)
                         } label: {
                             Label("Account", systemImage: "person.crop.circle")
                         }
                     }
                     LabeledContent {
-                        Text(syncSummary).foregroundStyle(.secondary)
+                        Text(SettingsText.sync(model.directory.syncStatus)).foregroundStyle(.secondary)
                     } label: {
                         Label("Synced Spaces", systemImage: "arrow.triangle.2.circlepath")
                     }
@@ -114,27 +114,6 @@ struct SettingsView: View {
             } message: {
                 Text("You'll be signed out of websites on \(ThisDevice.spaceName). Synced Spaces keep their own website data.")
             }
-        }
-    }
-
-    private var accountSummary: String {
-        switch model.services?.account.state {
-        case .signedIn(let email, _): email
-        case .awaitingCode: "Waiting for code"
-        case .unavailable: "Unavailable"
-        case .signedOut: "Signed out"
-        case nil: model.isDemo ? "Demo" : "—"
-        }
-    }
-
-    private var syncSummary: String {
-        switch model.directory.syncStatus {
-        case .off: "Off"
-        case .syncing: "Syncing…"
-        case .upToDate(let at): "Up to date · \(RelativeTime.string(at))"
-        case .offline: "Offline"
-        case .failed(let why): why
-        case .locked: "Needs approval"
         }
     }
 }

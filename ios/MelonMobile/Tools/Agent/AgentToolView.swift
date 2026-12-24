@@ -78,33 +78,16 @@ private struct NewAgentSessionView: View {
         _prompt = State(initialValue: UserDefaults.standard.string(forKey: Self.promptKey(ctx.tab.id)) ?? "")
     }
 
-    static func promptKey(_ tabId: String) -> String { "melon.agentNewPrompt.\(tabId)" }
+    static func promptKey(_ tabId: String) -> String { AgentNewSession.promptKey(tabId) }
 
-    /// The provider a new session uses: the one of the model picked here, else of the model this phone last used, else
-    /// the first one installed.
-    private var providerId: String? {
-        if let p = catalog.provider(of: pickedModel ?? storedModel), p.available { return p.id }
-        return catalog.providers.first(where: \.available)?.id
+    private var session: AgentNewSession {
+        AgentNewSession(catalog: catalog, pickedModel: pickedModel, pickedEffort: pickedEffort, storedModel: storedModel, storedEffort: storedEffort)
     }
-
-    /// The Core's defaults for that provider (the last model/effort used with it on any device), else this phone's.
-    private var defaults: AgentModelChoice {
-        guard let providerId else { return AgentModelChoice(model: storedModel.isEmpty ? nil : storedModel, effort: storedEffort.isEmpty ? nil : storedEffort) }
-        return AgentModelDefaults.forNewThread(provider: providerId, server: catalog.defaults, phone: catalog.phone.all)
-            .filled(from: AgentModelChoice(model: catalog.provider(of: storedModel)?.id == providerId ? storedModel : nil,
-                                           effort: storedEffort.isEmpty ? nil : storedEffort))
-    }
-
-    private var modelId: String? {
-        if let pickedModel { return pickedModel }
-        if let m = defaults.model { return m }
-        return catalog.providers.first(where: \.available)?.models.first(where: { $0.available && !$0.hidden })?.id
-    }
-
-    private var effort: String { pickedEffort ?? defaults.effort ?? "high" }
+    private var modelId: String? { session.modelId }
+    private var effort: String { session.effort }
 
     var body: some View {
-        let caps = AgentCatalog.caps(for: catalog.model(id: modelId), current: effort)
+        let caps = session.caps
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -187,31 +170,21 @@ private struct NewAgentSessionView: View {
     }
 
     private func start() {
-        guard let modelId, !starting else { return }
+        guard modelId != nil, !starting else { return }
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attachments.isEmpty else { return }
-        let caps = AgentCatalog.caps(for: catalog.model(id: modelId), current: effort)
-        let level = effort
-        let provider = catalog.provider(of: modelId)?.id
+        let session = self.session
         starting = true
         error = nil
         Task {
             defer { starting = false }
             do {
-                let message = try await AgentAttachment.message(text, with: attachments, session: ctx.session, spaceId: ctx.spaceId)
-                var extra: [String: JSON] = ["permissionMode": "auto", "effort": .string(level)]
-                if caps.thinking { extra["thinking"] = .bool(thinking) }
-                let run = try await ctx.session.call("agents.start", [
-                    "spaceId": .string(ctx.spaceId), "model": .string(modelId),
-                    "request": ["cwd": .string(folder.isEmpty ? "." : folder), "prompt": .string(message), "extra": .object(extra)],
-                ])
-                guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
+                let run = try await session.start(text, attachments: attachments, folder: folder, thinking: thinking, ctx: ctx)
                 attachments = []
                 prompt = ""
-                storedModel = modelId
-                storedEffort = level
-                if let provider { catalog.phone.note(provider: provider, model: modelId, effort: level) }
-                started(id)
+                storedModel = run.model
+                storedEffort = run.effort
+                started(run.id)
             } catch {
                 self.error = "Couldn't start the session: \(error.localizedDescription)"
             }
@@ -379,7 +352,7 @@ private struct AgentConversationView: View {
                 ToolbarItem(placement: .secondaryAction) {
                     Button("New Session", systemImage: "square.and.pencil", action: newSession)
                 }
-                if model.client.supportsHandoff, model.thread?.availability?.availability == "melon" || model.thread?.availability?.availability == "idle" {
+                if model.canContinueInTerminal {
                     ToolbarItem(placement: .secondaryAction) {
                         Button("Continue in Terminal", systemImage: "terminal") { Task { await model.release() } }
                             .disabled(model.isBusy)
@@ -764,23 +737,6 @@ private struct AgentComposerSection: View {
 
 // MARK: - Shared pieces
 
-enum EntryHelpers {
-    /// A message's text and the attachments it references (`[Attached image: …]` lines, as the desktop writes them).
-    static func splitAttachments(_ raw: String) -> (String, [(path: String, image: Bool)]) {
-        var files: [(path: String, image: Bool)] = []
-        var lines: [Substring] = []
-        for line in raw.split(separator: "\n", omittingEmptySubsequences: false) {
-            let l = line.trimmingCharacters(in: .whitespaces)
-            if l.hasPrefix("[Attached image: "), l.hasSuffix("]") { files.append((String(l.dropFirst(17).dropLast()), true)) }
-            else if l.hasPrefix("[Attached file: "), l.hasSuffix("]") { files.append((String(l.dropFirst(16).dropLast()), false)) }
-            else { lines.append(line) }
-        }
-        var text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text == "(see attached image)" || text == "(see attached file)" { text = "" }
-        return (text, files)
-    }
-}
-
 struct ApprovalCard: View {
     var tool: String
     var summary: String
@@ -921,27 +877,13 @@ struct AgentPlanMeter: View {
     @State private var open = false
     @State private var refreshing = false
 
-    static let names: [String: String] = [
-        "five_hour": "5-hour limit", "primary": "5-hour limit", "seven_day": "Weekly limit", "secondary": "Weekly limit",
-        "seven_day_opus": "Weekly · Opus", "seven_day_sonnet": "Weekly · Sonnet", "monthly": "Monthly limit",
-    ]
-    static let order = ["five_hour", "primary", "seven_day", "secondary", "seven_day_opus", "seven_day_sonnet", "monthly"]
-
-    /// The one the ring shows: weekly first, else monthly, else the 5-hour window.
-    private var headline: AgentCatalog.PlanLimit? {
-        for w in ["seven_day", "secondary", "monthly", "five_hour", "primary"] { if let l = limits.first(where: { $0.window == w }) { return l } }
-        return limits.first
-    }
+    /// The one the ring shows.
+    private var headline: AgentCatalog.PlanLimit? { AgentPlanFormat.headline(limits) }
 
     /// The context window's share (0–1), when this conversation reported it.
-    private var contextUsed: Double? {
-        guard let t = contextTokens, t > 0 else { return nil }
-        return min(1, Double(t) / Double(max(1, contextWindow ?? 200_000)))
-    }
+    private var contextUsed: Double? { AgentPlanFormat.contextUsed(tokens: contextTokens, window: contextWindow) }
 
     static func tint(_ used: Double) -> Color { used >= 0.9 ? .red : used >= 0.8 ? .orange : .accentColor }
-    static func pct(_ used: Double) -> Int { Int((used * 100).rounded()) }
-    static func k(_ n: Int) -> String { n >= 1000 ? "\(Int((Double(n) / 1000).rounded()))k" : "\(n)" }
 
     var body: some View {
         // The ring: the plan's weekly share, else (no plan reported) the context window's.
@@ -957,7 +899,7 @@ struct AgentPlanMeter: View {
                 Circle().trim(from: 0, to: max(0.02, min(1, shown)))
                     .stroke(Self.tint(shown), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Text("\(Self.pct(shown))").font(.system(size: 9, weight: .bold).monospacedDigit())
+                Text("\(AgentPlanFormat.pct(shown))").font(.system(size: 9, weight: .bold).monospacedDigit())
                     .foregroundStyle(shown >= 0.8 ? Self.tint(shown) : .primary)
                     .minimumScaleFactor(0.7)
             }
@@ -965,7 +907,7 @@ struct AgentPlanMeter: View {
             .padding(.horizontal, 2)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel(headline.map { "\(Self.names[$0.window] ?? "Usage"): \(Self.pct($0.used)) percent used" } ?? "Context: \(Self.pct(shown)) percent used")
+        .accessibilityLabel(headline.map { "\(AgentPlanFormat.names[$0.window] ?? "Usage"): \(AgentPlanFormat.pct($0.used)) percent used" } ?? "Context: \(AgentPlanFormat.pct(shown)) percent used")
         .popover(isPresented: $open) {
             ScrollView {
                 panel.padding(16)
@@ -981,11 +923,11 @@ struct AgentPlanMeter: View {
         VStack(alignment: .leading, spacing: 14) {
             section("Context window")
             if let used = contextUsed, let t = contextTokens {
-                row(title: "\(Self.k(t)) / \(Self.k(contextWindow ?? 200_000))", detail: "\(Self.pct(used))% used", used: used, foot: nil)
+                row(title: "\(AgentPlanFormat.k(t)) / \(AgentPlanFormat.k(contextWindow ?? 200_000))", detail: "\(AgentPlanFormat.pct(used))% used", used: used, foot: nil)
                 if !categories.isEmpty {
                     VStack(spacing: 4) {
                         ForEach(categories) { c in
-                            HStack { Text(c.name); Spacer(); Text(Self.k(c.tokens)).monospacedDigit() }
+                            HStack { Text(c.name); Spacer(); Text(AgentPlanFormat.k(c.tokens)).monospacedDigit() }
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -997,10 +939,10 @@ struct AgentPlanMeter: View {
                 Divider()
                 section("This session")
                 VStack(spacing: 4) {
-                    pair("Input", Self.k(u.input))
-                    if let c = u.cached, c > 0 { pair("from cache", Self.k(c), dim: true) }
-                    pair("Output", Self.k(u.output))
-                    if let r = u.reasoning, r > 0 { pair("reasoning", Self.k(r), dim: true) }
+                    pair("Input", AgentPlanFormat.k(u.input))
+                    if let c = u.cached, c > 0 { pair("from cache", AgentPlanFormat.k(c), dim: true) }
+                    pair("Output", AgentPlanFormat.k(u.output))
+                    if let r = u.reasoning, r > 0 { pair("reasoning", AgentPlanFormat.k(r), dim: true) }
                     if let cost = u.costUsd, cost > 0 { pair("Cost", String(format: "$%.2f", cost)) }
                 }
             }
@@ -1011,11 +953,11 @@ struct AgentPlanMeter: View {
                     Spacer()
                     if refreshing { ProgressView().controlSize(.mini) }
                 }
-                ForEach(limits.sorted { (Self.order.firstIndex(of: $0.window) ?? 99) < (Self.order.firstIndex(of: $1.window) ?? 99) }, id: \.window) { l in
-                    row(title: Self.names[l.window] ?? l.window, detail: "\(Self.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(Self.resets))
+                ForEach(AgentPlanFormat.sorted(limits), id: \.window) { l in
+                    row(title: AgentPlanFormat.names[l.window] ?? l.window, detail: "\(AgentPlanFormat.pct(l.used))% used", used: l.used, foot: l.resetsAt.map(AgentPlanFormat.resets))
                 }
                 if let at = limits.compactMap(\.at).max() {
-                    Text(Self.updated(at)).font(.caption).foregroundStyle(.secondary)
+                    Text(AgentPlanFormat.updated(at)).font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let compact {
@@ -1042,15 +984,6 @@ struct AgentPlanMeter: View {
             .font(dim ? .caption : .subheadline).foregroundStyle(dim ? .secondary : .primary)
     }
 
-    /// "Updated just now" / "Updated 12 min ago" / "Updated at 3:40 PM".
-    static func updated(_ at: Date) -> String {
-        let d = -at.timeIntervalSinceNow
-        if d < 60 { return "Updated just now" }
-        if d < 3600 { return "Updated \(Int(d / 60)) min ago" }
-        if d < 86_400 { return "Updated at \(at.formatted(date: .omitted, time: .shortened))" }
-        return "Updated \(at.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
-    }
-
     private func row(title: String, detail: String, used: Double, foot: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -1061,13 +994,5 @@ struct AgentPlanMeter: View {
             ProgressView(value: min(1, used)).tint(Self.tint(used))
             if let foot { Text(foot).font(.caption).foregroundStyle(.secondary) }
         }
-    }
-
-    static func resets(_ at: Date) -> String {
-        let d = at.timeIntervalSinceNow
-        if d <= 0 { return "Resets now" }
-        if d < 3600 { return "Resets in \(max(1, Int(d / 60))) min" }
-        if d < 86_400 { return "Resets at \(at.formatted(date: .omitted, time: .shortened))" }
-        return "Resets \(at.formatted(.dateTime.weekday(.abbreviated).hour().minute()))"
     }
 }
