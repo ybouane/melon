@@ -87,10 +87,14 @@ struct DownloadToast: View {
         case .running:
             ZStack {
                 Circle().stroke(.quaternary, lineWidth: 3)
-                Circle().trim(from: 0, to: max(0.03, item.fraction))
-                    .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.4), value: item.fraction)
+                if item.expected > 0 {
+                    Circle().trim(from: 0, to: max(0.03, item.fraction))
+                        .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.4), value: item.fraction)
+                } else {
+                    IndeterminateArc()
+                }
                 Image(systemName: "arrow.down").font(.caption.weight(.bold)).foregroundStyle(.tint)
             }
             .padding(3)
@@ -100,6 +104,44 @@ struct DownloadToast: View {
             Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.red)
         case .cancelled:
             Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The bar for a download whose size isn't known: a piece going from end to end and back (under Reduce Motion the whole
+/// bar pulses gently instead). Only shown while the file is coming in. (The system's linear ProgressView stands empty.)
+struct IndeterminateBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            // 0 → 1 → 0, eased, every 1.8 s.
+            let phase = (1 - cos(context.date.timeIntervalSinceReferenceDate * .pi / 0.9)) / 2
+            GeometryReader { g in
+                let width = g.size.width * (reduceMotion ? 1 : 0.32)
+                Capsule().fill(.tint).frame(width: width)
+                    .offset(x: reduceMotion ? 0 : (g.size.width - width) * phase)
+                    .opacity(reduceMotion ? 0.3 + 0.5 * phase : 1)
+            }
+        }
+        .frame(height: 4)
+        .background(.quaternary, in: .capsule)
+        .accessibilityElement()
+        .accessibilityLabel("Downloading, size unknown")
+    }
+}
+
+/// The ring's form of the same: a short arc going round (pulsing in place under Reduce Motion).
+private struct IndeterminateArc: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let now = context.date.timeIntervalSinceReferenceDate
+            Circle().trim(from: 0, to: 0.25)
+                .stroke(.tint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(reduceMotion ? -90 : now.truncatingRemainder(dividingBy: 1) * 360 - 90))
+                .opacity(reduceMotion ? 0.65 + 0.35 * cos(now * .pi / 0.9) : 1)
         }
     }
 }

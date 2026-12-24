@@ -53,7 +53,7 @@ struct UpdatesCard: View {
         switch updater.phase {
         case .disabled: EmptyView()
         case .checking, .verifying: ProgressView().controlSize(.small)
-        case .downloading(let f): ProgressView(value: f ?? 0).frame(width: 90)
+        case .downloading(let f): ProgressView(value: f).progressViewStyle(.linear).frame(width: 90)
         case .ready: Button("Restart to Update") { updater.restartToUpdate() }.buttonStyle(SoftButton(prominent: true))
         case .idle where updater.release != nil: Button("Download") { updater.check(userInitiated: true) }.buttonStyle(SoftButton(prominent: false))
         default: Button("Check Now") { updater.check(userInitiated: true) }.buttonStyle(SoftButton(prominent: false))

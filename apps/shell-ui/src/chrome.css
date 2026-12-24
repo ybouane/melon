@@ -490,6 +490,20 @@
     transform: rotate(270deg);
   }
 }
+/* A download of unknown size under Reduce Motion: a gentle pulse in place of the movement. */
+@keyframes dl-breathe {
+  from {
+    opacity: 0.3;
+  }
+  to {
+    opacity: 0.8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .downloads-button .dl-spin {
+    animation: dl-breathe 0.9s ease-in-out infinite alternate;
+  }
+}
 .downloads-button .dl-puff {
   position: absolute;
   inset: 0;
@@ -1247,6 +1261,26 @@
 .dl-pop li.paused .bar div {
   background: var(--m-color-text-faint);
 }
+/* Size unknown: a piece that goes from end to end and back; still (and centred) when paused. */
+.dl-pop .bar.indet div {
+  width: 32%;
+  margin-left: 34%;
+}
+.dl-pop .bar.indet.moving div {
+  margin-left: 0;
+  animation: dl-bounce 0.9s ease-in-out infinite alternate;
+}
+@keyframes dl-bounce {
+  to {
+    translate: 212.5% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-pop .bar.indet.moving div {
+    width: 100%;
+    animation: dl-breathe 0.9s ease-in-out infinite alternate;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .dl-pop .bar div {
     transition: width var(--m-motion-progress-duration) var(--m-motion-progress-easing);
@@ -1328,6 +1362,19 @@
 }
 .dl-pop li.paused .badge .done {
   stroke: var(--m-color-text-faint);
+}
+.dl-pop .badge svg.ring.indet {
+  animation: dl-turn 1s linear infinite;
+}
+@keyframes dl-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-pop .badge svg.ring.indet {
+    animation: dl-breathe 0.9s ease-in-out infinite alternate;
+  }
 }
 .dl-pop .badge.failed {
   font: 700 10px/1 var(--m-font-system);
@@ -1990,7 +2037,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   /* Spinners say something is working, so they keep turning (the system's do too). */
-  .shell *:not(.spinner),
+  .shell *:not(.spinner, .dl-live),
   .shell *::before,
   .shell *::after {
     animation-duration: 0s !important;

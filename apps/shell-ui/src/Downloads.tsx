@@ -109,7 +109,7 @@ const KIND: Record<string, string> = {
 
 /** A page with its corner folded, its kind drawn on it, and the download's state as a badge (DownloadThumb): a progress
  * ring while it runs or waits, the failure mark when it failed. */
-export function FileTile({ name, state, progress, picture }: { name: string; state: DownloadState["state"]; progress: number; picture?: string }) {
+export function FileTile({ name, state, progress, picture }: { name: string; state: DownloadState["state"]; /** null: size unknown. */ progress: number | null; picture?: string }) {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const kind = KIND[ext] ?? "file";
   return (
@@ -133,15 +133,33 @@ export function FileTile({ name, state, progress, picture }: { name: string; sta
       </svg>}
       {(state === "active" || state === "paused") && (
         <i className="badge">
-          <svg className="ring" viewBox="0 0 12 12" aria-hidden="true">
+          <svg className={progress === null && state === "active" ? "ring indet dl-live" : "ring"} viewBox="0 0 12 12" aria-hidden="true">
             <circle className="track" cx="6" cy="6" r="5" />
-            <circle className="done" cx="6" cy="6" r="5" pathLength={1} strokeDasharray={`${Math.max(0.03, progress)} 1`} />
+            <circle className="done" cx="6" cy="6" r="5" pathLength={1} strokeDasharray={progress === null ? "0.25 0.75" : `${Math.max(0.03, progress)} 1`} />
           </svg>
           {state === "paused" && <Icon name="pause.fill" size={5.5} weight="black" />}
         </i>
       )}
       {(state === "failed" || state === "cancelled") && <i className={state === "cancelled" ? "badge failed cancelled" : "badge failed"}>{state === "cancelled" ? "×" : "!"}</i>}
     </span>
+  );
+}
+
+/** The bar under a download. With no size known a piece goes from end to end and back while it comes in, and stands
+ *  still when paused or held for Keep. */
+export function ProgressBar({ d }: { d: DownloadState }) {
+  if (d.total > 0) {
+    return (
+      <div className="bar">
+        <div style={{ width: `${Math.min(100, (d.received / d.total) * 100)}%` }} />
+      </div>
+    );
+  }
+  const moving = d.state === "active" && !d.dangerous;
+  return (
+    <div className={moving ? "bar indet moving" : "bar indet"} role="progressbar" aria-label="Size unknown">
+      <div className={moving ? "dl-live" : undefined} />
+    </div>
   );
 }
 
@@ -260,7 +278,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                   ? "Failed · Network error"
                   : d.missing
                     ? "Moved or deleted"
-                  : [bytes(d.total >= 0 ? d.total : d.received), host(d.url)].filter(Boolean).join(" · ");
+                  : [bytes(d.total > 0 ? d.total : d.received), host(d.url)].filter(Boolean).join(" · ");
           return (
             <li
               key={d.id}
@@ -283,14 +301,10 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
                 act(d.id, "drag");
               }}
             >
-              <FileTile name={d.name} state={d.state} picture={d.missing ? undefined : d.thumbnail} progress={d.total > 0 ? d.received / d.total : 0} />
+              <FileTile name={d.name} state={d.state} picture={d.missing ? undefined : d.thumbnail} progress={d.total > 0 ? d.received / d.total : null} />
               <div className="what">
                 <strong title={d.path}>{d.name || "Download"}</strong>
-                {going && d.total > 0 && (
-                  <div className="bar">
-                    <div style={{ width: `${Math.min(100, (d.received / d.total) * 100)}%` }} />
-                  </div>
-                )}
+                {going && <ProgressBar d={d} />}
                 <small className={d.state === "failed" || blocked ? "warn" : undefined}>{status}</small>
               </div>
               <span className="actions" onClick={(e) => e.stopPropagation()}>

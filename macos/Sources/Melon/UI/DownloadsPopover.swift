@@ -377,15 +377,8 @@ private struct DownloadRow: View {
     }
 
     private var progressBar: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.activePill)
-                Capsule().fill(item.state == .paused ? Theme.textFaint : Theme.accent(accentHex))
-                    .frame(width: max(4, g.size.width * min(1, max(0, item.progress))))
-            }
-        }
-        .frame(height: 4)
-        .animation(Motion.anim(.easeOut(duration: 0.25)), value: item.progress)
+        DownloadBar(fraction: item.fraction, moving: item.isMoving,
+                    color: item.state == .paused ? Theme.textFaint : Theme.accent(accentHex))
     }
 
     @ViewBuilder private var actions: some View {
@@ -447,10 +440,16 @@ private struct DownloadThumb: View {
             ZStack {
                 Circle().fill(Theme.raised)
                 Circle().stroke(Theme.activePill, lineWidth: 2).padding(2)
-                Circle().trim(from: 0, to: max(0.03, item.progress))
-                    .stroke(item.state == .paused ? Theme.textFaint : Theme.accent(accentHex),
-                            style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90)).padding(2)
+                if let fraction = item.fraction {
+                    Circle().trim(from: 0, to: max(0.03, fraction))
+                        .stroke(item.state == .paused ? Theme.textFaint : Theme.accent(accentHex),
+                                style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).padding(2)
+                } else {
+                    DownloadSpinArc(color: item.state == .paused ? Theme.textFaint : Theme.accent(accentHex),
+                                    line: 2, moving: item.isMoving)
+                        .padding(2)
+                }
                 if item.state == .paused {
                     Image(systemName: "pause.fill").font(.system(size: 5.5, weight: .black)).foregroundStyle(Theme.textMuted)
                 }
@@ -464,6 +463,59 @@ private struct DownloadThumb: View {
                 .background(Circle().fill(Theme.raised).padding(1))
         case .done:
             EmptyView()
+        }
+    }
+}
+
+// MARK: - Progress of unknown size
+
+/// The bar under a download, filled to `fraction`. With no size known, a piece goes from end to end and back while the
+/// download is `moving` (under Reduce Motion the whole bar pulses gently instead), and stands still otherwise.
+struct DownloadBar: View {
+    var fraction: Double?
+    var moving: Bool
+    var color: Color
+    @ObservedObject private var look = A11yState.shared
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.activePill)
+                if let fraction {
+                    Capsule().fill(color).frame(width: max(4, g.size.width * fraction))
+                } else {
+                    TimelineView(.animation(paused: !moving)) { t in
+                        // 0 → 1 → 0, eased, every 1.8 s.
+                        let phase = moving ? (1 - cos(t.date.timeIntervalSinceReferenceDate * .pi / 0.9)) / 2 : 0.5
+                        let pulse = moving && A11y.reduceMotion
+                        let width = g.size.width * (pulse ? 1 : 0.32)
+                        Capsule().fill(color).frame(width: width)
+                            .offset(x: pulse ? 0 : (g.size.width - width) * phase)
+                            .opacity(pulse ? 0.3 + 0.5 * phase : 1)
+                    }
+                }
+            }
+        }
+        .frame(height: 4)
+        .animation(Motion.anim(.easeOut(duration: 0.25)), value: fraction)
+    }
+}
+
+/// The ring's form of the same: a short arc going round (pulsing in place under Reduce Motion; still when not moving).
+struct DownloadSpinArc: View {
+    var color: Color
+    var line: CGFloat
+    var moving: Bool
+    @ObservedObject private var look = A11yState.shared
+
+    var body: some View {
+        TimelineView(.animation(paused: !moving)) { t in
+            let now = t.date.timeIntervalSinceReferenceDate
+            let turn = moving && !A11y.reduceMotion ? now.truncatingRemainder(dividingBy: 1) : 0
+            Circle().inset(by: line / 2).trim(from: 0, to: 0.25)
+                .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(turn * 360 - 90))
+                .opacity(moving && A11y.reduceMotion ? 0.65 + 0.35 * cos(now * .pi / 0.9) : 1)
         }
     }
 }

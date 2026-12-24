@@ -43,7 +43,7 @@ private struct TransferCard: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(transfer.title).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                ProgressView(value: transfer.total > 0 ? min(1, Double(transfer.done) / Double(transfer.total)) : 0)
+                if transfer.total > 0 { ProgressView(value: min(1, Double(transfer.done) / Double(transfer.total))) } else { IndeterminateBar() }
                 Text(transfer.total > 0
                      ? "\(bytes(transfer.done)) of \(bytes(transfer.total))"
                      : bytes(transfer.done))

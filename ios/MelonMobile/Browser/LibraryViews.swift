@@ -167,7 +167,7 @@ struct DownloadsView: View {
                                 Text(item.filename).lineLimit(1)
                                 switch item.state {
                                 case .running:
-                                    ProgressView(value: item.fraction)
+                                    if item.expected > 0 { ProgressView(value: item.fraction) } else { IndeterminateBar() }
                                     Text(item.progressText).font(.caption).foregroundStyle(.secondary)
                                 case .finished:
                                     Text(DownloadManager.size(item.received)).font(.caption).foregroundStyle(.secondary)

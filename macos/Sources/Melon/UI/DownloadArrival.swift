@@ -259,8 +259,13 @@ private struct DownloadToastCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.filename).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.middle)
-                    if item.isInProgress, item.totalBytes > 0 {
-                        ProgressView(value: max(0, min(1, item.progress))).progressViewStyle(.linear).controlSize(.small)
+                    if item.isInProgress {
+                        if let fraction = item.fraction {
+                            ProgressView(value: fraction).progressViewStyle(.linear).controlSize(.small)
+                        } else {
+                            DownloadBar(fraction: nil, moving: item.isMoving,
+                                        color: item.state == .paused ? Theme.textFaint : Theme.accent(accentHex))
+                        }
                     }
                     Text(DownloadFormat.status(item, exists: item.fileExists))
                         .font(.system(size: 11)).foregroundStyle(Theme.textMuted).lineLimit(1)

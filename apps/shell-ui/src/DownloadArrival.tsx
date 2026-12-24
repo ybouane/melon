@@ -1,6 +1,6 @@
 import type { DownloadState } from "@melon/bridge";
 import { forwardRef, useEffect, useRef } from "react";
-import { FileTile, bytes } from "./Downloads.js";
+import { FileTile, ProgressBar, bytes } from "./Downloads.js";
 
 /** macOS's DownloadArrival: the file's icon arcs from the middle of the window into the Downloads button over 0.58 s
  * (growing, then shrinking and fading as it lands), then a card under the button shows that download for three
@@ -63,7 +63,7 @@ export const DownloadToast = forwardRef<
         ? "Paused"
         : item.state === "failed"
           ? "Failed"
-          : bytes(item.total >= 0 ? item.total : item.received);
+          : bytes(item.total > 0 ? item.total : item.received);
   return (
     <div
       ref={ref}
@@ -79,11 +79,7 @@ export const DownloadToast = forwardRef<
       <FileTile name={item.name} state="done" progress={1} />
       <div className="what">
         <strong>{item.name || "Download"}</strong>
-        {going && item.total > 0 && (
-          <div className="bar">
-            <div style={{ width: `${Math.min(100, (item.received / item.total) * 100)}%` }} />
-          </div>
-        )}
+        {going && <ProgressBar d={item} />}
         <small>{status}</small>
       </div>
     </div>

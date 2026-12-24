@@ -16,14 +16,14 @@ export function combinedProgress(downloads: readonly DownloadState[]): number | 
   return total > 0 ? got / total : null;
 }
 
-function Glyph(props: { progress: number | null; busy: boolean }) {
-  const { progress, busy } = props;
+function Glyph(props: { progress: number | null; busy: boolean; moving?: boolean }) {
+  const { progress, busy, moving } = props;
   return (
     <svg className="dl-glyph" width={14} height={14} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle className="dl-track" cx={8} cy={8} r={6.7} />
       {busy && (
         <circle
-          className={progress === null ? "dl-fill dl-spin" : "dl-fill"}
+          className={progress === null && moving ? "dl-fill dl-spin dl-live" : "dl-fill"}
           cx={8}
           cy={8}
           r={6.7}
@@ -38,6 +38,8 @@ function Glyph(props: { progress: number | null; busy: boolean }) {
 
 export function DownloadsToggle(props: { downloads: readonly DownloadState[]; show(): void; own?: boolean }) {
   const busy = props.downloads.some((d) => d.state === "active" || d.state === "paused");
+  // What an unknown-size arc turns for: not a paused download, nor one held for Keep.
+  const moving = props.downloads.some((d) => d.state === "active" && !d.dangerous);
   const [arrived, setArrived] = useState(0);
   const [puff, setPuff] = useState(0);
   // Downloads that already got their arrival: one starts once it has a path (the save dialog is answered).
@@ -72,7 +74,7 @@ export function DownloadsToggle(props: { downloads: readonly DownloadState[]; sh
       className={`toggle downloads-button${props.own ? " own" : ""}${busy ? " busy" : ""}${arrived ? " arrived" : ""}`}
       onClick={props.show}
     >
-      <Glyph progress={progress} busy={busy} />
+      <Glyph progress={progress} busy={busy} moving={moving} />
       <span className="ring" />
       {puff > 0 && (
         <span key={puff} className="dl-puff" aria-hidden="true">

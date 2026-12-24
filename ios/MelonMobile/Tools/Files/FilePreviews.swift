@@ -285,9 +285,13 @@ struct DownloadProgressView: View {
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.secondary)
             Text("Downloading \(name)").font(.headline).lineLimit(2).multilineTextAlignment(.center)
-            ProgressView(value: total > 0 ? Double(received) / Double(total) : 0)
-                .frame(maxWidth: 260)
-            Text("\(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))")
+            Group {
+                if total > 0 { ProgressView(value: min(1, Double(received) / Double(total))) } else { IndeterminateBar() }
+            }
+            .frame(maxWidth: 260)
+            Text(total > 0
+                 ? "\(ByteCountFormatter.string(fromByteCount: received, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file))"
+                 : ByteCountFormatter.string(fromByteCount: received, countStyle: .file))
                 .font(.footnote.monospacedDigit())
                 .foregroundStyle(.secondary)
             Button("Cancel", role: .cancel, action: cancel).buttonStyle(.glass)

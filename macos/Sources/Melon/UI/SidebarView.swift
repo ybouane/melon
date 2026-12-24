@@ -3763,6 +3763,7 @@ private struct SidebarDownloadsButton: View {
         if !downloads.items.isEmpty {
             Button { DownloadsPopover.toggle(from: anchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
                 DownloadGlyph(progress: downloads.hasActive ? downloads.combinedProgress : nil, running: downloads.hasActive,
+                              moving: downloads.items.contains { $0.isMoving },
                               color: Theme.frameText(accentHex), ring: Theme.accent(accentHex))
                     .frame(width: 28, height: 28).contentShape(Rectangle())
                     .overlay(
@@ -3797,9 +3798,9 @@ private struct SidebarDownloadsButton: View {
 private struct DownloadGlyph: View {
     var progress: Double?
     var running: Bool
+    var moving = false
     var color: Color
     var ring: Color
-    @State private var spin = false
     private let d: CGFloat = 16.5
     private var line: CGFloat { running ? 2 : 1.4 }
 
@@ -3813,10 +3814,7 @@ private struct DownloadGlyph: View {
                         .rotationEffect(.degrees(-90))
                         .animation(Motion.anim(.easeOut(duration: 0.3)), value: progress)
                 } else {
-                    Circle().inset(by: line / 2).trim(from: 0, to: 0.25)
-                        .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                        .rotationEffect(.degrees(spin ? 270 : -90))
-                        .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } }
+                    DownloadSpinArc(color: color, line: line, moving: moving)
                 }
             }
             Image(systemName: "arrow.down").font(.system(size: 7.5, weight: .bold))

@@ -220,7 +220,7 @@ type Sheet =
   | { t: "replace"; items: Upload[]; dest: string };
 type Creating = { kind: "file" | "dir"; parent: string };
 
-const percent = (done: number, total: number): number => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0);
+const percent = (done: number, total: number): number | null => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null);
 
 /** Files whose opening previews them instead of opening the Editor. */
 const PREVIEWED = new Set<string>(["image", "video", "audio", "pdf", "markdown", "svg"]);

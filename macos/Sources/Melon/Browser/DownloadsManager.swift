@@ -31,6 +31,10 @@ struct DownloadItem: Identifiable {
     enum State { case active, paused, done, failed }
 
     var isInProgress: Bool { state == .active || state == .paused }
+    /// How far along (0-1); nil while the size isn't known.
+    var fraction: Double? { totalBytes > 0 || progress > 0 ? min(1, max(0, progress)) : nil }
+    /// Coming in right now (not paused, nor held for Keep): what an indeterminate indicator moves for.
+    var isMoving: Bool { state == .active && !dangerous }
     /// A finished download whose file is still where it was saved (it may since have been moved or deleted).
     var fileExists: Bool {
         guard state == .done, let localURL else { return false }
@@ -68,19 +72,18 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
     private(set) var lastArrivalId: UUID?
     private var arrivedIds: Set<UUID> = []
 
-    /// The running downloads together: bytes received over bytes expected (the mean of their progress when a size is
-    /// unknown); nil while nothing is running or no progress is known yet.
+    /// The running downloads together: bytes received over bytes expected (the mean of their progress when there are no
+    /// byte counts); nil while nothing is running or one of them has no known size.
     var combinedProgress: Double? {
         let run = items.filter { $0.isInProgress }
-        guard !run.isEmpty else { return nil }
+        guard !run.isEmpty, run.allSatisfy({ $0.fraction != nil }) else { return nil }
         let known = run.filter { $0.totalBytes > 0 && $0.receivedBytes >= 0 }
         if known.count == run.count {
             let total = known.reduce(Int64(0)) { $0 + $1.totalBytes }
             let got = known.reduce(Int64(0)) { $0 + min($1.receivedBytes, $1.totalBytes) }
             return total > 0 ? Double(got) / Double(total) : nil
         }
-        let ps = run.map(\.progress).filter { $0 >= 0 }
-        return ps.isEmpty ? nil : ps.reduce(0, +) / Double(ps.count)
+        return run.compactMap(\.fraction).reduce(0, +) / Double(run.count)
     }
 
     /// VoiceOver: announce a download starting, finishing or failing. A download "starts" (for the arrival animation
