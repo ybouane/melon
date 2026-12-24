@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { Updater, releaseMessage, packageManagerHint, shellJob, APPLY_SCRIPT_SH, APPLY_APPIMAGE_SH } from "../src/appupdate/updater.js";
+import { Updater, releaseMessage, packageManagerHint, shellJob, APPLY_SCRIPT, APPLY_SCRIPT_SH, APPLY_APPIMAGE_SH } from "../src/appupdate/updater.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const der = publicKey.export({ type: "spki", format: "der" });
@@ -116,6 +116,65 @@ test("with auto-download off the release is only offered", async () => {
   assert.equal(updater.state.phase, "idle");
   assert.equal(updater.state.release?.version, "158.0.1.1-0.9.50");
   assert.equal(launched.length, 0);
+});
+
+// ── A swap that failed ──
+
+test("a later run reuses the download only if it still matches the signed release", async () => {
+  release = signed();
+  const { updater, app, root, launched } = install();
+  await updater.check();
+  const pkg = join(root, ".Melon-update-158.0.1.1-0.9.50.pkg");
+  assert.ok(existsSync(pkg));
+  let downloads = 0;
+  const again = () =>
+    new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "windows", launch: (_s, j) => launched.push(j), fetchImpl: ((u: string, i?: RequestInit) => (String(u).endsWith(".zip") && downloads++, fetch(u, i))) as typeof fetch });
+  // What was unpacked while it waited is thrown away.
+  writeFileSync(join(root, ".Melon-update-158.0.1.1-0.9.50", "chrome.exe"), "tampered");
+  const second = again();
+  await second.check();
+  assert.equal(second.state.phase, "ready");
+  assert.equal(downloads, 0);
+  assert.equal(readFileSync(join(root, ".Melon-update-158.0.1.1-0.9.50", "chrome.exe"), "utf8"), "program");
+  // Same size, other bytes: fetched again.
+  writeFileSync(pkg, Buffer.alloc(zip.length, 1));
+  const third = again();
+  await third.check();
+  assert.equal(third.state.phase, "ready");
+  assert.equal(downloads, 1);
+  // A release with a bad signature is refused even though the package is right there.
+  release = { ...signed(), sig: "AAAA" };
+  const fourth = again();
+  await fourth.check();
+  assert.equal(fourth.state.phase, "error");
+});
+
+test("a failed swap is shown until that version runs, and the helper is started again on restart", async () => {
+  release = signed();
+  const { app, root } = install();
+  const home = join(root, "home");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, "update-failed.json"), '\uFEFF{"version":"158.0.1.1-0.9.50","reason":"in-use"}\r\n');
+  const launched: string[] = [];
+  const make = () => new Updater({ appDir: app, home, feed: base, pubkey, arch: "arm64", os: "windows", launch: (_s, j) => launched.push(j) });
+  const updater = make();
+  assert.match(updater.state.failure ?? "", /another program is using/);
+  await updater.check();
+  assert.equal(updater.state.phase, "ready");
+  updater.apply(true);
+  assert.equal(launched.length, 2);
+  assert.ok(existsSync(join(home, "update-restart.flag")));
+  writeFileSync(join(app, "version.txt"), "158.0.1.1-0.9.50");
+  assert.equal(make().state.failure, undefined);
+  assert.equal(existsSync(join(home, "update-failed.json")), false);
+  assert.equal(existsSync(join(root, ".Melon-update-158.0.1.1-0.9.50.pkg")), false);
+  assert.equal(existsSync(join(root, ".Melon-update-158.0.1.1-0.9.50")), false);
+});
+
+test("the Windows helper retries the rename, records a failure and stops no program", () => {
+  assert.match(APPLY_SCRIPT, /function Move-Folder/);
+  assert.match(APPLY_SCRIPT, /update-failed\.json/);
+  assert.doesNotMatch(APPLY_SCRIPT, /Stop-Process|taskkill/);
 });
 
 // ── Linux: a tar.gz of a folder with the program `chrome`, swapped by a shell script ──

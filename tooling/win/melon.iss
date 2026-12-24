@@ -35,8 +35,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+; Not the program folder as the working folder: what Melon starts inherits it, and the self-updater can't rename a
+; folder something has as its own.
+Name: "{userprograms}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{%USERPROFILE}"
+Name: "{userdesktop}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{%USERPROFILE}"; Tasks: desktopicon
 
 [Run]
 ; Enters Melon as a browser (ProgIds, http/https and file associations, Default apps) before it is ever asked to be the default.

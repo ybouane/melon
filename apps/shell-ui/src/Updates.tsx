@@ -10,6 +10,8 @@ export interface UpdateStatus {
   progress?: number;
   checkedAt?: number;
   error?: string;
+  /** A downloaded release that could not be installed, and why. */
+  failure?: string;
   reason?: string;
   /** Linux package installs: how to update (the package manager owns the files). */
   managed?: string;
@@ -73,6 +75,12 @@ export function UpdatesSection({ update, quit }: { update: Update; quit(): void 
       <h4>Updates</h4>
       <p className="note">
         {line}
+        {status.failure && status.phase !== "unavailable" && (
+          <>
+            <br />
+            {status.failure}
+          </>
+        )}
         <br />
         <small>Version {status.current || "unknown"}{status.channel === "dev" ? " · dev channel" : ""}</small>
       </p>

@@ -1,6 +1,8 @@
-import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { CoreContext } from "../ctx.js";
 import { Updater } from "../appupdate/updater.js";
+import { isInside } from "../platform.js";
 import type { CoreModule, Handlers } from "./module.js";
 
 /**
@@ -9,6 +11,12 @@ import type { CoreModule, Handlers } from "./module.js";
  */
 export const appUpdateModule = (ctx: CoreContext): CoreModule => {
   const appDir = process.env.MELON_APP_DIR;
+  // Windows won't rename a folder that is something's working folder, and what the Core starts (a terminal's console
+  // host among them) inherits its own: an update would fail while any of those lived on.
+  if (appDir && process.platform === "win32" && isInside(resolve(appDir), process.cwd())) {
+    mkdirSync(ctx.config.home, { recursive: true });
+    process.chdir(ctx.config.home);
+  }
   const updater = appDir ? new Updater({ appDir, home: join(ctx.config.home, "update"), parentPid: process.ppid }) : null;
   const need = () => {
     if (!updater) throw new Error("Updates are not available here.");

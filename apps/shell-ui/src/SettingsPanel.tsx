@@ -1149,6 +1149,11 @@ function UpdatesCard({ update, quit }: { update: Update; quit(): void }) {
         </span>
         {action}
       </div>
+      {status.failure && status.phase !== "unavailable" && (
+        <p className="sd-notes" role="alert">
+          <span className="sd-warn">{status.failure}</span>
+        </p>
+      )}
       {status.release?.notes && status.phase !== "unavailable" && <p className="sd-notes">{status.release.notes}</p>}
       {status.phase !== "unavailable" && !status.managed && (
         <Row icon="arrow.down.circle" title="Download updates automatically">
