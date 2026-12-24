@@ -1131,6 +1131,11 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         if (sub) ctx.runtime.agentSubs.unsubscribeSpace(sub, typeof params.spaceId === "string" ? params.spaceId : undefined);
       },
       "agents.thread": (params) => requireThread(threadIdOf(params)),
+      "agents.waiting": ({ spaceId }) =>
+        service.store
+          .listThreads(spaceId)
+          .filter((t) => !t.archivedAt && t.counts.pendingRequests > 0)
+          .map((t) => ({ threadId: t.threadId, title: t.title })),
       "agents.threads": ({ spaceId, includeArchived }) =>
         service.store
           .listThreads(spaceId)

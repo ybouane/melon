@@ -16,7 +16,7 @@ To report a vulnerability, write to security@melon.surf rather than opening a pu
 
 | Boundary | Who is on the far side | Trust granted |
 |---|---|---|
-| Unix socket (packaged app) | the native shell (no origin) and engine-relayed `melon://<tool>` pages | no origin = full trust; `melon://app` = full trust; `melon://<tool>` = that tool's allowlist (`capabilities.ts`); any other origin = refused |
+| Unix socket (packaged app) | the native shell (no origin) and engine-relayed `melon://<tool>` pages | no origin = full trust; every page (`melon://app` included) is limited to its tool's list; `melon://<tool>` = that tool's allowlist (`capabilities.ts`); any other origin = refused |
 | Loopback TCP (dev builds only, no unix socket) | anything that can reach 127.0.0.1, including web pages in any browser | same "no identity = trusted" path, so it is guarded by Host/Origin checks |
 | Melon Server session (Noise over WebSocket; LAN, direct route, Cloudflare Quick Tunnel) | paired devices and account devices | nothing from reachability; mutual key authentication, then the device's scopes and (optionally) its Spaces |
 | MCP endpoint (`/mcp`, local processes) | MCP clients on the same Mac | bearer token minted after the owner approves a pairing; access level per client |

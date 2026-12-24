@@ -372,6 +372,8 @@ export interface RpcMethods {
   };
   "agents.unsubscribeSpace": { params: { spaceId?: SpaceId; subscriberId?: string }; result: void };
   "agents.thread": { params: { threadId: ThreadId }; result: Thread };
+  /** The Space's sessions that wait for an answer, by name only (the Tasks page's day). */
+  "agents.waiting": { params: { spaceId: SpaceId }; result: { threadId: ThreadId; title: string }[] };
   "agents.threads": { params: { spaceId?: SpaceId; includeArchived?: boolean }; result: Thread[] };
   /** Older history (T3 paging): at most `maxTurns` turns (default 10, max 50), ~200 items and ~512 KB per page; a
    *  bigger turn comes in parts. `before` = the snapshot's `historyCursor` or the last page's `cursor` (opaque). */

@@ -72,6 +72,10 @@ test("no tool may do what it has no use for", () => {
     ["terminal", "ssh.hosts"],
     ["notes", "activity.snapshot"],
     ["files", "pty.create"],
+    ["tasks", "agents.threads"],
+    ["agents", "agents.wait"],
+    ["editor", "lsp.anythingElse"],
+    ["app", "fs.read"],
   ] as const)
     assert.equal(isAllowed(tool, method), false, `${tool} → ${method}`);
   for (const tool of Object.keys(PANES)) {

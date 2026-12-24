@@ -7,11 +7,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
-import type { NoteNode, Task, TaskDetails as Details, TaskStatus, Thread } from "@melon/types";
+import type { NoteNode, Task, TaskDetails as Details, TaskStatus } from "@melon/types";
 import { nativeMenu } from "../nativeMenu.js";
 import { keepInUrl, openToolPage, toolURL, urlParam } from "../toolUrl.js";
 import { DETAILS_CSS, TaskDetails } from "./TaskDetails.js";
-import { overdue, shortURL, todayOf, whenLabel } from "./taskModel.js";
+import { overdue, shortURL, todayOf, whenLabel, type WaitingSession } from "./taskModel.js";
 import { paneParams } from "./util.js";
 import {
   errorText,
@@ -63,7 +63,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
   const [detailsOf, setDetailsOf] = useState<string | null>(null);
   const [today, setToday] = useState(() => urlParam("view") === "today");
   // What Today shows besides tasks. Either can be missing (no notes on this machine, say): the rest still shows.
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, setThreads] = useState<WaitingSession[]>([]);
   const [notes, setNotes] = useState<NoteNode[]>([]);
   const editingRef = useRef(editing);
   editingRef.current = editing;
@@ -88,7 +88,7 @@ export function TasksPane(props: IDockviewPanelProps): ReactNode {
 
   const refreshToday = useCallback(() => {
     if (!spaceId) return;
-    client.call("agents.threads", { spaceId }).then(setThreads, () => setThreads([]));
+    client.call("agents.waiting", { spaceId }).then(setThreads, () => setThreads([]));
     client.call("notes.tree", { spaceId }).then((r) => setNotes(r.nodes), () => setNotes([]));
   }, [client, spaceId]);
   useEffect(() => {

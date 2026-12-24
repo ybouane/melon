@@ -1,5 +1,5 @@
 /** What tasks and notes share: a website as typed and shown, and a time as shown and picked. */
-import type { NoteNode, Task, Thread } from "@melon/types";
+import type { NoteNode, Task } from "@melon/types";
 
 /** The website `text` names (https unless it says http), or null when it isn't one. */
 export function websiteURL(text: string): string | null {
@@ -68,11 +68,17 @@ export function fromPicker(value: string): number | null {
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
+/** An agent session waiting for an answer: its name, no more (`agents.waiting`). */
+export interface WaitingSession {
+  threadId: string;
+  title: string;
+}
+
 export interface Today {
   /** Overdue, then due today, then started: each task once. */
   tasks: Task[];
   /** Sessions waiting for an answer. */
-  waiting: Thread[];
+  waiting: readonly WaitingSession[];
   /** Notes changed since yesterday began, newest first. */
   notes: NoteNode[];
 }
@@ -80,7 +86,7 @@ export interface Today {
 /** A Space's day, from its tasks, sessions and notes. */
 export function todayOf(
   tasks: readonly Task[],
-  threads: readonly Thread[],
+  waiting: readonly WaitingSession[],
   notes: readonly NoteNode[],
   now = Date.now(),
 ): Today {
@@ -91,7 +97,7 @@ export function todayOf(
     .sort((a, b) => b.updatedAt - a.updatedAt);
   return {
     tasks: [...due, ...rest],
-    waiting: threads.filter((t) => !t.archivedAt && t.counts.pendingRequests > 0),
+    waiting,
     notes: notes
       .filter((n) => n.kind === "note" && n.updatedAt >= startOfDay(now, -1))
       .sort((a, b) => b.updatedAt - a.updatedAt)

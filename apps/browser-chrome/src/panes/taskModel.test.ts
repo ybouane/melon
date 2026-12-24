@@ -1,4 +1,4 @@
-import type { NoteNode, Task, Thread } from "@melon/types";
+import type { NoteNode, Task } from "@melon/types";
 import { describe, expect, it } from "vitest";
 import { fromPicker, overdue, shortURL, todayOf, toPicker, websiteURL, whenLabel } from "./taskModel.js";
 
@@ -55,11 +55,10 @@ it("a Space's day: late, due, started, then what waits and what was written", ()
     task("reminded", { remindedAt: at(23, 9) }),
     task("finished", { due: at(23), status: "done" }),
   ];
-  const thread = (id: string, pendingRequests: number) => ({ threadId: id, counts: { pendingRequests } }) as Thread;
   const note = (id: string, updatedAt: number, kind = "note") => ({ id, kind, updatedAt }) as NoteNode;
   const day = todayOf(
     tasks,
-    [thread("asks", 1), thread("fine", 0)],
+    [{ threadId: "asks", title: "Asks" }],
     [note("old", at(20)), note("new", at(23, 8)), note("f", NOW, "folder")],
     NOW,
   );

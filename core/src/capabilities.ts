@@ -6,9 +6,8 @@
  * to the methods that tool legitimately needs — a compromised dependency inside, say, the editor pane
  * cannot read secrets or spawn terminals.
  *
- * Trust model: requests with NO tool identity (the native Swift shell, or the full first-party chrome UI
- * at `melon://app/`) are TRUSTED and get full access. A request that DOES carry a tool identity is
- * restricted to that tool's allowlist. An unknown tool gets only the COMMON read-only context: a new tool must be
+ * Trust model: only requests with NO page behind them (the native shell on each platform) are TRUSTED and get full
+ * access. Every `melon://` page, whatever its host, is restricted to its tool's allowlist. An unknown tool gets only the COMMON read-only context: a new tool must be
  * added below before it can reach files, terminals or secrets.
  */
 import type { RpcMethodName } from "@melon/rpc-protocol";
@@ -28,17 +27,36 @@ const READ_FILES: Cap[] = ["fs.tree", "fs.read", "fs.readBase64", "fs.readRange"
  */
 const TOOL_CAPS: Record<string, Cap[]> = {
   terminal: ["pty.create", "pty.attach", "pty.resize", "pty.kill", "pty.list", "terminal.takeCommand", "ssh.disconnect", "fs.read"],
-  editor: [...READ_FILES, "fs.write", "fs.mkdir", "fs.reveal", "fs.downloadLink", "fs.upload", "fs.uploadChunk", /^lsp\./, "search.files", "search.query", "search.find", "git.status", "git.diffDetail", "git.repoOf"],
-  files: [/^fs\./, "git.status", "git.ignored", "git.repoOf", "search.files", "search.find", "terminal.stageCommand"],
-  git: [/^git\./, ...READ_FILES],
+  editor: [...READ_FILES, "fs.write", "fs.mkdir", "fs.reveal", "fs.downloadLink", "fs.upload", "fs.uploadChunk", "lsp.open", "lsp.change", "lsp.close", "lsp.request", "search.files", "search.query", "search.find", "git.status", "git.diffDetail", "git.repoOf"],
+  files: [
+    ...READ_FILES, "fs.write", "fs.mkdir", "fs.rename", "fs.delete", "fs.copy", "fs.upload", "fs.uploadChunk", "fs.reveal", "fs.downloadLink",
+    "fs.archiveStart", "fs.archiveRange", "fs.archiveDone", "fs.pickFolder", "fs.saveToFolder",
+    "git.status", "git.ignored", "git.repoOf", "search.files", "search.find", "terminal.stageCommand",
+  ],
+  git: [
+    "git.status", "git.repoOf", "git.diff", "git.diffDetail", "git.log", "git.branches", "git.ignored", "git.prList", "git.worktrees",
+    "git.stage", "git.unstage", "git.discard", "git.commit", "git.checkout", "git.push", "git.pull", "git.prCreate",
+    "git.worktreeAdd", "git.worktreeRemove", "git.worktreePrune", ...READ_FILES,
+  ],
   agents: [
-    /^agents\./, "secrets.list", "secrets.set", "secrets.delete", ...READ_FILES, "fs.upload", "fs.uploadChunk", "fs.reveal",
+    "agents.authStatus", "agents.commandOutput", "agents.compact", "agents.defaults", "agents.detectModels", "agents.dispatch",
+    "agents.draft", "agents.events", "agents.follow", "agents.fork", "agents.getMelonMcp", "agents.history",
+    "agents.historyPage", "agents.importSession", "agents.interrupt", "agents.items", "agents.list", "agents.media",
+    "agents.nativeSessions", "agents.permission", "agents.platforms", "agents.present", "agents.providerAction", "agents.queue",
+    "agents.queued", "agents.readImage", "agents.release", "agents.respond", "agents.revert", "agents.searchSessions",
+    "agents.sendMessage", "agents.setDraft", "agents.setEffort", "agents.setMelonMcp", "agents.setModel",
+    "agents.setPermission", "agents.start", "agents.stopTask", "agents.subscribe", "agents.takeOver", "agents.threads",
+    "agents.unfollow", "agents.unsubscribe",
+    "secrets.list", "secrets.set", "secrets.delete", ...READ_FILES, "fs.upload", "fs.uploadChunk", "fs.reveal",
     "git.status", "git.diffDetail", "git.log", "git.commit", "git.push", "git.prCreate", "git.repoOf", "git.branches",
     "search.files", "search.query", "remote.connectSpace", "terminal.stageCommand",
   ],
-  notes: [/^notes\./, "tasks.create", ...READ_FILES, "search.files"],
+  notes: [
+    "notes.close", "notes.create", "notes.list", "notes.markdown", "notes.open", "notes.push", "notes.read", "notes.remove", "notes.search", "notes.tree", "notes.updateNode",
+    "tasks.create", ...READ_FILES, "search.files",
+  ],
   // The day it shows, and what a task can link to: the names of notes and sessions, never what's in them.
-  tasks: [/^tasks\./, "notes.tree", "agents.threads", "fs.read"],
+  tasks: [/^tasks\./, "notes.tree", "agents.waiting", "fs.read"],
   search: ["search.query", "search.files", "search.find", ...READ_FILES],
   activity: ["activity.snapshot", "fs.read"],
   docs: READ_FILES,
@@ -54,7 +72,8 @@ const TOOL_CAPS: Record<string, Cap[]> = {
 
 /**
  * Derive the calling tool from the engine-relayed origin (UNFORGEABLE) — a per-tool origin encodes the
- * tool as the host (`melon://terminal` → "terminal"). Host `app` (the trusted full chrome UI) → null.
+ * tool as the host (`melon://terminal` → "terminal"). `melon://app` is a page like any other: it once was the whole
+ * chrome UI and trusted, which would have been a way out for a tool page that opens it.
  * Falls back to the forgeable Referer for the dev/TCP transport, which has no engine origin relay.
  * null = trusted/chrome.
  */
@@ -62,7 +81,7 @@ export function toolFromOrigin(origin?: string, referer?: string): string | null
   if (origin) {
     try {
       const u = new URL(origin);
-      if (u.protocol === "melon:") return u.hostname && u.hostname !== "app" ? u.hostname : null;
+      if (u.protocol === "melon:") return u.hostname || "unknown";
     } catch {
       /* malformed — fall through to Referer */
     }
@@ -76,7 +95,7 @@ export function toolFromReferer(referer?: string): string | null {
   try {
     const u = new URL(referer);
     // A per-tool origin encodes the tool as the host (melon://terminal/…).
-    if (u.protocol === "melon:" && u.hostname && u.hostname !== "app") return u.hostname;
+    if (u.protocol === "melon:" && u.hostname) return u.hostname;
     return u.searchParams.get("tool") || null;
   } catch {
     return null;
@@ -95,7 +114,7 @@ export function isAllowed(tool: string | null, method: string): boolean {
  * Which tools may see a Core event on their downlink (`GET /__melon/events`): the event goes to a tool that may call
  * the methods it reports on (terminal output to a tool that may run terminals, agent frames to one that may use
  * agents, file changes to one that may read files…). Space context goes to every tool; anything not
- * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell and chrome UI.
+ * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell.
  * Without this, a compromised page in any tool could watch terminals and agents.
  */
 const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [

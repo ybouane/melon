@@ -61,9 +61,11 @@ test("socket is owner-only", () => {
   assert.equal(statSync(sock).mode & 0o077, 0);
 });
 
-test("native shell (no origin) and first-party melon:// pages are served", async () => {
+test("the native shell (no origin) is served; melon://app is a page like any other", async () => {
   assert.equal(JSON.parse((await call(undefined, "spaces.list")).body).ok, true);
   assert.equal(JSON.parse((await call("melon://app", "spaces.list")).body).ok, true);
+  for (const method of ["secrets.get", "pty.create", "cloud.status", "fs.read", "agents.start"])
+    assert.equal(JSON.parse((await call("melon://app", method)).body).error?.code, "permission_denied", method);
 });
 
 test("a non-melon initiator is refused instead of being treated as the trusted shell", async () => {

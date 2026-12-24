@@ -91,7 +91,7 @@ small length-prefixed framing, and streams the response back. It also passes the
     stream data), `POST /__melon/stream` (stream input such as keystrokes), plus static files for the web tools.
 - **Capability gating** (`core/src/capabilities.ts`, applied through `core/src/remote/authz.ts`): the tool is the host
   of the `x-melon-origin` header (`melon://terminal` means `terminal`). Each known tool may call `COMMON` methods plus
-  its own `TOOL_CAPS` list. No tool identity (the Swift shell, `melon://app`) means trusted. An unknown tool fails
+  its own `TOOL_CAPS` list. No page behind the call (the native shell) means trusted. An unknown tool fails
   open, so always add an entry for a new tool. Details and threat model: [docs/SECURITY-REVIEW.md](../SECURITY-REVIEW.md).
 - **Remote Spaces**: `remote/supervisor.ts` can forward calls for Spaces bound to another machine. Which methods are
   forwarded is decided by the `LOCAL_ONLY` and `REMOTE_KEYED` regexes there. See [docs/MELON-REMOTE.md](../MELON-REMOTE.md).
