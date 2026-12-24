@@ -98,3 +98,9 @@ test("latest lookups and verified downloads", async () => {
     /checksum/,
   );
 });
+
+test("a feed that answers with another (older, properly signed) release than the one asked for is refused", async () => {
+  const old = "0.9.1";
+  served[`/v1/updates/melon-service/1.0.17?linux/x64`] = { version: old, url: `https://updates.melon.surf/x.tgz`, size: body.length, sha256: sha, sig: sign(old, "linux", "x64") };
+  await assert.rejects(() => releasedRuntime("1.0.17", "linux", "x64"), /0\.9\.1 instead of 1\.0\.17/);
+});

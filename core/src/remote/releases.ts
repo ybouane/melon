@@ -10,7 +10,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync,
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { isReleaseVersion, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
+import { compareVersions, isReleaseVersion, RELEASE_PUBKEY, verifyRelease, type IndexEntry } from "./updater.js";
 
 export { compareVersions, isReleaseVersion, melonPart } from "./updater.js";
 
@@ -56,9 +56,15 @@ async function lookup(path: string, os: string, arch: string, extra: Record<stri
   return entry;
 }
 
+/** An older release is signed too: a feed that answers with another version than the one asked for is refused. */
+const exactly = (version: string, r: ReleasedRuntime | null): ReleasedRuntime | null => {
+  if (r && compareVersions(r.version, version) !== 0) throw new Error(`the release feed answered with ${r.version} instead of ${version}`);
+  return r;
+};
+
 /** The runtime released with exactly `version` (what a client pins its hosts to). */
 export const releasedRuntime = (version: string, os: string, arch: string, feed?: string): Promise<ReleasedRuntime | null> =>
-  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch, {}, feed) : Promise.resolve(null);
+  isReleaseVersion(version) ? lookup(encodeURIComponent(version), os, arch, {}, feed).then((r) => exactly(version, r)) : Promise.resolve(null);
 
 /** The newest released runtime on a channel (`melon-service update --latest` on a headless host). */
 export const latestRuntime = (os: string, arch: string, channel = "stable", feed?: string): Promise<ReleasedRuntime | null> =>

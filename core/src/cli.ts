@@ -562,7 +562,7 @@ async function updateFromRelease(args: Args, root: string, home: string, json: b
     }
   }
   try {
-    const done = await installRelease(root, { version: want, channel, onProgress: (m) => !json && console.error(m) });
+    const done = await installRelease(root, { version: want, channel, allowOlder: !!args.flags["force"], onProgress: (m) => !json && console.error(m) });
     out(json, `installed ${done.version} at ${done.dir}; restart the service to run it (data untouched)`, {
       updated: done.changed,
       version: done.version,

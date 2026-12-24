@@ -79,7 +79,7 @@ export interface InstalledRelease {
  */
 export async function installRelease(
   root: string,
-  o: { version?: string; channel?: string; feed?: string; onProgress?: (m: string) => void } = {},
+  o: { version?: string; channel?: string; feed?: string; allowOlder?: boolean; onProgress?: (m: string) => void } = {},
 ): Promise<InstalledRelease> {
   const os = platform() === "win32" ? "windows" : platform();
   const log = o.onProgress ?? (() => {});
@@ -91,6 +91,9 @@ export async function installRelease(
   // release exists any more.
   if (!r && flavorOf(target) === "node") r = await find((target = baseArch(target)));
   if (!r) throw new RpcError("not_found", o.version ? `melon-service ${o.version} isn't released for ${os}/${target}` : `no release for ${os}/${target}`);
+  // The newest release is never older than what runs here: a feed that says so is stale, or replaying an old release.
+  if (!o.version && !o.allowOlder && isReleaseVersion(CORE_VERSION) && compareVersions(r.version, CORE_VERSION) < 0)
+    throw new RpcError("unavailable", `the release feed offers ${r.version}, older than ${CORE_VERSION}; kept the current version`);
   log(`downloading melon-service ${r.version} (${os}/${r.arch})`);
   let done = await installArtifact(root, await downloadRuntime(r, join(root, "cache")), r);
   log("checking that it runs here");
