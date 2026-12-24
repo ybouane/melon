@@ -52,6 +52,11 @@ const SERVERS: Record<string, { bin: string; args: string[] }> = {
   cpp: { bin: "clangd", args: [] },
 };
 
+/** What the editor asks a language server. Others (`workspace/executeCommand` above all) can run programs. */
+const EDITOR_REQUESTS = new Set(
+  ["completion", "definition", "documentSymbol", "formatting", "hover", "references", "rename", "signatureHelp"].map((m) => `textDocument/${m}`),
+);
+
 const shq = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** Is `bin` on the Core's PATH? (Local check — scans PATH dirs; the Core's PATH is augmented by the shell.) */
@@ -441,6 +446,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         srv?.didClose(uriFor(space, path));
       },
       "lsp.request": async ({ spaceId, path, languageId, method, params }) => {
+        if (!EDITOR_REQUESTS.has(method)) throw new RpcError("permission_denied", `the editor doesn't use ${String(method).slice(0, 80)}`);
         const space = await ctx.requireSpace(spaceId);
         const srv = await ensure(space, languageId);
         if (!srv) return null;
