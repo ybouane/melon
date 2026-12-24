@@ -32,7 +32,9 @@ import { useApp } from "../store.js";
 import { paneParams } from "./util.js";
 import { toolURL } from "../toolUrl.js";
 import { LineIcon } from "./gitIcons.js";
+import { APPLE } from "./keyHints.js";
 import { buildTheme, readMonoFont, readTokens, searchDecorations } from "./terminalTheme.js";
+import { altArrowSequence } from "./terminalKeys.js";
 import {
   closedPhase,
   displayCwd,
@@ -120,6 +122,8 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
         activate: (_e, uri) => openTerminalHyperlink(uri),
       },
       allowProposedApi: true,
+      // The scrollbar's width, matching the other tools' (FitAddon leaves this much room beside the text).
+      overviewRuler: { width: 10 },
       drawBoldTextInBrightColors: true,
     });
     termRef.current = term;
@@ -236,6 +240,12 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       // so the last output can still be searched and copied.
       if (disconnected && !e.metaKey) {
         if (e.type === "keydown" && e.key === "Enter") reconnect();
+        return false;
+      }
+      const word = e.type === "keydown" ? altArrowSequence(e, APPLE) : null;
+      if (word) {
+        e.preventDefault();
+        term.input(word);
         return false;
       }
       if (e.type !== "keydown" || !e.metaKey || e.ctrlKey || e.altKey) return true;
@@ -885,6 +895,7 @@ const CSS = `
 .term-surface{position:relative;flex:1;min-height:0;padding:12px 2px 4px 12px;background:var(--bg)}
 .term-host{width:100%;height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
 .term-host .xterm{height:100%}
+.term-host .xterm-scrollable-element>.scrollbar>.slider{border:3px solid transparent;border-radius:8px;background-clip:content-box!important}
 .term-connecting{position:absolute;top:14px;left:12px;display:flex;flex-direction:column;gap:9px;pointer-events:none;animation:term-fade .16s var(--ease) .18s both}
 .term-connecting__label{display:inline-flex;align-items:center;gap:7px;color:var(--text-muted);font-size:12px}
 @keyframes term-fade{from{opacity:0}}

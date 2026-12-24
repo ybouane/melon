@@ -128,6 +128,11 @@ export function buildTheme(t: TermTokens, mode: TermMode): ITheme {
     cursorAccent: t.bg,
     selectionBackground: `${t.accent}59`,
     selectionInactiveBackground: `${t.muted}33`,
+    // The same quiet thumb as tokens.css gives the other scrollbars.
+    scrollbarSliderBackground: `${t.text}29`,
+    scrollbarSliderHoverBackground: `${t.text}4d`,
+    scrollbarSliderActiveBackground: `${t.text}4d`,
+    overviewRulerBorder: "#00000000",
     ...ansiPalette(mode),
   };
 }

@@ -1,5 +1,5 @@
 /** Words that differ between computers: key hints (written the Mac way here) and the file manager's name. */
-const APPLE = typeof navigator !== "undefined" && /Mac|iP(hone|ad|od)/.test(navigator.platform);
+export const APPLE = typeof navigator !== "undefined" && /Mac|iP(hone|ad|od)/.test(navigator.platform);
 
 /** `⇧⌘Z` → `Ctrl+Shift+Z`, `⌘↩` → `Ctrl+Return` (unchanged on a Mac, iPhone or iPad). */
 export function keys(hint: string, apple: boolean = APPLE): string {
