@@ -114,6 +114,30 @@ import Testing
     withExtendedLifetime(vault) {}
 }
 
+@MainActor @Test func aServerPairedByItsCodeKeepsItsSpacesStatusThroughShareChanges() {
+    let secure = SecureStore(.memory)
+    var record = ServerRecord(serverId: "ms2_own", edPub: nil, name: "box", spaceIds: ["mine"])
+    record.origin = .paired
+    secure.setCodable([record], for: EnvironmentService.recordsAccount)
+    let sync = SyncService(api: CloudAPI(config: CloudConfig(baseURL: URL(string: "https://paired.test")!, buildKey: nil, version: "ios-0.1"), store: secure),
+                           store: SyncedSpacesStore(),
+                           cacheFile: FileManager.default.temporaryDirectory.appendingPathComponent("melonkit-status-\(UUID().uuidString.prefix(6)).json"))
+    sync.apply([["collection": "spaces", "id": "mine", "hlc": "001-0000-dev_mac",
+                 "data": ["name": "Mine", "environment": ["kind": "local"], "environmentId": "ms2_own", "serverSpaceId": "mine",
+                          "access": ["account": false]]]],
+               keyring: nil)
+    defer { sync.stop(clear: true) }
+    let hub = EnvironmentHub()
+    let svc = EnvironmentService(device: DeviceIdentity.ephemeral(), secure: secure, hub: hub)
+    svc.sync = sync
+    hub.impl = svc
+
+    // No share and no grant exist for it, and none is needed.
+    hub.statuses["mine"] = .connected(route: .direct)
+    svc.sharesChanged()
+    #expect(hub.status(for: "mine") == .connected(route: .direct))
+}
+
 /// A lease as a Melon Server publishes it to Melon Cloud: `{urls, name}` sealed with its lease key (signature not needed
 /// here: names are read from the box, which the cloud can't open or forge).
 private func sealedLease(_ keyring: Keyring, serverId: String, name: String?) throws -> JSON {

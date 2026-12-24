@@ -778,6 +778,8 @@ final class EnvironmentService: EnvironmentImpl {
         guard let sync, let hub else { return }
         for (sid, _) in hub.statuses {
             if accountAccessWanted(spaceId: sid) { continue }
+            // Nor does one on a server this phone paired with itself: no share is involved there either.
+            if let r = record(forSpace: sid, serverId: serverId(forSpace: sid)), r.knownThrough == .paired, r.spaceIds.contains(sid) { continue }
             let share = sync.shares[sid]
             let grant = sync.grant(for: sid)
             let shared = share?.state == .active || (share?.state == .detached && grant?.state == .active)
