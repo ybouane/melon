@@ -369,7 +369,7 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
           key={r.deviceId}
           request={r}
           approve={async () => {
-            await call("cloud.vault.approve", { deviceId: r.deviceId });
+            await call("cloud.vault.approve", { deviceId: r.deviceId, words: r.words });
             asks.done(r.deviceId);
           }}
           decline={async () => {

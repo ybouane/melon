@@ -94,13 +94,15 @@ A device's name and platform (`profile = { name ≤ 80 characters, platform }`, 
   sync collection, so no record can stand in for it), id = its cloud device id, under the current epoch —
   (stored through the account's device-profile call). That also deletes any plaintext name an older build left.
   The account's device list returns each `profile`; the account's devices open it with the keyring. A device re-seals its
-  profile when the epoch (or its name) changes, so a removed device can't read profiles written after it left.
+  profile when the epoch (or its name) changes, so a removed device can't read profiles written after it left. This copy
+  also holds the device's own encryption key (`enc`, base64url): only the account's devices can write it, so a rotation can
+  trust it (§4). Readers that don't know the field ignore it.
 * **Key requests.** A new device has no keyring yet: it seals its profile to each other device of the account that has
   an `encPublicKey` (from the account's device list): `HPKE.seal(recipient encPublicKey, info "melon-device-profile/1",
   aad = accountId ‖ "\n" ‖ requesterDeviceId ‖ "\n" ‖ recipientDeviceId, pad(canon(profile)))` as `b64u(enc ‖ ct)`,
   sent as `profiles` in the key request. Each holder gets its own copy in `KeyRequest.profile` and opens it with
   its X25519 key (on a Mac, through the Core: `vault.openJoinProfile`, local-only). The name is display only: what the
-  person checks is still the three words of the requester's key (§4), which the cloud can't forge.
+  person checks is still the three words of the requester's keys (§4), which the cloud can't forge.
 * Readers clean a profile before showing it: control characters removed, name trimmed to 80 characters and non-empty,
   platform reduced to `[a-z0-9._-]` (≤ 32). A profile that doesn't open shows as "A new device" / "Device".
 * The Space owner's approval of a phone's access grant reads the requester's name from its sealed profile too; grants
@@ -110,12 +112,17 @@ A device's name and platform (`profile = { name ≤ 80 characters, platform }`, 
 
 1. The new device signs in and registers its public keys (it already does). It reads the vault state, finds a vault but no
    envelope for it, and posts a key request. It shows **"Approve this device on one of your other devices"** and three
-   short codes ("words"): the first 3 groups of `displayFingerprint(edPub)` (REMOTE-PROTOCOL.md §1), shown in upper case on every device, e.g. `YWD7 K3F7 7ZD2`.
+   short codes ("words"): the first 12 base32 characters of
+   `SHA-256("melon-vault-words/2\n" ‖ publicKey ‖ "\n" ‖ encPublicKey)` (both keys as base64url), in groups of 4, upper case
+   on every device, e.g. `YWD7 K3F7 7ZD2`. They cover both keys because the account key is sealed to `encPublicKey`: a cloud
+   that swapped only that one changes the words. (Pairing with a server compares other words: its §1 fingerprint.) Versions
+   before this showed words of `publicKey` alone, so they no longer match and have to update before joining.
 2. Every device holding the keyring shows a prompt: "<name> (<platform>) wants to sync with your account" (the name from
-   the profile sealed to it, §3a), the same three words computed from the request's `publicKey`, and **Approve** /
+   the profile sealed to it, §3a), the same three words computed from the request's two keys, and **Approve** /
    **Decline**. Approve needs a deliberate click; the
    prompt expires with the request.
-3. On Approve: seal the keyring to the request's `encPublicKey`, sign, upload the envelope for that device.
+3. On Approve: seal the keyring to the `encPublicKey` of the request whose words were compared (a request replaced meanwhile
+   is refused), sign, upload the envelope for that device, and remember that key for it.
 4. The new device opens the envelope with its X25519 key and checks:
    * the issuer is a device of the account (the account's device list) and its signature verifies with that device's `publicKey`;
    * **the keyring opens the account's existing data**: when the account has any non-tombstone record, at least one
@@ -138,6 +145,12 @@ is not the holder itself, and whose signature over `"melon-envelope/1\n" ‖ can
 issuer})` verifies with the issuer's `publicKey` (the account's device list). Self-issued envelopes (a device that recovered with
 the words) count only when known locally. A device that isn't a verified holder (declined, never approved, or added by a
 compromised cloud) gets nothing and has to ask again.
+
+**Whose key it is sealed to.** Being a holder isn't enough: the new keyring is sealed only to an encryption key the rotating
+device is sure of, never to the one the account's device list names. That is the `enc` in the holder's profile sealed under
+the CURRENT epoch (§3a; a removed device still has the older keys, so an older profile doesn't count), else the key this
+device remembered when it approved the holder or last rotated. A holder with neither (a version before this) gets nothing
+and asks again.
 
 ## 5. First device and migration
 

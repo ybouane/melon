@@ -319,7 +319,7 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     #expect(phone.store.status == .locked)
     #expect(phone.facade.lastError == VaultSyncError.refused.errorDescription)
     guard case .waitingForApproval(let words, let exp, false) = phone.facade.state else { Issue.record("not waiting"); return }
-    #expect(words == phone.device.fingerprintWords && exp != nil)
+    #expect(words == phone.vault.words && exp != nil)
     #expect(phone.seen("POST", "/v1/sync/push").isEmpty)
 }
 
@@ -337,7 +337,7 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     #expect(phone.seen("POST", "/v1/vault/request").count == 1)
 
     phone.vault.live(["type": "vault-declined"])
-    #expect(phone.facade.state == .waitingForApproval(words: phone.device.fingerprintWords, expiresAt: nil, declined: true))
+    #expect(phone.facade.state == .waitingForApproval(words: phone.vault.words, expiresAt: nil, declined: true))
     await phone.facade.askAgain()
     #expect(phone.seen("POST", "/v1/vault/request").count == 2)
 
@@ -433,7 +433,7 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
     let a = phone.facade.approvals[0]
     phone.route("GET /v1/vault", ["epoch": 1, "envelope": ["epoch": 1, "sealed": "x", "issuer": "dev_phone", "sig": "y"],
                                   "hasRecovery": true, "requests": []])       // what the server answers once they're handled
-    #expect(a.words == Vault.deviceWords(newMac.signing.publicKey) && a.platformName == "Mac" && a.name == "Air")
+    #expect(a.words == Vault.vaultWords(edPublicKey: newMac.publicKey, encPublicKey: newMac.encPublicKey) && a.platformName == "Mac" && a.name == "Air")
 
     try await phone.facade.approve(a)
     let put = try #require(phone.seen("PUT", "/v1/vault/envelopes/dev_new").last?.body.flatMap(VaultEnvelope.init))
@@ -453,10 +453,12 @@ private func holder(_ id: String, issuer: String, signer: DeviceIdentity, epoch:
         h(holder("dev_mac", issuer: "dev_phone", signer: phone.device)), h(holder("dev_evil", issuer: "dev_phone", signer: evil)),
         h(holder("dev_other", issuer: "dev_other", signer: other)),
     ]])
+    // dev_mac's key comes from its sealed profile and dev_new's from the approval: the cloud's list says otherwise.
+    let macProfile = try Vault.sealDeviceProfile(k, deviceId: "dev_mac", profile: DeviceProfile(name: "Studio", platform: "mac", enc: mac.encPublicKey))
     phone.route("GET /v1/account", ["account": ["id": .string(accountId)], "devices": [
-        ["id": "dev_mac", "publicKey": .string(mac.publicKey), "encPublicKey": .string(mac.encPublicKey)],
+        ["id": "dev_mac", "profile": JSON(macProfile.jsonValue), "publicKey": .string(mac.publicKey), "encPublicKey": .string(evil.encPublicKey)],
         ["id": "dev_phone", "publicKey": .string(phone.device.publicKey), "encPublicKey": .string(phone.device.encPublicKey)],
-        ["id": "dev_new", "publicKey": .string(newMac.publicKey), "encPublicKey": .string(newMac.encPublicKey)],
+        ["id": "dev_new", "publicKey": .string(newMac.publicKey), "encPublicKey": .string(evil.encPublicKey)],
         ["id": "dev_evil", "publicKey": .string(evil.publicKey), "encPublicKey": .string(evil.encPublicKey)],
         ["id": "dev_other", "publicKey": .string(other.publicKey), "encPublicKey": .string(other.encPublicKey)],
         ["id": "dev_nokey", "publicKey": "abc"],

@@ -186,10 +186,11 @@ final class VaultSyncTests: XCTestCase {
 
     func testRequestWordsMatchTheDevice() {
         let key = Curve25519.Signing.PrivateKey().publicKey
-        let r = VaultKeyRequest(deviceId: "d", name: "n", platform: nil, publicKey: B64U.encode(key.rawRepresentation),
-                                encPublicKey: nil, requestedAt: 0)
-        XCTAssertEqual(r.words, Vault.deviceWords(key))
-        XCTAssertEqual(r.words, PairWords.of(publicKey: B64U.encode(key.rawRepresentation)), "the same words as Melon Remote pairing")
+        let pk = B64U.encode(key.rawRepresentation)
+        let r = VaultKeyRequest(deviceId: "d", name: "n", platform: nil, publicKey: pk, encPublicKey: "ENC", requestedAt: 0)
+        XCTAssertEqual(r.words, Vault.vaultWords(edPublicKey: pk, encPublicKey: "ENC"))
+        XCTAssertNotEqual(r.words, Vault.vaultWords(edPublicKey: pk, encPublicKey: "OTHER"), "a swapped encryption key shows")
+        XCTAssertNil(VaultKeyRequest(deviceId: "d", name: "n", platform: nil, publicKey: pk, encPublicKey: nil, requestedAt: 0).words)
     }
 
     func testKeyRequestsCarryASealedProfileNotAName() {
@@ -212,8 +213,11 @@ final class VaultSyncTests: XCTestCase {
             ["id": "me", "encPublicKey": "E0"], ["id": "a", "encPublicKey": "E1"], ["id": "b", "encPublicKey": "E2"],
             ["id": "gone", "encPublicKey": "E3"], ["id": "nokey", "encPublicKey": NSNull()],
         ]
-        let t = VaultLogic.rotationTargets(devices: devices, holders: ["a", "gone", "nokey"], me: "me", removed: "gone")
-        XCTAssertEqual(t, ["me": "E0", "a": "E1"], "never the removed device, a device that never got the key, or one without a key")
+        let sure = ["a": "SURE", "b": "E2", "gone": "E3"]
+        let t = VaultLogic.rotationTargets(devices: devices, holders: ["a", "gone", "nokey"], me: ("me", "MINE"), removed: "gone") {
+            sure[$0["id"] as? String ?? ""]
+        }
+        XCTAssertEqual(t, ["me": "MINE", "a": "SURE"], "the keys known for sure, never the listed ones, the removed device or a device that never got the key")
     }
 
     func testEnvelopeSignature() throws {

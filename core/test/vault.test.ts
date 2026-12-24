@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
+import { vaultWords } from "../src/cloud/vault.js";
 import { x25519FromPrivate, x25519Generate } from "../src/secure/noise.js";
 import {
   envelopeStatement,
@@ -199,6 +200,7 @@ function makeVectors() {
       profile: { name: "iPad", platform: "ios" },
       sealed: sealJoinProfile(recipient.publicKey, "acc_vectors", "dev_new", "dev_phone", { name: "iPad", platform: "ios" }),
     },
+    vaultWords: { publicKey: b(32, 17).toString("base64url"), encPublicKey: b(32, 34).toString("base64url"), words: vaultWords(b(32, 17).toString("base64url"), b(32, 34).toString("base64url")) },
   };
 }
 
@@ -222,6 +224,7 @@ test("shared vectors match (deterministic parts) and open (envelope)", () => {
   for (const r of v.legacyRecords) assert.deepEqual(openRecord(k, r.collection, r.id, r.sealed), r.data, `legacy ${r.collection}/${r.id}`);
   assert.deepEqual(sealDeviceProfile(k, v.deviceProfile.deviceId, v.deviceProfile.profile, Buffer.from(v.deviceProfile.nonce, "base64url")), v.deviceProfile.sealed);
   assert.deepEqual(openDeviceProfile(k, v.deviceProfile.deviceId, v.deviceProfile.sealed), v.deviceProfile.profile);
+  assert.equal(vaultWords(v.vaultWords.publicKey, v.vaultWords.encPublicKey), v.vaultWords.words);
   const jp = v.joinProfile;
   assert.deepEqual(openJoinProfile(jp.sealed, Buffer.from(jp.recipientPrivateKey, "base64url"), jp.accountId, jp.from, jp.to), jp.profile);
   for (const o of v.opaqueIds) assert.equal(opaqueId(k, o.collection, o.naturalKey), o.id);

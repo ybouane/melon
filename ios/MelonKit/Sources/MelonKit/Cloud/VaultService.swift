@@ -69,8 +69,8 @@ final class VaultService: VaultImpl {
 
     var keyring: Keyring? { if case .ready(let k) = mode { k } else { nil } }
 
-    /// This phone's three codes (the first groups of its Ed25519 key's fingerprint).
-    var words: String { Vault.deviceWords(device.signing.publicKey) }
+    /// This phone's three codes, over both its keys (SYNC-E2E §4).
+    var words: String { Vault.vaultWords(edPublicKey: device.publicKey, encPublicKey: device.encPublicKey) }
 
     // MARK: Account
 
@@ -79,6 +79,7 @@ final class VaultService: VaultImpl {
         if let previous = accountId, previous != tokens?.accountId {
             secure.set(nil, for: Self.keyringAccount(previous))
             secure.set(nil, for: Self.holdersAccount(previous))
+            secure.set(nil, for: Self.encKeysAccount(previous))
             knownHolders = []
             passwords.clear(accountId: previous)
             reset(state: .off)
@@ -133,6 +134,25 @@ final class VaultService: VaultImpl {
         secure.setCodable(knownHolders.sorted(), for: Self.holdersAccount(accountId))
     }
 
+    static func encKeysAccount(_ accountId: String) -> String { "vault-enc-keys-\(accountId)" }
+
+    /// The encryption keys of other devices this phone is sure of (compared words, or their sealed profile): id → base64url.
+    private func rememberEncKeys(_ keys: [String: String]) {
+        guard let accountId else { return }
+        let all = (secure.codable([String: String].self, Self.encKeysAccount(accountId)) ?? [:]).merging(keys) { $1 }
+        secure.setCodable(all, for: Self.encKeysAccount(accountId))
+    }
+
+    /// A device's encryption key as one of the account's devices vouched for it: from the profile sealed under the CURRENT
+    /// account key (a removed device still has the older ones), else the key this phone was sure of before. The key the
+    /// cloud lists is never enough.
+    private func verifiedEnc(_ k: Keyring, _ d: JSON, accountId: String) -> String? {
+        guard let id = d["id"]?.string else { return nil }
+        if let sealed = d["profile"], sealed["e"]?.int == k.epoch,
+           let enc = Vault.openDeviceProfile(k, deviceId: id, sealed: sealed.vaultValue)?.enc { return enc }
+        return secure.codable([String: String].self, Self.encKeysAccount(accountId))?[id]
+    }
+
     private func storedKeyring(_ accountId: String) -> Keyring? {
         guard let d = secure.data(Self.keyringAccount(accountId)), let j = JSONValue.parse(d), let k = Keyring(json: j),
               k.accountId == accountId else { return nil }
@@ -158,7 +178,7 @@ final class VaultService: VaultImpl {
 
     private func dropKeyring() {
         keyGeneration += 1
-        if let id = accountId { secure.set(nil, for: Self.keyringAccount(id)); secure.set(nil, for: Self.holdersAccount(id)) }
+        if let id = accountId { secure.set(nil, for: Self.keyringAccount(id)); secure.set(nil, for: Self.holdersAccount(id)); secure.set(nil, for: Self.encKeysAccount(id)) }
         knownHolders = []
         if case .ready = mode { mode = .locked }
     }
@@ -259,9 +279,11 @@ final class VaultService: VaultImpl {
     /// epoch or the name changes; it also clears any plaintext name an older build left on Melon Cloud.
     func publishProfile(_ k: Keyring) async {
         guard let t = await api.tokens else { return }
-        let stamp = Data("\(k.epoch)|\(myProfile.name)".utf8)
+        var profile = myProfile
+        profile.enc = device.encPublicKey
+        let stamp = Data("\(k.epoch)|\(profile.name)|\(device.encPublicKey)".utf8)
         if secure.data(Self.profileAccount(t.accountId)) == stamp { return }
-        guard let sealed = try? Vault.sealDeviceProfile(k, deviceId: t.deviceId, profile: myProfile) else { return }
+        guard let sealed = try? Vault.sealDeviceProfile(k, deviceId: t.deviceId, profile: profile) else { return }
         do {
             _ = try await api.request("PUT", "/v1/account/device-profile", body: ["profile": JSON(sealed.jsonValue)])
             secure.set(stamp, for: Self.profileAccount(t.accountId))
@@ -477,10 +499,14 @@ final class VaultService: VaultImpl {
 
     // MARK: Approving other devices
 
-    func approve(_ deviceId: String) async throws {
+    /// `words`: the ones the person compared. A request replaced meanwhile has others and isn't approved.
+    func approve(_ deviceId: String, words: String) async throws {
         guard let k = keyring, let t = await api.tokens else { throw MelonKitError.notSignedIn }
         guard let req = requests[deviceId], let enc = req.encPublicKey else {
             throw MelonKitError.server(code: "not_found", message: "That request expired or was answered on another device.")
+        }
+        guard req.words == words else {
+            throw MelonKitError.server(code: "conflict", message: "That request changed. Compare the new codes, then approve it.")
         }
         let env = try VaultSync.makeEnvelope(k, accountId: t.accountId, deviceId: deviceId, encPublicKey: enc, issuer: t.deviceId,
                                              signing: device.signing)
@@ -492,6 +518,7 @@ final class VaultService: VaultImpl {
             throw e.kitError
         }
         rememberHolders([deviceId])
+        rememberEncKeys([deviceId: enc])
         resolved(deviceId)
     }
 
@@ -525,8 +552,8 @@ final class VaultService: VaultImpl {
     /// A new epoch sealed to every remaining device that has an encryption key, plus the recovery envelope
     /// (`POST /v1/vault/rotate`). `removing`: the device being signed out, which gets no envelope.
     func rotate(to new: Keyring, removing: String?) async throws {
-        guard let t = await api.tokens else { throw MelonKitError.notSignedIn }
-        var sealedTo: [String] = []
+        guard let t = await api.tokens, let current = keyring else { throw MelonKitError.notSignedIn }
+        var sealedTo: [String: String] = [:]
         do {
             let account = try await api.request("GET", "/v1/account")
             let info = VaultInfo(try await api.request("GET", "/v1/vault"))
@@ -538,18 +565,17 @@ final class VaultService: VaultImpl {
             let trusted = VaultSync.verifiedHolders(accountId: t.accountId, selfId: t.deviceId, known: knownHolders,
                                                     holders: info.holders, deviceKeys: deviceKeys)
             var envelopes: [String: JSON] = [:]
+            sealedTo = [t.deviceId: device.encPublicKey]
             for d in account["devices"]?.array ?? [] {
-                guard let id = d["id"]?.string, id != removing, trusted.contains(id), let enc = d["encPublicKey"]?.string, !enc.isEmpty
-                else { continue }
+                guard let id = d["id"]?.string, id != removing, id != t.deviceId, trusted.contains(id),
+                      let enc = verifiedEnc(current, d, accountId: t.accountId) else { continue }
+                sealedTo[id] = enc
                 envelopes[id] = try VaultSync.makeEnvelope(new, accountId: t.accountId, deviceId: id, encPublicKey: enc,
                                                            issuer: t.deviceId, signing: device.signing).bareJSON
             }
-            if envelopes[t.deviceId] == nil {
-                envelopes[t.deviceId] = try VaultSync.makeEnvelope(new, accountId: t.accountId, deviceId: t.deviceId,
-                                                                   encPublicKey: device.encPublicKey, issuer: t.deviceId,
-                                                                   signing: device.signing).bareJSON
-            }
-            sealedTo = Array(envelopes.keys)
+            envelopes[t.deviceId] = try VaultSync.makeEnvelope(new, accountId: t.accountId, deviceId: t.deviceId,
+                                                               encPublicKey: device.encPublicKey, issuer: t.deviceId,
+                                                               signing: device.signing).bareJSON
             _ = try await api.request("POST", "/v1/vault/rotate", body: [
                 "epoch": .number(Double(new.epoch)), "envelopes": .object(envelopes), "recovery": JSON(try Vault.sealRecovery(new).jsonValue),
             ])
@@ -559,7 +585,8 @@ final class VaultService: VaultImpl {
         }
         store(new)
         mode = .ready(new)
-        rememberHolders(sealedTo)
+        rememberHolders(sealedTo.keys)
+        rememberEncKeys(sealedTo.filter { $0.key != t.deviceId })
         sync?.syncSoon()
     }
 

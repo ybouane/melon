@@ -12,7 +12,7 @@ import type { CloudClient } from "./client.js";
 import { CloudError } from "./errors.js";
 import type { CloudStore } from "./store.js";
 import { verifyMessage } from "../remote/crypto.js";
-import { canon, displayFingerprint } from "../secure/session.js";
+import { base32, canon, displayFingerprint } from "../secure/session.js";
 import {
   cleanProfile,
   envelopeStatement,
@@ -82,8 +82,19 @@ export interface VaultInfo {
 export const REQUEST_TTL_MS = 15 * 60 * 1000;
 export const UNNAMED_DEVICE = "A new device";
 
-/** `SYNC-E2E §4`: the first 3 groups of the device's display fingerprint, upper case ("YWD7 K3F7 7ZD2"). */
+/** The first 3 groups of a device's display fingerprint, upper case ("YWD7 K3F7 7ZD2"): what pairing with a server compares. */
 export const deviceWords = (edPubB64u: string): string => displayFingerprint(edPubB64u).split("-").slice(0, 3).join(" ").toUpperCase();
+
+/**
+ * `SYNC-E2E §4`: the three words compared when a device asks for the account key. They cover BOTH its keys: the account key
+ * is sealed to `encPub`, so a cloud that swapped only that one would otherwise get it while the words still matched.
+ */
+export const vaultWords = (edPub: string, encPub: string): string =>
+  base32(createHash("sha256").update(`melon-vault-words/2\n${edPub}\n${encPub}`).digest())
+    .slice(0, 12)
+    .match(/.{4}/g)!
+    .join(" ")
+    .toUpperCase();
 
 /** Short stable fingerprint of the sealed bytes, to notice a replaced envelope at the same epoch. */
 export const envelopeHash = (sealed: string): string => createHash("sha256").update(Buffer.from(sealed, "utf8")).digest("base64url");
@@ -139,12 +150,17 @@ export function verifiedHolders(holders: VaultHolder[], known: Set<string>, me: 
 // `envelopeStatement` hashes the sealed bytes itself; holders carry the hash already, so build the same canon here.
 const canonStatement = (accountId: string, deviceId: string, epoch: number, sealedHash: string, issuer: string): string => canon({ accountId, deviceId, epoch, sealedHash, issuer });
 
-/** The devices a rotation seals the new keyring to: remaining devices with an encryption key that are verified holders, always this one. */
-export function rotationTargets(devices: RawDevice[], holders: Set<string>, me: string, removed?: string | null): Record<string, string> {
+/**
+ * The devices a rotation seals the new keyring to: the remaining verified holders whose encryption key is known for sure,
+ * always this one. `encOf` answers with a key this device verified itself or read from the holder's sealed profile; the
+ * key the cloud lists is never enough. A device without one (an older Melon) asks to be let in again.
+ */
+export function rotationTargets(devices: RawDevice[], holders: Set<string>, me: { id: string; enc: string }, encOf: (d: RawDevice) => string | null, removed?: string | null): Record<string, string> {
   const out: Record<string, string> = {};
   for (const d of devices) {
-    if (typeof d.id !== "string" || d.id === removed || typeof d.encPublicKey !== "string") continue;
-    if (d.id === me || holders.has(d.id)) out[d.id] = d.encPublicKey;
+    if (typeof d.id !== "string" || d.id === removed) continue;
+    const enc = d.id === me.id ? me.enc : holders.has(d.id) ? encOf(d) : null;
+    if (enc) out[d.id] = enc;
   }
   return out;
 }
@@ -165,7 +181,9 @@ interface Meta {
   requestedAt: number | null;
   declined: boolean;
   needsSelfEnvelope: boolean;
-  /** What this device's sealed profile on Melon Cloud was last made from (`epoch|name`). */
+  /** The encryption keys of other devices this one is sure of (compared words, or their sealed profile): id → b64u. */
+  encKeys?: Record<string, string>;
+  /** What this device's sealed profile on Melon Cloud was last made from (`epoch|name|encryption key`). */
   profileStamp: string | null;
   /** The device keys last registered with the account. */
   deviceKeyStamp: string | null;
@@ -272,8 +290,8 @@ export class CloudVault {
   private async publishProfile(k: Keyring): Promise<void> {
     const me = this.deviceId;
     if (!me) return;
-    const p = this.self();
-    const stamp = `${k.epoch}|${p.name}`;
+    const p = { ...this.self(), enc: this.identity().encPublicKey };
+    const stamp = `${k.epoch}|${p.name}|${p.enc}`;
     if (this.meta?.profileStamp === stamp) return;
     try {
       await this.client.json("PUT", "/v1/account/device-profile", { auth: true, body: { profile: sealDeviceProfile(k, me, p) } });
@@ -488,7 +506,8 @@ export class CloudVault {
   /** This device's three words while it waits for approval. */
   get myWords(): string | null {
     try {
-      return deviceWords(this.identity().publicKey);
+      const me = this.identity();
+      return vaultWords(me.publicKey, me.encPublicKey);
     } catch {
       return null;
     }
@@ -665,6 +684,13 @@ export class CloudVault {
     if (publicKey) await Promise.resolve(this.hooks.deviceRemoved?.(publicKey)).catch((e) => logWarn("cloud", "revoke the removed device on its servers", e));
   }
 
+  /** A device's encryption key as one of the account's devices vouched for it: from the profile sealed under the CURRENT
+   *  account key (a removed device still has the older ones), else the key this device was sure of before. */
+  private verifiedEnc(k: Keyring, d: RawDevice): string | null {
+    const p = d.profile && (d.profile as { e?: unknown }).e === k.epoch ? openDeviceProfile(k, d.id, d.profile) : null;
+    return p?.enc ?? this.meta?.encKeys?.[d.id] ?? null;
+  }
+
   private async rotateTo(next: Keyring, removed: string | null): Promise<void> {
     const me = this.deviceId;
     const current = this.keyring;
@@ -674,7 +700,7 @@ export class CloudVault {
     const keys: Record<string, string> = {};
     for (const d of acct.devices) if (typeof d.publicKey === "string") keys[d.id] = d.publicKey;
     const verified = verifiedHolders(info.holders.filter((h) => h.epoch === info.epoch), new Set(this.meta?.holders ?? []), me, current.accountId, keys, removed);
-    const targets = rotationTargets(acct.devices, verified, me, removed);
+    const targets = rotationTargets(acct.devices, verified, { id: me, enc: this.identity().encPublicKey }, (d) => this.verifiedEnc(current, d), removed);
     const envelopes: Record<string, { sealed: string; issuer: string; sig: string }> = {};
     let mine: { sealed: string; sig: string } | null = null;
     for (const [id, enc] of Object.entries(targets)) {
@@ -703,6 +729,7 @@ export class CloudVault {
     this.updateMeta((m) => {
       m.envelopeHash = hash;
       m.holders = Object.keys(targets).sort();
+      m.encKeys = Object.fromEntries(Object.entries(targets).filter(([id]) => id !== me));
       m.profileStamp = null; // re-seal this device's profile under the new epoch
     });
     this.hooks.keyringChanged(false);
@@ -746,15 +773,16 @@ export class CloudVault {
         }
       }
       const publicKey = typeof d.publicKey === "string" ? d.publicKey : null;
+      const encPublicKey = typeof d.encPublicKey === "string" ? d.encPublicKey : null;
       out.push({
         deviceId: d.deviceId,
         name,
         platform,
         publicKey,
-        encPublicKey: typeof d.encPublicKey === "string" ? d.encPublicKey : null,
+        encPublicKey,
         requestedAt,
         profile,
-        words: publicKey ? deviceWords(publicKey) : null,
+        words: publicKey && encPublicKey ? vaultWords(publicKey, encPublicKey) : null,
         expiresAt: requestedAt + REQUEST_TTL_MS,
       });
     }
@@ -763,10 +791,12 @@ export class CloudVault {
   }
 
   /** On Approve: seal the keyring to the request's `encPublicKey`, sign, upload the envelope for that device. */
-  async approve(deviceId: string): Promise<void> {
+  async approve(deviceId: string, words?: string): Promise<void> {
     const k = this.keyring;
     const r = this.requests.find((x) => x.deviceId === deviceId);
-    if (!k || !r?.encPublicKey) throw new VaultFailure("That request expired or was answered on another device.");
+    // The request can be replaced while the prompt is open: only the one whose words were shown is approved.
+    if (words !== undefined && r && r.words !== words) throw new VaultFailure("That request changed. Compare the new words, then approve it.");
+    if (!k || !r?.encPublicKey || !r.words) throw new VaultFailure("That request expired or was answered on another device.");
     const env = this.sealedEnvelope(k, r.deviceId, r.encPublicKey);
     try {
       await this.client.json("PUT", `/v1/vault/envelopes/${encodeURIComponent(r.deviceId)}`, { auth: true, body: env.body });
@@ -784,6 +814,7 @@ export class CloudVault {
     }
     this.updateMeta((m) => {
       if (!m.holders.includes(deviceId)) m.holders.push(deviceId);
+      m.encKeys = { ...m.encKeys, [deviceId]: r.encPublicKey! };
     });
     this.requests = this.requests.filter((x) => x.deviceId !== deviceId);
     this.hooks.changed();

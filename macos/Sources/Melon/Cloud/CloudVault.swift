@@ -59,8 +59,11 @@ struct VaultKeyRequest: Equatable, Identifiable {
                   requestedAt: (d["requestedAt"] as? NSNumber)?.doubleValue ?? 0, profile: d["profile"] as? String)
     }
 
-    /// The three words the person compares, from the requesting device's Ed25519 key.
-    var words: String? { publicKey.flatMap { Vault.deviceWords(edPublicKeyB64u: $0) } }
+    /// The three words the person compares, from both of the requesting device's keys.
+    var words: String? {
+        guard let publicKey, let encPublicKey else { return nil }
+        return Vault.vaultWords(edPublicKey: publicKey, encPublicKey: encPublicKey)
+    }
     var expiresAt: Date { Date(timeIntervalSince1970: requestedAt / 1000 + VaultLogic.requestTTL) }
 }
 
@@ -217,14 +220,16 @@ enum VaultLogic {
         return trusted
     }
 
-    /// The devices a rotation seals the new keyring to: the remaining devices with an encryption key that are verified
-    /// holders (a device that never got the key, or was declined, isn't given it by a rotation), always including this one.
-    static func rotationTargets(devices: [[String: Any]], holders: Set<String>, me: String, removed: String?) -> [String: String] {
+    /// The devices a rotation seals the new keyring to: the remaining verified holders whose encryption key is known for
+    /// sure (a device that never got the key, or was declined, isn't given it by a rotation), always including this one.
+    /// `encOf`: a key this Mac verified itself or read from the holder's sealed profile; the one the cloud lists is never
+    /// enough. A holder without one (an older Melon) asks to be let in again.
+    static func rotationTargets(devices: [[String: Any]], holders: Set<String>, me: (id: String, enc: String), removed: String?,
+                                encOf: ([String: Any]) -> String?) -> [String: String] {
         var out: [String: String] = [:]
         for d in devices {
-            guard let id = d["id"] as? String, id != removed, let enc = d["encPublicKey"] as? String,
-                  id == me || holders.contains(id) else { continue }
-            out[id] = enc
+            guard let id = d["id"] as? String, id != removed else { continue }
+            if id == me.id { out[id] = me.enc } else if holders.contains(id), let enc = encOf(d) { out[id] = enc }
         }
         return out
     }
@@ -299,7 +304,9 @@ final class CloudVault: ObservableObject {
         var declined = false
         /// Recovered with the words but its own envelope isn't stored on Melon Cloud yet (`PUT /v1/vault/self`).
         var needsSelfEnvelope = false
-        /// What this Mac's sealed profile on Melon Cloud was last made from (`epoch|name`), so it's re-sealed only on change.
+        /// The encryption keys of other devices this Mac is sure of (compared words, or their sealed profile): id → base64url.
+        var encKeys: [String: String]?
+        /// What this Mac's sealed profile on Melon Cloud was last made from (`epoch|name|encryption key`), so it's re-sealed only on change.
         var profileStamp: String?
     }
     private var meta: Meta?
@@ -489,11 +496,13 @@ final class CloudVault: ObservableObject {
     /// other devices show reads it there. Re-sealed when the epoch or the name changes (a removed device can't read a
     /// profile sealed after it left). Also clears any plaintext name an older build left on Melon Cloud.
     private func publishProfile(_ k: Keyring) async {
-        guard let me = deviceId else { return }
-        let stamp = "\(k.epoch)|\(myProfile.name)"
+        guard let me = deviceId, let enc = await identity()?.encPublicKey else { return }
+        var profile = myProfile
+        profile.enc = enc
+        let stamp = "\(k.epoch)|\(profile.name)|\(enc)"
         if meta?.profileStamp == stamp { return }
         do {
-            let sealed = try Vault.sealDeviceProfile(k, deviceId: me, profile: myProfile)
+            let sealed = try Vault.sealDeviceProfile(k, deviceId: me, profile: profile)
             _ = try await CloudClient.shared.json("PUT", "/v1/account/device-profile", body: ["profile": VaultLogic.object(sealed.jsonValue) ?? [:]], auth: true)
             updateMeta { $0.profileStamp = stamp }
         } catch {
@@ -592,7 +601,7 @@ final class CloudVault: ObservableObject {
     }
 
     private func loadMyWords() async {
-        if myWords == nil, let id = await identity() { myWords = Vault.deviceWords(edPublicKeyB64u: id.publicKey) }
+        if myWords == nil, let id = await identity() { myWords = Vault.vaultWords(edPublicKey: id.publicKey, encPublicKey: id.encPublicKey) }
     }
 
     private func identity() async -> DeviceIdentityInfo? {
@@ -776,8 +785,20 @@ final class CloudVault: ObservableObject {
         }
     }
 
+    /// A device's encryption key as one of the account's devices vouched for it: from the profile sealed under the CURRENT
+    /// account key (a removed device still has the older ones), else the key this Mac was sure of before.
+    private func verifiedEnc(_ k: Keyring, _ d: [String: Any]) -> String? {
+        guard let id = d["id"] as? String else { return nil }
+        if let sealed = d["profile"] as? [String: Any], sealed["e"] as? Int == k.epoch, let j = VaultLogic.json(sealed),
+           let enc = Vault.openDeviceProfile(k, deviceId: id, sealed: j)?.enc { return enc }
+        return meta?.encKeys?[id]
+    }
+
     private func rotate(_ next: Keyring, removed: String?) async throws {
         guard let me = deviceId, let current = keyring, next.epoch == current.epoch + 1 else { return }
+        guard let myEnc = await identity()?.encPublicKey else {
+            throw VaultFailure.message("Melon's background service isn't ready yet. Try again in a moment.")
+        }
         let acct = try await CloudClient.shared.json("GET", "/v1/account", auth: true)
         let devices = acct["devices"] as? [[String: Any]] ?? []
         let info = VaultInfo(try await CloudClient.shared.json("GET", "/v1/vault", auth: true))
@@ -785,7 +806,7 @@ final class CloudVault: ObservableObject {
         for d in devices { if let id = d["id"] as? String, let pk = d["publicKey"] as? String { keys[id] = pk } }
         let verified = VaultLogic.verifiedHolders(info.holders.filter { $0.epoch == info.epoch }, known: Set(meta?.holders ?? []),
                                                   me: me, accountId: current.accountId, publicKeys: keys, removed: removed)
-        let targets = VaultLogic.rotationTargets(devices: devices, holders: verified, me: me, removed: removed)
+        let targets = VaultLogic.rotationTargets(devices: devices, holders: verified, me: (me, myEnc), removed: removed) { verifiedEnc(current, $0) }
         var envelopes: [String: Any] = [:]
         var mine: (sealed: String, sig: String)?
         for (id, enc) in targets {
@@ -813,6 +834,7 @@ final class CloudVault: ObservableObject {
         updateMeta { m in
             m.envelopeHash = VaultEnvelope(epoch: next.epoch, sealed: mine!.sealed, issuer: me, sig: mine!.sig).hash
             m.holders = Array(targets.keys).sorted()
+            m.encKeys = targets.filter { $0.key != me }
         }
         CloudSync.shared.vaultKeyringChanged(fresh: false)
         CloudSync.shared.syncSoon()
@@ -921,7 +943,10 @@ final class CloudVault: ObservableObject {
             CloudSync.shared.syncSoon()
             throw VaultFailure.message("Your sync key just changed. Try again in a moment.")
         }
-        updateMeta { m in if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) } }
+        updateMeta { m in
+            if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) }
+            m.encKeys = (m.encKeys ?? [:]).merging([r.deviceId: enc]) { $1 }
+        }
         closePrompt(r.deviceId)
         RemoteAccessPrep.offerIfServingAccount()
         requests.removeAll { $0.deviceId == r.deviceId }

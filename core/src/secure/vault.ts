@@ -176,6 +176,8 @@ export function openEnvelope(sealed: string, encPriv: Buffer, accountId: string,
 export interface DeviceProfile {
   name: string;
   platform: string;
+  /** The device's encryption key (b64u), in the copy sealed with the account key: only the account's devices can write it. */
+  enc?: string;
 }
 export const DEVICE_PROFILE_COLLECTION = "device-profile";
 const JOIN_INFO = "melon-device-profile/1";
@@ -187,12 +189,13 @@ export function cleanProfile(x: unknown): DeviceProfile | null {
   // eslint-disable-next-line no-control-regex
   const name = o.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
   const platform = o.platform.replace(/[^a-z0-9._-]/g, "").slice(0, 32);
-  return name ? { name, platform } : null;
+  const enc = typeof o.enc === "string" && /^[A-Za-z0-9_-]{43}$/.test(o.enc) ? o.enc : undefined;
+  return name ? { name, platform, ...(enc ? { enc } : {}) } : null;
 }
 
 /** The device's own profile, sealed with the account's records key like a record (`collection` "device-profile", id = its cloud device id). */
 export const sealDeviceProfile = (k: Keyring, deviceId: string, p: DeviceProfile, nonce?: Buffer): SealedRecord =>
-  sealRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, { name: p.name, platform: p.platform }, nonce);
+  sealRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, { name: p.name, platform: p.platform, ...(p.enc ? { enc: p.enc } : {}) }, nonce);
 export const openDeviceProfile = (k: Keyring, deviceId: string, sealed: unknown): DeviceProfile | null =>
   cleanProfile(openRecord(k, DEVICE_PROFILE_COLLECTION, deviceId, sealed));
 

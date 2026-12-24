@@ -170,7 +170,7 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.vault.setup.prepare": () => on(async () => (service.vault.phase === "setup" || (await service.sync.syncNow()), service.vault.prepareSetup())),
     "cloud.vault.setup": (p: P) => on(async () => ({ ...(await service.vault.createVault(p.saved === true)), state: service.vaultState() })),
     "cloud.vault.recover": (p: P) => on(async () => (await service.vault.recover(str(p.words, "words")), service.vaultState())),
-    "cloud.vault.approve": (p: P) => on(async () => (await service.vault.approve(str(p.deviceId, "deviceId")), service.vaultState())),
+    "cloud.vault.approve": (p: P) => on(async () => (await service.vault.approve(str(p.deviceId, "deviceId"), str(p.words, "words")), service.vaultState())),
     "cloud.vault.decline": (p: P) => on(async () => (await service.vault.decline(str(p.deviceId, "deviceId")), service.vaultState())),
     "cloud.vault.askAgain": () => on(() => (service.vault.askAgain(), service.vaultState())),
     "cloud.vault.reset": (p: P) => on(async () => (await service.vault.resetSync(str(p.email, "email")), service.vaultState())),

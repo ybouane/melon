@@ -315,7 +315,7 @@ public final class SyncVault {
     public func askAgain() async { await impl?.askAgain() }
     /// Last resort: delete every synced record and key of the account. `email` must be the account's.
     public func resetSync(confirmEmail email: String) async throws { try await requireImpl().resetSync(confirmEmail: email) }
-    public func approve(_ request: DeviceApprovalRequest) async throws { try await requireImpl().approve(request.id) }
+    public func approve(_ request: DeviceApprovalRequest) async throws { try await requireImpl().approve(request.id, words: request.words) }
     public func decline(_ request: DeviceApprovalRequest) async { await impl?.decline(request.id) }
     /// Makes a new recovery key and puts its words in `pendingRecoveryWords`.
     public func prepareNewRecoveryKey() { impl?.prepareNewRecoveryKey() }
@@ -338,7 +338,7 @@ public final class SyncVault {
     func useRecoveryKey(_ words: String) async throws
     func askAgain() async
     func resetSync(confirmEmail: String) async throws
-    func approve(_ deviceId: String) async throws
+    func approve(_ deviceId: String, words: String) async throws
     func decline(_ deviceId: String) async
     func prepareNewRecoveryKey()
     func commitNewRecoveryKey() async throws

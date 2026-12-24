@@ -18,7 +18,7 @@ import { CloudError } from "../src/cloud/errors.js";
 import { hlcDevice, observe, tick } from "../src/cloud/hlc.js";
 import { CloudAccount } from "../src/cloud/account.js";
 import { CloudStore } from "../src/cloud/store.js";
-import { decide, deviceWords, opensExistingData, rotationTargets, shouldRequest, verifiedHolders, type VaultHolder } from "../src/cloud/vault.js";
+import { decide, deviceWords, vaultWords, opensExistingData, rotationTargets, shouldRequest, verifiedHolders, type VaultHolder } from "../src/cloud/vault.js";
 import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
 import { cloudModule } from "../src/modules/cloud.js";
@@ -210,7 +210,15 @@ test("vault decisions: create / ready / open / request, request cadence, existin
     { id: "dev_c", encPublicKey: "e3" },
     { id: "dev_d" },
   ];
-  assert.deepEqual(rotationTargets(devices, new Set(["dev_b"]), "dev_a", "dev_x"), { dev_a: "e1", dev_b: "e2" }, "a device that never got the key isn't given it");
+  const sure: Record<string, string> = { dev_b: "sure-b", dev_c: "e3", dev_x: "ex" };
+  const targets = (holders: string[]) => rotationTargets(devices, new Set(holders), { id: "dev_a", enc: "mine" }, (d) => sure[d.id] ?? null, "dev_x");
+  assert.deepEqual(targets(["dev_b"]), { dev_a: "mine", dev_b: "sure-b" }, "the key known for sure, never the listed one; a device that never got the key isn't given it");
+  assert.deepEqual(targets(["dev_b", "dev_d", "dev_x"]), { dev_a: "mine", dev_b: "sure-b" }, "nothing for a key nobody vouched for, nor the removed device");
+
+  const words = vaultWords(a.publicKey, a.encPublicKey);
+  assert.match(words, /^[A-Z2-7]{4} [A-Z2-7]{4} [A-Z2-7]{4}$/);
+  assert.notEqual(words, vaultWords(a.publicKey, x.encPublicKey), "a swapped encryption key changes the words");
+  assert.notEqual(words, vaultWords(x.publicKey, a.encPublicKey));
 
   assert.match(deviceWords(a.publicKey), /^[A-Z2-7]{4} [A-Z2-7]{4} [A-Z2-7]{4}$/);
   assert.equal(deviceWords(a.publicKey), displayFingerprint(a.publicKey).split("-").slice(0, 3).join(" ").toUpperCase());

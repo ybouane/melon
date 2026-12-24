@@ -190,10 +190,14 @@ public struct SealedBox: Codable, Hashable, Sendable {
 public struct DeviceProfile: Hashable, Sendable {
     public var name: String
     public var platform: String
+    /// The device's encryption key (base64url), in the copy sealed with the account key: only the account's devices can
+    /// write it, so a key change seals to this one and never to the one the cloud lists.
+    public var enc: String?
 
-    public init(name: String, platform: String) {
+    public init(name: String, platform: String, enc: String? = nil) {
         self.name = name
         self.platform = platform
+        self.enc = enc
     }
 
     /// As readers accept it (the same rules as Node's `cleanProfile`): control characters removed, the name trimmed to
@@ -207,9 +211,14 @@ public struct DeviceProfile: Hashable, Sendable {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789._-".unicodeScalars)
         self.name = name
         self.platform = String(String.UnicodeScalarView(p.unicodeScalars.filter { allowed.contains($0) }).prefix(32))
+        if let e = json["enc"]?.stringValue, e.utf8.count == 43, B64U.decode(e)?.count == 32 { enc = e }
     }
 
-    public var jsonValue: JSONValue { .object(["name": .string(name), "platform": .string(platform)]) }
+    public var jsonValue: JSONValue {
+        var o: [String: JSONValue] = ["name": .string(name), "platform": .string(platform)]
+        if let enc { o["enc"] = .string(enc) }
+        return .object(o)
+    }
 }
 
 // MARK: - Vault
@@ -528,6 +537,14 @@ public enum Vault {
     /// `deviceWords` for a key given as base64url (a `KeyRequest.publicKey`); nil when it isn't base64url.
     public static func deviceWords(edPublicKeyB64u: String) -> String? {
         B64U.decode(edPublicKeyB64u).map { deviceWords(edPublicKey: $0) }
+    }
+
+    /// The three words compared when a device asks for the account key (SYNC-E2E §4). They cover BOTH its keys (base64url):
+    /// the account key is sealed to the encryption key, so a cloud that swapped only that one changes the words too.
+    public static func vaultWords(edPublicKey: String, encPublicKey: String) -> String {
+        let digest = SHA256.hash(data: Data("melon-vault-words/2\n\(edPublicKey)\n\(encPublicKey)".utf8))
+        let s = Array(base32(Data(digest)).prefix(12))
+        return stride(from: 0, to: 12, by: 4).map { String(s[$0..<$0 + 4]) }.joined(separator: " ").uppercased()
     }
 
     /// `deviceWords` for a CryptoKit key.

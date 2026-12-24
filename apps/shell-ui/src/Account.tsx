@@ -645,7 +645,7 @@ function VaultRows({
                 prominent
                 tint={ACCENT}
                 disabled={busy}
-                onClick={() => void call("cloud.vault.approve", { deviceId: r.deviceId })}
+                onClick={() => void call("cloud.vault.approve", { deviceId: r.deviceId, words: r.words })}
               >
                 Approve
               </SoftButton>

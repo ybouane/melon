@@ -151,7 +151,10 @@ struct VaultKeyRequest: Equatable, Sendable {
 
     var expiresAt: Date { Date(timeIntervalSince1970: requestedAt / 1000 + Self.ttl) }
     /// The three short codes both screens show.
-    var words: String? { publicKey.flatMap { Vault.deviceWords(edPublicKeyB64u: $0) } }
+    var words: String? {
+        guard let publicKey, let encPublicKey else { return nil }
+        return Vault.vaultWords(edPublicKey: publicKey, encPublicKey: encPublicKey)
+    }
 }
 
 // MARK: - Records

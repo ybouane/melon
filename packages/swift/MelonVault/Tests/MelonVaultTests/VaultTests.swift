@@ -51,6 +51,9 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(dsealed.jsonValue, try dp.obj("sealed"))
         XCTAssertEqual(Vault.openDeviceProfile(k, deviceId: try dp.str("deviceId"), sealed: try dp.obj("sealed")), dprof)
 
+        let vw = try v.obj("vaultWords")
+        XCTAssertEqual(Vault.vaultWords(edPublicKey: try vw.str("publicKey"), encPublicKey: try vw.str("encPublicKey")), try vw.str("words"))
+
         let jp = try v.obj("joinProfile")
         let jpriv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: try b64u(jp["recipientPrivateKey"]?.stringValue))
         XCTAssertEqual(Vault.openJoinProfile(try jp.str("sealed"), encPrivateKey: jpriv, accountId: try jp.str("accountId"),
@@ -306,6 +309,9 @@ final class VaultTests: XCTestCase {
         XCTAssertNil(Vault.openJoinProfile(j, encPrivateKey: holder, accountId: "acc_p", from: "dev_evil", to: "dev_h"))
         XCTAssertNil(Vault.openJoinProfile(j, encPrivateKey: .init(), accountId: "acc_p", from: "dev_new", to: "dev_h"))
         XCTAssertEqual(try XCTUnwrap(B64U.decode(j)).count, 32 + 256 + 16, "padded")
+        let withKey = DeviceProfile(name: "A", platform: "mac", enc: B64U.encode(Data(repeating: 7, count: 32)))
+        XCTAssertEqual(Vault.openDeviceProfile(k, deviceId: "dev_a", sealed: try Vault.sealDeviceProfile(k, deviceId: "dev_a", profile: withKey).jsonValue), withKey)
+        XCTAssertNil(DeviceProfile(json: ["name": "A", "platform": "mac", "enc": "short"])?.enc)
         XCTAssertNil(DeviceProfile(json: ["name": "  ", "platform": "mac"]))
         XCTAssertEqual(DeviceProfile(json: ["name": .string("A\u{7}B"), "platform": "MAC os"])?.name, "AB")
         XCTAssertEqual(DeviceProfile(json: ["name": "x", "platform": "MAC os!"])?.platform, "os")
