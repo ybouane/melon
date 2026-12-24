@@ -62,7 +62,7 @@ extension MainWindowController {
         case .viewSource: viewPeekSource(info.url)
         case .print: if info.kind != .tool { printPage(of: host, title: info.title) }
         case .save:
-            if info.toolKind == "editor" { host.evaluateJS("window.__melonSave&&window.__melonSave();true") { _ in } }
+            if info.toolKind == "editor" { host.evaluateJSWithGesture("window.__melonSave&&window.__melonSave();true") { _ in } }
         case .readerMode: if info.kind != .tool { host.evaluateJS(Self.readerJS) { _ in } }
         case .home: if info.kind != .tool { host.loadStartPage() }
         case .close: littleArc.dismiss()

@@ -6,6 +6,8 @@
  * sees binary bytes); markdown and SVG are text and gain Edit · Split · Preview; everything else is Monaco. Monaco
  * stays mounted across those views, so undo history, the cursor and the LSP session survive a toggle.
  *
+ * On a preview (video, image, PDF, binary…) there is nothing to write back, so Save downloads a copy to this computer.
+ *
  * Save is driven from the native title bar: we expose window.__melonSave and window.__melonDirty (the confirm-on-close
  * path and the peek window read them), and the tab title carries the "• " dirty prefix. ⌘S also works inside Monaco.
  */
@@ -49,7 +51,7 @@ import { EditorStatus } from "./editorStatus.js";
 import { applyMelonTheme, MELON_THEME, watchMelonTheme } from "./editorTheme.js";
 import { FILES_UI_CSS } from "./filesCss.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { absolutePath, baseName, copyPaths, sameNameSuggestions, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, relativePath, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
+import { absolutePath, baseName, copyPaths, sameNameSuggestions, errorText, formatBytes, fsStat, gitLabel, parentOf, READ_CHUNK, readFileBlob, relativePath, saveBlob, sortEntries, toSpacePath, type Crumb } from "./filesModel.js";
 import { nativeMenu } from "../nativeMenu.js";
 import { openSourceControl, pathInRepo, useRepoStatus } from "./gitShared.js";
 import { diffStats } from "./gitModel.js";
@@ -269,8 +271,49 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   }, [client, spaceId, path, loadNonce]);
 
   // ── Save ──
+  // A preview's Save: a copy in this computer's Downloads (or wherever the browser is set to put them). What is
+  // already on screen is saved as it is; otherwise (a binary card, a file still loading) the Core streams it.
+  const [copyNote, setCopyNote] = useState<{ text: string; again?: () => void } | null>(null);
+  const copying = useRef(false);
+  const saveCopy = useCallback(async () => {
+    if (!spaceId || !path || copying.current) return;
+    copying.current = true;
+    setSaveError(null);
+    try {
+      let deliver: () => void;
+      if (media && media.blob.size >= (media.size ?? media.blob.size)) {
+        deliver = () => saveBlob(media.blob, filename);
+      } else {
+        const link = await client.call("fs.downloadLink", { spaceId, path });
+        deliver = () => {
+          const a = document.createElement("a");
+          a.href = link.url;
+          a.download = link.name;
+          a.click();
+        };
+      }
+      const started = () => {
+        deliver();
+        setCopyNote({ text: `Downloading ${filename}…` });
+      };
+      // The browser silently drops a download with no recent click or key press behind it: ask for one.
+      if (navigator.userActivation && !navigator.userActivation.isActive) setCopyNote({ text: `${filename} is ready to save.`, again: started });
+      else started();
+    } catch (e) {
+      setSaveError(errorText(e));
+    } finally {
+      copying.current = false;
+    }
+  }, [client, spaceId, path, media, filename]);
+  useEffect(() => {
+    if (!copyNote || copyNote.again) return;
+    const t = setTimeout(() => setCopyNote(null), 4000);
+    return () => clearTimeout(t);
+  }, [copyNote]);
+
   const save = useCallback(async () => {
-    if (!spaceId || !path || MEDIA_KINDS.includes(kind) || locked) return;
+    if (MEDIA_KINDS.includes(kind)) return saveCopy();
+    if (!spaceId || !path || locked) return;
     const content = valueRef.current;
     writingRef.current = content;
     try {
@@ -298,9 +341,21 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     } finally {
       if (writingRef.current === content) writingRef.current = null;
     }
-  }, [client, spaceId, path, kind, locked]);
+  }, [client, spaceId, path, kind, locked, saveCopy]);
   const saveRef = useRef(save);
   saveRef.current = save;
+
+  // ⌘S / Ctrl+S outside Monaco (which handles its own): a preview, or the rendered view of a document. Windows and
+  // Linux have no Save button in the title bar, so this is how a preview is saved there.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.shiftKey || e.altKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
+      e.preventDefault();
+      void saveRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Reflect saved/dirty in the (native) tab + window title, and expose the save hook + dirty flag the native title
   // bar reads (Save button: window.__melonSave; close-confirm: window.__melonDirty).
@@ -786,6 +841,22 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
           onDismiss={() => setDisk(null)}
         >
           {filename} was deleted from disk.
+        </Banner>
+      )}
+      {copyNote && (
+        <Banner
+          tone="info"
+          icon="download"
+          actions={
+            copyNote.again && (
+              <button className="fx-banner-btn" onClick={copyNote.again}>
+                Save
+              </button>
+            )
+          }
+          onDismiss={() => setCopyNote(null)}
+        >
+          {copyNote.text}
         </Banner>
       )}
       {saveError && (

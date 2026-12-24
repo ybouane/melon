@@ -32,7 +32,7 @@ const COMMON: Cap[] = [
 const TOOL_CAPS: Record<string, Cap[]> = {
   terminal: ["pty.create", "pty.attach", "pty.takeCommand", "pty.resize", "pty.kill", "pty.list", "ssh.disconnect", "fs.read"],
   editor: [
-    "fs.tree", "fs.read", "fs.readBase64", "fs.readRange", "fs.stat", "fs.write", "fs.reveal",
+    "fs.tree", "fs.read", "fs.readBase64", "fs.readRange", "fs.stat", "fs.write", "fs.reveal", "fs.downloadLink",
     "git.diffDetail", "git.status", "git.repoOf", "search.files", /^lsp\./,
   ],
   // Manages files; reads git state and stages a command in a terminal, but runs neither itself.

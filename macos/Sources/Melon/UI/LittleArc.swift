@@ -211,7 +211,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         return s == "http" || s == "https" || s == "file"
     }
 
-    @objc private func saveTapped() { host?.evaluateJS("window.__melonSave&&window.__melonSave();true") { _ in } }
+    @objc private func saveTapped() { host?.evaluateJSWithGesture("window.__melonSave&&window.__melonSave();true") { _ in } }
 
     private func makeToolbar() -> NSView {
         titleLabel.font = .systemFont(ofSize: 12, weight: .medium)

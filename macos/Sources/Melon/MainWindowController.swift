@@ -3689,7 +3689,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     private func saveActiveDocument() -> Bool {
         guard let id = browser.activeTabId, browser.info(id)?.toolKind == "editor" else { return false }
-        browser.host(for: id)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in })
+        browser.host(for: id)?.evaluateJSWithGesture("window.__melonSave&&window.__melonSave();true", { _ in })
         return true
     }
 

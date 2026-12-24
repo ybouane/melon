@@ -239,6 +239,7 @@ test("capabilities: an unknown tool origin gets only the common Space context", 
   assert.equal(isAllowed("not-a-tool", "secrets.get"), false);
   assert.equal(isAllowed("not-a-tool", "pty.create"), false);
   assert.equal(isAllowed("editor", "fs.read"), true);
+  assert.equal(isAllowed("editor", "fs.downloadLink"), true); // Save on a preview downloads a copy
   assert.equal(isAllowed(null, "secrets.get"), true);
 });
 

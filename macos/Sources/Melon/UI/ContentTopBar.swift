@@ -456,7 +456,7 @@ struct EditorSaveButton: View {
     var accentHex: String?
     var body: some View {
         let dirty = (browser.info(tabId)?.title ?? "").hasPrefix("•")
-        Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJS("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
+        Button { browser.focusPane(tabId); browser.host(for: tabId)?.evaluateJSWithGesture("window.__melonSave&&window.__melonSave();true", { _ in }) } label: {
             Image(systemName: dirty ? "square.and.arrow.down.fill" : "square.and.arrow.down")
                 .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                 .foregroundStyle(dirty ? Theme.frameText(accentHex) : Theme.frameText(accentHex).opacity(0.82)).contentShape(Rectangle())
