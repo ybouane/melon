@@ -422,8 +422,12 @@ final class PageSwipeController: NSObject {
     // MARK: The page script
 
     /// Reports, for each touch, whether the page uses it sideways (Scripts/page-swipe.js).
+    /// The handler is taken at document start, before the page can put its own in its place.
     static let userScript = WKUserScript(source: PageScripts.call("page-swipe", """
-    (m) => { try { window.webkit.messageHandlers.melonSwipe.postMessage(m); } catch (_) {} }
+    (() => {
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.melonSwipe;
+      return handler ? (m) => { try { handler.postMessage(m); } catch (_) {} } : null;
+    })()
     """), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
 }
 

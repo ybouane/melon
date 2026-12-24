@@ -19,6 +19,10 @@ extension FaviconStore {
         }
     }
 
+    static func fetch(_ url: URL, using session: URLSession) async throws -> (Data, URLResponse) {
+        try await session.data(from: url)
+    }
+
     static func excludeFromBackup(_ directory: inout URL) {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true

@@ -325,6 +325,8 @@ private struct AgentConversationView: View {
             // A link to a file opens it in Melon, its path taken relative to the conversation's folder (the agent's
             // working directory), not the Space's; web links open as before.
             .environment(\.openURL, OpenURLAction { url in
+                // Melon's own links (pairing with a computer is one) are never followed from what an agent wrote.
+                if ExternalLink.action(scheme: url.scheme?.lowercased() ?? "", tapped: true) == .ignore { return .discarded }
                 guard let target = AgentFileLink.target(url.absoluteString) else { return .systemAction }
                 // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.
                 let resolved = AgentFileLink.resolve(target.path, cwd: model.thread?.cwd)

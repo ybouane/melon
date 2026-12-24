@@ -2,6 +2,7 @@
 // start in every frame, in the page's world (so it can see which elements listen for `touchmove`), and only ever reads.
 // Shared by the iPhone and Android apps: the app calls it with its own way to post a message.
 (function (post) {
+  if (!post) return;
   const isRoot = (el) => el === document.documentElement || el === document.body;
   // Elements below <body> with a non-passive touchmove listener (one that may cancel the move).
   const movers = new WeakSet();

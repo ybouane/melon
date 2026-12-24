@@ -144,7 +144,7 @@ final class FaviconStore {
         root.path = "/"
         guard let home = root.url else { return nil }
         if let png = await icon(at: home.appending(path: "favicon.ico")) { return png }
-        if let (data, response) = try? await session.data(from: home), data.count < Self.maxBytes {
+        if let (data, response) = try? await Self.fetch(home, using: session), data.count < Self.maxBytes {
             let html = String(decoding: data.prefix(512_000), as: UTF8.self)
             if let png = await first(of: Self.ranked(Self.iconLinks(in: html, base: response.url ?? home))) { return png }
         }
@@ -178,7 +178,7 @@ final class FaviconStore {
             data = d
         } else {
             guard url.scheme == "https" || url.scheme == "http", !HostLocalURL.isHostLocal(url),
-                  let (d, response) = try? await session.data(from: url),
+                  let (d, response) = try? await Self.fetch(url, using: session),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             data = d
         }

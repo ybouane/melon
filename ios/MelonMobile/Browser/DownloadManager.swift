@@ -108,11 +108,19 @@ final class DownloadManager: NSObject {
         startTimer()
     }
 
+    /// A file name as it may be written and shown: no path separators, and none of the bidirectional controls that make
+    /// "gpj.exe" read as "exe.jpg".
+    private static func plainName(_ suggested: String) -> String {
+        let kept = suggested.unicodeScalars.filter { !$0.properties.isBidiControl }
+        let name = String(String.UnicodeScalarView(kept)).replacingOccurrences(of: "/", with: "-")
+        return name.isEmpty ? "Download" : name
+    }
+
     /// Its name and size are known: says where the file is to come in, and asks the person about it.
     func stage(_ transfer: any DownloadTransfer, suggestedFilename: String, expected: Int64, host: String?) -> URL? {
         let key = ObjectIdentifier(transfer)
         guard var e = active[key] else { return nil }
-        let name = (suggestedFilename.isEmpty ? e.item.filename : suggestedFilename).replacingOccurrences(of: "/", with: "-")
+        let name = Self.plainName(suggestedFilename.isEmpty ? e.item.filename : suggestedFilename)
         let dir = Self.staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         e.staged = dir.appending(path: name)

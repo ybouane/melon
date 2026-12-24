@@ -79,13 +79,17 @@ final class SitePermissionGate {
     func navigated() { onceGrants = [] }
 
     /// The address a per-site choice is stored under: the page itself, or the frame's own origin when it's another site's.
+    /// An origin without a host (a sandboxed or `data:` frame) has none, and never the page's.
     static func siteURL(page: URL?, origin: SiteOrigin) -> URL? {
+        if origin.host.isEmpty { return nil }
         if let page, SiteSettings.key(page) == SiteSettings.key(origin.url) { return page }
         return origin.url ?? page
     }
 
-    func decide(_ needed: [SitePermission], page: URL?, origin: SiteOrigin, isPrivate: Bool, asking: any SitePermissionAsking) async -> Bool {
-        guard !needed.isEmpty else { return false }
+    /// `page` is read again after "Ask Again": the person may be on another page by then.
+    func decide(_ needed: [SitePermission], page current: @autoclosure () -> URL?, origin: SiteOrigin, isPrivate: Bool, asking: any SitePermissionAsking) async -> Bool {
+        guard !needed.isEmpty, !origin.host.isEmpty else { return false }
+        let page = current()
         let url = Self.siteURL(page: page, origin: origin)
         let host = origin.host
         let settings = SiteSettings.shared
@@ -102,7 +106,7 @@ final class SitePermissionGate {
             let blocked = zip(needed, saved).filter { $0.1 == false }.map(\.0)
             guard await asking.askAgain(blocked, host: host) else { return false }
             blocked.forEach { settings.setPermission($0, nil, for: url) }
-            return await decide(needed, page: page, origin: origin, isPrivate: isPrivate, asking: asking)
+            return await decide(needed, page: current(), origin: origin, isPrivate: isPrivate, asking: asking)
         }
         if saved.contains(nil) {
             let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
