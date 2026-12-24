@@ -112,33 +112,33 @@ private struct KeyboardShortcuts: View {
 
     var body: some View {
         Group {
-            Button("New Tab") { model.isDrawerPresented = false; model.newTabPanel() }
+            Button("New Tab") { model.perform(.newTab) }
                 .keyboardShortcut("t", modifiers: .command)
-            Button("Close Tab") { if let ref = model.currentRef { model.close(ref) } }
+            Button("Close Tab") { model.perform(.closeTab) }
                 .keyboardShortcut("w", modifiers: .command)
-            Button("Reload") { model.currentPage?.reload() }
+            Button("Reload") { model.perform(.reload) }
                 .keyboardShortcut("r", modifiers: .command)
-            Button("Back") { model.currentPage?.goBack() }
+            Button("Back") { model.perform(.back) }
                 .keyboardShortcut("[", modifiers: .command)
-            Button("Forward") { model.currentPage?.goForward() }
+            Button("Forward") { model.perform(.forward) }
                 .keyboardShortcut("]", modifiers: .command)
-            Button("Next Tab") { model.switchTab(by: 1) }
+            Button("Next Tab") { model.perform(.nextTab) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])
-            Button("Previous Tab") { model.switchTab(by: -1) }
+            Button("Previous Tab") { model.perform(.previousTab) }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
-            Button("Spaces") { if model.isDrawerPresented { model.isDrawerPresented = false } else { model.showDrawer() } }
+            Button("Spaces") { model.perform(.spaces) }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-            Button("Split View") { model.togglePadSplit() }
+            Button("Split View") { model.perform(.splitView) }
                 .keyboardShortcut("\\", modifiers: .command)
-            Button("Sidebar") { model.showDrawer() }
+            Button("Sidebar") { model.perform(.sidebar) }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-            Button("Sidebar") { model.showDrawer() }   // the same key as on Mac, Windows and Linux
+            Button("Sidebar") { model.perform(.sidebar) }   // the same key as on Mac, Windows and Linux
                 .keyboardShortcut("/", modifiers: .command)
             ForEach(1...9, id: \.self) { n in
-                Button("Tab \(n)") { model.openTab(number: n) }
+                Button("Tab \(n)") { model.perform(.tab(n)) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
             }
-            Button("Open Location") { model.showSearch(newTab: false) }
+            Button("Open Location") { model.perform(.openLocation) }
                 .keyboardShortcut("l", modifiers: .command)
         }
         .opacity(0)

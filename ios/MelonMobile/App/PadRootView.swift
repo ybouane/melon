@@ -24,10 +24,6 @@ struct PadRootView: View {
     @State private var floating = false
 
     private static let gap: CGFloat = 8
-    private static let minWidth: CGFloat = 240
-    private static let maxWidth: CGFloat = 440
-    /// Windows narrower than this overlay the sidebar rather than sharing the width.
-    private static let sideBySide: CGFloat = 700
 
     var body: some View {
         let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId, system: systemScheme))
@@ -50,7 +46,7 @@ struct PadRootView: View {
                 }
                 if model.padPeek || (floating && model.padSidebarVisible) {
                     Color.black.opacity(0.28).ignoresSafeArea()
-                        .onTapGesture { withAnimation { model.padPeek = false; model.padSidebarVisible = floating ? false : model.padSidebarVisible } }
+                        .onTapGesture { withAnimation { model.padDismissSidebarOverlay() } }
                         .transition(.opacity)
                         .accessibilityLabel("Close sidebar")
                         .accessibilityAddTraits(.isButton)
@@ -65,19 +61,11 @@ struct PadRootView: View {
                 // Portrait and landscape each remember whether the sidebar is open; a window too narrow to share its
                 // width floats the sidebar over the page instead.
                 model.padPortrait = size.height > size.width
-                floating = size.width < Self.sideBySide
+                floating = size.width < AppModel.padSideBySideWidth
                 model.padFloating = floating
             }
             .onChange(of: model.selectedSpaceId) { _, id in model.padShowRecentTab(of: id) }
-            .onChange(of: model.route) { _, new in
-                // A Space switch brought its tab up: the sidebar stays, to keep moving between Spaces.
-                if let switched = model.padSpaceSwitchRoute, switched == new { model.padSpaceSwitchRoute = nil; return }
-                // Choosing a tab from a popover puts the popover away.
-                withAnimation {
-                    model.padPeek = false
-                    if floating, model.padSidebarVisible { model.padSidebarVisible = false }
-                }
-            }
+            .onChange(of: model.route) { _, _ in withAnimation { model.padRouteChanged() } }
             .onChange(of: model.spaceIds, initial: true) { _, ids in
                 model.padSelectListedSpace()
             }
@@ -102,24 +90,21 @@ struct PadRootView: View {
                     .onChanged { v in
                         let start = widthAtDragStart ?? model.padSidebarWidth
                         widthAtDragStart = start
-                        model.padSidebarWidth = min(Self.maxWidth, max(Self.minWidth - 40, start + v.translation.width))
+                        model.padSidebarWidth = AppModel.padSidebarDragWidth(start + v.translation.width)
                     }
                     .onEnded { _ in
-                        let start = widthAtDragStart ?? 280
+                        let start = widthAtDragStart ?? AppModel.padSidebarDefaultWidth
                         widthAtDragStart = nil
-                        if model.padSidebarWidth < Self.minWidth - 25 {
+                        if model.padEndSidebarResize(from: start) {
                             Haptics.tap()
-                            model.padSidebarWidth = start
                             withAnimation { model.padSidebarVisible = false }
-                        } else {
-                            model.padSidebarWidth = max(Self.minWidth, model.padSidebarWidth)
                         }
                     }
             )
-            .onTapGesture(count: 2) { model.padSidebarWidth = 280 }
+            .onTapGesture(count: 2) { model.padSidebarWidth = AppModel.padSidebarDefaultWidth }
             .accessibilityLabel("Resize sidebar")
             .accessibilityAdjustableAction { direction in
-                model.padSidebarWidth = min(Self.maxWidth, max(Self.minWidth, model.padSidebarWidth + (direction == .increment ? 30 : -30)))
+                model.padSidebarWidth = min(AppModel.padSidebarMaxWidth, max(AppModel.padSidebarMinWidth, model.padSidebarWidth + (direction == .increment ? 30 : -30)))
             }
     }
 

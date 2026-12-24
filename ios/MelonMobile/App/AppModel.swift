@@ -35,6 +35,13 @@ enum AppSheet: Identifiable, Hashable {
     }
 }
 
+/// A hardware-keyboard shortcut of the app (`AppModel.perform`).
+enum AppShortcut: Equatable {
+    case newTab, closeTab, reload, back, forward, nextTab, previousTab, spaces, splitView, sidebar, openLocation
+    /// ⌘1…⌘9.
+    case tab(Int)
+}
+
 /// The app's root state: which Space and tab are showing, the live pages, and the sheets.
 @Observable @MainActor
 final class AppModel {
@@ -148,6 +155,39 @@ final class AppModel {
         get { padPortrait ? padPinnedPortrait : padPinnedLandscape }
         set { if padPortrait { padPinnedPortrait = newValue } else { padPinnedLandscape = newValue } }
     }
+    /// Windows narrower than this overlay the sidebar rather than sharing the width.
+    static let padSideBySideWidth: CGFloat = 700
+    static let padSidebarMinWidth: CGFloat = 240
+    static let padSidebarMaxWidth: CGFloat = 440
+    static let padSidebarDefaultWidth: CGFloat = 280
+    /// The width while the sidebar's edge is dragged: a little past the narrowest, so there is something to let go of.
+    static func padSidebarDragWidth(_ width: CGFloat) -> CGFloat { min(padSidebarMaxWidth, max(padSidebarMinWidth - 40, width)) }
+
+    /// The sidebar's edge was let go: well past the narrowest width it goes away, keeping the width it had.
+    /// Returns whether it is to be hidden (the caller animates that).
+    func padEndSidebarResize(from start: CGFloat) -> Bool {
+        if padSidebarWidth < Self.padSidebarMinWidth - 25 {
+            padSidebarWidth = start
+            return true
+        }
+        padSidebarWidth = max(Self.padSidebarMinWidth, padSidebarWidth)
+        return false
+    }
+
+    /// A tap outside a sidebar that is over the page puts it away.
+    func padDismissSidebarOverlay() {
+        padPeek = false
+        if padFloating { padSidebarVisible = false }
+    }
+
+    /// The route changed in the iPad layout. A Space switch brought its tab up: the sidebar stays, to keep moving between
+    /// Spaces. Choosing a tab puts a popover or a floating sidebar away.
+    func padRouteChanged() {
+        if let switched = padSpaceSwitchRoute, switched == route { padSpaceSwitchRoute = nil; return }
+        padPeek = false
+        if padFloating, padSidebarVisible { padSidebarVisible = false }
+    }
+
     /// The sidebar's width, dragged by its edge. Remembered between launches.
     var padSidebarWidth: CGFloat = {
         let w = UserDefaults.standard.double(forKey: "pad.sidebar.width")
@@ -278,6 +318,24 @@ final class AppModel {
         let refs = tabOrder(spaceId: activeSpaceId)
         guard n >= 1, n <= refs.count else { return }
         open(refs[n - 1])
+    }
+
+    /// The app's hardware-keyboard shortcuts that aren't attached to a visible control.
+    func perform(_ shortcut: AppShortcut) {
+        switch shortcut {
+        case .newTab: isDrawerPresented = false; newTabPanel()
+        case .closeTab: if let ref = currentRef { close(ref) }
+        case .reload: currentPage?.reload()
+        case .back: currentPage?.goBack()
+        case .forward: currentPage?.goForward()
+        case .nextTab: switchTab(by: 1)
+        case .previousTab: switchTab(by: -1)
+        case .spaces: if isDrawerPresented { isDrawerPresented = false } else { showDrawer() }
+        case .splitView: togglePadSplit()
+        case .sidebar: showDrawer()
+        case .openLocation: showSearch(newTab: false)
+        case .tab(let n): openTab(number: n)
+        }
     }
 
     /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
