@@ -11,7 +11,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,9 +44,13 @@ export function bunFor(target, version = BUN_VERSION) {
   if (!want) throw new Error(`no pinned checksum for bun ${version} ${target}`);
   const dir = join(cache, `bun-v${version}-${target}`);
   const bin = join(dir, "bun");
-  if (existsSync(bin) && existsSync(join(dir, ".verified")) && readFileSync(join(dir, ".verified"), "utf8") === want) return bin;
-  mkdirSync(cache, { recursive: true });
   const zip = join(cache, `bun-v${version}-bun-${target}.zip`);
+  // The kept copy goes into what Melon ships: it is held against the pinned zip every time, not only when it was made.
+  if (existsSync(bin) && existsSync(zip) && sha256(zip) === want) {
+    const inZip = execFileSync("unzip", ["-p", zip, `bun-${target}/bun`], { maxBuffer: 1 << 30 });
+    if (inZip.equals(readFileSync(bin))) return bin;
+  }
+  mkdirSync(cache, { recursive: true });
   if (!existsSync(zip) || sha256(zip) !== want)
     execFileSync("curl", ["-fsSL", "--retry", "2", "-o", zip, `https://github.com/oven-sh/bun/releases/download/bun-v${version}/bun-${target}.zip`], { stdio: "inherit" });
   if (sha256(zip) !== want) {
@@ -61,7 +65,6 @@ export function bunFor(target, version = BUN_VERSION) {
   renameSync(join(tmp, `bun-${target}`), dir);
   rmSync(tmp, { recursive: true, force: true });
   chmodSync(bin, 0o755);
-  writeFileSync(join(dir, ".verified"), want);
   return bin;
 }
 

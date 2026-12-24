@@ -31,7 +31,7 @@ export function rgPath(home: string): string {
     const bytes = readFileSync(embedded);
     const dir = join(home, "bin");
     const out = join(dir, `rg-${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}`);
-    if (!existsSync(out)) {
+    if (!existsSync(out) || !readFileSync(out).equals(bytes)) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const tmp = `${out}.${process.pid}.tmp`;
       try {
