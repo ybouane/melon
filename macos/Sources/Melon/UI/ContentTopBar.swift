@@ -236,10 +236,17 @@ struct PaneHeader: View {
         return (host, path)
     }
 
-    /// The site in `ink`, its path dimmed after it.
-    static func addressLabel(for info: TabInfo?, ink: Color, dim: Color) -> Text {
+    /// The site in `ink`, its path dimmed after it. Short of room, the path goes first, and then a web host is cut
+    /// from its start, so the end of the domain (who the page is) stays.
+    static func addressLabel(for info: TabInfo?, ink: Color, dim: Color) -> some View {
         let p = addressParts(for: info)
-        return Text(p.site).foregroundColor(ink) + Text(p.path).foregroundColor(dim)
+        let raw = info?.url ?? ""
+        let web = (raw.hasPrefix("https://") || raw.hasPrefix("http://")) && toolName(for: raw) == nil
+        return HStack(spacing: 0) {
+            Text(p.site).foregroundStyle(ink).truncationMode(web ? .head : .tail).layoutPriority(1)
+            if !p.path.isEmpty { Text(p.path).foregroundStyle(dim).truncationMode(.tail) }
+        }
+        .lineLimit(1)
     }
 
     /// The display name for a Core-served tool URL (a per-tool origin `melon://terminal/…`, or the legacy

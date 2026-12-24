@@ -134,6 +134,7 @@ struct BottomToolbar: View {
                 Text(page.blockedHostLocalURL != nil ? URLInput.display(page.url) : (page.displayHost.isEmpty ? "Search or enter address" : page.displayHost))
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
+                    .truncationMode(.address(page.url, whole: page.blockedHostLocalURL != nil))
                     .foregroundStyle(page.displayHost.isEmpty ? .secondary : .primary)
             }
             .padding(.horizontal, 16)
@@ -286,6 +287,7 @@ struct MiniAddressBar: View {
                 Text(page.displayHost.isEmpty ? "Melon" : page.displayHost)
                     .font(.footnote.weight(.semibold))
                     .lineLimit(1)
+                    .truncationMode(.address(page.url))
             }
             .padding(.horizontal, 14)
             .frame(height: 28)
@@ -300,5 +302,13 @@ struct MiniAddressBar: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
         .accessibilityHint("Shows the toolbar")
+    }
+}
+
+extension Text.TruncationMode {
+    /// A web host is cut from its start, so the end of the domain (who the page is) stays. Anything else, such as a
+    /// whole or a `data:` address, is cut from its end.
+    static func address(_ url: URL?, whole: Bool = false) -> Self {
+        !whole && (url?.scheme == "https" || url?.scheme == "http") && url?.host() != nil ? .head : .tail
     }
 }

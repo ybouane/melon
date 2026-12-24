@@ -42,7 +42,7 @@ fun SwipePageCard(title: String, url: String, isPrivate: Boolean) {
                     }
                     Text(
                         Uri.parse(url).host ?: url, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, overflow = addressOverflow(url),
                     )
                 }
             }

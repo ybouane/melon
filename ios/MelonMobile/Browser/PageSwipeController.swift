@@ -602,6 +602,7 @@ private struct SwipePageCard: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.address(url))
                 }
                 .padding(.horizontal, 32)
             }

@@ -87,12 +87,23 @@ interface Props {
   reveal?(): void;
 }
 
+/** An address's site. Short of room, a web host is cut from its start, so the end of the domain (who the page is) stays;
+ *  anything else (a `data:` address) is cut from its end. */
+export function AddressSite({ site, url }: { site: string; url: string }) {
+  return /^https?:/i.test(url) ? <span className="site host"><bdi dir="ltr">{site}</bdi></span> : <span className="site">{site}</span>;
+}
+
 /** The host in full colour, the path dimmed, like the macOS address bar. */
 export function AddressText({ url }: { url: string }) {
   // A site's root reads as the bare host, as on macOS.
   const rest = url.replace(/^https?:\/\/(www\.)?/, "").replace(/^([^/?#]+)\/$/, "$1");
   const i = rest.search(/[/?#]/);
-  return i < 0 ? <>{rest}</> : <>{rest.slice(0, i)}<span className="path">{rest.slice(i)}</span></>;
+  return (
+    <span className="address-parts">
+      <AddressSite site={i < 0 ? rest : rest.slice(0, i)} url={url} />
+      {i >= 0 && <span className="path">{rest.slice(i)}</span>}
+    </span>
+  );
 }
 
 /** A tool's address is never shown; a tab named in the sidebar shows its name. */

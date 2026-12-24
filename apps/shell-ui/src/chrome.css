@@ -334,6 +334,36 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The path gives way first, then the site. A web host is cut at its start: laid out right to left, around its own
+   left-to-right text. */
+.address .text.parts,
+.address-parts {
+  display: flex;
+  min-width: 0;
+}
+.address-parts {
+  justify-content: center;
+}
+.address .text.parts > .site,
+.address-parts > .site {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.address .text.parts > .site.host,
+.address-parts > .site.host {
+  direction: rtl;
+}
+.address .text.parts > .path,
+.address-parts > .path {
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .address .text .path,
 .address .text.empty {
   color: var(--fr-faint);

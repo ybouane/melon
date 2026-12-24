@@ -427,6 +427,7 @@ private struct PadToolbar: View {
                 Text(host.isEmpty ? "Search or enter address" : host)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
+                    .truncationMode(.address(page?.url, whole: page?.blockedHostLocalURL != nil))
                     .foregroundStyle(host.isEmpty ? .secondary : .primary)
             }
             .frame(maxWidth: .infinity, minHeight: 36)

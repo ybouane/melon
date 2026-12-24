@@ -6,6 +6,7 @@ import type { MenuEntry } from "./menu.js";
 import type { MenuContext } from "./menus/contextMenus.js";
 import { usePinnedExtensions } from "./pinnedExtensions.js";
 import { isShellURL, isStartURL, isToolURL, toolFor } from "./tools.js";
+import { AddressSite } from "./Sidebar.js";
 
 /** What the toolbar needs from the window beyond the sidebar's props. */
 export interface ToolbarExtras {
@@ -222,8 +223,8 @@ export function Toolbar(props: Props) {
             </button>
           )}
           {parts ? (
-            <span className="text">
-              {parts.site}
+            <span className="text parts">
+              <AddressSite site={parts.site} url={url} />
               <span className="path">{parts.path}</span>
             </span>
           ) : (

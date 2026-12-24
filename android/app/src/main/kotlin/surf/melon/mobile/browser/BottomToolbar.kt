@@ -308,7 +308,8 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
                 else if (state.secure) Icon(Icons.Outlined.Lock, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 val text = if (state.blocked != null) state.display else state.host.ifEmpty { "Search or enter address" }
                 Text(
-                    text, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge,
+                    text, maxLines = 1, softWrap = false, overflow = addressOverflow(state.url, whole = state.blocked != null),
+                    fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyLarge,
                     color = if (state.host.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -333,6 +334,13 @@ private fun TabsButton(state: PageState) {
     )
 }
 
+/**
+ * A web host is cut from its start, so the end of the domain (who the page is) stays. Anything else, such as a whole or
+ * a `data:` address, is cut from its end.
+ */
+fun addressOverflow(url: String?, whole: Boolean = false): TextOverflow =
+    if (!whole && url != null && (url.startsWith("https://") || url.startsWith("http://"))) TextOverflow.StartEllipsis else TextOverflow.Ellipsis
+
 /** The bar while the page is read: a slim address bar at the top. Tap it for the full bar. */
 @Composable
 fun MiniAddressBar(state: PageState) {
@@ -349,7 +357,10 @@ fun MiniAddressBar(state: PageState) {
         ) {
             if (state.isPrivate) Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(12.dp))
             else if (state.secure) Icon(Icons.Outlined.Lock, null, Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(host, maxLines = 1, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                host, maxLines = 1, softWrap = false, overflow = addressOverflow(state.url),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+            )
         }
     }
 }

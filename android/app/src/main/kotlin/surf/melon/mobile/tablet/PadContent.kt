@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import surf.melon.mobile.address.AddressEntry
+import surf.melon.mobile.browser.addressOverflow
 import surf.melon.mobile.browser.BrowserScreen
 import surf.melon.mobile.browser.PageState
 import surf.melon.mobile.browser.shareLink
@@ -328,7 +329,7 @@ private fun AddressPlate(theme: ThemeState, page: PageState?, onClick: () -> Uni
         else if (page?.secure == true) Icon(Icons.Outlined.Lock, null, Modifier.size(12.dp), tint = LocalMuted.current)
         Text(
             host.ifEmpty { "Search or enter address" }, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, color = if (host.isEmpty()) LocalMuted.current else LocalInk.current,
+            softWrap = false, overflow = addressOverflow(page?.url, whole = page?.blocked != null), color = if (host.isEmpty()) LocalMuted.current else LocalInk.current,
         )
     }
 }
