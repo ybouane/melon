@@ -149,48 +149,83 @@ export function UserMessage({
   );
 }
 
-/** A row of images that open full size (as one gallery) on click; one that can't be read shows its name instead. */
+type ImageSource = { label: string; title?: string; key?: string; load: () => Promise<string | null> };
+
+/** What each reader (one per thread) has already loaded, so a row mounting again shows its images at once, and the box
+ *  each picture took, so it has that size before it has decoded. */
+const loadedImages = new WeakMap<object, Map<string, string>>();
+const imageBoxes = new Map<string, { w: number; h: number }>();
+const sourceKey = (s: ImageSource, i: number): string => s.key ?? s.title ?? `${i}:${s.label}`;
+
+/** A row of images that open full size (as one gallery) on click; one that can't be read shows its name instead.
+ *  An image already shown stays while its source is read again: going back to the placeholder changed the row's height
+ *  on every update of a running turn, and the virtualized list then placed rows over one another. */
 export function ImageStrip(props: {
-  sources: Array<{ label: string; title?: string; load: () => Promise<string | null> }>;
+  sources: ImageSource[];
   className: string;
   /** Images only guessed at (paths named in a reply): one that can't be read is left out instead of shown as a chip. */
   hideMissing?: boolean;
 }): ReactNode {
   const prose = useContext(ProseCtx);
-  const [urls, setUrls] = useState<Array<string | null | undefined>>([]);
+  const cached = (): Map<string, string> => {
+    let m = loadedImages.get(prose);
+    if (!m) loadedImages.set(prose, (m = new Map()));
+    return m;
+  };
+  const [read, setRead] = useState<ReadonlyMap<string, string | null>>(() => new Map());
   useEffect(() => {
     let live = true;
-    setUrls(props.sources.map(() => undefined));
-    props.sources.forEach(
-      (src, i) => void src.load().then((u) => live && setUrls((cur) => Object.assign([...cur], { [i]: u }))),
-    );
+    props.sources.forEach((src, i) => {
+      const key = sourceKey(src, i);
+      void src.load().then((u) => {
+        if (u) cached().set(key, u);
+        if (live) setRead((cur) => (cur.get(key) === u ? cur : new Map(cur).set(key, u)));
+      });
+    });
     return () => {
       live = false;
     };
-  }, [props.sources]);
+  }, [props.sources]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keys = props.sources.map(sourceKey);
+  // A later read that fails keeps the picture already shown.
+  const urls = keys.map((key) => read.get(key) || (cached().get(key) ?? read.get(key)));
   const loaded = urls.filter((u): u is string => !!u);
   if (props.hideMissing && urls.length && urls.every((u) => u === null)) return null;
   return (
     <div className={`ag-imgs ${props.className}`}>
       {props.sources.map((src, i) => {
         const u = urls[i];
-        if (u === undefined) return <span key={i} className="ag-img ag-img--wait" />;
+        const key = keys.indexOf(keys[i]!) === i ? keys[i]! : `${keys[i]}#${i}`;
+        if (u === undefined) return <span key={key} className="ag-img ag-img--wait" />;
         if (u === null && props.hideMissing) return null;
         if (u === null)
           return (
-            <span key={i} className="ag-img ag-img--missing" title={src.title}>
+            <span key={key} className="ag-img ag-img--missing" title={src.title}>
               <StepGlyph icon="file" size={13} />
               {src.label}
             </span>
           );
+        // Strips of different sizes (a step's, a folded group's) show the same picture: a box per strip kind.
+        const boxKey = `${props.className}\n${u}`;
+        const box = imageBoxes.get(boxKey);
         return (
           <button
-            key={i}
+            key={key}
             className="ag-img"
             title={src.title}
             onClick={() => prose.showImages?.(loaded, loaded.indexOf(u))}
           >
-            <img src={u} alt={src.label} />
+            <img
+              src={u}
+              alt={src.label}
+              style={box ? { width: box.w, height: "auto", aspectRatio: `${box.w} / ${box.h}` } : undefined}
+              onLoad={(e) => {
+                const { offsetWidth: w, offsetHeight: h } = e.currentTarget;
+                // Not a box squeezed by a narrow pane: it would stay that small once the pane is wider.
+                const strip = e.currentTarget.parentElement?.parentElement?.clientWidth ?? 0;
+                if (w && h && w < strip - 40) imageBoxes.set(boxKey, { w, h });
+              }}
+            />
           </button>
         );
       })}
@@ -225,12 +260,14 @@ export function imagePathsIn(text: string): string[] {
 export function StepImages(props: { images?: AgentImage[]; path?: string; className?: string }): ReactNode {
   const prose = useContext(ProseCtx);
   const sources = useMemo(() => {
-    const out: Array<{ label: string; title?: string; load: () => Promise<string | null> }> = [];
+    const out: ImageSource[] = [];
     for (const img of props.images ?? []) {
-      if (img.data) out.push({ label: "image", load: () => Promise.resolve(`data:${img.mime};base64,${img.data}`) });
-      else if (img.ref) out.push({ label: "image", load: () => prose.readMedia?.(img.ref!) ?? Promise.resolve(null) });
+      const key = img.ref ?? img.path ?? (img.data ? `${img.data.length}:${img.data.slice(-64)}` : undefined);
+      if (img.data) out.push({ key, label: "image", load: () => Promise.resolve(`data:${img.mime};base64,${img.data}`) });
+      else if (img.ref) out.push({ key, label: "image", load: () => prose.readMedia?.(img.ref!) ?? Promise.resolve(null) });
       else if (img.path)
         out.push({
+          key,
           label: baseName(img.path),
           title: img.path,
           load: () => prose.readImage?.(img.path!) ?? Promise.resolve(null),
