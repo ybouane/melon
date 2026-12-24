@@ -306,6 +306,8 @@ test("approvals are never answered over MCP; a wait stuck on one says to end the
   assert.ok(q?.answerable);
   const ro = await call(byLevel.get("read-only")!, "melon_pending_request", { threadId, action: "respond", requestId: q!.requestId, answers: { env: "staging" } });
   assert.equal(errCode(ro), "forbidden", "read-only can list, not answer");
+  const lower = await call(byLevel.get("approval-required")!, "melon_pending_request", { threadId, action: "respond", requestId: q!.requestId, answers: { env: "prod" } });
+  assert.equal(errCode(lower), "forbidden", "nor can a client steer a session with wider permissions than its own");
   const ok = await call(c, "melon_pending_request", { threadId, action: "respond", requestId: q!.requestId, answers: { env: "staging" } });
   assert.equal(ok.isError, false, ok.text);
   await until(() => f.responses.length === 2, 5000, "the answer reaching the provider");
