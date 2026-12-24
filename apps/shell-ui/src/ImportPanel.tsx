@@ -36,6 +36,14 @@ const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "a
 const FILE_SOURCE: ImportSource = { index: -2, name: "Passwords file", profile: "", kind: "passwords", items: ["passwords"] };
 const isMac = /Mac/.test(navigator.platform);
 
+/**
+ * A bookmarks file a browser exported (or Chrome's own `Bookmarks` file), picked here and read by the Core. It replaces
+ * Chrome's importer's "Bookmarks HTML File" entry, which has no way to be told which file.
+ */
+const BOOKMARKS_SOURCE: ImportSource = { index: -3, name: "Bookmarks file", profile: "", kind: "file", items: ["favorites"] };
+/** The most the Core reads (bookmarksFile.ts), checked before the file is read into memory. */
+const BOOKMARKS_MAX_BYTES = 32 * 1024 * 1024;
+
 /** Chrome, Edge, Brave and the other Chromium browsers: the Core reads their folders, the engine writes (Chrome's importer has no reader for them). */
 const CHROMIUM_BASE = 1000;
 interface ChromiumFound {
@@ -112,9 +120,9 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       .catch(() => undefined);
   }, [host]);
   // Chrome's importer reads the old (EdgeHTML) Edge under the same name: the new one replaces it.
-  const listed = found && [...found.filter((f) => !chromium.sources.some((c) => c.name === f.name && f.kind === "edge")), ...chromium.sources];
+  const listed = found && [...found.filter((f) => f.kind !== "file" && !chromium.sources.some((c) => c.name === f.name && f.kind === "edge")), ...chromium.sources];
   const withArc = listed && (arc ? [ARC_SOURCE, ...listed] : listed);
-  const sources = withArc && (isMac ? withArc : [...withArc, FILE_SOURCE]);
+  const sources = withArc && (isMac ? withArc : [...withArc, BOOKMARKS_SOURCE, FILE_SOURCE]);
   /** The Firefox profile whose passwords were asked for: afterwards the Core says whether Chrome's importer could read them. */
   const firefoxCheck = useRef<string | null>(null);
   const chromiumJob = useRef<{ items: ImportItem[]; file?: boolean } | null>(null);
@@ -184,8 +192,45 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     input.click();
   };
 
+  /** The person's bookmarks file, from the system's file picker: read here, parsed by the Core, added by App. */
+  const chooseBookmarks = () => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.addEventListener("cancel", () => {
+      setPhase("choosing");
+      setSteps({});
+    });
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setSteps({ favorites: "running" });
+      setStatus("Working…");
+      (file.size > BOOKMARKS_MAX_BYTES ? Promise.reject(new Error("That file is too big to be a bookmarks file.")) : file.text())
+        .then((text) => callCore<{ bookmarks: unknown[]; skipped: number; truncated: boolean }>(host, "spaces.importBookmarksFile", { text }, 60000))
+        .then((r) => {
+          if (r.skipped) setNote(r.skipped === 1 ? "1 entry that isn't a web page was left out." : `${r.skipped} entries that aren't web pages were left out.`);
+          if (r.truncated) setNote(`Only the first ${r.bookmarks.length.toLocaleString()} bookmarks came over.`);
+          reading.current = { browser: "Bookmarks HTML File" };
+          bookmarks(r.bookmarks);
+          setSteps({ favorites: "done" });
+          live.current.next();
+        })
+        .catch((e: unknown) => {
+          setNote(e instanceof Error ? e.message : "That file could not be read.");
+          setSteps({ favorites: "failed" });
+          live.current.next();
+        });
+    });
+    input.click();
+  };
+
   const next = () => {
     const job = queue.current.shift();
+    if (job && job.index === BOOKMARKS_SOURCE.index) {
+      setSteps({ favorites: "waiting" });
+      chooseBookmarks();
+      return;
+    }
     // A passwords file: the picker opens now (this runs in the click that started the import).
     if (job && job.index === FILE_SOURCE.index) {
       setSteps((s) => ({ ...s, passwords: "waiting" }));
@@ -286,7 +331,8 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         const first = arcRef.current ? ARC_SOURCE : listed[0];
         setName(first?.name);
         setChosen("all");
-        setKinds(new Set(first?.items ?? []));
+        // With no browser found, the bookmarks file is what's chosen.
+        setKinds(new Set(first?.items ?? BOOKMARKS_SOURCE.items));
       } else if (e.type === "import.progress") {
         if (e.item && e.phase === "item") setSteps((s) => ({ ...s, [e.item!]: "running" }));
         if (e.item && e.phase === "itemDone") setSteps((s) => ({ ...s, [e.item!]: "done" }));
@@ -345,6 +391,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         const n = arc.spaces.length;
         return `${n} Space${n === 1 ? "" : "s"} and ${arcTabCount(arc)} tabs: pinned tabs and folders, open tabs and Favorites.`;
       }
+      if (k === "favorites" && browser?.kind === "file") return "An HTML export, or a Chrome Bookmarks file. Into a pinned Imported Bookmarks folder in this Space.";
       if (k === "extensions") {
         const names = [...new Set(profiles.flatMap((p) => chromium.ids.get(p.index)?.extensions ?? []))];
         if (names.length) return `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}, from the Chrome Web Store.`;
@@ -424,7 +471,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
                 <Icon name={glyphOf(x)} size={28} weight="light" />
               </span>
               <b>{x.name}</b>
-              <small>{x.kind === "passwords" ? "A CSV file" : x.kind === "file" ? "A file" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
+              <small>{x.kind === "passwords" ? "A CSV file" : x.kind === "file" ? "HTML export" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
               {on && (
                 <span className="ip-badge">
                   <Icon name="checkmark.circle.fill" size={14} />

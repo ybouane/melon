@@ -27,6 +27,8 @@ struct Favorite: Identifiable, Codable, Hashable {
     var url: String
     var title: String
     var addedAt: Date = .now
+    /// The folder it was imported from ("Dev / Swift"); favorites added here have none.
+    var folder: String? = nil
 }
 
 struct ArchivedTab: Identifiable, Codable, Hashable {
@@ -229,6 +231,14 @@ final class PhoneStore {
     func toggleFavorite(url: String, title: String) {
         if let i = favorites.firstIndex(where: { $0.url == url }) { favorites.remove(at: i) }
         else { favorites.append(Favorite(url: url, title: title)) }
+    }
+    /// Imported favorites, after the ones already here; an address already among them is left out. How many were added.
+    @discardableResult
+    func addFavorites(_ new: [Favorite]) -> Int {
+        var seen = Set(favorites.map(\.url))
+        let fresh = new.filter { seen.insert($0.url).inserted }
+        if !fresh.isEmpty { favorites.append(contentsOf: fresh) }
+        return fresh.count
     }
     func removeFavorites(_ ids: Set<String>) { favorites.removeAll { ids.contains($0.id) } }
     func renameFavorite(id: String, title: String) {

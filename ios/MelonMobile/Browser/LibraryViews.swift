@@ -64,30 +64,53 @@ struct FavoritesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var renaming: Favorite?
     @State private var newName = ""
+    @State private var importing = false
+
+    /// The favorites added here first, then each imported folder's, in the order they came.
+    private var favoriteFolders: [(name: String, favorites: [Favorite])] {
+        var order = [""]
+        var by: [String: [Favorite]] = ["": []]
+        for f in model.phone.favorites {
+            let name = f.folder ?? ""
+            if by[name] == nil { order.append(name) }
+            by[name, default: []].append(f)
+        }
+        return order.compactMap { name in by[name].flatMap { $0.isEmpty ? nil : (name, $0) } }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.phone.favorites) { f in
-                    Button { if let u = URL(string: f.url) { model.openFromLibrary(u) } } label: {
-                        LibraryRow(title: f.title.isEmpty ? f.url : f.title, subtitle: URLInput.display(URL(string: f.url)), url: URL(string: f.url))
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("Rename", systemImage: "pencil") { newName = f.title; renaming = f }
-                        if let u = URL(string: f.url) { ShareLink(item: u) }
+                ForEach(favoriteFolders, id: \.name) { group in
+                    Section {
+                        ForEach(group.favorites) { f in
+                            Button { if let u = URL(string: f.url) { model.openFromLibrary(u) } } label: {
+                                LibraryRow(title: f.title.isEmpty ? f.url : f.title, subtitle: URLInput.display(URL(string: f.url)), url: URL(string: f.url))
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Rename", systemImage: "pencil") { newName = f.title; renaming = f }
+                                if let u = URL(string: f.url) { ShareLink(item: u) }
+                            }
+                        }
+                        .onDelete { idx in model.phone.removeFavorites(Set(idx.map { group.favorites[$0].id })) }
+                    } header: {
+                        if !group.name.isEmpty { Text(group.name) }
                     }
                 }
-                .onDelete { idx in model.phone.removeFavorites(Set(idx.map { model.phone.favorites[$0].id })) }
             }
             .overlay {
                 if model.phone.favorites.isEmpty {
-                    ContentUnavailableView("No Favorites", systemImage: "star", description: Text("Add a page from its ••• menu."))
+                    ContentUnavailableView("No Favorites", systemImage: "star", description: Text("Add a page from its ••• menu, or import a bookmarks file."))
                 }
             }
             .navigationTitle("Favorites")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Import", systemImage: "square.and.arrow.down") { importing = true } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .bookmarksImporter(isPresented: $importing)
             .alert("Rename Favorite", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $newName)
                 Button("Save") { if let r = renaming { model.phone.renameFavorite(id: r.id, title: newName) } }

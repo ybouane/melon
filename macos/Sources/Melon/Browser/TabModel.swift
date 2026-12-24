@@ -3226,6 +3226,25 @@ extension BrowserModel {
         persistSession()
     }
 
+    /// Many asleep tabs at once (an imported bookmarks file): the list changes once, not once per tab.
+    /// Ids already here are left out; returns how many were added.
+    func insertImportedTabs(_ list: [(id: UUID, url: String, title: String, folderId: UUID)], spaceId: String) -> Int {
+        guard !isPrivateWindow else { return 0 }
+        var seen = Set(tabs.map(\.id))
+        let known = Set(folders.map(\.id))
+        let fresh: [TabInfo] = list.compactMap { item in
+            guard seen.insert(item.id).inserted else { return nil }
+            var t = TabInfo(id: item.id)
+            t.url = item.url; t.title = item.title; t.spaceId = spaceId
+            t.folderId = known.contains(item.folderId) ? item.folderId : nil
+            return t
+        }
+        guard !fresh.isEmpty else { return 0 }
+        tabs.append(contentsOf: fresh)
+        persistSession()
+        return fresh.count
+    }
+
     /// A tool tab another device opened for this Mac (the phone's terminal, agent, Files…): added asleep like a restored
     /// tool tab, its URL carrying the session it shows (`sid`, `run`, `path`) so it opens on the same one.
     func insertSyncedToolTab(id: UUID, kind: String, params: [String: String], title: String, spaceId: String?, folderId: UUID?,

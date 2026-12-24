@@ -129,6 +129,9 @@ final class ImportViewModel: ObservableObject {
     /// What the last import brought in, by kind.
     @Published var imported: [ImportKind: Int] = [:]
 
+    /// The bookmarks file being imported (its name), in place of a browser.
+    @Published var fileName: String?
+
     /// Where the panel is shown ("onboarding", "settings"), for statistics.
     let context: String
     private var previewToken = 0
@@ -266,6 +269,65 @@ final class ImportViewModel: ObservableObject {
         return out
     }
 
+    /// "Import a bookmarks file…": the file is the one the person picks in the system's open panel, never a path from
+    /// anywhere else (no page or tool can reach this, or name a file).
+    func chooseBookmarksFile() {
+        guard phase == .choosing else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a bookmarks file: an HTML export from any browser, or Chrome's “Bookmarks” file."
+        panel.prompt = "Import"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importBookmarksFile(url)
+    }
+
+    private func importBookmarksFile(_ url: URL) {
+        phase = .running
+        needsFullDiskAccess = false
+        fileName = url.lastPathComponent
+        imported = [:]
+        steps = [.bookmarks: .working]
+        status = "Reading \(url.lastPathComponent)…"
+        Task.detached(priority: .userInitiated) {
+            let read = Result { try BookmarksFile.read(url) }
+            await self.apply(bookmarksFile: read)
+        }
+    }
+
+    private func apply(bookmarksFile read: Result<BookmarksFile.Result, Error>) async {
+        status = ""
+        switch read {
+        case .failure(let e):
+            steps[.bookmarks] = .failed(e.localizedDescription)
+        case .success(let file):
+            if let model {
+                await model.refresh()
+                // A new install has no Space yet: make the first one, as a browser import does.
+                if model.spaces.isEmpty {
+                    let id = UUID().uuidString.lowercased()
+                    model.createSpace(id: id, name: "Melon", folder: nil, icon: "🍉")
+                    if await waitForSpaces([id]) { spaceId = id }
+                }
+            }
+            let list = file.bookmarks.map { ImportedBookmark(url: $0.url, title: $0.title, path: $0.path, dateAdded: nil) }
+            // No page titles are fetched for these (unlike a browser's untitled ones): a file never makes Melon go online.
+            if let sid = targetSpace, let r = importBookmarks(list, name: "Imported Bookmarks", key: "file|\(sid)", space: sid, barAt: nil) {
+                imported[.bookmarks] = r.added
+                var text = r.added == 0 ? "Already here" : "\(r.added.formatted()) in “Imported Bookmarks”"
+                if file.truncated { text += ". Only the first \(BookmarksFile.maxItems.formatted()) were read" }
+                if file.skipped > 0 { text += file.skipped == 1 ? ". Left out 1 that isn't a web page" : ". Left out \(file.skipped.formatted()) that aren't web pages" }
+                steps[.bookmarks] = .done(text)
+            } else {
+                steps[.bookmarks] = .failed("Melon isn't ready yet.")
+            }
+        }
+        phase = .done
+        Telemetry.shared.track("import_complete", ["source": "file", "context": context, "bookmarks": imported[.bookmarks] ?? 0,
+                                                   "failed": imported[.bookmarks] == nil ? 1 : 0])
+    }
+
     func toggle(_ k: ImportKind) { if kinds.contains(k) { kinds.remove(k) } else { kinds.insert(k) } }
 
     /// "96 bookmarks", "44,347 pages", … for a kind, from the preview.
@@ -312,6 +374,7 @@ final class ImportViewModel: ObservableObject {
         let chosen = chosenProfiles
         phase = .running
         needsFullDiskAccess = false
+        fileName = nil
         imported = [:]
         steps = Dictionary(uniqueKeysWithValues: orderedKinds.filter(kinds.contains).map { ($0, Step.waiting) })
         status = "Reading \(source.title)…"
@@ -361,7 +424,9 @@ final class ImportViewModel: ObservableObject {
                 steps[k] = .done(r.pinned + r.open == 0 ? "None open" : r.pinned > 0
                                  ? "\(r.pinned.formatted()) pinned, \(r.open.formatted()) open" : "\(r.open.formatted()) open")
             case .bookmarks:
-                guard let r = importBookmarks(p.bookmarks, source: source) else { steps[k] = .failed("Melon isn't ready yet."); continue }
+                guard let sid = targetSpace,
+                      let r = importBookmarks(p.bookmarks, name: "\(source.title) Bookmarks", key: "\(source.rawValue)|\(sid)",
+                                              space: sid, barAt: chosenProfiles.count > 1 ? 1 : 0) else { steps[k] = .failed("Melon isn't ready yet."); continue }
                 imported[k] = r.added
                 if !r.untitled.isEmpty, let browser = c.browser {
                     Task { @MainActor in
@@ -514,14 +579,12 @@ final class ImportViewModel: ObservableObject {
     /// Bookmarks become a pinned folder of tabs ("Chrome Bookmarks") in the Space, keeping every folder inside it: the
     /// bookmarks bar's contents at its top, the other roots ("Other Bookmarks", "Mobile Bookmarks") as folders. Folders
     /// start closed; the tabs sleep until opened. Ids come from the bookmark's place, so importing again adds only
-    /// what's new.
-    private func importBookmarks(_ list: [ImportedBookmark], source: ImportSource) -> (added: Int, folder: String, untitled: [(id: UUID, url: String)])? {
-        guard let browser = ImportSheetController.shared.browser, let sid = targetSpace else { return nil }
-        let name = "\(source.title) Bookmarks"
-        let multi = chosenProfiles.count > 1
+    /// what's new. `barAt` is where in a path the bar's own name sits (nil when the list has it left out already).
+    private func importBookmarks(_ list: [ImportedBookmark], name: String, key: String, space sid: String,
+                                 barAt: Int?) -> (added: Int, folder: String, untitled: [(id: UUID, url: String)])? {
+        guard let browser = ImportSheetController.shared.browser else { return nil }
         var added = 0
         var untitled: [(id: UUID, url: String)] = []
-        let key = "\(source.rawValue)|\(sid)"
         let root = ProfileImport.stableUUID("bm-folder", key)
         browser.performBatch {
             if !browser.folders.contains(where: { $0.id == root }) {
@@ -538,19 +601,20 @@ final class ImportViewModel: ObservableObject {
                 made[path] = id
                 return id
             }
+            var tabs: [(id: UUID, url: String, title: String, folderId: UUID)] = []
+            var queued = Set<UUID>()
             for b in list {
                 // The bookmarks bar is what people think of as their bookmarks: its contents sit at the folder's top.
                 var path = b.path
-                let barAt = multi ? 1 : 0
-                if path.count > barAt, path[barAt] == "Bookmarks Bar" { path.remove(at: barAt) }
+                if let barAt, path.count > barAt, path[barAt] == "Bookmarks Bar" { path.remove(at: barAt) }
                 let fid = folder(path)
                 let id = ProfileImport.stableUUID("bm", key + "|" + path.joined(separator: "\u{1F}") + "|" + b.url)
-                guard browser.info(id) == nil else { continue }
+                guard browser.info(id) == nil, queued.insert(id).inserted else { continue }
                 let titled = !(b.title.isEmpty || b.title == b.url)
-                browser.insertSyncedTab(id: id, url: b.url, title: titled ? b.title : b.url, spaceId: sid, pinned: false, folderId: fid)
+                tabs.append((id, b.url, titled ? b.title : b.url, fid))
                 if !titled { untitled.append((id, b.url)) }
-                added += 1
             }
+            added = browser.insertImportedTabs(tabs, spaceId: sid)
         }
         return (added, name, untitled)
     }
@@ -645,7 +709,7 @@ final class ImportViewModel: ObservableObject {
     }
 
     func startOver() {
-        steps = [:]; imported = [:]
+        steps = [:]; imported = [:]; fileName = nil
         phase = .choosing
         loadPreview()
     }
@@ -781,9 +845,10 @@ struct ImportPanel: View {
                     .frame(maxWidth: .infinity, minHeight: 200)
             case .choosing:
                 if vm.browsers.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 14) {
                         Image(systemName: "safari").font(.system(size: 30, weight: .light)).foregroundStyle(theme.label)
                         Text("No other browsers were found.").font(.system(size: 13)).foregroundStyle(theme.secondary)
+                        fileRow
                     }
                     .frame(maxWidth: .infinity, minHeight: 200)
                 } else {
@@ -830,7 +895,33 @@ struct ImportPanel: View {
                 }
                 if !b.profiles.isEmpty { kindList }
             }
+            fileRow
         }
+    }
+
+    /// A bookmarks file instead of a browser's own data.
+    private var fileRow: some View {
+        HStack(spacing: 11) {
+            Image(systemName: "doc.text").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.secondary)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.chip))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Bookmarks file").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text)
+                Text("An HTML export from any browser, or Chrome's Bookmarks file.")
+                    .font(.system(size: 11)).foregroundStyle(theme.label).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            // With a browser chosen, its list above has the Space menu.
+            if vm.browsers.isEmpty || vm.kinds.isDisjoint(with: vm.targetKinds), let spaces = vm.model?.spaces, spaces.count > 1 {
+                DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? "Space") {
+                    ForEach(spaces) { s in Button(s.name) { vm.spaceId = s.id } }
+                }
+            }
+            Button("Choose File…") { vm.chooseBookmarksFile() }.buttonStyle(SoftButton(prominent: false))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.stroke))
     }
 
     private func accessNote(_ b: DetectedBrowser) -> some View {
@@ -913,20 +1004,25 @@ struct ImportPanel: View {
     private var progress: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                if let s = vm.source, let icon = DetectedBrowser.icon(for: s) {
+                if vm.fileName != nil {
+                    Image(systemName: "doc.text").font(.system(size: 24, weight: .light)).foregroundStyle(theme.secondary)
+                        .frame(width: 34, height: 34)
+                } else if let s = vm.source, let icon = DetectedBrowser.icon(for: s) {
                     Image(nsImage: icon).resizable().frame(width: 34, height: 34)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.phase == .done ? "Brought over from \(vm.source?.title ?? "")" : "Importing from \(vm.source?.title ?? "")…")
+                    Text(vm.phase == .done ? "Brought over from \(vm.fileName ?? vm.source?.title ?? "")" : "Importing from \(vm.fileName ?? vm.source?.title ?? "")…")
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.text)
-                    Text(vm.phase == .done ? "Everything below is in Melon now." : (vm.status.isEmpty ? "Working…" : vm.status))
+                    Text(vm.phase == .done ? (vm.steps.values.contains { if case .failed = $0 { return true }; return false }
+                                                ? "Some of it didn't come over." : "Everything below is in Melon now.")
+                         : (vm.status.isEmpty ? "Working…" : vm.status))
                         .font(.system(size: 11.5)).foregroundStyle(theme.label).lineLimit(1)
                 }
             }
             VStack(spacing: 0) {
-                ForEach(vm.orderedKinds.filter { vm.steps[$0] != nil }) { k in
+                ForEach(ImportKind.allCases.filter { vm.steps[$0] != nil }) { k in
                     StepRow(kind: k, step: vm.steps[k] ?? .waiting, running: vm.phase == .running)
-                    if k != vm.orderedKinds.last(where: { vm.steps[$0] != nil }) {
+                    if k != ImportKind.allCases.last(where: { vm.steps[$0] != nil }) {
                         Rectangle().fill(theme.stroke).frame(height: 1).padding(.leading, 49)
                     }
                 }

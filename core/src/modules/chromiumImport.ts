@@ -21,6 +21,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { openSqlite } from "../remote/db.js";
 import type { CoreContext } from "../ctx.js";
+import { parseBookmarksFile } from "./bookmarksFile.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 
 export interface ChromiumBrowser {
@@ -620,6 +621,11 @@ export const chromiumImportModule: ModuleFactory = (_ctx: CoreContext): CoreModu
     "spaces.importPasswordsCsv": async (p: { text: string }) => {
       if (typeof p.text !== "string" || p.text.length > 50_000_000) throw new Error("That file is too big to be a passwords file.");
       return parsePasswordsCsv(p.text);
+    },
+    /** The text of a bookmarks file the person picked in the shell (bookmarksFile.ts): its web bookmarks and folders. */
+    "spaces.importBookmarksFile": async (p: { text: string }) => {
+      if (typeof p.text !== "string") throw new Error("That file isn't a bookmarks file.");
+      return parseBookmarksFile(p.text);
     },
     /** Which store a Firefox profile keeps its logins in, and how many are in it (Chrome's importer reads only the older one). */
     "spaces.importFirefoxLogins": async (p: { profile: string }) => {

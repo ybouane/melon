@@ -20,7 +20,7 @@ import { confineCall, runSpace, SPACE_PATCH_ALLOW } from "./spaceScope.js";
 
 /** Calls that set up folders, import from this machine's other apps, admit devices or change how it can be reached. */
 const ONLY_HERE =
-  /^(spaces\.(create|importArc|importChromiumList|importChromiumRead|importFirefoxCookies|importPasswordsCsv|importFirefoxLogins|importOpenPasswords)$|devices\.(preauthorize|setPermissions)$|pairing\.(invite|approve)$|remote\.(discovery|selfUpdate)$|cloud\.|vault\.)/;
+  /^(spaces\.(create|importArc|importChromiumList|importChromiumRead|importFirefoxCookies|importPasswordsCsv|importBookmarksFile|importFirefoxLogins|importOpenPasswords)$|devices\.(preauthorize|setPermissions)$|pairing\.(invite|approve)$|remote\.(discovery|selfUpdate)$|cloud\.|vault\.)/;
 const ACCESS_SWITCHES = ["tunnel", "direct", "directPort", "portMapping"] as const;
 
 export interface AppHostDevice {
