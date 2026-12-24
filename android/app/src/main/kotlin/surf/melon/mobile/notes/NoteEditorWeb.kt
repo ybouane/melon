@@ -1,0 +1,168 @@
+package surf.melon.mobile.notes
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.viewinterop.AndroidView
+import java.util.UUID
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import surf.melon.mobile.core.Host
+import surf.melon.mobile.core.Melon
+import surf.melon.mobile.core.params
+
+// The notes editor page (the iPhone's own build of it) in a web view. Swift's `NoteEditorSession` talks to it: what the
+// page posts goes to Swift, and Swift's scripts run in the page.
+
+private val main = Handler(Looper.getMainLooper())
+
+/** The pages on show, by key, for what Swift asks of them. */
+private val pages = HashMap<String, EditorPage>()
+
+/** The page as built for iOS, plus the one thing it expects of WebKit: its message handler. */
+private val source: String by lazy {
+    val page = Host.context.assets.open("notes-editor/index.html").bufferedReader().use { it.readText() }
+    val shim = "<script>window.webkit={messageHandlers:{notes:{postMessage:function(m){melonNotesNative.post(JSON.stringify(m))}}}}</script>"
+    page.replaceFirst("<head>", "<head>$shim")
+}
+
+private class EditorPage(val key: String) {
+    var web: WebView? = null
+
+    fun load() {
+        val web = web ?: return
+        Melon.send("notes.editor.loading", params("key" to key))
+        web.loadDataWithBaseURL("file:///android_asset/notes-editor/index.html", source, "text/html", "utf-8", null)
+    }
+
+    @JavascriptInterface
+    fun post(message: String) {
+        main.post { if (pages[key] === this) Melon.send("notes.editor.message", params("key" to key, "message" to message)) }
+    }
+
+    /** Let the page hand over what it hasn't yet, then end the session. */
+    fun close() {
+        val web = web
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            Melon.send("notes.editor.close", params("key" to key))
+            pages.remove(key)
+            web?.destroy()
+            this.web = null
+        }
+        if (web == null) return finish()
+        // What the page posts while flushing is delivered before the session ends.
+        web.evaluateJavascript("window.dispatchEvent(new Event('pagehide'))") { main.postDelayed({ finish() }, 150) }
+        main.postDelayed({ finish() }, 1500)
+    }
+}
+
+/** The system's selection menu goes under the selection: above it is the editor's own formatting toolbar. */
+private class EditorWebView(context: Context) : WebView(context) {
+    override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+        val below = object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu) = callback.onCreateActionMode(mode, menu)
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = callback.onPrepareActionMode(mode, menu)
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = callback.onActionItemClicked(mode, item)
+            override fun onDestroyActionMode(mode: ActionMode) = callback.onDestroyActionMode(mode)
+
+            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                if (callback is ActionMode.Callback2) callback.onGetContentRect(mode, view, outRect)
+                else super.onGetContentRect(mode, view, outRect)
+                // The menu sits above the rectangle it is given: hand it one far enough under the selection (past its
+                // handles) that the menu lands below the text.
+                outRect.top = outRect.bottom + (96 * resources.displayMetrics.density).toInt()
+                outRect.bottom = outRect.top + 1
+            }
+        }
+        return super.startActionMode(below, type)
+    }
+}
+
+/** [noteId]'s text. */
+// JavascriptInterface: lint loses EditorPage's type through `remember`; its `post` is annotated.
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+fun NoteEditorWeb(noteId: String, spaceId: String, modifier: Modifier = Modifier) {
+    val dark = isSystemInDarkTheme()
+    var renderer by remember { mutableIntStateOf(0) }
+    key(noteId, renderer) {
+        val page: EditorPage = remember { EditorPage(UUID.randomUUID().toString()) }
+        DisposableEffect(page) { onDispose { page.close() } }
+        AndroidView(
+            factory = { context: Context ->
+                EditorWebView(context).apply {
+                    // Sized by its parent: with wrap-content params the page's viewport height (vh) is zero.
+                    layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+                    settings.javaScriptEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    setBackgroundColor(0)
+                    addJavascriptInterface(page, "melonNotesNative")
+                    webViewClient = object : WebViewClient() {
+                        // The page stays put; links open as tabs (Swift checks them).
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            val url = request.url.toString()
+                            if (request.hasGesture() && (url.startsWith("http://") || url.startsWith("https://"))) {
+                                val message = buildJsonObject { put("type", JsonPrimitive("openLink")); put("url", url) }
+                                Melon.send("notes.editor.message", params("key" to page.key, "message" to message.toString()))
+                            }
+                            return true
+                        }
+
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            page.web = null
+                            view.destroy()
+                            renderer++
+                            return true
+                        }
+                    }
+                    page.web = this
+                    pages[page.key] = page
+                    Melon.send("notes.editor.open", params("key" to page.key, "noteId" to noteId, "spaceId" to spaceId, "dark" to dark))
+                }
+            },
+            modifier = modifier.semantics { contentDescription = "Note text" },
+        )
+        // The page takes its theme when it loads.
+        LaunchedEffect(page, dark) { Melon.send("notes.editor.theme", params("key" to page.key, "dark" to dark)) }
+    }
+}
+
+/** What Swift asks of this feature. */
+fun installNotesHost(context: Context) {
+    Host.onSync("notes.emojiData") { context.assets.open("emoji-data.json").use { it.readBytes() } }
+    Host.on("notes.editor.load") { p -> pages[p.getValue("key").jsonPrimitive.content]?.load() }
+    Host.on("notes.editor.script") { p ->
+        pages[p.getValue("key").jsonPrimitive.content]?.web?.evaluateJavascript(p.getValue("js").jsonPrimitive.content, null)
+    }
+}
