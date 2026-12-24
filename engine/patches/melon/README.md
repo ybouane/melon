@@ -11,9 +11,11 @@ ungoogled disables the Chrome Web Store and rewrites Google domains to `*.qjz9zk
 patch Chrome's own downloader back on: the engine overlay does the whole flow itself.
 `MelonWebStoreInstallObserver` hooks "Add to Chrome" on chromewebstore.google.com, and
 `-fetchAndInstallCRXForId:` downloads the CRX from `clients2.google.com/service/update2/crx` (with the
-real `prodversion`) and hands it to `CrxInstaller`. `-checkExtensionUpdates` re-checks every Web-Store
-extension about every 5 hours, because ungoogled removed Chrome's scheduler. There's no API key and no
-proxy (rationale: `../../docs/adr/0001-engine-base.md`).
+real `prodversion`) and hands it to `CrxInstaller`, which requires the store's publisher signature. Because
+ungoogled removed Chrome's scheduler, `embedder/melon_extension_updater.cc` (all platforms) asks the update
+service about every 5 hours which installed store extensions have a newer version, downloads only those, and
+passes the store's malware and policy flags to Chrome's handler. There's no API key and no proxy
+(rationale: `../../docs/adr/0001-engine-base.md`).
 
 | Patch | Touches | Why |
 |---|---|---|
@@ -50,6 +52,8 @@ patch -d "$TMP" -p1 --dry-run -i <abs path to .patch>                 # ✓ = ap
 | `0014-file-system-access-embedder-prompt.patch` | `chrome/browser/file_system_access/file_system_access_permission_request_manager.{h,cc}` | Adds `SetEmbedderPrompt()`: when set, File System Access requests (a site asking to read or edit files and folders it was given, e.g. after a restart) go to the embedder instead of Chrome's Views dialogs. Melon shows them on its native permission card (kinds `files-read` / `files-edit`), so "Reconnect" works instead of crashing. |
 | `0015-no-reading-mode-context-item.patch` | `chrome/browser/renderer_context_menu/render_view_context_menu.cc` | Chrome's "Open in reading mode" page context-menu entry needs the Browser's side panel, which the host Browser does not have, so the click did nothing. The entry is no longer added. |
 | `0016-translate-page-menu-item.patch` | `chrome/browser/renderer_context_menu/render_view_context_menu.cc` | Windows/Linux shell: the page context menu offers "Translate to <language>" (as the Mac does) and hands it to the shell translator through a hook it sets; without the hook (macOS) Chrome behaves as before. |
+| `0025-security-component-updates.patch` | `components/component_updater`, `components/update_client` | ungoogled points the component updater at a blocked domain and returns early from every update check, so revoked certificates (CRLSet), certificate transparency and pinning data, and TLS error rules never updated. Fetches those three from Google, and nothing else (Widevine, hints, models… stay unfetched). All platforms. |
+| `0026-keep-busy-pages-loaded.patch` | `chrome/browser/performance_manager/policies/discard_eligibility_policy.{h,cc}`, `content/browser/renderer_host/render_frame_host_impl.cc`, `content/public/browser/melon_live_connection.h` | Chrome's Memory Saver unloads pages that are downloading, show a submitted form's result, warn before leaving or hold a WebSocket, WebTransport or WebRTC connection. Adds an embedder veto to the discard rules and a query for a frame's live connections (see `melon_tab_awake.h`). All platforms. |
 
 ## Bundle + team identifier
 | Patch | Touches | Why |

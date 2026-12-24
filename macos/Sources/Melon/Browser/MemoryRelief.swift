@@ -8,7 +8,9 @@ import Dispatch
 ///     keeps the few most recent; critical keeps none);
 ///   • every few minutes, a page out of sight for an hour is unloaded once more than a handful are loaded.
 /// An unloaded page keeps its place, title and history and reloads where it was when it's opened (Chrome's discard).
-/// Never unloaded: a page on screen, one playing sound, using the camera, microphone or screen, or still loading.
+/// Never unloaded: a page on screen, or one the engine gives a reason to keep (sound, camera, microphone or screen,
+/// typed input, a submitted form's result, an unload warning, a download, a live connection, Picture in Picture,
+/// DevTools…: melon_tab_awake.h).
 @MainActor
 final class MemoryRelief {
     static let shared = MemoryRelief()
@@ -52,7 +54,7 @@ final class MemoryRelief {
 
     func relieve(critical: Bool, reason: String) {
         let list = candidates()
-        let n = unload(Array(list.dropFirst(critical ? 0 : Self.keptOnWarning)))
+        let n = unload(Array(list.dropFirst(critical ? 0 : Self.keptOnWarning)), .pressure)
         NSLog("[Melon] memory: %@, unloaded %d of %d hidden pages", reason, n, list.count)
     }
 
@@ -60,14 +62,17 @@ final class MemoryRelief {
         let list = candidates()
         let cutoff = Date().addingTimeInterval(-Self.idleMinutes * 60)
         let idle = list.dropFirst(Self.keptLoaded).filter { $0.tab.lastActiveAt < cutoff }
-        let n = unload(Array(idle))
+        let n = unload(Array(idle), .idle)
         if n > 0 { NSLog("[Melon] memory: unloaded %d pages unused for an hour (%d hidden were loaded)", n, list.count) }
     }
 
-    private func unload(_ list: [(model: BrowserModel, tab: TabInfo)]) -> Int {
-        list.reduce(0) { $0 + ($1.model.unloadPage($1.tab.id) ? 1 : 0) }
+    private func unload(_ list: [(model: BrowserModel, tab: TabInfo)], _ trigger: UnloadTrigger) -> Int {
+        list.reduce(0) { $0 + ($1.model.unloadPage($1.tab.id, trigger) ? 1 : 0) }
     }
 }
+
+/// What an unload is for (melon::UnloadTrigger).
+enum UnloadTrigger: Int { case idle = 0, pressure, user }
 
 extension BrowserModel {
     /// Loaded web pages out of sight that may be unloaded (see MemoryRelief).
@@ -82,8 +87,49 @@ extension BrowserModel {
     }
 
     /// Unload one hidden page through Chrome's discard (it reloads in place when opened). Whether it was unloaded.
-    func unloadPage(_ id: UUID) -> Bool {
+    func unloadPage(_ id: UUID, _ trigger: UnloadTrigger) -> Bool {
         guard let h = lifecycleHost(id), let engine = EngineBridge.shared.engine else { return false }
-        return engine.discardView?(h.view) == true
+        return engine.unloadView?(h.view, trigger: trigger.rawValue) == true
+    }
+
+    /// Why this tab's page is loaded and would stay so, in words; empty when it can be hibernated.
+    func awakeReasons(_ id: UUID) -> [String] {
+        if paneOrder.contains(id) || activeTabId == id { return ["It's on screen"] }
+        guard let h = lifecycleHost(id), let engine = EngineBridge.shared.engine else { return [] }
+        return engine.awakeReasons?(forView: h.view, trigger: UnloadTrigger.user.rawValue) ?? []
+    }
+
+    func isHibernated(_ id: UUID) -> Bool {
+        guard let h = lifecycleHost(id) else { return true }
+        return EngineBridge.shared.engine?.isViewDiscarded?(h.view) == true
+    }
+
+    /// Hibernate Tab: unload it now, or say what keeps it awake.
+    func hibernatePage(_ id: UUID) {
+        let reasons = awakeReasons(id)
+        if reasons.isEmpty, unloadPage(id, .user) { return }
+        showAwake(id, reasons.isEmpty ? ["Melon couldn't unload it"] : reasons, title: "This tab is staying awake")
+    }
+
+    /// Hibernate Other Tabs: every other web page of the Space that nothing keeps awake.
+    func hibernateOtherPages(_ id: UUID) {
+        for t in visibleTabs where t.id != id && t.kind == .web && !isHibernated(t.id) && awakeReasons(t.id).isEmpty {
+            _ = unloadPage(t.id, .user)
+        }
+    }
+
+    func explainAwake(_ id: UUID) {
+        if isHibernated(id) { return showAwake(id, ["It reloads when you open it"], title: "This tab is hibernated") }
+        let reasons = awakeReasons(id)
+        showAwake(id, reasons.isEmpty ? ["Nothing is keeping it: Melon may unload it when it needs memory"] : reasons,
+                  title: reasons.isEmpty ? "This tab can be hibernated" : "Why this tab is awake")
+    }
+
+    private func showAwake(_ id: UUID, _ reasons: [String], title: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = reasons.map { "• " + $0 }.joined(separator: "\n")
+        a.addButton(withTitle: "OK")
+        a.runModal()
     }
 }

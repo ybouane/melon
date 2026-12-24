@@ -23,6 +23,8 @@
 #import "melon/embedder/melon_engine.h"
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "melon/embedder/melon_blocklist.h"
+#include "melon/embedder/melon_tab_awake.h"
+#include "melon/embedder/melon_extension_updater.h"
 
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
@@ -240,7 +242,9 @@
 #include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/process_map.h"   // -diagnosticsForView:
 #include "net/base/load_states.h"             // -diagnosticsForView:
+#include "extensions/browser/crx_file_info.h"
 #include "extensions/browser/crx_installer.h"
+#include "extensions/common/verifier_formats.h"
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/extension_system.h"
 #include "extensions/browser/install/crx_install_error.h"
@@ -541,6 +545,12 @@ namespace melon {
 // Tab lifecycle, Chrome-style: freeze hidden tabs beyond the few most recently used, and discard in place (the
 // WebContents survives, which the shell's views rely on). Memory Saver itself is a pref, defaulted on below.
 constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscard";
+// A release has a release or cloud key in its Info.plist, and isn't a test copy (the shell's ReleaseOverrides).
+inline bool IsReleaseBuild() {
+  NSDictionary* info = NSBundle.mainBundle.infoDictionary;
+  const bool release = [info[@"MelonReleasePublicKey"] length] || [info[@"MelonCloudBuildKey"] length];
+  return release && ![info[@"MelonTestOverrides"] boolValue];
+}
 // The one --disable-features switch (the last one on a command line wins). Cast (the media router) joins it when the
 // user turned Cast off: Chrome decides that once per launch.
 // AperitifHelpers (on by default since Chromium 157) launches children from " (Aperitif …)" helper apps, which the
@@ -552,7 +562,8 @@ constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscar
 // FedCm: the browser's own "Sign in with …" dialog hangs off a Views window, which Melon's Mac window isn't, so a site
 // that asked for it quit Melon. Off, sites use their ordinary sign-in pop-up.
 inline std::string DisabledFeatures() {
-  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers,HttpsFirstDialogUi,FedCm";
+  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers,HttpsFirstDialogUi,FedCm,"
+                  "PreloadTopChromeWebUI";  // Chrome's toolbar pages, loaded ahead for a toolbar Melon doesn't have
   if (const char* c = getenv("MELON_CAST"); c && std::string(c) == "0") {
     f += ",MediaRouter";
   }
@@ -573,6 +584,7 @@ inline bool IsStudioPage(content::WebContents* wc) {
 // Memory Saver on by default (Medium: a tab hidden for about 4 hours is unloaded). Only the DEFAULT
 // changes, so a person who turned it off keeps it off.
 void ApplyTabLifecycleDefaults() {
+  melon::InstallTabAwakeRules();
   PrefService* ls = g_browser_process ? g_browser_process->local_state() : nullptr;
   if (!ls) {
     return;
@@ -3103,22 +3115,19 @@ MelonArgv& GetMelonArgv() {
     // (it independently forces the same early return) in case a future code path checks only it.
     a->store.push_back("--no-startup-window");
     a->store.push_back("--silent-launch");
-    // Keep the embedded WebContents PAINTING even when its host window is occluded or on a
-    // non-active macOS Space. By default Chromium throttles/freezes rendering for occluded or
-    // backgrounded windows, so CopyFromSurface returns nothing usable. These switches disable that:
-    //   --disable-backgrounding-occluded-windows : don't mark occluded native windows as background.
-    //   --disable-renderer-backgrounding         : never lower-priority/freeze a backgrounded renderer.
-    //   --disable-features=CalculateNativeWinOcclusion (folded into the --disable-features list below)
-    //                                              : stop the macOS native-window occlusion tracker
-    //                                                from ever computing OCCLUDED (which would hide
-    //                                                the WebContents and stop frame production).
-    // The occlusion feature is added to the SAME --disable-features switch as DialMediaRouteProvider
-    // (a later --disable-features would override an earlier one — CommandLine keeps the last).
-    a->store.push_back("--disable-backgrounding-occluded-windows");
-    a->store.push_back("--disable-renderer-backgrounding");
-    a->store.push_back("--disable-background-timer-throttling");
+    // No switch keeps background pages at full speed: hidden tabs get Chromium's usual timer throttling and lower
+    // process priority. What must keep running holds a capture instead (a tab on screen, the studio editors, see
+    // MelonTab::capture_lock), and Chromium itself exempts tabs that play sound or are being captured.
+    // CalculateNativeWinOcclusion (off, in DisabledFeatures) keeps a covered or off-Space window from counting as hidden.
     a->store.push_back("--enable-logging=stderr");
-    a->store.push_back("--log-level=0");
+    // A release logs errors only: below that Chromium writes page console messages and addresses. MELON_VERBOSE=1
+    // turns everything back on.
+    a->store.push_back(!melon::IsReleaseBuild() || getenv("MELON_VERBOSE") ? "--log-level=0" : "--log-level=2");
+    // The network service writes every TLS session key to the file this names: never in a release. (Command-line
+    // switches need no such care here: this argv is the whole command line.)
+    if (melon::IsReleaseBuild()) {
+      unsetenv("SSLKEYLOGFILE");
+    }
     for (auto& s : a->store) {
       a->argv.push_back(s.c_str());
     }
@@ -6251,11 +6260,6 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     // appear.
     arg_store->push_back("--no-startup-window");
     arg_store->push_back("--silent-launch");
-    // Keep the embedded WebContents painting regardless of occlusion / off-Space state (so
-    // CopyFromSurface returns the real page, not a blank frame). Same rationale as GetMelonArgv().
-    arg_store->push_back("--disable-backgrounding-occluded-windows");
-    arg_store->push_back("--disable-renderer-backgrounding");
-    arg_store->push_back("--disable-background-timer-throttling");
     // Surface Chromium's own logging to stderr so bring-up failures are diagnosable.
     arg_store->push_back("--enable-logging=stderr");
     arg_store->push_back("--log-level=0");
@@ -8274,22 +8278,32 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
                  static_cast<int>(enabled ? MemorySaverModeState::kEnabled : MemorySaverModeState::kDisabled));
 }
 
-- (BOOL)discardView:(NSView*)view {
+- (NSArray<NSString*>*)awakeReasonsForView:(NSView*)view trigger:(NSInteger)trigger {
+  content::WebContents* wc = [self contentsForView:view];
+  NSMutableArray<NSString*>* out = [NSMutableArray array];
+  if (!wc || wc->WasDiscarded()) {
+    return out;
+  }
+  if (melon::IsStudioPage(wc)) {
+    return @[ @"Melon Studio is open" ];
+  }
+  for (const std::string& reason : melon::AwakeReasons(wc, static_cast<melon::UnloadTrigger>(trigger))) {
+    [out addObject:base::SysUTF8ToNSString(reason)];
+  }
+  return out;
+}
+
+- (BOOL)unloadView:(NSView*)view trigger:(NSInteger)trigger {
   melon::MelonTab* tab = [self tabForView:view];
   content::WebContents* wc = tab ? tab->contents() : nullptr;
-  if (!wc || wc->WasDiscarded() || melon::IsStudioPage(wc)) {
+  if (!wc || wc->WasDiscarded() || [self awakeReasonsForView:view trigger:trigger].count > 0) {
     return NO;
   }
   // A warm tab still holds its capture, which would reload the page the moment it's discarded.
   if (std::erase(_warmHidden, view) && tab->capture_lock) {
     tab->capture_lock.RunAndReset();
   }
-  // Through Chrome's tab lifecycle unit (the Memory Saver path) when the tab is in a host strip, so its discard
-  // rules and bookkeeping apply; with WebContentsDiscard on this keeps the WebContents.
-  if (auto* unit = resource_coordinator::TabLifecycleUnitExternal::FromWebContents(wc)) {
-    return unit->DiscardTab(::mojom::LifecycleUnitDiscardReason::EXTERNAL) && wc->WasDiscarded();
-  }
-  return NO;
+  return melon::TryUnload(wc, static_cast<melon::UnloadTrigger>(trigger));
 }
 
 - (BOOL)isViewDiscarded:(NSView*)view {
@@ -9798,28 +9812,14 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   return n;
 }
 
-// Re-download + reinstall every web-store extension. CrxInstaller installs only a strictly newer version
-// (set_expected_version below makes a same/older CRX a silent no-op), so this is a safe periodic UPDATE —
-// ungoogled removed Chrome's own auto-update scheduler, so Melon runs its own. Re-arms itself ~every 5h.
+// Updates and removal flags for the Web Store extensions of every loaded profile (melon_extension_updater.h). Re-arms
+// itself ~every 5h.
 - (void)checkExtensionUpdates {
-  Profile* profile = melon::g_extensionUpdates ? [self extensionProfile] : nullptr;
-  if (extensions::ExtensionRegistry* registry =
-          profile ? extensions::ExtensionRegistry::Get(profile) : nullptr) {
-    int n = 0;
-    for (const extensions::ExtensionSet* set :
-         {&registry->enabled_extensions(), &registry->disabled_extensions()}) {
-      for (const auto& ext : *set) {
-        if (!ext->from_webstore() ||
-            extensions::Manifest::IsComponentLocation(ext->location())) {
-          continue;  // skip unpacked / built-in component extensions — they don't update from the store.
-        }
-        [self fetchAndInstallCRXForId:base::SysUTF8ToNSString(ext->id())
-                      expectedVersion:ext->version()
-                    suppressFailureUI:YES];
-        ++n;
-      }
-    }
-    NSLog(@"[MelonEngine] checkExtensionUpdates: re-checked %d web-store extension(s)", n);
+  if (melon::g_extensionUpdates) {
+    __weak MelonEngine* weakSelf = self;
+    melon::CheckExtensionUpdates(base::BindRepeating(^{
+      [weakSelf notifyExtensionObservers];
+    }));
   }
   [self scheduleExtensionUpdateCheckAfter:base::Hours(5)];  // re-arm
 }
@@ -9837,9 +9837,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
       delay);
 }
 
-// Download a web-store extension's CRX and install it. `expectedVersion` (when valid) makes CrxInstaller
-// no-op a same/older package (used for updates); `suppressFailureUI` hides the failure banner (background
-// updates shouldn't nag the user).
+// Download a web-store extension's CRX and install it, requiring the store's publisher signature. `expectedVersion`
+// (when valid) makes CrxInstaller no-op a same/older package; `suppressFailureUI` hides the failure banner.
 - (void)fetchAndInstallCRXForId:(NSString*)extId
                 expectedVersion:(base::Version)expectedVersion
               suppressFailureUI:(BOOL)suppressFailureUI {
@@ -10012,7 +10011,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
                   }
                 },
                 installExtId, engineWeak, suppressFailUI));
-            installer->InstallCrx(crx_path);
+            installer->InstallCrxFile(
+                extensions::CRXFileInfo(crx_path, extensions::GetWebstoreVerifierFormat(false)));
           },
           std::move(loader), profile_for_install, extIdCopy, weakSelf, std::move(expectedVersion),
           suppressFailureUI, source, promptHandler));

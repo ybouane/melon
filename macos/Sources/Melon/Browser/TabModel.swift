@@ -3524,7 +3524,7 @@ extension BrowserModel {
             at(Double(ids.count) * 2.5 + 25) {
                 guard let engine = EngineBridge.shared.engine, ProcessInfo.processInfo.environment["MELON_TEST_NO_DISCARD"] == nil else { return }
                 var n = 0
-                for id in ids.dropFirst() { if let h = self.lifecycleHost(id), engine.discardView?(h.view) == true { n += 1 } }
+                for id in ids.dropFirst() { if let h = self.lifecycleHost(id), engine.unloadView?(h.view, trigger: UnloadTrigger.user.rawValue) == true { n += 1 } }
                 NSLog("[Melon] lifecycle-test: discarded %d of %d hidden tabs", n, ids.count - 1)
             }
             for t in [18.0, 22, 26, 30, 34, 38] { at(opened + 23 + t) { report("after discarding +\(t)s", ids) } }

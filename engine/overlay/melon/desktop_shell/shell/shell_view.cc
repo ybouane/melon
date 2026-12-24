@@ -20,6 +20,8 @@
 #include "extensions/browser/extension_registry.h"
 #include "melon/desktop_shell/shell/content_blocker.h"
 #include "melon/embedder/melon_blocklist.h"
+#include "melon/embedder/melon_tab_awake.h"
+#include "melon/embedder/melon_extension_updater.h"
 #include "extensions/browser/unpacked_installer.h"
 #include "extensions/common/manifest.h"
 #include "ui/shell_dialogs/selected_file_info.h"
@@ -113,7 +115,6 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/clean_link.h"
 #include "melon/desktop_shell/shell/little_melon.h"
-#include "melon/embedder/melon_blocklist.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/desktop_shell/shell/sync_data.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
@@ -2478,6 +2479,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     // Melon's list on or off, and Google's lists when the build has a key and the person turned them on.
     SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true),
                           command.FindBool("google").value_or(false) && !SafeBrowsingKey().empty(), SafeBrowsingKey());
+  } else if (type == "extensions.updates") {
+    ScheduleExtensionUpdates(command.FindBool("enabled").value_or(true));
   } else if (type.starts_with("translate.")) {
     Page* page = Find(command);
     HandlePageTranslate(command, page ? page->contents() : nullptr,
@@ -3043,6 +3046,30 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     } else if (type == "page.mute") {
       page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
       page->SendStateNow();
+    } else if (type == "page.hibernate" || type == "page.awake") {
+      // Hibernate Tab (quiet for Hibernate Other Tabs) and Why Is This Tab Awake? (see melon_tab_awake.h).
+      const bool hibernate = type == "page.hibernate";
+      const bool asleep = page->contents()->WasDiscarded();
+      std::vector<std::string> reasons;
+      if (page->view()->GetVisible()) {
+        reasons.push_back("It's on screen");
+      } else if (!asleep) {
+        reasons = AwakeReasons(page->contents(), UnloadTrigger::kUser);
+      }
+      if (hibernate && !asleep && reasons.empty() && !TryUnload(page->contents(), UnloadTrigger::kUser)) {
+        reasons.push_back("Melon couldn't unload it");
+      }
+      if (!command.FindBool("quiet").value_or(false) && (!hibernate || !reasons.empty())) {
+        base::ListValue why;
+        for (const std::string& reason : reasons) {
+          why.Append(reason);
+        }
+        SendEvent(EventOf("page.awake")
+                      .Set("page", String(command, "page"))
+                      .Set("asleep", asleep)
+                      .Set("asked", hibernate ? "hibernate" : "why")
+                      .Set("reasons", std::move(why)));
+      }
     } else if (type == "page.navigate") {
       const GURL url(String(command, "url"));
       if (IsPageURL(url)) {

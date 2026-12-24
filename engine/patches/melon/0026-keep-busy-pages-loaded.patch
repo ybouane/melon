@@ -1,0 +1,114 @@
+--- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.h
++++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.h
+@@ -24,6 +24,10 @@
+ class URLMatcher;
+ }  // namespace url_matcher
+ 
++namespace content {
++class WebContents;
++}
++
+ namespace performance_manager::policies {
+ 
+ namespace internal {
+@@ -116,6 +120,10 @@
+   base::TimeTicks last_visibility_change_time_;
+ };
+ 
++// Melon: the embedder's own reasons to keep a page loaded (a download, a submitted form's result, an unload warning, a
++// live connection). When it returns true the page counts as protected.
++void SetMelonDiscardVeto(bool (*veto)(content::WebContents*));
++
+ // DiscardEligibilityPolicy decides which PageNode is eligigle for tab
+ // discarding.
+ class DiscardEligibilityPolicy
+--- a/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
++++ b/chrome/browser/performance_manager/policies/discard_eligibility_policy.cc
+@@ -26,6 +26,14 @@
+ #endif  // !BUILDFLAG(IS_ANDROID)
+ 
+ namespace performance_manager::policies {
++
++namespace {
++bool (*g_melon_discard_veto)(content::WebContents*) = nullptr;
++}  // namespace
++
++void SetMelonDiscardVeto(bool (*veto)(content::WebContents*)) {
++  g_melon_discard_veto = veto;
++}
+ 
+ namespace {
+ 
+@@ -426,6 +434,12 @@
+       add_reason_and_update_result(CannotDiscardReason::kBackgroundActivity,
+                                    CanDiscardResult::kProtected);
+     }
++  }
++
++  if (g_melon_discard_veto && page_node->GetWebContents() &&
++      g_melon_discard_veto(page_node->GetWebContents().get())) {
++    add_reason_and_update_result(CannotDiscardReason::kOptedOut,
++                                 CanDiscardResult::kProtected);
+   }
+ 
+   // `HadUserEdits()` is currently a superset of `HadFormInteraction()` but
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -198,6 +198,7 @@
+ #include "content/common/lazy_shared_url_loader_factory.h"
+ #include "content/common/navigation_client.mojom.h"
+ #include "content/common/navigation_params_utils.h"
++#include "content/public/browser/melon_live_connection.h"
+ #include "content/public/browser/active_url_message_filter.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+@@ -21256,6 +21257,19 @@
+     PrerenderStateChangedCallback prerender_state_callback) {
+   CHECK(!prerender_state_callback_);
+   prerender_state_callback_ = prerender_state_callback;
++}
++
++bool MelonHasLiveConnection(RenderFrameHost* frame) {
++  using Feature = blink::scheduler::WebSchedulerTrackedFeature;
++  for (const auto& details : static_cast<RenderFrameHostImpl*>(frame)
++                                 ->GetBackForwardCacheBlockingDetails()) {
++    const auto feature = static_cast<Feature>(details->feature);
++    if (feature == Feature::kWebSocket || feature == Feature::kWebTransport ||
++        feature == Feature::kWebRTC) {
++      return true;
++    }
++  }
++  return false;
+ }
+ 
+ }  // namespace content
+--- a/content/public/browser/BUILD.gn
++++ b/content/public/browser/BUILD.gn
+@@ -255,6 +255,7 @@
+     "media_request_state.h",
+     "media_service.h",
+     "media_session.h",
++    "melon_live_connection.h",
+     "media_session_client.cc",
+     "media_session_client.h",
+     "media_session_player_observer.cc",
+--- /dev/null
++++ b/content/public/browser/melon_live_connection.h
+@@ -0,0 +1,17 @@
++// Melon: whether a frame holds a connection that unloading its page would drop.
++
++#ifndef CONTENT_PUBLIC_BROWSER_MELON_LIVE_CONNECTION_H_
++#define CONTENT_PUBLIC_BROWSER_MELON_LIVE_CONNECTION_H_
++
++#include "content/common/content_export.h"
++
++namespace content {
++
++class RenderFrameHost;
++
++// True while the frame (or one of its dedicated workers) has an open WebSocket, WebTransport or WebRTC connection.
++CONTENT_EXPORT bool MelonHasLiveConnection(RenderFrameHost* frame);
++
++}  // namespace content
++
++#endif  // CONTENT_PUBLIC_BROWSER_MELON_LIVE_CONNECTION_H_

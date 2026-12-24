@@ -7,6 +7,10 @@
 #include "base/base_switches.h"
 #include "base/command_line.h"
 #include "base/environment.h"
+#include "base/base_paths.h"
+#include "base/path_service.h"
+#include "base/files/file_util.h"
+#include "base/files/file_path.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
 #include "chrome/app/startup_timestamps.h"
@@ -31,6 +35,7 @@
 #include "url/origin.h"
 #include "melon/desktop_shell/shell/core_process.h"
 #include "melon/desktop_shell/shell/google_services.h"
+#include "melon/desktop_shell/shell/memory_relief.h"
 #include "melon/desktop_shell/shell/shell_view.h"
 #include "melon/embedder/melon_content_browser_client.h"
 #include "melon/embedder/melon_content_client.h"
@@ -180,6 +185,7 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
     profile_keep_alive_ = std::make_unique<ScopedProfileKeepAlive>(
         profile_, ProfileKeepAliveOrigin::kBrowserWindow);
     StartCore();
+    StartMemoryRelief();
     ShowShellWindow(profile_, MaterialFromSwitch(),
                     base::BindOnce(&ShellMainParts::OnClosed,
                                    base::Unretained(this)));
@@ -247,10 +253,41 @@ class DesktopBrowserClient : public MelonContentBrowserClient {
 DesktopMainDelegate::DesktopMainDelegate(const StartupTimestamps& timestamps)
     : ChromeMainDelegate(timestamps) {}
 
+namespace {
+
+// An official build (cloud.json beside the program) that isn't a test copy (`test-overrides` beside it): the same rule
+// as for the Core's environment (shell/core_process.cc).
+bool IsReleaseBuild() {
+  base::FilePath assets;
+  return base::PathService::Get(base::DIR_ASSETS, &assets) &&
+         base::PathExists(assets.AppendASCII("cloud.json")) &&
+         !base::PathExists(assets.AppendASCII("test-overrides"));
+}
+
+// Whoever starts a release (a changed shortcut, another program) can't use its command line to drive it from outside,
+// read its traffic, turn off the web's protections or run a program as one of its processes.
+void IgnoreUnsafeLaunchOptions(base::CommandLine& line) {
+  for (const char* name :
+       {"remote-debugging-port", "remote-debugging-pipe", "remote-debugging-address",
+        "remote-allow-origins", "load-extension", "disable-web-security",
+        "allow-running-insecure-content", "ignore-certificate-errors",
+        "ignore-certificate-errors-spki-list", "ssl-key-log-file", "log-net-log",
+        "disable-site-isolation-trials", "browser-subprocess-path", "renderer-cmd-prefix",
+        "utility-cmd-prefix", "gpu-launcher", "ppapi-plugin-launcher"}) {
+    line.RemoveSwitch(name);
+  }
+  base::Environment::Create()->UnSetVar("SSLKEYLOGFILE");
+}
+
+}  // namespace
+
 DesktopMainDelegate::~DesktopMainDelegate() = default;
 
 std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
   base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+  if (!line->HasSwitch(switches::kProcessType) && IsReleaseBuild()) {
+    IgnoreUnsafeLaunchOptions(*line);
+  }
   if (!StockUI() && !line->HasSwitch(switches::kProcessType)) {
     // No window of Chrome's own: the shell opens one.
     line->AppendSwitch(switches::kNoStartupWindow);
@@ -272,7 +309,9 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     {
       constexpr char kMelonDisabledFeatures[] =
           "HttpsFirstDialogUi,ContextualTasks,ContextualTasksSidePanel,ContextualTasksRearchitecture,"
-          "ContextualTasksSidePanelRearchitecture";
+          "ContextualTasksSidePanelRearchitecture,"
+          // Chrome's toolbar pages, loaded ahead for a toolbar Melon doesn't have.
+          "PreloadTopChromeWebUI";
       const std::string disabled =
           line->GetSwitchValueASCII(switches::kDisableFeatures);
       line->RemoveSwitch(switches::kDisableFeatures);

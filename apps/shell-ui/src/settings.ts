@@ -25,6 +25,8 @@ export interface Settings {
   localSafeBrowsing: boolean;
   /** Also check sites against Google Safe Browsing (off; only a build with a key offers it). */
   googleSafeBrowsing: boolean;
+  /** Ask the Chrome Web Store for newer versions of extensions (Settings ▸ Privacy ▸ Google services). */
+  extensionUpdates: boolean;
   /** Translate pages with Google Translate (off until turned on; Settings ▸ Privacy, or the first Translate Page). */
   googleTranslate: boolean;
   /** Offer to translate a page in another language when it loads. */
@@ -116,6 +118,7 @@ export const DEFAULTS: Settings = {
   blockAds: true,
   localSafeBrowsing: true,
   googleSafeBrowsing: false,
+  extensionUpdates: true,
   googleTranslate: false,
   offerTranslation: true,
   material: "acrylic",
@@ -199,6 +202,7 @@ const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> =
   blockAds: ["block_ads", String],
   localSafeBrowsing: ["local_safe_browsing", String],
   googleSafeBrowsing: ["google_safe_browsing", String],
+  extensionUpdates: ["extension_updates", String],
   googleTranslate: ["google_translate", String],
   offerTranslation: ["offer_translation", String],
   addressBar: ["address_placement", String],
@@ -225,6 +229,7 @@ export function useSettings(apply: (material: Material) => void, host?: Host) {
     () => host?.send({ type: "safeBrowsing.local", enabled: settings.localSafeBrowsing, google: settings.googleSafeBrowsing }),
     [host, settings.localSafeBrowsing, settings.googleSafeBrowsing],
   );
+  useEffect(() => host?.send({ type: "extensions.updates", enabled: settings.extensionUpdates }), [host, settings.extensionUpdates]);
   useTelemetryHost(host, WINDOW_ROLE === "primary");
   const change = useCallback((patch: Partial<Settings>) => {
     for (const [key, value] of Object.entries(patch) as [keyof Settings, never][]) {

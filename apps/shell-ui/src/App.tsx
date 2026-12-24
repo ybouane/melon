@@ -11,7 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";
 import { ConfirmDialog, EditPinned } from "./menus/EditPinned.js";
-import { usePrompts } from "./Prompts.js";
+import { AlertDialog, usePrompts } from "./Prompts.js";
 import { useTranslator } from "./translator.js";
 import { Favicon, Icon } from "./icons.js";
 import { buttonLayout, WindowButtons } from "./WindowButtons.js";
@@ -144,6 +144,18 @@ export function App({ host }: { host: Host }) {
   // Edit Pinned Page ▸ Edit… (the pinned tab being edited).
   const [editPinned, setEditPinned] = useState<string | null>(null);
   const [clearAsk, setClearAsk] = useState(false);
+  // Why a tab stays loaded: the answer to Hibernate Tab (when refused) and Why Is This Tab Awake?
+  const [awake, setAwake] = useState<{ title: string; message: string } | null>(null);
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type !== "page.awake") return;
+        const title = e.asleep ? "This tab is hibernated" : e.asked === "hibernate" ? "This tab is staying awake" : e.reasons.length ? "Why this tab is awake" : "This tab can be hibernated";
+        const why = e.asleep ? ["It reloads when you open it"] : e.reasons.length ? e.reasons : ["Nothing is keeping it: Melon may unload it when it needs memory"];
+        setAwake({ title, message: why.map((r) => `• ${r}`).join("\n") });
+      }),
+    [host],
+  );
   const [moveAsk, setMoveAsk] = useState<{ title: string; message: string; button: string; go(): void }>();
   // Install Page as App's question (macOS WebApps.swift's PromptCard), and its failure.
   const [appAsk, setAppAsk] = useState<{ id?: string; name: string; url: string; icon?: string; error?: string } | null>(null);
@@ -613,7 +625,7 @@ const PAGE_RADIUS = settings.pageCorners;
       // The link pill is only shown: the page under it keeps the mouse and the keyboard.
       ...(box === hoverPill.current ? { focus: false, passthrough: true } : {}),
     });
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete, !!notice.dialog]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!awake, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete, !!notice.dialog]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -766,6 +778,8 @@ const PAGE_RADIUS = settings.pageCorners;
     dismiss: () => run("dismiss"),
     reload: (id) => command({ type: "page.reload", page: id }),
     mute: (id, muted) => command({ type: "page.mute", page: id, muted }),
+    hibernate: (id, quiet) => command({ type: "page.hibernate", page: id, quiet }),
+    whyAwake: (id) => command({ type: "page.awake", page: id }),
     // The sidebar fills in its own rename and new-folder rows.
     renameTab: () => {},
     renameFolder: () => {},
@@ -1493,6 +1507,17 @@ const PAGE_RADIUS = settings.pageCorners;
               setClearAsk(false);
               command({ type: "history.clear", profile: space?.profileId ?? space?.id ?? "" });
             }}
+          />
+        </>
+      )}
+      {awake && (
+        <>
+          <div className="scrim dim" onPointerDown={() => setAwake(null)} />
+          <AlertDialog
+            ref={card as unknown as RefObject<HTMLDivElement>}
+            title={awake.title}
+            message={awake.message}
+            buttons={[{ label: "OK", run: () => setAwake(null) }]}
           />
         </>
       )}

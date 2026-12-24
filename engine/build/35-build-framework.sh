@@ -44,7 +44,7 @@ if [ "${1:-}" = "--check" ]; then
   OBJS=""
   for f in melon_engine.mm melon_main_delegate.mm melon_device_chooser.mm melon_content_browser_client.cc \
            melon_stub_browser_window.cc melon_url_loader_factory.cc melon_content_client.cc \
-           melon_content_renderer_client.cc melon_autofill_ui.mm melon_webapps.mm melon_blocklist.cc; do
+           melon_content_renderer_client.cc melon_autofill_ui.mm melon_webapps.mm melon_blocklist.cc melon_tab_awake.cc melon_extension_updater.cc; do
     OBJS="$OBJS obj/melon/embedder/melon_embedder/${f%.*}.o"
   done
   # -k 0: keep going so every overlay compile error shows in one pass (they hide behind the first failing TU).

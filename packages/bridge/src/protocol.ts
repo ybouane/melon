@@ -99,6 +99,10 @@ export type Command =
   /** The window's look, for what the native shell draws itself (Little Melon, Quick Ask). */
   | { type: "window.look"; light: boolean }
   | { type: "page.mute"; page: PageId; muted: boolean }
+  /** Hibernate Tab: unload a hidden page unless something keeps it (page.awake says what). `quiet` never answers. */
+  | { type: "page.hibernate"; page: PageId; quiet?: boolean }
+  /** Why Is This Tab Awake?: answered by page.awake. */
+  | { type: "page.awake"; page: PageId }
   | { type: "page.zoom"; page: PageId; action: "in" | "out" | "reset" | "refresh" }
   | { type: "page.print"; page: PageId }
   /** Share…: the system's share sheet for the page's address and title. */
@@ -152,6 +156,8 @@ export type Command =
   | { type: "content.blocking"; enabled: boolean; exceptions: readonly string[]; /** Reload this page once the rules apply. */ reload?: PageId }
   /** Melon's own Safe Browsing list on or off, and Google's (only a build with a key has it; macOS GoogleServices.apply). */
   | { type: "safeBrowsing.local"; enabled: boolean; google?: boolean }
+  /** The Chrome Web Store update check, on or off (macOS setExtensionUpdatesEnabled). */
+  | { type: "extensions.updates"; enabled: boolean }
   /** Page translation (translator.ts): run a script in the page's own translation world ("translate.result"), tell a
    * text's language on this computer ("translate.language"), and Google Translate's request ("translate.translated"). */
   | { type: "translate.eval"; id: string; page: PageId; code: string }
@@ -366,6 +372,8 @@ export type Event =
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
   /** A Favorite's or pinned tab that Memory Saver unloaded is about to show again. */
   | { type: "page.discarded"; page: PageId }
+  /** What keeps a page loaded, in words (empty: nothing does). `asleep`: it is already unloaded. */
+  | { type: "page.awake"; page: PageId; asked: "hibernate" | "why"; asleep: boolean; reasons: string[] }
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
   /** An extension is about to be installed (what it can do) or removed: nothing happens until the person answers. */
   | { type: "extension.confirm"; request: string; kind: "install" | "remove"; id: string; name?: string; icon?: string; warnings?: string[] }

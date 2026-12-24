@@ -62,6 +62,19 @@ void MelonContentBrowserClient::RegisterNonNetworkSubresourceURLLoaderFactories(
   }
 }
 
+void MelonContentBrowserClient::RegisterNonNetworkWorkerMainResourceURLLoaderFactories(
+    content::BrowserContext* browser_context,
+    const std::optional<url::Origin>& request_initiator,
+    network::mojom::RequestDestination request_destination,
+    NonNetworkURLLoaderFactoryMap* factories) {
+  ChromeContentBrowserClient::RegisterNonNetworkWorkerMainResourceURLLoaderFactories(
+      browser_context, request_initiator, request_destination, factories);
+  // Melon's own pages only, as above. (A worker's later requests go through the subresource factory.)
+  if (request_initiator && request_initiator->scheme() == kMelonScheme) {
+    factories->emplace(kMelonScheme, MelonURLLoaderFactory::Create(0, request_initiator));
+  }
+}
+
 namespace {
 
 bool IsMelonOrigin(const url::Origin& origin) {

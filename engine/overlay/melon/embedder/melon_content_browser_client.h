@@ -17,6 +17,7 @@
 #include "content/public/browser/login_delegate.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
+#include "services/network/public/mojom/fetch_api.mojom-forward.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 
 namespace melon {
@@ -36,6 +37,13 @@ class MelonContentBrowserClient : public ChromeContentBrowserClient {
       int render_process_id,
       int render_frame_id,
       const std::optional<url::Origin>& request_initiator_origin,
+      NonNetworkURLLoaderFactoryMap* factories) override;
+
+  // The main script of a tool page's web worker (the editor's language services).
+  void RegisterNonNetworkWorkerMainResourceURLLoaderFactories(
+      content::BrowserContext* browser_context,
+      const std::optional<url::Origin>& request_initiator,
+      network::mojom::RequestDestination request_destination,
       NonNetworkURLLoaderFactoryMap* factories) override;
 
   bool CanCreateWindow(content::RenderFrameHost* opener,

@@ -13,6 +13,9 @@ import { isPinned, togglePinned } from "../pinnedExtensions.js";
 export interface MenuContext extends CommandContext {
   reload(id: string): void;
   mute(id: string, muted: boolean): void;
+  /** Hibernate Tab (`quiet` for Hibernate Other Tabs) and Why Is This Tab Awake? */
+  hibernate(id: string, quiet?: boolean): void;
+  whyAwake(id: string): void;
   /** Starts the sidebar's inline rename of a tab, a folder or the Space's name. */
   renameTab(id: string): void;
   renameFolder(id: string): void;
@@ -87,6 +90,18 @@ function pinnedRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
   return rows;
 }
 
+/** Unloading a web tab's page (macOS TabSleepMenu). */
+function sleepRows(ctx: MenuContext, tab: Tab): MenuEntry[] {
+  if (isToolURL(tab.url)) return [];
+  const others = ctx.tabs.tabs.filter((t) => t.id !== tab.id && t.space === ctx.tabs.space && !t.asleep && !isToolURL(t.url));
+  return [
+    null,
+    { label: "Hibernate Tab", disabled: !!tab.asleep, run: () => ctx.hibernate(tab.id) },
+    { label: "Hibernate Other Tabs", disabled: !others.length, run: () => others.forEach((t) => ctx.hibernate(t.id, true)) },
+    { label: "Why Is This Tab Awake?", disabled: !!tab.asleep, run: () => ctx.whyAwake(tab.id) },
+  ];
+}
+
 /** A tab row of the Pinned or Today section (UI/SidebarView.swift:2657-2713). */
 export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
   const state = ctx.pages[tab.id];
@@ -129,6 +144,7 @@ export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
           { label: "Close Tab", run: () => close(ctx, tab.id) },
         ]),
     { label: "Close Other Tabs", run: () => closeOthers(ctx, tab) },
+    ...sleepRows(ctx, tab),
   ];
 }
 
@@ -281,6 +297,7 @@ export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
     { label: "Close Tab", run: () => close(ctx, tab.id) },
     { label: "Remove from Sidebar", destructive: true, run: () => close(ctx, tab.id, true) },
     { label: "Close Other Tabs", run: () => closeOthers(ctx, tab) },
+    ...sleepRows(ctx, tab),
   ];
 }
 

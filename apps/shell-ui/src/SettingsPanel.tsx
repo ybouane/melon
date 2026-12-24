@@ -873,9 +873,9 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
             icon="puzzlepiece.extension"
             title="Extension updates from the Chrome Web Store"
             detail="Every few hours, asks Google for newer versions of your extensions. Off keeps the versions you have."
-            unavailable={NOT_YET}
+            reset={() => change({ extensionUpdates: true })}
           >
-            <Off label="Extension updates from the Chrome Web Store" />
+            <Toggle label="Extension updates from the Chrome Web Store" on={settings.extensionUpdates} set={(extensionUpdates) => change({ extensionUpdates })} />
           </Row>
           {p?.cast !== undefined ? (
             <Row

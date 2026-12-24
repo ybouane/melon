@@ -16,7 +16,9 @@
 #include "base/version_info/version_info.h"
 #include "chrome/browser/profiles/profile.h"
 #include "content/public/browser/storage_partition.h"
+#include "extensions/browser/crx_file_info.h"
 #include "extensions/browser/crx_installer.h"
+#include "extensions/common/verifier_formats.h"
 #include "extensions/browser/install/crx_install_error.h"
 #include "base/strings/escape.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -671,7 +673,8 @@ void InstallFromWebStore(Profile* profile,
                   std::move(done).Run(error && !declined ? base::UTF16ToUTF8(error->message()) : std::string());
                 },
                 std::move(done)));
-            installer->InstallCrx(crx);
+            // The store's publisher signature is required.
+            installer->InstallCrxFile(extensions::CRXFileInfo(crx, extensions::GetWebstoreVerifierFormat(false)));
           },
           std::move(loader), profile->GetWeakPtr(), id, std::move(done), std::move(confirm)));
 }

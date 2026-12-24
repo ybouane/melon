@@ -1251,6 +1251,7 @@ struct SidebarView: View {
                reload: browser.awakeTabs.contains(tab.id) ? ({ browser.reload(tab.id) } as () -> Void) : nil,
                copyLink: browser.hasShareableLink(tab.id) ? ({ browser.copyLink(tab.id) } as () -> Void) : nil,
                closeOthers: { browser.closeOthers(tab.id) },
+               sleepMenu: tab.kind == .web ? TabSleepMenu(browser: browser, id: tab.id) : nil,
                moveUp: { browser.moveTab(tab.id, by: -1) },
                moveDown: { browser.moveTab(tab.id, by: 1) },
                drop: inPinned ? pinnedDrop(tab.id, in: tab.folderId, depth: depth, isFolder: false, expanded: false) : todayDrop(tab.id),
@@ -1389,6 +1390,10 @@ struct SidebarView: View {
         Button("Close Tab") { browser.requestCloseTab(tab.id) }
         Button("Remove from Sidebar", role: .destructive) { browser.requestCloseTab(tab.id, force: true) }
         Button("Close Other Tabs") { browser.closeOthers(tab.id) }
+        if tab.kind == .web {
+            Divider()
+            TabSleepMenu(browser: browser, id: tab.id)
+        }
     }
 
     private func promptRenameTab(_ tab: TabInfo) {
@@ -2526,6 +2531,7 @@ private struct TabRow: View {
     var reload: (() -> Void)? = nil
     var copyLink: (() -> Void)?
     var closeOthers: () -> Void
+    var sleepMenu: TabSleepMenu? = nil
     var moveUp: () -> Void
     var moveDown: () -> Void
     /// What a drop on this row does.
@@ -2899,6 +2905,10 @@ private struct TabRow: View {
                 Button("Close Tab", action: close)
             }
             Button("Close Other Tabs", action: closeOthers)
+            if let sleepMenu {
+                Divider()
+                sleepMenu
+            }
     }
 
     /// The drag payload for a sidebar tab: the UUID string under the CUSTOM `surf.melon.tab` type only
@@ -4702,5 +4712,16 @@ struct EnclosingScrollViewFinder: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { NSView() }
     func updateNSView(_ v: NSView, context: Context) {
         DispatchQueue.main.async { if let sv = v.enclosingScrollView { found(sv) } }
+    }
+}
+
+/// The hibernation rows of a web tab's menu. Why a tab is awake is asked only when chosen: a menu is built for every row.
+struct TabSleepMenu: View {
+    let browser: BrowserModel
+    let id: UUID
+    var body: some View {
+        Button("Hibernate Tab") { browser.hibernatePage(id) }.disabled(!browser.awakeTabs.contains(id))
+        Button("Hibernate Other Tabs") { browser.hibernateOtherPages(id) }
+        Button("Why Is This Tab Awake?") { browser.explainAwake(id) }.disabled(!browser.awakeTabs.contains(id))
     }
 }

@@ -336,9 +336,11 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 // place (the WebContents, its history and the shell's view are kept) and reload when shown again.
 - (BOOL)memorySaverEnabled;
 - (void)setMemorySaverEnabled:(BOOL)enabled;
-// Unload `view`'s page now, the way Memory Saver would (Chrome's discard rules still apply: audio, capture, unsaved
-// forms… keep it). Returns whether it was discarded. It reloads in place when next shown.
-- (BOOL)discardView:(NSView*)view;
+// Unloading a page now (see melon_tab_awake.h; `trigger` is melon::UnloadTrigger: 0 idle, 1 memory short, 2 asked for).
+// It reloads in place when next shown. The reasons it has to stay loaded, in words; empty when it may be unloaded:
+- (NSArray<NSString*>*)awakeReasonsForView:(NSView*)view trigger:(NSInteger)trigger;
+// Unloads it when nothing keeps it. Returns whether it was unloaded.
+- (BOOL)unloadView:(NSView*)view trigger:(NSInteger)trigger;
 - (BOOL)isViewDiscarded:(NSView*)view;
 // For a problem report: the state of `view`'s page and what each renderer process hosts (no addresses or titles).
 - (NSDictionary<NSString*, id>*)diagnosticsForView:(nullable NSView*)view;

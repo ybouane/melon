@@ -98,8 +98,10 @@ final class EngineBridge {
     /// place and reload when shown. Optional (older frameworks don't have it).
     @objc optional func memorySaverEnabled() -> Bool
     @objc optional func setMemorySaverEnabled(_ enabled: Bool)
-    /// Unload a page now, as Memory Saver would (its rules still apply). It reloads in place when next shown.
-    @objc optional func discardView(_ view: NSView) -> Bool
+    /// Why a page must stay loaded (empty when it may be unloaded), and unloading it when nothing keeps it. It reloads
+    /// in place when next shown. `trigger`: 0 unused for a while, 1 memory is short, 2 the person asked.
+    @objc optional func awakeReasons(forView view: NSView, trigger: Int) -> [String]
+    @objc optional func unloadView(_ view: NSView, trigger: Int) -> Bool
     @objc optional func isViewDiscarded(_ view: NSView) -> Bool
     /// For a problem report: the page's paint and load state, and what each renderer process hosts.
     @objc(diagnosticsForView:) optional func diagnostics(forView view: NSView?) -> [String: Any]
