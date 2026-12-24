@@ -40,7 +40,7 @@ interface Props {
 /** Back / Forward's history list (HistoryMenu): on right-click, or on a long press like Chrome; the press then
  *  doesn't also navigate. */
 export function useHistoryMenu(open: ((dir: "back" | "forward", at: { clientX: number; clientY: number }) => void) | undefined) {
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const held = useRef(false);
   return (dir: "back" | "forward") => ({
     onContextMenu: (e: React.MouseEvent) => {
@@ -102,7 +102,7 @@ export function isInsecure(url: string | undefined): boolean {
 /** "Copied" for 1.5 s after a copy (CopyLinkFeedback). */
 function useCopied(): [boolean, (url: string) => void] {
   const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   return [
     copied,

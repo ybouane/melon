@@ -520,9 +520,9 @@ const PAGE_RADIUS = settings.pageCorners;
   // A download starting: its icon flies into the Downloads button, then a card under the button shows it
   // (DownloadArrival). Only while nothing else floats over the window, which has one overlay at a time.
   const [arrival, setArrival] = useState<{ id: string; phase: "fly" | "card" | "leaving"; to: DOMRect }>();
-  const seenDownloads = useRef<Set<string>>();
+  const seenDownloads = useRef<Set<string> | undefined>(undefined);
   const arrivalHover = useRef(false);
-  const arrivalTimer = useRef<ReturnType<typeof setTimeout>>();
+  const arrivalTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hideArrival = useCallback((after: number) => {
     clearTimeout(arrivalTimer.current);
     arrivalTimer.current = setTimeout(() => {

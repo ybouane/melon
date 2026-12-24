@@ -495,7 +495,7 @@ export const Onboarding = forwardRef<HTMLDivElement, Props>(function Onboarding(
   const [isDefault, setIsDefault] = useState(false);
   const importer = useImport(host, props.profile, "onboarding");
   const index = Math.max(0, steps.indexOf(step));
-  const leaveTimer = useRef<number>();
+  const leaveTimer = useRef<number | undefined>(undefined);
 
   useEffect(
     () =>

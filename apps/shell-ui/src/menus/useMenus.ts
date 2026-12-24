@@ -45,14 +45,14 @@ export function useMenus(base: MenuBase, host: Host, switcherOpen: boolean, laun
   const [warn, setWarn] = useState(() => localStorage.getItem(WARN_KEY) === "1");
   // The "Hold Ctrl+Shift+Q to Quit" notice: shown while the keys are held, then fading out for 0.25 s (QuitConfirm).
   const [holding, setHoldingState] = useState<"on" | "out" | false>(false);
-  const fade = useRef<ReturnType<typeof setTimeout>>();
+  const fade = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const setHolding = useCallback((on: boolean) => {
     clearTimeout(fade.current);
     if (on) return setHoldingState("on");
     setHoldingState((was) => (was ? "out" : false));
     fade.current = setTimeout(() => setHoldingState(false), 250);
   }, []);
-  const hold = useRef<ReturnType<typeof setTimeout>>();
+  const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastFind = useRef<string>("");
 
   const quit = useCallback(

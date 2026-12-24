@@ -102,7 +102,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
   const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean; recorded: boolean }>());
   const sessions = useRef<Record<string, Session>>(load<Record<string, Session>>(SESSIONS_KEY, {}));
-  const saveSessions = useRef<ReturnType<typeof setTimeout>>();
+  const saveSessions = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keepSessions = useCallback(() => {
     if (WINDOW_ROLE !== "primary" || saveSessions.current) return;
     saveSessions.current = setTimeout(() => {

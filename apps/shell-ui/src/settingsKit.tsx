@@ -58,7 +58,7 @@ export function Row({
   unavailable?: string;
 }) {
   const [flash, setFlash] = useState(false);
-  const timer = useRef<number>();
+  const timer = useRef<number | undefined>(undefined);
   if (unavailable) reset = undefined;
   const label = (
     <div

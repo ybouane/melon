@@ -1043,7 +1043,7 @@ function NotePage(props: {
   node: NoteNode;
   crumbs: NoteNode[];
   theme: Theme;
-  editorRef: React.RefObject<NoteEditorHandle>;
+  editorRef: React.RefObject<NoteEditorHandle | null>;
   focusTitle: boolean;
   onTitleFocused: () => void;
   onTitle: (title: string) => void;

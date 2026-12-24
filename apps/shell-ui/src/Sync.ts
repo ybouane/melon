@@ -162,7 +162,7 @@ export function useCloudSync(
   here.current.me = status?.deviceId ?? undefined;
   here.current.firstSpace = firstSpace();
   latest.current = { tabs, spaces };
-  const loop = useRef<SyncLoop>();
+  const loop = useRef<SyncLoop | undefined>(undefined);
 
   // History, extensions, passwords and this computer in the device directory (syncExtras.ts).
   const pushRef = useRef<() => unknown>(() => undefined);

@@ -6,7 +6,7 @@ import { LineIcon } from "./gitIcons.js";
 import { errorText, filterBranches, newBranchName } from "./gitModel.js";
 
 /** Close a popover on Escape or a press outside its anchor. */
-function useDismiss(ref: RefObject<HTMLElement>, open: boolean, onClose: () => void): void {
+function useDismiss(ref: RefObject<HTMLElement | null>, open: boolean, onClose: () => void): void {
   useEffect(() => {
     if (!open) return;
     const press = (e: PointerEvent) => {
