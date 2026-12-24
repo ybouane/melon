@@ -204,6 +204,20 @@ test("account devices may only narrow: no widening, no re-keying; removing a Spa
   assert.ok(rowOf(phone.publicKey).revokedAt, "its only Space left account access: revoked");
 });
 
+test("a device's call without params is still that device's, not this computer's", async () => {
+  setAccess(keyring, [A.id, B.id]);
+  const limited = await newDevice("limited");
+  runtime.authority.preauthorize({ edPub: limited.publicKey, name: "limited" }, { scopes: [...DEFAULT_DEVICE_SCOPES], spaces: [B.id] }, "test");
+  const g = await connect(limited);
+  try {
+    assert.notEqual((await g.call<{ caller: { basis: string } }>("account.access.get", undefined as never)).caller.basis, "local");
+    await assert.rejects(g.call("account.access.clear", undefined as never), (e: RpcError) => e.code === "permission_denied");
+    assert.ok(runtime.authority.accountAccess(), "account access is still on");
+  } finally {
+    g.close();
+  }
+});
+
 test("turning account access off revokes account and grant rows, keeps ssh-enrolled devices; an account proof brings auto-revoked rows back", async () => {
   runtime.authority.clearAccountAccess({ kind: "local" });
   setAccess(keyring, [A.id]);
