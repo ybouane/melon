@@ -76,7 +76,10 @@ class LspServer {
   readonly opened = new Set<string>(); // canonical uris currently open
   private disposed = false;
   private userDisposed = false;
+  /** Its crash has been counted (see ensure). */
+  counted = false;
   private markGone: () => void = () => {};
+  private readonly gone: Promise<never>;
   /** Latest text of every open document, so a reconnect can replay didOpen with current (unsaved) content. */
   readonly docs = new Map<string, { languageId: string; version: number; text: string }>();
 
@@ -116,10 +119,10 @@ class LspServer {
     this.proc.on("error", () => {
       this.markGone();
     });
-    const gone = new Promise<never>((_, rej) => {
+    this.gone = new Promise<never>((_, rej) => {
       this.markGone = () => rej(new Error("language server process exited"));
     });
-    gone.catch(() => {});
+    this.gone.catch(() => {});
     this.proc.on("exit", (code) => {
       this.disposed = true;
       this.markGone();
@@ -148,7 +151,7 @@ class LspServer {
     this.conn.listen();
 
     // A server that dies before answering `initialize` must fail `ready` (else every request would hang).
-    this.ready = Promise.race([this.initialize(), gone]);
+    this.ready = Promise.race([this.initialize(), this.gone]);
     this.ready.catch(() => {});
   }
 
@@ -194,6 +197,7 @@ class LspServer {
   }
 
   async didOpen(uri: string, languageId: string, text: string): Promise<void> {
+    const again = this.opened.has(uri); // replayed into this server already, or opened in a second tab
     // Track first so a reconnect can replay this document even if the server dies before it was ready.
     this.opened.add(uri);
     this.docs.set(uri, { languageId, version: 1, text });
@@ -202,6 +206,8 @@ class LspServer {
     } catch {
       return;
     }
+    if (this.disposed) return;
+    if (again) this.conn.sendNotification("textDocument/didClose", { textDocument: { uri } });
     this.conn.sendNotification("textDocument/didOpen", {
       textDocument: { uri, languageId, version: 1, text },
     });
@@ -238,7 +244,7 @@ class LspServer {
 
   async request(method: string, params: Record<string, unknown>): Promise<unknown> {
     await this.ready;
-    return this.conn.sendRequest(method, params);
+    return Promise.race([this.conn.sendRequest(method, params), this.gone]); // it may crash over this very request
   }
 
   isDisposed(): boolean {
@@ -281,6 +287,9 @@ function summarizeCaps(c: Record<string, unknown>): LspCapabilities {
     rename: !!c.renameProvider,
   };
 }
+
+const MAX_CRASHES = 5;
+const CRASH_WINDOW_MS = 3 * 60_000;
 
 export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   // Key: `${spaceId}::${bin}` — one server process per binary per Space (ts+tsx+js share one).
@@ -335,6 +344,7 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const maxAttempts = Number(process.env.MELON_LSP_RECONNECT_ATTEMPTS) || 5;
   const baseMs = Number(process.env.MELON_LSP_RECONNECT_BASE_MS) || 500;
   const reconnecting = new Map<string, Promise<LspServer | null>>();
+  const crashes = new Map<string, number[]>();
   let unsubscribe: (() => void) | null = null;
 
   function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
@@ -413,15 +423,22 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const key = `${space.id}::${reg.bin}`;
     const pending = reconnecting.get(key);
     if (pending) return pending; // wait for the transparent reconnect instead of starting a docless server
-    let srv = servers.get(key);
-    if (srv && srv.isDisposed()) {
-      servers.delete(key);
-      srv = undefined;
+    const old = servers.get(key);
+    if (old && !old.isDisposed()) return old;
+    // It crashed: start it again with the documents that are open, or it would answer nothing until each is reopened. One
+    // that keeps crashing (often over the same document) is left alone for a while.
+    if (old && !old.counted) {
+      old.counted = true;
+      crashes.set(key, [...(crashes.get(key) ?? []), Date.now()].slice(-MAX_CRASHES));
     }
-    if (srv) return srv;
+    const recent = crashes.get(key) ?? [];
+    if (recent.length === MAX_CRASHES && Date.now() - recent[0]! < CRASH_WINDOW_MS) return null;
     if (!(await available(space, reg.bin))) return null;
-    srv = create(space, reg, key);
+    const now = servers.get(key);
+    if (now && now !== old) return now; // another call started it meanwhile
+    const srv = create(space, reg, key);
     servers.set(key, srv);
+    for (const [uri, d] of old?.docs ?? []) void srv.didOpen(uri, d.languageId, d.text);
     return srv;
   }
 
