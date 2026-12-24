@@ -113,7 +113,8 @@ final class DownloadManager: NSObject {
     private static func plainName(_ suggested: String) -> String {
         let kept = suggested.unicodeScalars.filter { !$0.properties.isBidiControl }
         let name = String(String.UnicodeScalarView(kept)).replacingOccurrences(of: "/", with: "-")
-        return name.isEmpty ? "Download" : name
+        // "." and "..", which can be all that is left, name a folder.
+        return ["", ".", ".."].contains(name) ? "Download" : name
     }
 
     /// Its name and size are known: says where the file is to come in, and asks the person about it.

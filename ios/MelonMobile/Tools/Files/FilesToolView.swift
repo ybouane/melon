@@ -64,6 +64,8 @@ private struct FolderView: View {
     }
 
     private var actions: FileActions { model.actions }
+    /// The root folder is named after the tab, which the computer can rename while `model` keeps the tab it started with.
+    private var title: String { dir.isEmpty ? ctx.tab.shownTitle : model.title }
 
     var body: some View {
         List {
@@ -113,13 +115,13 @@ private struct FolderView: View {
             else if let error = model.error { StateView(symbol: "folder.badge.questionmark", title: "Can't Open Folder", message: error, actionTitle: "Try Again") { Task { await model.load() } } }
             else if model.listed.isEmpty { ContentUnavailableView("Empty Folder", systemImage: "folder") }
         }
-        .searchable(text: $model.query, prompt: "Search \(model.title)")
+        .searchable(text: $model.query, prompt: "Search \(title)")
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .task(id: "\(model.searchRun) \(model.query)") { await model.search() }
         .onDisappear { model.stopSearch() }
         .refreshable { Haptics.tap(); await model.load() }
-        .navigationTitle(model.title)
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {
             Button("Go to Folder…", systemImage: "arrow.turn.down.right") { path = ""; typingPath = true }

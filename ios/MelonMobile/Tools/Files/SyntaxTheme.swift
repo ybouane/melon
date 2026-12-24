@@ -14,9 +14,14 @@ enum SyntaxTheme {
     static let text = UIColor.label
     static let comment = UIColor.tertiaryLabel.resolvedColorPreservingDynamic
 
+    /// One color per kind: it is asked for every token, and neighbouring runs have to share the same value.
+    private static var cache: [SyntaxKind: UIColor] = [:]
+
     static func color(_ kind: SyntaxKind) -> UIColor {
-        guard let c = CodeStyle.color(kind) else { return comment }
-        return dyn(c.light, c.dark)
+        if let hit = cache[kind] { return hit }
+        let color = CodeStyle.color(kind).map { dyn($0.light, $0.dark) } ?? comment
+        cache[kind] = color
+        return color
     }
 }
 
