@@ -15,6 +15,9 @@ interface McpConfigEntry {
   args?: string[];
   env?: Record<string, string>;
   url?: string;
+  /** Sent with every request to `url`, as written: `Authorization: Bearer …`. Nothing is filled in from the environment,
+   *  so a config that came with a project can't send this computer's keys anywhere. */
+  headers?: Record<string, string>;
   type?: "stdio" | "http";
 }
 
@@ -67,9 +70,9 @@ export const mcpModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       if (e.url) {
         const { StreamableHTTPClientTransport } =
           (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")) as {
-            StreamableHTTPClientTransport: new (url: URL) => unknown;
+            StreamableHTTPClientTransport: new (url: URL, opts?: { requestInit?: RequestInit }) => unknown;
           };
-        transport = new StreamableHTTPClientTransport(new URL(e.url));
+        transport = new StreamableHTTPClientTransport(new URL(e.url), e.headers ? { requestInit: { headers: e.headers } } : undefined);
       } else {
         const { StdioClientTransport } = (await import("@modelcontextprotocol/sdk/client/stdio.js")) as {
           StdioClientTransport: new (opts: {

@@ -10,6 +10,7 @@ root for the short version and the rules.
 | [web-tools.md](web-tools.md) | You are working on a tool (terminal, editor, git, notes, …). |
 | [extending.md](extending.md) | You are adding a tool, an RPC method, a setting, or an engine call. |
 | [testing-and-debugging.md](testing-and-debugging.md) | You want to verify a change or find out why something broke. |
+| [planners.md](planners.md) | You want agents to use another planner, such as Woday. |
 | [updating-chromium.md](updating-chromium.md) | You are moving Melon to a newer Chromium. |
 
 Other docs these pages link to rather than repeat:
