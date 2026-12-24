@@ -70,6 +70,7 @@ source_set("melon_desktop") {
     "../embedder/melon_settings_brand.h",
     "../embedder/melon_url_loader_factory.h",
     "../embedder/melon_content_rules.h",
+    "../embedder/melon_host_list.h",
     "../embedder/melon_webstore_request.h",
     "chrome/melon_desktop_delegate.cc",
     "chrome/melon_desktop_delegate.h",

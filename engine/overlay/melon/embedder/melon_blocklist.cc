@@ -36,6 +36,7 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "crypto/hash.h"
 #include "content/public/browser/web_contents.h"
+#include "melon/embedder/melon_host_list.h"
 #include "net/base/net_errors.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -70,15 +71,7 @@ class Blocklist {
 
   bool Contains(const std::string& host) {
     Refresh();
-    // The host and every parent domain ("a.b.evil.com" matches "evil.com").
-    std::string h = host;
-    while (!h.empty()) {
-      if (hosts_.count(h)) return true;
-      size_t dot = h.find('.');
-      if (dot == std::string::npos) break;
-      h = h.substr(dot + 1);
-    }
-    return false;
+    return hosts_.Contains(host);
   }
 
   // Per-session secret baked into the interstitial's "continue" link; web content can't know it.
@@ -101,21 +94,12 @@ class Blocklist {
     if (!base::GetFileInfo(path_, &info) || info.last_modified == loaded_mtime_) return;
     std::string data;
     if (!base::ReadFileToString(path_, &data)) return;
-    std::set<std::string> next;
-    for (std::string_view line : base::SplitStringPiece(data, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-      if (line.empty() || line[0] == '#') continue;
-      std::vector<std::string_view> parts =
-          base::SplitStringPiece(line, " \t", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
-      if (parts.empty()) continue;
-      std::string_view host = parts.back();  // "host" or "0.0.0.0 host"
-      next.insert(base::ToLowerASCII(host));
-    }
-    hosts_ = std::move(next);
+    hosts_.Load(std::move(data));
     loaded_mtime_ = info.last_modified;
   }
 
   base::FilePath path_;
-  std::set<std::string> hosts_;
+  HostList hosts_;
   std::set<std::string> allowed_;
   base::Time loaded_mtime_;
   base::TimeTicks last_check_;

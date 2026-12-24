@@ -32,6 +32,10 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - name: Web Store request rules (engine)
         run: tooling/test-webstore-request.sh
+      - name: Blocked hosts (engine)
+        run: tooling/test-host-list.sh
+        env:
+          SANITIZE: ${{ runner.os == 'Linux' && 'address,undefined' || '' }}
       - name: Build workspace packages
         run: pnpm build:packages
       - name: Shell model tests
