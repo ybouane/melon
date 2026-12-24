@@ -16,12 +16,14 @@ public struct NoteNode: Codable, Hashable, Sendable, Identifiable {
     /// One emoji (grapheme cluster), or nil for the default glyph.
     public var icon: String?
     public var order: Double
+    /// The website the note is about. Kept as it came: the phone's own edits must not drop it.
+    public var url: String?
     /// ms since 1970.
     public var createdAt: Double
     public var updatedAt: Double
 
     public init(id: String, spaceId: String, parentId: String?, kind: Kind, title: String, icon: String?, order: Double,
-                createdAt: Double, updatedAt: Double) {
+                url: String? = nil, createdAt: Double, updatedAt: Double) {
         self.id = id
         self.spaceId = spaceId
         self.parentId = parentId
@@ -29,6 +31,7 @@ public struct NoteNode: Codable, Hashable, Sendable, Identifiable {
         self.title = title
         self.icon = icon
         self.order = order
+        self.url = url
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -47,14 +50,16 @@ public struct NoteNode: Codable, Hashable, Sendable, Identifiable {
         let parent = d["parentId"]?.string
         self.init(id: id, spaceId: spaceId, parentId: (parent?.isEmpty ?? true) ? nil : parent, kind: kind,
                   title: d["title"]?.string ?? "", icon: NotesIds.validIcon(d["icon"]?.string),
-                  order: d["order"]?.number ?? 0, createdAt: d["createdAt"]?.number ?? 0, updatedAt: d["updatedAt"]?.number ?? 0)
+                  order: d["order"]?.number ?? 0, url: d["url"]?.string, createdAt: d["createdAt"]?.number ?? 0, updatedAt: d["updatedAt"]?.number ?? 0)
     }
 
     /// The record's data (docs/NOTES.md §1 `Node`).
     var json: JSON {
-        ["id": .string(id), "spaceId": .string(spaceId), "parentId": parentId.map(JSON.string) ?? .null, "kind": .string(kind.rawValue),
+        var d: [String: JSON] = ["id": .string(id), "spaceId": .string(spaceId), "parentId": parentId.map(JSON.string) ?? .null, "kind": .string(kind.rawValue),
          "title": .string(title), "icon": icon.map(JSON.string) ?? .null, "order": .number(order),
          "createdAt": .number(createdAt), "updatedAt": .number(updatedAt)]
+        if let url { d["url"] = .string(url) }
+        return .object(d)
     }
 }
 

@@ -144,6 +144,26 @@ test("tree: create, order, update, move, remove a folder with its descendants, s
   assert.equal(store.removeSpace(S), 0);
 });
 
+test("a note belongs to a website: found on that page, or anywhere on a site it's linked to as a whole", () => {
+  const { store } = newStore();
+  const page = store.create({ spaceId: "s", parentId: null, kind: "note", title: "PR", url: "https://me:pw@www.example.com/pull/7/#top" });
+  const site = store.create({ spaceId: "s", parentId: null, kind: "note", title: "Site", url: "https://example.com" });
+  store.create({ spaceId: "other", parentId: null, kind: "note", title: "Elsewhere", url: "https://example.com/pull/7" });
+  assert.equal(page.url, "https://www.example.com/pull/7/#top");
+  const at = (url: string) => store.forUrl("s", url).map((n) => n.title);
+  assert.deepEqual(at("http://example.com/pull/7?utm_source=mail"), ["PR", "Site"]);
+  assert.deepEqual(at("https://example.com/pull/8"), ["Site"]);
+  assert.deepEqual(at("https://example.com/"), ["Site"]);
+  assert.deepEqual(at("https://example.org/pull/7"), []);
+  assert.deepEqual(at("melon://notes/"), []);
+  // Renaming keeps it; null takes it off.
+  assert.equal(store.updateNode({ id: site.id, title: "The site" }).url, "https://example.com/");
+  assert.equal("url" in store.updateNode({ id: site.id, url: null }), false);
+  assert.throws(() => store.updateNode({ id: page.id, url: "javascript:alert(1)" }), /website/);
+  assert.throws(() => store.create({ spaceId: "s", parentId: null, kind: "note", url: "file:///etc/passwd" }), /website/);
+  assert.match("notes.forUrl", NOTES_V2_METHOD);
+});
+
 test("documents: open, push, two concurrent editors merge, seed until the first push", () => {
   const { store, events } = newStore();
   const note = store.create({ spaceId: "s", parentId: null, kind: "note", markdown: "seeded" });

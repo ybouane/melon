@@ -134,6 +134,7 @@ export const notesModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       "notes.tree": ({ spaceId }) => ({ nodes: v2().tree(spaceId) }),
       "notes.create": (p) => ({ node: v2().create(p) }),
       "notes.updateNode": (p) => ({ node: v2().updateNode(p) }),
+      "notes.forUrl": ({ spaceId, url }) => ({ nodes: v2().forUrl(spaceId, url) }),
       "notes.remove": ({ id }) => {
         v2().remove(id);
         return {};

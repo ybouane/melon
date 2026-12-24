@@ -282,3 +282,12 @@ private func b64(_ s: String) -> String { Data(s.utf8).base64EncodedString() }
     #expect(left.opIds == Set(snap + late))
     #expect(rig.store.opStats(noteId: note.id).count == 3)
 }
+
+@Test func aNotesWebsiteSurvivesTheRoundTrip() throws {
+    var n = node("n1")
+    #expect(n.json["url"] == nil)
+    n.url = "https://example.com/pull/7"
+    n.title = "Renamed on the phone"
+    let back = try #require(NoteNode(id: "n1", json: n.json))
+    #expect(back == n)
+}

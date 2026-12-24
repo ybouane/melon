@@ -15,6 +15,7 @@
  *  - compactions: a snapshot generation this Core pushed and the ops it merged, tombstoned once every part is accepted.
  */
 import * as Y from "yjs";
+import { cleanLink } from "@melon/shell-model";
 import { RpcError } from "@melon/rpc-protocol";
 import type { NoteNode, NoteSearchHit } from "@melon/types";
 import { openSqlite, type Db } from "../remote/db.js";
@@ -127,6 +128,30 @@ function cleanIcon(i: unknown): string | null {
   if (s.length > 32 || [...segmenter.segment(s)].length !== 1) throw invalid("icon must be one emoji");
   return s;
 }
+/** A website's address (null: none). Never with a name and password in it: the note may be shared. */
+function cleanURL(v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  let u: URL | null = null;
+  try {
+    u = new URL(String(v));
+  } catch {
+    /* refused below */
+  }
+  if (!u || (u.protocol !== "http:" && u.protocol !== "https:") || u.href.length > 4096) throw invalid("url must be a website's address");
+  u.username = u.password = "";
+  return u.href;
+}
+/** The same page however it was reached: no scheme, "www.", trailing slash, tracking, or place in the page. */
+function pageKey(raw: string): { site: string; page: string } | null {
+  try {
+    const u = new URL(cleanLink(raw));
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const site = u.host.replace(/^www\./, "");
+    return { site, page: site + u.pathname.replace(/\/+$/, "") + u.search };
+  } catch {
+    return null;
+  }
+}
 function decodeUpdate(s: unknown): Uint8Array {
   if (typeof s !== "string" || !s) throw invalid("update must be base64");
   const u = new Uint8Array(Buffer.from(s, "base64"));
@@ -146,14 +171,15 @@ const sortNodes = (a: NoteNode, b: NoteNode) => a.order - b.order || (a.id < b.i
 /** A pulled Node, normalized; null when it isn't one. */
 function validNode(d: unknown, id: string): NoteNode | null {
   if (!isObj(d)) return null;
-  const { spaceId, parentId, kind, title, icon, order, createdAt, updatedAt } = d;
+  const { spaceId, parentId, kind, title, icon, order, url, createdAt, updatedAt } = d;
   if (!NODE_ID.test(id) || (d.id !== undefined && d.id !== id)) return null;
   if (typeof spaceId !== "string" || !spaceId || (kind !== "folder" && kind !== "note")) return null;
   if (parentId !== null && parentId !== undefined && typeof parentId !== "string") return null;
   if (typeof title !== "string" || (icon !== null && icon !== undefined && typeof icon !== "string")) return null;
   if (typeof order !== "number" || !Number.isFinite(order)) return null;
   const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
-  return { id, spaceId, parentId: parentId ?? null, kind, title, icon: icon ?? null, order, createdAt: num(createdAt), updatedAt: num(updatedAt) };
+  const link = typeof url === "string" && url.length <= 4096 && /^https?:\/\//i.test(url) ? { url } : {};
+  return { id, spaceId, parentId: parentId ?? null, kind, title, icon: icon ?? null, order, ...link, createdAt: num(createdAt), updatedAt: num(updatedAt) };
 }
 
 interface OpData {
@@ -287,10 +313,11 @@ export class NotesStore {
       .run(n.id, n.spaceId, n.parentId, n.kind, JSON.stringify(n), this.tick());
   }
 
-  create(p: { spaceId: string; parentId: string | null; kind: "folder" | "note"; title?: string; icon?: string | null; afterId?: string; markdown?: string }): NoteNode {
+  create(p: { spaceId: string; parentId: string | null; kind: "folder" | "note"; title?: string; icon?: string | null; url?: string | null; afterId?: string; markdown?: string }): NoteNode {
     if (typeof p?.spaceId !== "string" || !p.spaceId) throw invalid("spaceId required");
     if (p.kind !== "folder" && p.kind !== "note") throw invalid("kind must be folder or note");
     const icon = cleanIcon(p.icon);
+    const url = p.kind === "note" ? cleanURL(p.url) : null;
     const node = this.db.transaction(() => {
       const parentId = this.checkParent(p.spaceId, p.parentId);
       const t = this.now();
@@ -302,6 +329,7 @@ export class NotesStore {
         title: cleanTitle(p.title),
         icon,
         order: this.orderFor(p.spaceId, parentId, p.afterId),
+        ...(url ? { url } : {}),
         createdAt: t,
         updatedAt: t,
       };
@@ -317,11 +345,17 @@ export class NotesStore {
     return node;
   }
 
-  updateNode(p: { id: string; title?: string; icon?: string | null; parentId?: string | null; order?: number }): NoteNode {
+  updateNode(p: { id: string; title?: string; icon?: string | null; url?: string | null; parentId?: string | null; order?: number }): NoteNode {
     const node = this.db.transaction(() => {
       const n = { ...this.requireNode(p?.id) };
       if (p.title !== undefined) n.title = cleanTitle(p.title);
       if (p.icon !== undefined) n.icon = cleanIcon(p.icon);
+      if (p.url !== undefined) {
+        const url = cleanURL(p.url);
+        if (url && n.kind !== "note") throw invalid("only a note can have a website");
+        if (url) n.url = url;
+        else delete n.url;
+      }
       let moved = false;
       if (p.parentId !== undefined && p.parentId !== n.parentId) {
         const parentId = this.checkParent(n.spaceId, p.parentId);
@@ -344,6 +378,21 @@ export class NotesStore {
     this.ev.changed(node.spaceId);
     this.onLocalChange();
     return node;
+  }
+
+  /** A Space's notes about the page at `url`, then those about its whole site (linked to its front page). */
+  forUrl(spaceId: string, url: string): NoteNode[] {
+    const at = typeof url === "string" ? pageKey(url) : null;
+    if (!at) return [];
+    const page: NoteNode[] = [];
+    const site: NoteNode[] = [];
+    for (const n of this.tree(spaceId)) {
+      const k = n.url ? pageKey(n.url) : null;
+      if (k?.page === at.page) page.push(n);
+      else if (k && k.page === at.site) site.push(n);
+    }
+    const latest = (a: NoteNode, b: NoteNode) => b.updatedAt - a.updatedAt;
+    return [...page.sort(latest), ...site.sort(latest)];
   }
 
   /** Remove a node (a folder with every descendant) and every piece of the removed notes. Unknown ids: no-op. */

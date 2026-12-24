@@ -22,6 +22,7 @@ Node = {
   "title": "Plan",              // shown in the tree and as the page title (not part of the document); "" = untitled (clients show "Untitled" as a placeholder)
   "icon": "📝" | null,          // one emoji (grapheme cluster), or null for the default glyph
   "order": 1.5,
+  "url": "https://example.com/page",  // optional: the website the note is about (notes only; http or https)
   "createdAt": 1732400000000,   // ms
   "updatedAt": 1732400000000
 }
@@ -95,8 +96,9 @@ RPCs (capabilities: the `notes` tool origin may call `notes.*`):
 | Method | Params → Result |
 |---|---|
 | `notes.tree` | `{spaceId}` → `{nodes: Node[]}` (live nodes of the Space, any order) |
-| `notes.create` | `{spaceId, parentId, kind, title?, icon?, afterId?, markdown?}` → `{node}`; `markdown` seeds a new note (§5 import) |
-| `notes.updateNode` | `{id, title?, icon?, parentId?, order?}` → `{node}` |
+| `notes.create` | `{spaceId, parentId, kind, title?, icon?, url?, afterId?, markdown?}` → `{node}`; `markdown` seeds a new note (§5 import) |
+| `notes.updateNode` | `{id, title?, icon?, url?, parentId?, order?}` (`url: null` takes the website off) → `{node}` |
+| `notes.forUrl` | `{spaceId, url}` → `{nodes}`: the notes about that page, then those linked to its site's front page |
 | `notes.remove` | `{id}` → `{}` (folder: with its descendants) |
 | `notes.open` | `{id}` → `{state: b64, seed?: string}`: the full doc state; `seed` = pending import Markdown for an empty doc |
 | `notes.push` | `{id, update: b64, markdown?: string, clientId: string}` → `{}`: apply + persist + queue for the cloud + broadcast |

@@ -475,6 +475,8 @@ export interface RpcMethods {
       kind: "folder" | "note";
       title?: string;
       icon?: string | null;
+      /** The website it's about. */
+      url?: string | null;
       /** Put it right after this sibling (default: last). */
       afterId?: string;
       /** Seeds a new note's document (import): the first editor that opens it loads this Markdown. */
@@ -483,9 +485,11 @@ export interface RpcMethods {
     result: { node: NoteNode };
   };
   "notes.updateNode": {
-    params: { id: string; title?: string; icon?: string | null; parentId?: string | null; order?: number };
+    params: { id: string; title?: string; icon?: string | null; url?: string | null; parentId?: string | null; order?: number };
     result: { node: NoteNode };
   };
+  /** The notes about a page: those linked to it, then those linked to its site's front page. */
+  "notes.forUrl": { params: { spaceId: SpaceId; url: string }; result: { nodes: NoteNode[] } };
   "notes.remove": { params: { id: string }; result: Record<string, never> };
   "notes.removeSpace": { params: { spaceId: string }; result: { removed: number } };
   /** `notes.tree` / `notes.removeSpace` for the shell's Delete Space dialog. */
@@ -504,11 +508,11 @@ export interface RpcMethods {
     params: { spaceId: SpaceId; id: string; patch: { title?: string; status?: TaskStatus } & TaskDetails };
     result: Task;
   };
+  "tasks.remove": { params: { spaceId: SpaceId; id: string }; result: void };
 
   // ── mcp ──────────────────────────────────────────────────────────────────────
   /**
    * Agent browser control (docs/BROWSER-MCP.md): the shell's long poll for the next command the Core wants done in a tab
-  "tasks.remove": { params: { spaceId: SpaceId; id: string }; result: void };
    * (null after `wait` ms with none), and its answer. Local shell only; never offered to a remote device or a tool page.
    */
   "browser.next": { params: { /** ms to hold the poll open (at most 25 000) */ wait?: number }; result: { id: string; op: string; args: Record<string, unknown> } | null };

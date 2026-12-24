@@ -45,6 +45,8 @@ export interface NoteNode {
   icon: string | null;
   /** Sibling order (ascending, then id). */
   order: number;
+  /** The website the note is about (http or https): it's offered when that page is open. */
+  url?: string;
   createdAt: number;
   updatedAt: number;
 }

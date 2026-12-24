@@ -64,4 +64,4 @@ export function parseHlc(h: string): { ms: number; c: number; device: string } |
 }
 
 /** The v2 notes RPCs: always answered by this (the app's) Core, whatever the Space's location (docs/NOTES.md §4). */
-export const NOTES_V2_METHOD = /^(notes\.(tree|create|updateNode|remove|open|push|close|markdown|search)|spaces\.(noteTree|removeNotes))$/;
+export const NOTES_V2_METHOD = /^(notes\.(tree|create|updateNode|remove|forUrl|open|push|close|markdown|search)|spaces\.(noteTree|removeNotes))$/;
