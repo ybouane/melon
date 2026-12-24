@@ -51,6 +51,14 @@ Results land in `engine/build/out/linux-run/<name>/<time>/`.
 - Driving: the Core's data goes to `<profile folder>/melon` (`--melon-home`), never `~/.local/share/melon`. Native menus are painted into `shot.sh` pictures; they do not close with a CDP Escape (restart with `start.sh`).
 - Only arm64 is wired (the VM is Apple Silicon); `MELON_LINUX_ARCH=x64` needs the matching sysroot and args.
 
+## Release and development builds
+
+A release build is official, non-component, ThinLTO and PGO (`tooling/release-build.sh` writes its `args.gn` and fetches
+the PGO profiles); `MELON_OFFICIAL=1` or `MELON_RELEASE=1` asks for one. An out folder keeps its kind until asked
+otherwise, and changing it recompiles everything, so keep them apart:
+
+    MELON_RELEASE=1 MELON_LINUX_OUT=out/linux-arm64-release MELON_LINUX_ARCH=arm64 MELON_NINJA_JOBS=10 nice tooling/linux/build.sh chrome
+
 ## Official build
 
 `MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: the watermelon mark (program icon, shell

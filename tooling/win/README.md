@@ -96,6 +96,14 @@ Run `tooling/win/prepare.sh` once after `setup.sh`: it applies ungoogled-chromiu
 Melon's cross-platform patches, the same changes the macOS engine builds with. `build.sh` adds the Windows-only ones in
 `patches/`. `args.gn` carries ungoogled-chromium's GN flags.
 
+## Release and development builds
+
+A release build is official, non-component, ThinLTO and PGO (`tooling/release-build.sh` writes its `args.gn` and fetches
+the PGO profiles); `MELON_OFFICIAL=1` or `MELON_RELEASE=1` asks for one. An out folder keeps its kind until asked
+otherwise, and changing it recompiles everything, so keep them apart:
+
+    MELON_RELEASE=1 MELON_WIN_OUT=out/win-arm64-release MELON_WIN_ARCH=arm64 MELON_NINJA_JOBS=10 nice tooling/win/build.sh chrome
+
 ## Official build
 
 `MELON_OFFICIAL=1` makes `build.sh` and `stage.sh` produce an official build: the watermelon mark (program icon, shell

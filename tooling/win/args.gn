@@ -1,5 +1,5 @@
 # Windows development build, cross-compiled from Apple Silicon (docs/win_cross.md). Copied into the out folder once;
-# edit the copy to experiment.
+# edit the copy to experiment. A release build is made from these (tooling/release-build.sh).
 target_os = "win"
 target_cpu = "x64"
 is_debug = false

@@ -22,7 +22,9 @@ MAC_BUNDLE_ID=org.chromium.Chromium
 MAC_CREATOR_CODE=Cr24
 MAC_TEAM_ID="
 [ "$(cat "$SRC/chrome/app/theme/chromium/BRANDING")" = "$BRANDING" ] || printf '%s\n' "$BRANDING" > "$SRC/chrome/app/theme/chromium/BRANDING"
-[ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$LIN_TOOLS/args.gn" > "$OUT/args.gn"
+. "$REPO/tooling/release-build.sh"
+melon_gn_args "$OUT" "$LIN_TOOLS/args.gn" "$ARCH"
+if melon_is_release "$OUT"; then melon_pgo_profiles "$SRC" linux; fi
 # Output folders made before the setting existed.
 grep -q '^v8_use_host_cpu_arm_features' "$OUT/args.gn" || echo 'v8_use_host_cpu_arm_features = false' >> "$OUT/args.gn"
 # The profile folder: Linux takes its name from the source, not from the branding file.
@@ -40,8 +42,9 @@ fi
 "$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
 "$REPO/engine/build/restore-quarantine.sh" "$SRC"
 cd "$SRC"
-for patch in "$LIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[1234]-*.patch; do
+for patch in "$LIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123456]-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
 done
 gn gen "$OUT_NAME"
-autoninja -C "$OUT_NAME" "${TARGETS[@]}"
+# MELON_NINJA_JOBS caps the parallel jobs (default: ninja's own).
+autoninja ${MELON_NINJA_JOBS:+-j "$MELON_NINJA_JOBS"} -C "$OUT_NAME" "${TARGETS[@]}"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# build:win — cross-compile Windows targets (MELON_WIN_ARCH=x64|arm64) on this Mac.   tooling/win/build.sh [target ...]
+# build:win — cross-compile Windows targets (MELON_WIN_ARCH=x64|arm64) on this Mac. Release or development: see
+# tooling/release-build.sh.   tooling/win/build.sh [target ...]
 source "$(dirname "$0")/common.sh"
 [ -d "$SRC/chrome" ] || die "no checkout at $SRC; run tooling/win/setup.sh"
 [ -f "$SRC/.melon_prepared" ] || die "the checkout does not have the Chromium patches yet; run tooling/win/prepare.sh"
@@ -35,7 +36,9 @@ MODES="$SRC/chrome/install_static/chromium_install_modes.h"
 grep -q 'kProductPathName\[\] = L"Chromium"' "$MODES" &&
   sed -i '' -e 's/kProductPathName\[\] = L"Chromium"/kProductPathName[] = L"Melon"/' \
     -e 's/\.base_app_name = L"Chromium"/.base_app_name = L"Melon"/' -e 's/\.base_app_id = L"Chromium"/.base_app_id = L"Melon"/' "$MODES"
-[ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$WIN_TOOLS/args.gn" > "$OUT/args.gn"
+. "$REPO/tooling/release-build.sh"
+melon_gn_args "$OUT" "$WIN_TOOLS/args.gn" "$ARCH"
+if melon_is_release "$OUT"; then T=win64; [ "$ARCH" != arm64 ] || T=win-arm64; melon_pgo_profiles "$SRC" "$T"; fi
 # Output folders made before the setting existed.
 grep -q '^v8_use_host_cpu_arm_features' "$OUT/args.gn" || echo 'v8_use_host_cpu_arm_features = false' >> "$OUT/args.gn"
 grep -q '^root_extra_deps' "$OUT/args.gn" || grep '^root_extra_deps' "$WIN_TOOLS/args.gn" >> "$OUT/args.gn"
@@ -49,8 +52,9 @@ fi
 "$REPO/engine/build/restore-quarantine.sh" "$SRC"
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.
-for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[1234]-*.patch; do
+for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123456]-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
 done
 gn gen "$OUT_NAME"
-autoninja -C "$OUT_NAME" "${TARGETS[@]}"
+# MELON_NINJA_JOBS caps the parallel jobs (default: ninja's own).
+autoninja ${MELON_NINJA_JOBS:+-j "$MELON_NINJA_JOBS"} -C "$OUT_NAME" "${TARGETS[@]}"
