@@ -31,17 +31,14 @@
 #include "extensions/browser/api/declarative_net_request/rules_monitor_service.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/common/api/declarative_net_request.h"
+#include "melon/embedder/melon_content_rules.h"
 
 namespace melon {
 
 namespace {
 
-// The hidden component extension that holds one dynamic rule: block requests to the listed domains when they are third
+// The hidden component extension that holds dynamic rules: block requests to the listed domains when they are third
 // parties of the page (the same one the macOS engine loads, melon_engine.mm "Content blocking").
-constexpr char kContentBlockerId[] = "dipplmngnengbfbngfpoenkcpaoiebkp";
-constexpr char kContentBlockerManifest[] =
-    R"({"name":"Melon Content Blocker","version":"1.0","manifest_version":3,"permissions":["declarativeNetRequest"],)"
-    R"("incognito":"spanning","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsoqZJLZYGeMJo9WLkagS8dzXFheu6bQ19TsJYZd87uSP58s2I86sNiW0SssNOwpomtmYtoJ8XH0m7jaM7z35h8SHgpyvlMecg1ja++LDAcA3akW465+FZ/JkeBR6quAWn0yBq6pOXLjE+3/alRTERqdMi46+jYZ2rjcIGSUYS1Mhckly8g78deDQa64paBh3HeQ6STGEp6yr1ohYmbGFDVaSVMz+Cqa/a1ZlvVT49jaUFNlKHhWAn3qiOXHuQ9oNTViji1pRqqIseVN1Wjm/ZRXyGZXHflJAR9700tQG5G0F9gosFq5PcpjlRjQRPCR1L72HMa7c41soskgj/mAa9QIDAQAB"})";
 
 struct State {
   bool enabled = false;
@@ -56,11 +53,10 @@ State& Get() {
 }
 
 // Off the UI thread: the domain list and exceptions as DNR rules (empty when the list can't be read). Also writes the
-// component's folder: just its manifest (its rules are dynamic).
+// component's folder: its manifest and script (its rules are dynamic).
 std::vector<extensions::api::declarative_net_request::Rule> BuildRules(base::FilePath list, std::vector<std::string> exceptions,
                                                                        base::FilePath dir) {
-  base::CreateDirectory(dir);
-  base::WriteFile(dir.AppendASCII("manifest.json"), kContentBlockerManifest);
+  WriteContentBlockerFiles(dir);
   std::vector<extensions::api::declarative_net_request::Rule> rules;
   std::string data;
   if (!base::ReadFileToString(list, &data)) {
@@ -103,13 +99,14 @@ std::vector<extensions::api::declarative_net_request::Rule> BuildRules(base::Fil
     frames.Append("sub_frame");
     base::DictValue allow;
     allow.Set("id", 2);
-    allow.Set("priority", 2);
+    allow.Set("priority", kSiteOffPriority);
     allow.Set("action", base::DictValue().Set("type", "allowAllRequests"));
     allow.Set("condition", base::DictValue().Set("requestDomains", std::move(hosts)).Set("resourceTypes", std::move(frames)));
     if (auto r = extensions::api::declarative_net_request::Rule::FromValue(allow); r.has_value()) {
       rules.push_back(std::move(r.value()));
     }
   }
+  AppendCoreRules(list, rules);
   return rules;
 }
 
@@ -223,7 +220,7 @@ void ApplyContentBlocker(Profile* profile, base::OnceClosure done) {
               return;
             }
             const size_t count = rules.size();
-            svc->UpdateDynamicRules(*ext, {1, 2}, std::move(rules),
+            svc->UpdateDynamicRules(*ext, AllContentRuleIds(), std::move(rules),
                                     base::BindOnce([](size_t n, base::ScopedClosureRunner finished,
                                                       std::optional<std::string> error) {
                                       LOG(INFO) << "[Melon] CONTENT_BLOCKER: " << n << " rules "

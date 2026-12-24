@@ -5,6 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { buildRules, parseFilter } from "./filter-rules.js";
 import { logWarn } from "./log.js";
 
 export const BLOCKLIST_FEEDS = [
@@ -41,6 +42,12 @@ export const ADBLOCK_FEEDS = [
   "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext",
 ];
 
+/** Full filter lists (which addresses, on which sites, with their exceptions), for the blocker's rules file. */
+export const FILTER_FEEDS = ["https://easylist.to/easylist/easylist.txt", "https://easylist.to/easylist/easyprivacy.txt"];
+
+/** Where the engine finds the rules that go with a domain list: `ads.txt` and `ads.rules.json`. */
+export const rulesFileOf = (domains: string): string => domains.replace(/\.[^./\\]+$/, "") + ".rules.json";
+
 const REFRESH_MS = 12 * 60 * 60 * 1000;
 const MAX_FEED_BYTES = 64 * 1024 * 1024;
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z0-9-]+$/;
@@ -76,17 +83,17 @@ async function fetchFeed(url: string, fetchImpl: typeof fetch): Promise<string> 
 const plausible = (list: string[], last: string[]): boolean =>
   list.length > 0 && (last.length < 1000 || (list.length > last.length / 3 && list.length < last.length * 5));
 
-/** Download every feed and atomically rewrite `file`. A feed that fails keeps its last list (the old file stays if all fail). */
-export async function refreshBlocklist(
+/** What each feed lists now, or listed last when it can't be had or what comes isn't it. `fresh`: how many answered. */
+async function readFeeds(
   file: string,
-  feeds: string[] = BLOCKLIST_FEEDS,
-  fetchImpl: typeof fetch = fetch,
-): Promise<number> {
-  const hosts = new Set<string>();
-  let ok = 0;
+  feeds: string[],
+  parse: (text: string) => string[],
+  fetchImpl: typeof fetch,
+): Promise<{ lists: string[][]; fresh: number }> {
+  const lists: string[][] = [];
+  let fresh = 0;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   for (const [i, url] of feeds.entries()) {
-    // Each feed's last good list, for when it can't be had, or what comes isn't it.
     const kept = `${file}.feed${i}`;
     let last: string[] = [];
     try {
@@ -96,41 +103,70 @@ export async function refreshBlocklist(
       /* first run */
     }
     try {
-      const list = parseBlocklist(await fetchFeed(url, fetchImpl));
-      if (!plausible(list, last)) throw new Error(`${list.length} hosts after ${last.length}: not this feed's list`);
-      fs.writeFileSync(`${kept}.tmp`, `# ${url}\n${list.join("\n")}\n`, { mode: 0o600 });
-      fs.renameSync(`${kept}.tmp`, kept);
+      const list = parse(await fetchFeed(url, fetchImpl));
+      if (!plausible(list, last)) throw new Error(`${list.length} entries after ${last.length}: not this feed's list`);
+      writeWhole(kept, `# ${url}\n${list.join("\n")}\n`);
       last = list;
-      ok++;
+      fresh++;
     } catch (err) {
       logWarn("blocklist", `feed failed (${url})${last.length ? "; its last list is kept" : ""}`, err);
     }
-    for (const h of last) hosts.add(h);
+    lists.push(last);
   }
-  if (ok === 0) return 0;
+  return { lists, fresh };
+}
+
+function writeWhole(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(
-    tmp,
-    `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].join("\n")}\n`,
-    { mode: 0o600 },
-  );
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
   fs.renameSync(tmp, file);
+}
+
+/** Download every feed and atomically rewrite `file`. A feed that fails keeps its last list (the old file stays if all fail). */
+export async function refreshBlocklist(
+  file: string,
+  feeds: string[] = BLOCKLIST_FEEDS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<number> {
+  const { lists, fresh } = await readFeeds(file, feeds, parseBlocklist, fetchImpl);
+  if (fresh === 0) return 0;
+  const hosts = new Set(lists.flat());
+  writeWhole(file, `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].join("\n")}\n`);
   return hosts.size;
+}
+
+/** The blocker's rules file (filter-rules.ts). Written even when no list could be had: Melon's own rules need none. */
+export async function refreshRules(
+  file: string,
+  feeds: string[] = FILTER_FEEDS,
+  fetchImpl: typeof fetch = fetch,
+): Promise<number> {
+  const usable = (text: string) => text.split(/\r?\n/).filter((line) => parseFilter(line));
+  const { lists, fresh } = await readFeeds(file, feeds, usable, fetchImpl);
+  if (fresh === 0 && fs.existsSync(file)) return 0;
+  const rules = buildRules(lists.map((l) => l.join("\n")));
+  writeWhole(file, JSON.stringify(rules));
+  return rules.length;
 }
 
 /** Start the periodic refreshes (first run shortly after boot so it never competes with startup). */
 export function startBlocklistUpdater(): void {
-  const lists: [string | undefined, string[]][] = [];
-  if (process.env.MELON_BLOCKLIST !== "0") lists.push([process.env.MELON_BLOCKLIST_FILE, BLOCKLIST_FEEDS]);
-  if (process.env.MELON_ADBLOCK_UPDATE !== "0") lists.push([process.env.MELON_ADBLOCK_FILE, ADBLOCK_FEEDS]);
-  for (const [file, feeds] of lists) {
-    if (!file) continue;
+  const { MELON_BLOCKLIST_FILE: hosts, MELON_ADBLOCK_FILE: ads } = process.env;
+  const jobs: { files: string[]; refresh: () => Promise<unknown> }[] = [];
+  if (hosts && process.env.MELON_BLOCKLIST !== "0") jobs.push({ files: [hosts], refresh: () => refreshBlocklist(hosts, BLOCKLIST_FEEDS) });
+  if (ads && process.env.MELON_ADBLOCK_UPDATE !== "0") {
+    const rules = rulesFileOf(ads);
+    // The rules first: the shell loads both once it sees the domain list change.
+    jobs.push({ files: [ads, rules], refresh: () => refreshRules(rules).finally(() => refreshBlocklist(ads, ADBLOCK_FEEDS)) });
+  }
+  for (const { files, refresh } of jobs) {
     const run = () => {
-      void refreshBlocklist(file, feeds).catch((err) => logWarn("blocklist", "refresh failed", err));
+      void refresh().catch((err) => logWarn("blocklist", "refresh failed", err));
     };
     // A missing or stale list is fetched soon after boot; a fresh one waits until it's due.
-    let age = Infinity;
-    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { /* missing */ }
+    const age = Math.max(...files.map((f) => {
+      try { return Date.now() - fs.statSync(f).mtimeMs; } catch { return Infinity; }
+    }));
     const first = setTimeout(run, Math.max(15_000, REFRESH_MS - age));
     first.unref();
     const t = setInterval(run, REFRESH_MS);

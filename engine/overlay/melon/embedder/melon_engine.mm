@@ -213,6 +213,7 @@
 #include "melon/embedder/melon_logo_data.h"   // embedded Melon logo for chrome:// page branding
 #include "melon/embedder/melon_stub_browser_window.h"
 #include "melon/embedder/melon_webapps.h"
+#include "melon/embedder/melon_content_rules.h"
 #include "melon/embedder/melon_webstore_request.h"
 #include "net/base/auth.h"
 #include "content/public/browser/web_contents.h"
@@ -5351,13 +5352,9 @@ inline void MelonEnsureCookiePrefs(Profile* profile) {
 
 // ── Content blocking ────────────────────────────────────────────────────────────────────────────────
 // Ads and trackers are blocked by Chromium's own declarativeNetRequest engine, driven by a hidden component extension
-// (no UI, can't be removed) that holds one dynamic rule: block requests to the listed domains when they're third
+// (no UI, can't be removed) that holds dynamic rules: block requests to the listed domains when they're third
 // parties of the page. Sites the user exempts get an allowAllRequests rule. The domain list is a hosts-style file the
 // Core keeps fresh (MELON_ADBLOCK_FILE); nothing is looked up per request outside the browser.
-inline constexpr char kContentBlockerId[] = "dipplmngnengbfbngfpoenkcpaoiebkp";
-inline constexpr char kContentBlockerManifest[] =
-    R"({"name":"Melon Content Blocker","version":"1.0","manifest_version":3,"permissions":["declarativeNetRequest"],)"
-    R"("incognito":"spanning","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsoqZJLZYGeMJo9WLkagS8dzXFheu6bQ19TsJYZd87uSP58s2I86sNiW0SssNOwpomtmYtoJ8XH0m7jaM7z35h8SHgpyvlMecg1ja++LDAcA3akW465+FZ/JkeBR6quAWn0yBq6pOXLjE+3/alRTERqdMi46+jYZ2rjcIGSUYS1Mhckly8g78deDQa64paBh3HeQ6STGEp6yr1ohYmbGFDVaSVMz+Cqa/a1ZlvVT49jaUFNlKHhWAn3qiOXHuQ9oNTViji1pRqqIseVN1Wjm/ZRXyGZXHflJAR9700tQG5G0F9gosFq5PcpjlRjQRPCR1L72HMa7c41soskgj/mAa9QIDAQAB"})";
 struct ContentBlockerState {
   bool enabled = false;
   base::FilePath domains_file;
@@ -5376,11 +5373,10 @@ inline std::set<Profile*>& KnownProfiles() {
 }
 
 // Off the UI thread: the domain list and exceptions as DNR rules (empty when the list can't be read). Also writes the
-// component's folder: just its manifest (its rules are dynamic).
+// component's folder: its manifest and script (its rules are dynamic).
 inline std::vector<extensions::api::declarative_net_request::Rule> BuildContentBlockerRules(ContentBlockerState st,
                                                                                           base::FilePath dir) {
-  base::CreateDirectory(dir);
-  base::WriteFile(dir.Append(FILE_PATH_LITERAL("manifest.json")), kContentBlockerManifest);
+  WriteContentBlockerFiles(dir);
   std::vector<extensions::api::declarative_net_request::Rule> rules;
   std::string data;
   if (!base::ReadFileToString(st.domains_file, &data)) {
@@ -5423,13 +5419,14 @@ inline std::vector<extensions::api::declarative_net_request::Rule> BuildContentB
     frames.Append("sub_frame");
     base::DictValue allow;
     allow.Set("id", 2);
-    allow.Set("priority", 2);
+    allow.Set("priority", kSiteOffPriority);
     allow.Set("action", base::DictValue().Set("type", "allowAllRequests"));
     allow.Set("condition", base::DictValue().Set("requestDomains", std::move(hosts)).Set("resourceTypes", std::move(frames)));
     if (auto r = extensions::api::declarative_net_request::Rule::FromValue(allow); r.has_value()) {
       rules.push_back(std::move(r.value()));
     }
   }
+  AppendCoreRules(st.domains_file, rules);
   return rules;
 }
 
@@ -5472,7 +5469,7 @@ inline void ApplyContentBlocker(Profile* profile) {
               return;
             }
             const size_t count = rules.size();
-            svc->UpdateDynamicRules(*ext, {1, 2}, std::move(rules),
+            svc->UpdateDynamicRules(*ext, AllContentRuleIds(), std::move(rules),
                                     base::BindOnce([](std::string name, size_t n, std::optional<std::string> error) {
                                       NSLog(@"[MelonEngine] CONTENT_BLOCKER %s: %zu rules %s", name.c_str(), n,
                                             error ? error->c_str() : "applied");
