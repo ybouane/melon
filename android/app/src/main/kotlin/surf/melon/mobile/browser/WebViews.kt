@@ -51,6 +51,9 @@ import surf.melon.mobile.settings.LocalNetwork
 
 /** What Swift's WebPage sends with a command (Platform/WebPage.swift). */
 @Serializable
+private data class ShownDialog(val title: String, val stop: String? = null)
+
+@Serializable
 data class PageCommand(
     val key: String,
     val gen: Int,
@@ -588,21 +591,17 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
         }
 
         override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            PageDialog.show(PageDialog(hostOf(url), message.orEmpty(), cancel = null, actions = listOf("OK"), onDismiss = { result.cancel() }) { _, _ -> result.confirm() })
+            pageDialog(url, message, cancel = null, result = result) { result.confirm() }
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult): Boolean {
-            PageDialog.show(PageDialog(hostOf(url), message.orEmpty(), cancel = "Cancel", actions = listOf("OK"), onDismiss = { result.cancel() }) { action, _ ->
-                if (action == null) result.cancel() else result.confirm()
-            })
+            pageDialog(url, message, cancel = "Cancel", result = result) { result.confirm() }
             return true
         }
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult): Boolean {
-            PageDialog.show(PageDialog(hostOf(url), message.orEmpty(), cancel = "Cancel", actions = listOf("OK"), text = defaultValue.orEmpty(), onDismiss = { result.cancel() }) { action, text ->
-                if (action == null) result.cancel() else result.confirm(text)
-            })
+            pageDialog(url, message, cancel = "Cancel", text = defaultValue.orEmpty(), result = result) { result.confirm(it) }
             return true
         }
 
@@ -615,7 +614,25 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
         }
     }
 
-    private fun hostOf(url: String?) = url?.let { Uri.parse(it).host }.orEmpty()
+    /** One alert, confirm or prompt: Swift titles and counts them (PageDialogGate), and says once they're stopped. */
+    private fun pageDialog(url: String?, message: String?, cancel: String?, text: String? = null, result: JsResult, ok: (String) -> Unit) {
+        Host.scope.launch {
+            val shown = runCatching { Melon.call<ShownDialog?>("web.dialog", params("key" to key, "frame" to url.orEmpty())) }.getOrNull()
+            if (shown == null) {
+                result.cancel()
+                return@launch
+            }
+            val actions = listOfNotNull("OK", shown.stop)
+            PageDialog.show(PageDialog(shown.title, message.orEmpty(), cancel, actions, preferred = "OK", text = text, onDismiss = { result.cancel() }) { action, typed ->
+                if (action == "OK") {
+                    ok(typed)
+                } else {
+                    if (action != null) Melon.send("web.dialogStop", params("key" to key, "frame" to url.orEmpty()))
+                    result.cancel()
+                }
+            })
+        }
+    }
 }
 
 /** The WebView with what the chrome needs to know about its scrolling. */

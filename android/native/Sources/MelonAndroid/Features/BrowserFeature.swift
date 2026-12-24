@@ -44,6 +44,7 @@ enum BrowserPageFeature {
         var value: SiteOrigin { SiteOrigin(scheme: scheme, host: host, port: port) }
     }
 
+    private struct PageFrame: Decodable { var key: String; var frame: String }
     private struct Media: Decodable { var key: String; var kinds: [String]; var origin: Origin }
 
     private struct PageMessage: Decodable {
@@ -262,6 +263,13 @@ enum BrowserPageFeature {
             guard let page = page(p.key) else { return false }
             return await page.decide(p.kinds.compactMap(SitePermission.init(rawValue:)), origin: p.origin.value)
         }
+        /// An alert, confirm or prompt from a page: its title and, from the second on, the button that stops them. Null once stopped.
+        Bridge.query("web.dialog") { (p: PageFrame) -> JSON in
+            guard let page = page(p.key), let dialog = page.dialogs.next(frame: URL(string: p.frame), page: page.url)
+            else { return .null }
+            return .object(["title": .string(dialog.title), "stop": dialog.canStop ? .string(PageDialogGate.stopTitle) : .null])
+        }
+        Bridge.action("web.dialogStop") { (p: PageFrame) in page(p.key)?.dialogs.stop() }
         /// What site-permissions.js asks.
         Bridge.query("web.pageMessage") { (p: PageMessage) -> JSON in
             guard let page = page(p.key) else { return .bool(false) }

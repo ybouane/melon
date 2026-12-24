@@ -54,6 +54,7 @@ final class WebPage {
 
     @ObservationIgnored weak var host: WebPageHost?
     @ObservationIgnored private let gate = SitePermissionGate()
+    @ObservationIgnored var dialogs = PageDialogGate()
     @ObservationIgnored private var recentCrashes: [Date] = []
     @ObservationIgnored private var askingToOpenApp = false
     @ObservationIgnored private var committedOnce = false

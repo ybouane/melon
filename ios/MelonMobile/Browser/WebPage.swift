@@ -40,6 +40,7 @@ final class WebPage: NSObject {
     @ObservationIgnored private var recentCrashes: [Date] = []
     @ObservationIgnored private let permissionBridge: SitePermissionBridge
     @ObservationIgnored private let gate = SitePermissionGate()
+    @ObservationIgnored private var dialogs = PageDialogGate()
     @ObservationIgnored private var askingToOpenApp = false
 
     @ObservationIgnored weak var host: WebPageHost?
@@ -437,20 +438,34 @@ extension WebPage: WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        await JSDialogs.alert(message: message, host: frame.request.url?.host())
+        guard let dialog = nextDialog(frame) else { return }
+        if await JSDialogs.alert(message: message, dialog: dialog) { dialogs.stop() }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        await JSDialogs.confirm(message: message, host: frame.request.url?.host())
+        guard let dialog = nextDialog(frame) else { return false }
+        let answer = await JSDialogs.confirm(message: message, dialog: dialog)
+        if answer.stop { dialogs.stop() }
+        return answer.ok
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
-        await JSDialogs.prompt(message: prompt, defaultText: defaultText, host: frame.request.url?.host())
+        guard let dialog = nextDialog(frame) else { return nil }
+        let answer = await JSDialogs.prompt(message: prompt, defaultText: defaultText, dialog: dialog)
+        if answer.stop { dialogs.stop() }
+        return answer.text
+    }
+
+    private func nextDialog(_ frame: WKFrameInfo) -> PageDialogGate.Dialog? {
+        dialogs.next(frame: SiteOrigin(frame.securityOrigin).withPort, page: webView.url)
     }
 }
 
 private extension SiteOrigin {
+    /// The origin as an address, its own port kept.
+    var withPort: URL? { URL(string: port == 0 ? "\(scheme)://\(host)" : "\(scheme)://\(host):\(port)") }
+
     init(_ origin: WKSecurityOrigin) {
         self.init(scheme: origin.protocol, host: origin.host, port: origin.port)
     }
@@ -516,31 +531,46 @@ enum SafariUserAgent {
 /// JavaScript alert/confirm/prompt as UIKit alerts on the key window.
 @MainActor
 enum JSDialogs {
-    static func alert(message: String, host: String?) async {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in c.resume() })
-            guard present(a) else { c.resume(); return }
-        }
-    }
-
-    static func confirm(message: String, host: String?) async -> Bool {
+    /// Each answers the page, and says whether the person also turned its dialogs off.
+    static func alert(message: String, dialog: PageDialogGate.Dialog) async -> Bool {
         await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
-            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: false) })
-            a.addAction(UIAlertAction(title: "OK", style: .default) { _ in c.resume(returning: true) })
+            let a = UIAlertController(title: dialog.title, message: message, preferredStyle: .alert)
+            let ok = UIAlertAction(title: "OK", style: .default) { _ in c.resume(returning: false) }
+            a.addAction(ok)
+            a.preferredAction = ok
+            addStop(to: a, dialog) { c.resume(returning: true) }
             guard present(a) else { c.resume(returning: false); return }
         }
     }
 
-    static func prompt(message: String, defaultText: String?, host: String?) async -> String? {
-        await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
-            let a = UIAlertController(title: host, message: message, preferredStyle: .alert)
-            a.addTextField { $0.text = defaultText }
-            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: nil) })
-            a.addAction(UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: a?.textFields?.first?.text ?? "") })
-            guard present(a) else { c.resume(returning: nil); return }
+    static func confirm(message: String, dialog: PageDialogGate.Dialog) async -> (ok: Bool, stop: Bool) {
+        await withCheckedContinuation { (c: CheckedContinuation<(ok: Bool, stop: Bool), Never>) in
+            let a = UIAlertController(title: dialog.title, message: message, preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: (false, false)) })
+            let ok = UIAlertAction(title: "OK", style: .default) { _ in c.resume(returning: (true, false)) }
+            a.addAction(ok)
+            a.preferredAction = ok
+            addStop(to: a, dialog) { c.resume(returning: (false, true)) }
+            guard present(a) else { c.resume(returning: (false, false)); return }
         }
+    }
+
+    static func prompt(message: String, defaultText: String?, dialog: PageDialogGate.Dialog) async -> (text: String?, stop: Bool) {
+        await withCheckedContinuation { (c: CheckedContinuation<(text: String?, stop: Bool), Never>) in
+            let a = UIAlertController(title: dialog.title, message: message, preferredStyle: .alert)
+            a.addTextField { $0.text = defaultText }
+            a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: (nil, false)) })
+            let ok = UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: (a?.textFields?.first?.text ?? "", false)) }
+            a.addAction(ok)
+            a.preferredAction = ok
+            addStop(to: a, dialog) { c.resume(returning: (nil, true)) }
+            guard present(a) else { c.resume(returning: (nil, false)); return }
+        }
+    }
+
+    private static func addStop(to alert: UIAlertController, _ dialog: PageDialogGate.Dialog, _ stop: @escaping () -> Void) {
+        guard dialog.canStop else { return }
+        alert.addAction(UIAlertAction(title: PageDialogGate.stopTitle, style: .default) { _ in stop() })
     }
 
     static func sitePermission(_ what: [SitePermission], host: String, inside: String? = nil) async -> SiteChoice {
