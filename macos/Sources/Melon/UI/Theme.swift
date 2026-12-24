@@ -19,9 +19,10 @@ enum ChromeMetrics {
     static let splitIcon: CGFloat = 12
     /// The Spaces column (Settings ▸ Appearance ▸ Switcher position ▸ Left): its width and its inset from the window edge.
     static let railColumn: CGFloat = 46
-    static let railInset: CGFloat = 4
-    /// The sidebar's width when only that column shows.
-    static let railWidth: CGFloat = railColumn + railInset * 2
+    /// The page margin, so the column sits as far from the window's edge as from the page beside it.
+    @MainActor static var railInset: CGFloat { Theme.cardInset }
+    /// The sidebar's width when only that column shows: nothing after it, the page's own margin follows.
+    @MainActor static var railWidth: CGFloat { railColumn + railInset }
 }
 
 /// Shared visual language for the native chrome — tuned to match the Arc browser:

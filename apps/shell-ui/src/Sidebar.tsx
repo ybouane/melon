@@ -32,6 +32,8 @@ interface Props {
   railOnly?: boolean;
   /** Hidden, but floating in over the page while the pointer is on it (MainWindowController.swift:2342-2398). */
   floating?: boolean;
+  /** Only the Spaces column is docked: the floating sidebar widens out of it instead of sliding in. */
+  grows?: boolean;
   /** The floating sidebar's own menu and hide-sidebar buttons (the window's stay where they are, hidden under it). */
   floatButtons?: ReactNode;
   unfloat?(): void;
@@ -173,6 +175,13 @@ const readWidth = () => {
   const w = Number(localStorage.getItem(WIDTH_KEY));
   return w >= MIN_W && w <= MAX_W ? w : 240;
 };
+
+/** The floating sidebar's two ends when it widens out of the Spaces column: the column's width, and all of it. */
+const columnOnly = (el: HTMLElement) => {
+  const column = el.querySelector<HTMLElement>(".sw-rail");
+  return { clipPath: `inset(0 ${column ? el.offsetWidth - column.offsetLeft - column.offsetWidth : 0}px 0 0 round 0 12px 12px 0)` };
+};
+const wholeSidebar = { clipPath: "inset(0 0px 0 0 round 0 12px 12px 0)" };
 
 /** The macOS sidebar's layout: controls, address, Favorites, the Space, Pinned, New Tab, Today, Spaces. */
 export function Sidebar(props: Props) {
@@ -811,8 +820,11 @@ export function Sidebar(props: Props) {
     const el = nav.current;
     if (!el || !props.floating) return;
     for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition)) a.cancel();
-    if (!reduceMotion()) el.animate([{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 180, easing: "ease-in-out" });
+    if (!reduceMotion()) el.animate(props.grows ? [columnOnly(el), wholeSidebar] : [{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 180, easing: "ease-in-out" });
   }, [props.floating]);
+  // The Spaces column stays docked under a sidebar that widened out of it, and slides away with it when it goes for good.
+  const wasRail = useRef(false);
+  if (!props.hidden) wasRail.current = !!props.railOnly;
   // The slide-out above holds its end (fill: forwards) while the sidebar sits hidden; once it is docked again that held frame must go,
   // or the sidebar comes back off-screen and empty.
   useLayoutEffect(() => {
@@ -1030,7 +1042,7 @@ export function Sidebar(props: Props) {
     <nav
       ref={nav}
       aria-label="Tabs and Spaces"
-      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}${props.railOnly ? " rail-only" : ""}`}
+      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}${props.railOnly || (props.hidden && wasRail.current) ? " rail-only" : ""}`}
       // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
       onMouseDown={props.floating ? dragWindow : undefined}
       onPointerLeave={(e) => {
@@ -1040,7 +1052,7 @@ export function Sidebar(props: Props) {
         // Out over 0.15s, back to the window's edge.
         const nav = e.currentTarget;
         if (reduceMotion()) return props.unfloat?.();
-        nav.animate([{ transform: "none" }, { transform: "translateX(-100%)" }], { duration: 150, easing: "ease-in-out", fill: "forwards" })
+        nav.animate(props.grows ? [wholeSidebar, columnOnly(nav)] : [{ transform: "none" }, { transform: "translateX(-100%)" }], { duration: 150, easing: "ease-in-out", fill: "forwards" })
           .finished.then(() => props.unfloat?.(), () => props.unfloat?.());
       }}
       onContextMenu={(e) => {
@@ -1397,7 +1409,11 @@ export function Sidebar(props: Props) {
         />}
       </footer>
       {rail && (
-        <div className="sw-rail">
+        <div
+          // Reaching for the Spaces brings the sidebar out.
+          className="sw-rail"
+          onPointerEnter={props.railOnly ? () => props.reveal?.() : undefined}
+        >
           <SpaceSwitcher
             vertical
             compact={props.railOnly}

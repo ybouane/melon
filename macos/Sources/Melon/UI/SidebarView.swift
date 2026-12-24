@@ -190,9 +190,10 @@ struct SidebarView: View {
     private var railOnlyBody: some View {
         VStack(spacing: 0) {
             Color.clear.frame(height: stripHeight + 8).background(WindowDragArea())
-            rail.padding(.top, 8).padding(.bottom, 8)
+            // Exactly where the whole sidebar has it, so showing and hiding the rest doesn't move it.
+            rail.padding(.top, 8).padding(.leading, ChromeMetrics.railInset).padding(.bottom, 8)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The Spaces as a column down the left edge, under the traffic-light strip.
@@ -281,8 +282,11 @@ struct SidebarView: View {
                 }
             }
         }
-        .frame(minWidth: 230)
+        .frame(minWidth: Self.columnMinWidth)
     }
+
+    /// The narrowest the column of tabs lays out at (the Spaces column is beside it).
+    static let columnMinWidth: CGFloat = 230
 
     /// The zones, as in Arc: the Favorites grid (capped so the list always has room), then the Space's
     /// Pinned section (tabs and folders) and its Today tabs.

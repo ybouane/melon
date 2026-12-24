@@ -1328,11 +1328,12 @@
 
 /* The Spaces as a column down the sidebar's left edge (Settings ▸ Appearance ▸ Switcher position), under the top strip. */
 .sidebar.rail {
-  padding-left: 46px;
+  padding-left: calc(var(--page-margin, 8px) + 42px);
 }
 .sidebar .sw-rail {
   position: absolute;
-  left: 4px;
+  /* As far from the window's edge as from the page beside it (ChromeMetrics.railInset). */
+  left: var(--page-margin, 8px);
   top: 52px;
   bottom: 8px;
   width: 42px;
@@ -1381,19 +1382,36 @@
 
 /* MARK: The sidebar toggle's middle state: only the Spaces column (MainWindowController.SidebarState.rail) */
 
-.sidebar.rail.rail-only {
-  width: 50px;
-  padding: 0;
+/* The sidebar keeps its layout and only its Spaces stay uncovered, so showing and hiding the rest moves nothing. The
+   left clip of -8px leaves the resize strip, which lies over the sidebar's own edge, alone. */
+.sidebar.rail:not(.floating) {
+  clip-path: inset(0 -8px 0 0);
+  transition:
+    clip-path 250ms ease-in-out,
+    transform 250ms ease-in-out,
+    visibility 0s;
+}
+.sidebar.rail.rail-only:not(.floating) {
+  clip-path: inset(0 calc(var(--sidebar-w, 240px) - var(--page-margin, 8px) - 42px) 0 0);
 }
 .sidebar.rail-only > :not(.sw-rail) {
-  display: none;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s 250ms;
+}
+/* From the Spaces alone to nothing: they are what slides off. */
+.sidebar.hidden.rail.rail-only {
+  transform: translateX(calc(-1 * (var(--page-margin, 8px) + 42px)));
+  transition:
+    transform 250ms ease-in-out,
+    visibility 0s 250ms;
 }
 .shell.collapsed.rail-only {
-  grid-template-columns: 50px 1fr;
+  grid-template-columns: calc(var(--page-margin, 8px) + 42px) 1fr;
 }
 .shell.collapsed.rail-only main {
   grid-column: 2;
-  margin-left: 0;
+  margin-left: var(--page-margin, 8px);
 }
 /* The menu and sidebar buttons (8..70) reach past the column: the toolbar starts after them, as with nothing there. */
 .shell.collapsed.rail-only .titlebar {

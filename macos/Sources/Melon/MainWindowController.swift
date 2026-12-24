@@ -1219,11 +1219,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Wrap the sidebar in a DragHostingView so its TOP strip (the traffic-light / title-bar zone)
         // drags the window and double-click-ZOOMS — the natural place a user double-clicks to maximize.
         let sidebar = NSViewController()
-        sidebar.view = DragHostingView(rootView: makeSidebarRoot())
+        sidebar.view = SidebarSlideView(DragHostingView(rootView: makeSidebarRoot()))
         // Plain item (not `sidebarWithViewController`): the SwiftUI view paints its own opaque
         // Arc-dark background — no system vibrancy (which also wouldn't snapshot for dev capture).
         let sidebarItem = NSSplitViewItem(viewController: sidebar)
-        sidebarItem.minimumThickness = Self.sidebarMinWidth
+        sidebarItem.minimumThickness = sidebarMinWidth
         sidebarItem.maximumThickness = Self.sidebarMaxWidth
         sidebarItem.canCollapse = true
         // High holding priority: the sidebar keeps its width; the content pane absorbs resizes.
@@ -1310,7 +1310,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         rememberSidebarWidth()
         // Then as it was left: shown, only the Spaces column, or hidden.
         if !isPrivate, let state = AppDefaults.store.string(forKey: Self.sidebarStateKey).flatMap(SidebarState.init), state != .shown {
-            setSidebarState(state, persist: false)
+            setSidebarState(state, persist: false, animated: false)
         }
     }
 
@@ -1325,7 +1325,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             forName: NSSplitView.didResizeSubviewsNotification, object: splitVC.splitView, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.sidebarState == .shown, !self.sidebarItem.isCollapsed, !self.htmlFullscreenActive else { return }
+                guard let self, self.sidebarState == .shown, !self.sidebarItem.isCollapsed, !self.htmlFullscreenActive, self.sidebarAnimation == nil else { return }
                 let w = self.sidebarItem.viewController.view.frame.width
                 guard w >= self.sidebarItem.minimumThickness, w <= self.sidebarItem.maximumThickness else { return }
                 self.sidebarWidthSave?.cancel()
@@ -2313,6 +2313,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard !htmlFullscreenActive else { return }
         htmlFullscreenActive = true
         htmlFullscreenTab = browser.activeTabId
+        finishSidebarAnimation()
         htmlFullscreenSidebarWasCollapsed = sidebarItem?.isCollapsed ?? false
         sidebarItem?.animator().isCollapsed = true
         hideFloatingSidebar()
@@ -2447,11 +2448,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var floatOverlay: NSView?
     /// The width the floating sidebar is shown at: the docked sidebar's, as it was when hidden or as dragged since.
     private var floatWidth: CGFloat = 240
+    private var floatHost: NSView?
+    private var floatAnimation: Timer?
     private var edgeReveal: NSView?
+    /// The docked sidebar is sliding between two of its states.
+    private var sidebarAnimation: Timer?
+    private var sidebarAnimationEnd: (() -> Void)?
+    private var sidebarSlide: SidebarSlideView? { sidebarItem?.viewController.view as? SidebarSlideView }
     private var showSidebarBtn: NSHostingView<ShowSidebarButton>?
     /// Whether this window is (or is going) full screen, for the sidebar's toggle placement.
     let chromeState = WindowChromeState()
-    private static let sidebarMinWidth: CGFloat = 210
+    /// The tabs' column, plus the Spaces column when it is beside it.
+    private var sidebarMinWidth: CGFloat { SidebarView.columnMinWidth + (railAvailable ? ChromeMetrics.railWidth : 0) }
     private static let sidebarMaxWidth: CGFloat = 320
     static let sidebarStateKey = "melon.sidebarState"
 
@@ -2514,64 +2522,70 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func showSidebarPinned() { setSidebarState(.shown) }
 
     /// `persist`: remember it for the next launch and new windows (not for a private window or a one-off blank one).
-    func setSidebarState(_ state: SidebarState, persist: Bool = true) {
+    func setSidebarState(_ state: SidebarState, persist: Bool = true, animated: Bool = true) {
         guard let cv = window?.contentView else { return }
         let state = state == .rail && !railAvailable ? .hidden : state
         let was = sidebarState
-        if was == .shown, state != .shown {
-            let docked = sidebarItem.viewController.view.frame.width
-            if docked >= sidebarItem.minimumThickness, docked <= sidebarItem.maximumThickness { floatWidth = docked }
-        }
+        finishSidebarAnimation()
+        // Where the sidebar's edge is now; pinned from the floating one, it carries on from that one's edge.
+        var from = sidebarItem.isCollapsed ? 0 : sidebarItem.viewController.view.frame.width
+        if was == .shown, from >= sidebarMinWidth, from <= sidebarItem.maximumThickness { floatWidth = from }
+        if state == .shown, let float = floatOverlay { from = float.frame.width }
         sidebarState = state
         if persist, !isPrivate { AppDefaults.store.set(state.rawValue, forKey: Self.sidebarStateKey) }
-        hideFloatingSidebar()
+        hideFloatingSidebar(animated: false)
+        edgeReveal?.removeFromSuperview(); edgeReveal = nil
 
-        switch state {
-        case .shown:
+        if state == .shown {
             removeHiddenSidebarChrome()
             chromeState.railOnly = false
-            sidebarItem.maximumThickness = Self.sidebarMaxWidth
-            sidebarItem.minimumThickness = Self.sidebarMinWidth
-            sidebarItem.canCollapse = true
             placeHiddenSidebarChrome()
-            // The split view opens the column as it was; a width dragged while floating is applied once it is open.
-            let width = floatWidth
-            if sidebarItem.isCollapsed {
-                NSAnimationContext.runAnimationGroup({ _ in sidebarItem.animator().isCollapsed = false }, completionHandler: { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, self.sidebarState == .shown, abs(self.sidebarItem.viewController.view.frame.width - width) > 0.5 else { return }
-                        self.splitVC.splitView.setPosition(width, ofDividerAt: 0)
-                    }
-                })
-            } else if was == .rail {
-                splitVC.splitView.layoutSubtreeIfNeeded()
-                splitVC.splitView.setPosition(width, ofDividerAt: 0)
-            }
-        case .rail:
-            chromeState.railOnly = true
+        }
+        let target: CGFloat = state == .shown ? max(floatWidth, sidebarMinWidth) : state == .rail ? ChromeMetrics.railWidth : 0
+        // Between the whole sidebar and its Spaces the column stays put and the tabs are uncovered or covered; to or
+        // from nothing the sidebar slides past the window's edge.
+        let slidesOut = state == .hidden || was == .hidden
+        let layoutWidth = slidesOut ? max(state == .hidden ? from : target, ChromeMetrics.railWidth) : max(target, from)
+        if !slidesOut { chromeState.railOnly = false }
+        if state == .hidden { chromeState.railOnly = was == .rail }
+        if was == .hidden { chromeState.railOnly = state == .rail }
+
+        let settle: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.sidebarSlide?.hold(nil)
+            self.chromeState.railOnly = state == .rail
+            self.sidebarItem.minimumThickness = NSSplitViewItem.unspecifiedDimension
+            self.sidebarItem.maximumThickness = state == .rail ? ChromeMetrics.railWidth : Self.sidebarMaxWidth
+            self.sidebarItem.minimumThickness = state == .rail ? ChromeMetrics.railWidth : self.sidebarMinWidth
+            self.sidebarItem.canCollapse = state != .rail
+            self.sidebarItem.isCollapsed = state == .hidden
+            if state != .hidden { self.splitVC.splitView.setPosition(target, ofDividerAt: 0) }
+        }
+        if animated, abs(target - from) > 1, window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            sidebarSlide?.hold(layoutWidth, trailing: slidesOut)
+            sidebarItem.minimumThickness = NSSplitViewItem.unspecifiedDimension
+            sidebarItem.maximumThickness = Self.sidebarMaxWidth
             sidebarItem.canCollapse = false
-            sidebarItem.minimumThickness = ChromeMetrics.railWidth
-            sidebarItem.maximumThickness = ChromeMetrics.railWidth
             sidebarItem.isCollapsed = false
-            splitVC.splitView.setPosition(ChromeMetrics.railWidth, ofDividerAt: 0)
-            // SwiftUI drops the full sidebar's own minimum width a turn later.
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.sidebarState == .rail else { return }
-                self.splitVC.splitView.setPosition(ChromeMetrics.railWidth, ofDividerAt: 0)
+            splitVC.splitView.setPosition(from, ofDividerAt: 0)
+            sidebarAnimationEnd = settle
+            sidebarAnimation = Self.animateWidth(from: from, to: target, duration: 0.22) { [weak self] width, t in
+                    guard let self else { return }
+                    self.splitVC.splitView.setPosition(width, ofDividerAt: 0)
+                    if t >= 1 { self.finishSidebarAnimation() }
             }
-        case .hidden:
-            sidebarItem.canCollapse = true
-            sidebarItem.animator().isCollapsed = true
+        } else {
+            settle()
         }
         guard state != .shown else { return }
 
-        if edgeReveal == nil {
-            let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: 6, height: cv.bounds.height))
-            edge.autoresizingMask = [.height]
-            edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
-            cv.addSubview(edge)
-            edgeReveal = edge
-        }
+        // Reaching for the Spaces column, or for the window's edge when nothing is there, brings the sidebar out.
+        let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: state == .rail ? ChromeMetrics.railWidth : 6,
+                                              height: cv.bounds.height - (state == .rail ? Theme.chromeCenterY * 2 : 0)))
+        edge.autoresizingMask = [.height]
+        edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
+        cv.addSubview(edge)
+        edgeReveal = edge
         if showSidebarBtn == nil {
             // The same control the sidebar shows, one gap past the zoom button, on the line the traffic lights sit on.
             let btn = NSHostingView(rootView: ShowSidebarButton(accentHex: lastAccentHex.flatMap { $0 }) { [weak self] in self?.toggleSidebar() })
@@ -2582,6 +2596,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             showSidebarBtn = btn
         }
         placeHiddenSidebarChrome()
+    }
+
+    /// Steps a width frame by frame: AppKit's own animation left a resized view's layers at their old width.
+    private static func animateWidth(from: CGFloat, to: CGFloat, duration: Double,
+                                     step: @escaping @MainActor (CGFloat, Double) -> Void) -> Timer {
+        let began = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                let t = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : min(1, (CACurrentMediaTime() - began) / duration)
+                if t >= 1 { timer.invalidate() }
+                step(from + (to - from) * (t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2), t)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    private func finishSidebarAnimation() {
+        sidebarAnimation?.invalidate(); sidebarAnimation = nil
+        let end = sidebarAnimationEnd
+        sidebarAnimationEnd = nil
+        end?()
     }
 
     private func runSidebarStatesTest(_ dir: String) {
@@ -2625,8 +2661,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The revealed floating sidebar shows its OWN toggle (which pins it), so hide the persistent
         // "Show Sidebar" button while it's open — otherwise two identical buttons appear.
         showSidebarBtn?.isHidden = true
-        let width = floatWidth
-        let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
+        let width = max(floatWidth, sidebarMinWidth)
+        // With the Spaces column showing, the floating sidebar grows out of it: the column stays where it is and the
+        // panel widens to uncover the tabs. With nothing showing it slides in from the window's edge.
+        let grows = sidebarState == .rail
+        let container = FloatHoverView(frame: NSRect(x: grows ? 0 : -width, y: 0,
+                                                     width: grows ? ChromeMetrics.railWidth : width, height: cv.bounds.height))
+        container.assumesInside = grows
         container.autoresizingMask = [.height]
         container.wantsLayer = true
         // The shadow lives on the container; the clip inside it shapes the surface. Only the right corners are
@@ -2648,21 +2689,31 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         container.addSubview(clip)
         // The Space's own surface, as behind the docked sidebar: its flat color and grain, or glass. A see-through
         // window's glass would show the page through, so the float always stays readable over it.
-        let surface = ChromeBackgroundView(frame: clip.bounds)
+        // Grown from the column it is the window's own frame under it, gradient and grain lined up.
+        let surface = ChromeBackgroundView(frame: grows ? cv.bounds : clip.bounds)
         surface.autoresizingMask = [.width, .height]
         surface.blurWithinWindow()
         surface.apply(hex: Theme.look.accentHex, hex2: Theme.look.accent2Hex, background: Theme.look.background, animated: false)
         clip.addSubview(surface)
         let host = NSHostingView(rootView: makeSidebarRoot(floating: true))
-        host.frame = clip.bounds; host.autoresizingMask = [.width, .height]
+        host.sizingOptions = []
+        host.frame = NSRect(x: 0, y: 0, width: width, height: clip.bounds.height); host.autoresizingMask = [.height]
         clip.addSubview(host)
+        floatHost = host
         addFloatResizeHandle(to: container, above: clip)
         container.onExit = { [weak self] in self?.hideFloatingSidebar() }
         cv.addSubview(container, positioned: .above, relativeTo: edgeReveal)
         floatOverlay = container
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18; ctx.allowsImplicitAnimation = true
-            container.animator().setFrameOrigin(NSPoint(x: 0, y: 0))
+        if grows {
+            floatAnimation = Self.animateWidth(from: ChromeMetrics.railWidth, to: width, duration: 0.18) { [weak container] w, _ in
+                guard let container else { return }
+                container.setFrameSize(NSSize(width: w, height: container.frame.height))
+            }
+        } else {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18; ctx.allowsImplicitAnimation = true
+                container.animator().setFrameOrigin(NSPoint(x: 0, y: 0))
+            }
         }
     }
     /// The floating sidebar's right edge drags its width, within the docked sidebar's limits; the width is the one the
@@ -2679,8 +2730,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             container.resizing = true
             let raw = (wanted ?? container.frame.width) + dx
             wanted = raw
-            self.floatWidth = min(max(raw, Self.sidebarMinWidth), Self.sidebarMaxWidth)
+            self.floatWidth = min(max(raw, self.sidebarMinWidth), max(Self.sidebarMaxWidth, self.sidebarMinWidth))
             container.setFrameSize(NSSize(width: self.floatWidth, height: container.frame.height))
+            if let host = self.floatHost { host.setFrameSize(NSSize(width: self.floatWidth, height: host.frame.height)) }
         }
         handle.onDragEnded = { [weak self, weak container] in
             wanted = nil
@@ -2695,15 +2747,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         container.addSubview(handle, positioned: .above, relativeTo: clip)
     }
 
-    private func hideFloatingSidebar() {
+    private func hideFloatingSidebar(animated: Bool = true) {
         // Restore the persistent "Show Sidebar" button (hidden while the float was revealed).
         showSidebarBtn?.isHidden = false
         guard let c = floatOverlay else { return }
         floatOverlay = nil
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.15
-            c.animator().setFrameOrigin(NSPoint(x: -c.frame.width, y: 0))
-        }, completionHandler: { c.removeFromSuperview() })
+        floatHost = nil
+        floatAnimation?.invalidate(); floatAnimation = nil
+        guard animated else { return c.removeFromSuperview() }
+        if sidebarState == .rail {
+            // Back into the column it grew from. A float revealed meanwhile has its own timer.
+            _ = Self.animateWidth(from: c.frame.width, to: ChromeMetrics.railWidth, duration: 0.15) { w, t in
+                c.setFrameSize(NSSize(width: w, height: c.frame.height))
+                if t >= 1 { c.removeFromSuperview() }
+            }
+        } else {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.15
+                c.animator().setFrameOrigin(NSPoint(x: -c.frame.width, y: 0))
+            }, completionHandler: { c.removeFromSuperview() })
+        }
     }
 
     private var lastAccentHex: String??   // double-optional: outer = "have we set it", inner = the value
@@ -2960,7 +3023,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         applyAppearance()
         // The switcher moved off the left edge: there is no column to keep.
         if sidebarState == .rail, !railAvailable { setSidebarState(.hidden) }
+        // The page margin or the switcher's place may have changed, and the sidebar's widths follow them.
+        else if sidebarState == .rail { setSidebarState(.rail, persist: false, animated: false) }
         else if sidebarHidden { placeHiddenSidebarChrome() }
+        else if sidebarAnimation == nil { sidebarItem.minimumThickness = sidebarMinWidth }
     }
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
@@ -3959,16 +4025,50 @@ final class EdgeHoverView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// The docked sidebar's pane. While it slides, the sidebar inside keeps one width and the pane uncovers or covers it, so
+/// nothing is squeezed or re-laid out on the way.
+final class SidebarSlideView: NSView {
+    private let content: NSView
+    private var held: (width: CGFloat, trailing: Bool)?
+
+    init<V: View>(_ content: NSHostingView<V>) {
+        // The split item alone decides how wide the pane may be.
+        content.sizingOptions = []
+        self.content = content
+        super.init(frame: .zero)
+        clipsToBounds = true
+        addSubview(content)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// `width`: what the sidebar lays out at whatever the pane's width, against the trailing edge to slide out with it;
+    /// nil fits the pane again.
+    func hold(_ width: CGFloat?, trailing: Bool = false) {
+        held = width.map { ($0, trailing) }
+        place()
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) { place() }
+    override func layout() { super.layout(); place() }
+    private func place() {
+        let width = held?.width ?? bounds.width
+        content.frame = NSRect(x: held?.trailing == true ? bounds.width - width : 0, y: 0, width: width, height: bounds.height)
+    }
+}
+
 /// The floating sidebar overlay — leaving it slides it back out.
 final class FloatHoverView: NSView {
     var onExit: (() -> Void)?
     /// Its edge is being dragged: the pointer may run past it without sliding it out.
     var resizing = false
+    /// It appeared under the pointer: leaving it counts though it was never entered.
+    var assumesInside = false
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+        if assumesInside { options.insert(.assumeInside) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self))
     }
     override func mouseExited(with event: NSEvent) { if !resizing { onExit?() } }
 }
@@ -4451,4 +4551,5 @@ enum UNUserNotificationCenterShim {
         }
     }
 }
+
 

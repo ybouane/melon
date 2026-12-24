@@ -964,6 +964,7 @@ const PAGE_RADIUS = settings.pageCorners;
           hidden={collapsed && !peek && !railOnly}
           railOnly={railOnly && !peek}
           floating={collapsed && peek}
+          grows={railOnly}
           floatButtons={
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
             <>
