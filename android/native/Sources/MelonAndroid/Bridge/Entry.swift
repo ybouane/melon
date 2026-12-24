@@ -23,6 +23,7 @@ nonisolated struct StartOptions: Decodable {
     for (key, value) in options.env where key.hasPrefix("MELON_") { setenv(key, value, 1) }
     MelonPlatform.socketOpener = { try await HostSocket.open(url: $0, subprotocols: $1, timeout: $2) }
     melon_install_main_loop()
+    DefaultsStore.install()
     MainActor.assumeIsolated {
         PlatformSetup.install()
         AppHost.start(options)

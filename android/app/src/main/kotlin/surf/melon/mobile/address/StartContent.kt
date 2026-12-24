@@ -65,7 +65,8 @@ internal fun StartContent(state: AddressState, hero: MelonHeroField, paused: Boo
         LaunchedEffect(height, state.tabs.size, state.agents.size) { scroll.scrollTo(scroll.maxValue) }
         Column(
             Modifier.fillMaxWidth().verticalScroll(scroll).heightIn(min = height).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } },
-            verticalArrangement = Arrangement.spacedBy(26.dp, Alignment.Bottom),
+            // The tablet's start page has no field under it: its content is centered in the pane.
+            verticalArrangement = Arrangement.spacedBy(26.dp, if (state.padLayout) Alignment.CenterVertically else Alignment.Bottom),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(14.dp))

@@ -267,7 +267,11 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
         )
         Surface(
             Modifier
-                .then(if (pad) Modifier.statusBarsPadding().padding(top = 16.dp, start = 16.dp, end = 16.dp).widthIn(max = 680.dp) else Modifier.statusBarsPadding())
+                // The tablet's command bar floats near the top of the pane (iOS: 56 pt down), and keeps clear of the keyboard.
+                .then(
+                    if (pad) Modifier.statusBarsPadding().imePadding().padding(top = 56.dp, start = 16.dp, end = 16.dp, bottom = 16.dp).widthIn(max = 680.dp)
+                    else Modifier.statusBarsPadding(),
+                )
                 .fillMaxWidth()
                 .offset { IntOffset(0, maxOf(0f, drag.value).roundToInt()) }
                 .pointerInput(Unit) {

@@ -22,6 +22,7 @@ enum AppHost {
         FilesFeature.register()
         GitFeature.register()
         NotesFeature.register()
+        PadFeature.register()
     }
 }
 

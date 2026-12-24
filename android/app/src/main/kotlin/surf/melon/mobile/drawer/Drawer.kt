@@ -263,7 +263,7 @@ private fun UndoToast(app: AppState, closed: UndoState) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(28.dp).background(colors.onSurface.copy(alpha = 0.08f), RoundedCornerShape(8.dp)), Alignment.Center) {
-                SiteIcon(closed.url, 16.dp)
+                SiteIcon(closed.url, 16.dp, network = !closed.isPrivate)
             }
             Column(Modifier.weight(1f)) {
                 Text("Tab Closed", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface)

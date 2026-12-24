@@ -16,6 +16,7 @@ import surf.melon.mobile.browser.BrowserScreen
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.drawer.Drawer
+import surf.melon.mobile.drawer.themeOf
 import surf.melon.mobile.notes.NotesScreen
 import surf.melon.mobile.settings.VaultPrompts
 import surf.melon.mobile.tablet.PadRoot
@@ -29,14 +30,16 @@ fun Root() {
     // Private browsing is dark whatever the system is, unless a page that isn't private is on screen (as on iOS).
     val private = app != null && app.selectedSpaceId == "private" && app.route?.ref?.kind.let { it == null || it == "private" }
     val dark = private || isSystemInDarkTheme()
-    BarIcons(dark)
+    // Tablets in a window wide enough for the sidebar layout (not a narrow split screen).
+    val configuration = LocalConfiguration.current
+    val pad = configuration.smallestScreenWidthDp >= 600 && configuration.screenWidthDp >= 600
+    // On a tablet the bars are over the Space's own surface, which may be dark in a light system or the reverse.
+    BarIcons(if (pad && app != null) !app.themeOf(app.selectedSpaceId).inkIsDark else dark)
     MelonTheme(dark) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (app == null) return@Box
-            // Tablets in a window wide enough for the sidebar layout (not a narrow split screen).
-            val configuration = LocalConfiguration.current
-            if (configuration.smallestScreenWidthDp >= 600 && configuration.screenWidthDp >= 600) PadRoot(app) else PhoneRoot(app)
-            SheetHost(app)
+            if (pad) PadRoot(app) else PhoneRoot(app)
+            SheetHost(app, pad)
             VaultPrompts(app)
             // What a page asks for: its dialogs, a file to upload, a video full screen.
             BrowserOverlays()

@@ -70,7 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import surf.melon.mobile.app.closeSheet
+import surf.melon.mobile.app.LocalDismissSheet
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
@@ -97,6 +97,7 @@ private data class SiteState(
  */
 @Composable
 fun PageOptionsSheet(app: AppState) {
+    val dismiss = LocalDismissSheet.current
     val state = currentPageState(app)
     var siteSettings by remember { mutableStateOf(false) }
     if (state == null) {
@@ -120,7 +121,7 @@ fun PageOptionsSheet(app: AppState) {
                 if (site != null) ZoomRow(state, site)
                 ActionRow(if (state.desktop) Icons.Outlined.Smartphone else Icons.Outlined.DesktopWindows, if (state.desktop) "Request Mobile Site" else "Request Desktop Site") {
                     Melon.send("web.desktop", params("key" to state.key, "on" to !state.desktop))
-                    closeSheet()
+                    dismiss()
                 }
             }
             Group {
@@ -131,12 +132,12 @@ fun PageOptionsSheet(app: AppState) {
         }
         Group {
             ActionRow(Icons.Outlined.Add, "New Tab") {
-                closeSheet()
+                dismiss()
                 Melon.send("app.newTab")
             }
             if (!state.isPrivate) {
                 ActionRow(Icons.Outlined.VisibilityOff, "New Private Tab") {
-                    closeSheet()
+                    dismiss()
                     Melon.send("web.private")
                 }
             }
@@ -146,7 +147,7 @@ fun PageOptionsSheet(app: AppState) {
         Group {
             Row(
                 Modifier.fillMaxWidth().clickable {
-                    closeSheet()
+                    dismiss()
                     state.send("web.closeTab")
                 }.padding(vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -180,6 +181,7 @@ private fun ActionRow(icon: ImageVector, title: String, trailing: @Composable ()
 
 @Composable
 private fun AddressRow(state: PageState) {
+    val dismiss = LocalDismissSheet.current
     var copied by remember(state.url) { mutableStateOf(false) }
     Surface(shape = CircleShape, color = groupColor) {
         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -200,7 +202,7 @@ private fun AddressRow(state: PageState) {
             } else {
                 IconButton(onClick = {
                     state.send("web.reload")
-                    closeSheet()
+                    dismiss()
                 }) { Icon(Icons.Outlined.Refresh, "Reload") }
             }
         }
@@ -209,6 +211,7 @@ private fun AddressRow(state: PageState) {
 
 @Composable
 private fun Tiles(state: PageState) {
+    val dismiss = LocalDismissSheet.current
     val context = LocalContext.current
     val view = LocalView.current
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -223,7 +226,7 @@ private fun Tiles(state: PageState) {
             }
         }
         tile(Icons.Outlined.FindInPage, "Find on Page") {
-            closeSheet()
+            dismiss()
             FindBar.open(state.key)
         }
         tile(Icons.Outlined.Description, "Reader") { Melon.send("app.sheet", params("kind" to "reader")) }

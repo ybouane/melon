@@ -101,32 +101,36 @@ data class PageState(
     fun send(name: String) = Melon.send(name, params("key" to key))
 }
 
-/** A web tab, full screen, under the floating bottom toolbar (iOS's BrowserScreen). */
+/**
+ * A web tab, full screen, under the floating bottom toolbar (iOS's BrowserScreen). [primary] is false for the pane of a
+ * tablet's split view that isn't focused: it has no back gesture, download toast or prompt of its own.
+ */
 @Composable
-fun BrowserScreen(app: AppState, route: RouteState) {
+fun BrowserScreen(app: AppState, route: RouteState, primary: Boolean = true) {
     val ref = route.ref ?: return
     val tab = params("kind" to ref.kind, "id" to ref.id)
     LaunchedEffect(ref) { Melon.send("web.show", tab) }
-    val state = Melon.topic<PageState>("web.page", tab)
+    // Null once the tab is gone (a new window that turned out to be a download closes itself).
+    val state = Melon.topic<PageState?>("web.page", tab)
     val isPrivate = ref.kind == "private"
     MelonTheme(dark = isPrivate || isSystemInDarkTheme()) {
         // A Surface, not a Box: it also sets the text colour, which is black by default even in dark mode.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            if (state != null) BrowserContent(app, state)
+            if (state != null) BrowserContent(app, state, primary)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BrowserContent(app: AppState, state: PageState) {
+private fun BrowserContent(app: AppState, state: PageState, primary: Boolean) {
     val finding = FindBar.key == state.key
     val keyboard = WindowInsets.isImeVisible
     // The address panel and sheets bring their own keyboards; the page under them keeps its size.
     val follows = !app.addressActive && app.sheet == null && !app.drawer
 
     // Under the drawer, a sheet or the address panel, back is theirs (their handlers come later, so they win).
-    BackHandler(enabled = state.canGoBack || state.hasOpener) { state.send("web.back") }
+    BackHandler(enabled = primary && (state.canGoBack || state.hasOpener)) { state.send("web.back") }
     DisposableEffect(state.key) { onDispose { if (FindBar.key == state.key) FindBar.close() } }
 
     Box(Modifier.fillMaxSize().statusBarsPadding().then(if (follows) Modifier.imePadding() else Modifier).navigationBarsPadding()) {
@@ -146,14 +150,14 @@ private fun BrowserContent(app: AppState, state: PageState) {
 
         val toolbar = !state.collapsed && !state.padLayout && !finding && !(keyboard && follows)
         Column(Modifier.align(Alignment.BottomCenter)) {
-            DownloadToast()
+            if (primary) DownloadToast()
             AnimatedVisibility(toolbar, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                 BottomToolbar(state)
             }
             if (finding) FindOnPageBar()
         }
     }
-    DownloadPrompt()
+    if (primary) DownloadPrompt()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

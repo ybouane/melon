@@ -82,6 +82,7 @@ import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tablet.wheelStopsAtTheTop
 import surf.melon.mobile.ui.MelonTheme
 import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.faint
@@ -356,7 +357,7 @@ private fun LocalRow(page: PageState, tab: CardState, theme: ThemeState) {
                 onLongClick = { haptic("tap"); menu = true },
                 onClick = { Melon.send("drawer.open", params("kind" to kind, "id" to tab.id)) },
             ),
-            leading = { SiteIcon(tab.url, 18.dp, LocalMuted.current) },
+            leading = { SiteIcon(tab.url, 18.dp, LocalMuted.current, network = kind != "private") },
             trailing = { CloseButton(::close) },
         )
         DropdownMenu(menu, { menu = false }) { PhoneTabMenu(tab, kind, page.moveTargets, { menu = false }, ::close) }
@@ -425,7 +426,7 @@ private fun SyncedPage(page: PageState, theme: ThemeState, sidebar: Boolean) {
             modifier = Modifier.fillMaxSize(),
         ) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = if (sidebar) 10.dp else 16.dp).padding(bottom = 24.dp),
+                Modifier.fillMaxSize().wheelStopsAtTheTop().verticalScroll(scroll).padding(horizontal = if (sidebar) 10.dp else 16.dp).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(if (sidebar) 10.dp else 18.dp),
             ) {
                 if (sidebar) SidebarHeader(page) else SpaceHeader(page, Modifier.padding(top = 22.dp))

@@ -77,7 +77,7 @@ import surf.melon.mobile.core.params
 internal fun currentPageState(app: AppState): PageState? {
     val route = app.route?.takeIf { it.kind == "web" } ?: return null
     val ref = route.ref ?: return null
-    return Melon.topic<PageState>("web.page", params("kind" to ref.kind, "id" to ref.id))
+    return Melon.topic<PageState?>("web.page", params("kind" to ref.kind, "id" to ref.id))
 }
 
 private class Loaded(val article: Article?)

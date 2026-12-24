@@ -12,11 +12,13 @@ val melonVersion = Regex("MARKETING_VERSION = (\\d+)\\.(\\d+)\\.(\\d+)")
 // Melon Cloud, configured as the iPhone app is: the address from ios/Cloud.xcconfig, and this build's key from the
 // environment or a Gradle property (never committed). For tests, MELON_ANDROID_CLOUD_URL (or -PmelonCloudUrl) bakes
 // in another address, and a debug build also takes MELON_CLOUD_URL at launch.
-val cloudUrl = providers.environmentVariable("MELON_ANDROID_CLOUD_URL")
-    .orElse(providers.gradleProperty("melonCloudUrl"))
+val namedCloudUrl = providers.gradleProperty("melonCloudUrl")
     .orElse(Regex("MELON_CLOUD_URL = (\\S+)").find(rootDir.resolve("../ios/Cloud.xcconfig").readText())!!
         .groupValues[1].replace("$()", ""))
-    .get()
+val cloudUrl = providers.environmentVariable("MELON_ANDROID_CLOUD_URL").orElse(namedCloudUrl).get()
+// A release build takes the environment's address only if it is https: a test address left in a shell never ships.
+val releaseCloudUrl = providers.environmentVariable("MELON_ANDROID_CLOUD_URL")
+    .filter { it.startsWith("https://") }.orElse(namedCloudUrl).get()
 val cloudBuildKey = providers.environmentVariable("MELON_ANDROID_CLOUD_BUILD_KEY")
     .orElse(providers.gradleProperty("melonCloudBuildKey")).orElse("").get()
 // The upload key, if this machine has it: android/keystore.properties (never committed; see docs/ANDROID-RELEASE.md).
@@ -27,6 +29,7 @@ val uploadKey = rootDir.resolve("keystore.properties").takeIf { it.exists() }?.l
 android {
     namespace = "surf.melon.mobile"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "30.0.16248370"   // strips the Swift libraries and keeps their symbols for crash reports
     defaultConfig {
         applicationId = "surf.melon.mobile"
         minSdk = 28
@@ -50,8 +53,10 @@ android {
     }
     buildTypes {
         release {
+            buildConfigField("String", "CLOUD_URL", "\"$releaseCloudUrl\"")
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Without the upload key a release build is signed for testing only; the store refuses it.
             signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")

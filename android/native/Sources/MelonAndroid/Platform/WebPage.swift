@@ -340,16 +340,26 @@ final class WebPage {
         return Verdict(action: "load", desktop: SiteSettings.shared.desktop(for: url), viewport: Self.viewportScript(for: url))
     }
 
+    /// The address of a window the page opens: true for one that may be a tab (and so a synced record). Another app's
+    /// link goes where a tapped one would; the rest (`data:`, `blob:`, `javascript:`, files) goes nowhere.
+    func opensTab(_ url: URL) -> Bool {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "http" || scheme == "https" || url.absoluteString == "about:blank" { return true }
+        if !["about", "data", "blob", "file", "content", "javascript"].contains(scheme) { openInAnotherApp(url, scheme: scheme) }
+        return false
+    }
+
     /// Only a tapped mail, phone or message link goes without a question. A page never reaches Melon's own links.
     private func openInAnotherApp(_ url: URL, scheme: String) {
         let rule = ExternalLink.action(scheme: scheme, tapped: true)
         guard rule != .ignore else { return }
-        if rule == .open { Bridge.host("web.openExternal", ["url": url.absoluteString]); return }
+        let link = ["url": url.absoluteString, "key": key]
+        if rule == .open { Bridge.host("web.openExternal", link); return }
         guard !askingToOpenApp else { return }
         askingToOpenApp = true
         Task {
             let prompt = SitePrompt.openInAnotherApp(scheme: scheme == "intent" ? "app" : scheme, host: self.url?.host() ?? "")
-            if await PageDialogs.choose(prompt) != nil { Bridge.host("web.openExternal", ["url": url.absoluteString]) }
+            if await PageDialogs.choose(prompt) != nil { Bridge.host("web.openExternal", link) }
             askingToOpenApp = false
         }
     }

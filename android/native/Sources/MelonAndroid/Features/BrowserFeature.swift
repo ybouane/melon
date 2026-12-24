@@ -240,8 +240,12 @@ enum BrowserPageFeature {
         }
 
         // New windows, downloads, permissions.
+        // An app link that opened no app: its web address, in the page that asked.
+        Bridge.action("web.fallback") { (p: History) in
+            if let url = URL(string: p.url) { page(p.key)?.load(url) }
+        }
         Bridge.action("web.openWindow") { (p: Opened) in
-            guard let page = page(p.key), let url = URL(string: p.url) else { return }
+            guard let page = page(p.key), let url = URL(string: p.url), page.opensTab(url) else { return }
             page.host?.page(page, openInNewTab: url)
             if let opened = model.currentRef, opened != page.ref { model.livePage(opened)?.opener = page.ref }
         }

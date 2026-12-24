@@ -3,6 +3,7 @@ package surf.melon.mobile.drawer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -154,9 +156,18 @@ fun Modifier.holdAndDrag(
 ): Modifier = pointerInput(state, entry) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-        haptic("tap")
-        onHold()
+        // A mouse drags a row as soon as it moves; a finger holds first (its hold is also the row's menu).
+        val mouse = down.type == PointerType.Mouse
+        val held = if (mouse) {
+            if (entry == null) return@awaitEachGesture
+            awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() } ?: return@awaitEachGesture
+        } else {
+            awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+        }
+        if (!mouse) {
+            haptic("tap")
+            onHold()
+        }
         var lifted = false
         var finished = false
         try {
@@ -169,10 +180,10 @@ fun Modifier.holdAndDrag(
                     break
                 }
                 val coords = entry?.inner?.takeIf { it.isAttached } ?: continue
-                if (!lifted && (change.position - held.position).getDistance() > viewConfiguration.touchSlop) {
+                if (!lifted && (mouse || (change.position - held.position).getDistance() > viewConfiguration.touchSlop)) {
                     lifted = true
                     onLift()
-                    state.begin(entry, coords.localToWindow(held.position))
+                    state.begin(entry, coords.localToWindow(if (mouse) down.position else held.position))
                 }
                 if (lifted) state.move(coords.localToWindow(change.position))
             }

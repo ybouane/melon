@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -86,7 +87,7 @@ fun installBrowserHost(context: Context) {
         )
     }
 
-    Host.on("web.openExternal") { p -> p.str("url")?.let(::openExternal) }
+    Host.on("web.openExternal") { p -> p.str("url")?.let { openExternal(context, it, p.str("key").orEmpty()) } }
     Host.on("web.openAppSettings") {
         start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
     }
@@ -108,6 +109,8 @@ fun installBrowserHost(context: Context) {
 
     Host.onSync("asset.text") { name -> context.assets.open(String(name)).use { it.readBytes() } }
     Host.onSync("favicon.normalize", ::normalizeIcon)
+    // Icons are asked for as the pages are: many sites refuse an HTTP library's own name.
+    Host.onSync("web.userAgent") { chromeUserAgent().toByteArray() }
 
     Host.on("download.start", Downloads::start)
     Host.on("download.stop") { p -> p.str("id")?.let(Downloads::stop) }
@@ -131,22 +134,46 @@ private fun start(intent: Intent): Boolean {
     }
 }
 
-/** `mailto:`, `tel:`, app links: handed to the app that takes them. */
-private fun openExternal(url: String) {
-    if (!url.startsWith("intent:")) {
-        start(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+/** What a page never hands to another app: Melon's own links (pairing is one of them) and local files. */
+private val OWN_SCHEMES = setOf("melon", "melon-pair", "file", "content")
+private val WEB_SCHEMES = setOf("http", "https")
+
+/** `mailto:`, `tel:`, app links: handed to the app that takes them. `key` is the page that asked. */
+private fun openExternal(context: Context, url: String, key: String) {
+    if (!url.startsWith("intent:", ignoreCase = true)) {
+        val uri = Uri.parse(url)
+        if (uri.scheme?.lowercase() !in OWN_SCHEMES) start(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
         return
     }
     val intent = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return
+    val scheme = intent.data?.scheme?.lowercase()
+    if (scheme in OWN_SCHEMES) return
     val fallback = intent.getStringExtra("browser_fallback_url")
     // A page only gets what a link in a browser may reach: activities that offer themselves to browsers.
     intent.addCategory(Intent.CATEGORY_BROWSABLE)
     intent.component = null
     intent.selector = null
     intent.flags = 0
-    if (!start(intent) && fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
-        Melon.send("app.openURL", params("url" to fallback))
+    if (intent.`package` == context.packageName) return
+    if (startElsewhere(context, intent, scheme in WEB_SCHEMES)) return
+    // No app for it: its web address, in the page that asked (never a new tab, which would leave a private tab or Space).
+    val address = listOfNotNull(fallback, intent.dataString.takeIf { intent.`package` == null })
+        .firstOrNull { Uri.parse(it).scheme?.lowercase() in WEB_SCHEMES } ?: return
+    Melon.send("web.fallback", params("key" to key, "url" to address))
+}
+
+/** Starts a page's intent, unless it would only come back to Melon (or another browser), which is no app link. */
+private fun startElsewhere(context: Context, intent: Intent, web: Boolean): Boolean {
+    if (web && intent.`package` == null) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_REQUIRE_NON_BROWSER)
+        } else {
+            val target = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+            // "android" is the system's chooser, which would offer Melon among the browsers.
+            if (target == null || target == context.packageName || target == "android") return false
+        }
     }
+    return start(intent)
 }
 
 private fun notificationsOn(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()

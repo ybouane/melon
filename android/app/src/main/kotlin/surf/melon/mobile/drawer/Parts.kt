@@ -42,10 +42,10 @@ import androidx.compose.ui.unit.sp
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.ui.symbolIcon
 
-/** A site's icon; a globe until there is one. */
+/** A site's icon; a globe until there is one. `network` is off for private tabs: only an icon already kept is shown. */
 @Composable
-fun SiteIcon(url: String?, size: Dp = 18.dp, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    surf.melon.mobile.browser.Favicon(url, size, tint)
+fun SiteIcon(url: String?, size: Dp = 18.dp, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant, network: Boolean = true) {
+    surf.melon.mobile.browser.Favicon(url, size, tint, network)
 }
 
 /** A tab's leading glyph: the site's icon, or the tool's symbol; an agent tab carries its session's badge. */

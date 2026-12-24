@@ -34,6 +34,7 @@ import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tablet.LinkMenu
 
 @Serializable private data class Judgement(val kind: String, val back: Boolean = false)
 
@@ -80,6 +81,7 @@ class PageContainer(context: Context, private val page: Page) : FrameLayout(cont
 
     init {
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        LinkMenu.attach(page)
     }
 
     private val reduceMotion: Boolean

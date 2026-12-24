@@ -411,7 +411,12 @@ enum AgentFeature {
             return Picture(data: await m.images.load(ref, cwd: m.thread?.cwd)?.base64EncodedString())
         }
         Bridge.query("agent.link") { (p: Link) -> LinkTarget in
-            guard let target = AgentFileLink.target(p.url) else { return LinkTarget(fallbacks: [], web: p.url) }
+            let scheme = URL(string: p.url)?.scheme?.lowercased() ?? ""
+            // Melon's own links (pairing with a computer is one) are never followed from what an agent wrote.
+            if ExternalLink.action(scheme: scheme, tapped: true) == .ignore { return LinkTarget(fallbacks: []) }
+            guard let target = AgentFileLink.target(p.url) else {
+                return LinkTarget(fallbacks: [], web: ["http", "https", "mailto", "tel", "sms"].contains(scheme) ? p.url : nil)
+            }
             // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.
             let resolved = AgentFileLink.resolve(target.path, cwd: model(p.tabId)?.thread?.cwd)
             return LinkTarget(path: resolved, fallbacks: resolved == target.path ? [] : [target.path])

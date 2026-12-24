@@ -120,6 +120,9 @@ object WebPages {
     fun profileName(profile: String): String? = if (profile == "default" || !profilesSupported) null else profile
 }
 
+/** Chrome's user agent: WebView's own says it is embedded, which many sites answer with a refused sign-in. */
+fun chromeUserAgent(): String = WebSettings.getDefaultUserAgent(Host.context).replace("; wv", "").replace("Version/4.0 ", "")
+
 /** The scripts every frame of every page starts with: permissions and the back/forward swipe's report (iOS's own files). */
 private val documentStart: String by lazy {
     fun script(name: String) = Host.context.assets.open("page-scripts/$name.js").bufferedReader().use { it.readText() }
@@ -270,10 +273,9 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
 
     // MARK: Loading
 
-    /** Chrome's user agent: WebView's own says it is embedded, which many sites answer with a refused sign-in. */
     private fun userAgent(desktop: Boolean): String {
+        if (!desktop) return chromeUserAgent()
         val base = WebSettings.getDefaultUserAgent(Host.context)
-        if (!desktop) return base.replace("; wv", "").replace("Version/4.0 ", "")
         val chrome = Regex("Chrome/[0-9.]+").find(base)?.value ?: "Chrome/140.0.0.0"
         return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
     }
@@ -531,13 +533,14 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
-            val kinds = request.resources.mapNotNull {
+            val asked = request.resources.mapNotNull {
                 when (it) {
-                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> "camera"
-                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> "microphone"
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> it to "camera"
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> it to "microphone"
                     else -> null
                 }
             }
+            val kinds = asked.map { it.second }
             // Protected video plays as it does everywhere else; anything Melon has no question for is refused.
             val protectedMedia = request.resources.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
             if (kinds.isEmpty()) {
@@ -548,7 +551,7 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
                 val allowed = runCatching {
                     Melon.call<Boolean>("web.permission", params("key" to key, "kinds" to kinds, "origin" to originOf(request.origin)))
                 }.getOrDefault(false)
-                runCatching { if (allowed) request.grant(request.resources) else request.deny() }
+                runCatching { if (allowed) request.grant(asked.map { it.first }.toTypedArray()) else request.deny() }
             }
         }
 

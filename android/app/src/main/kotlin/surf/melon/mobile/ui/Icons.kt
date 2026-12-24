@@ -58,5 +58,6 @@ fun symbolIcon(name: String?): ImageVector? = when (name?.removeSuffix(".fill"))
     "doc.on.clipboard" -> Icons.Outlined.ContentPaste
     "iphone" -> Icons.Outlined.Smartphone
     "ipad" -> Icons.Outlined.TabletAndroid
+    "rectangle.dashed" -> Icons.Outlined.CropFree
     else -> null
 }

@@ -3,6 +3,10 @@ package surf.melon.mobile
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.MotionEvent
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
@@ -14,6 +18,9 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.Native
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tablet.AppKeys
+import surf.melon.mobile.tablet.SecondaryClick
+import surf.melon.mobile.tablet.isTabletDevice
 import surf.melon.mobile.ui.MelonTheme
 
 /** The one activity. FragmentActivity because the biometric prompt needs one. */
@@ -40,13 +47,28 @@ class MainActivity : FragmentActivity() {
         Native.start(
             params(
                 "filesDir" to filesDir.absolutePath, "cacheDir" to cacheDir.absolutePath, "env" to env,
-                "tablet" to (resources.configuration.smallestScreenWidthDp >= 600), "dark" to dark(resources.configuration),
+                "tablet" to isTabletDevice(this), "dark" to dark(resources.configuration),
             ).toString(),
         )
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = Melon.send("app.foreground")
             override fun onStop(owner: LifecycleOwner) = Melon.send("app.background")
         })
+    }
+
+    // A hardware keyboard's shortcuts, and a mouse's secondary click opening menus (tablet/Input.kt).
+
+    private val secondaryClick = SecondaryClick { super.dispatchTouchEvent(it) }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = secondaryClick.dispatch(event, window.decorView)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        secondaryClick.takes(event) || super.dispatchGenericMotionEvent(event)
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = AppKeys.dispatch(event) || super.dispatchKeyEvent(event)
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        data.add(AppKeys.group())
     }
 
     private fun dark(config: Configuration) = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES

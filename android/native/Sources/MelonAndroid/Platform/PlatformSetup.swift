@@ -63,6 +63,8 @@ enum HostHTTP {
         var status: Int
         var headers: [String: String]
         var body: String
+        /// Where it was answered from, after redirects.
+        var url: String?
     }
 
     static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -75,7 +77,7 @@ enum HostHTTP {
         } catch {
             throw URLError(.cannotConnectToHost)
         }
-        guard let http = HTTPURLResponse(url: url, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: response.headers)
+        guard let http = HTTPURLResponse(url: response.url.flatMap(URL.init(string:)) ?? url, statusCode: response.status, httpVersion: "HTTP/1.1", headerFields: response.headers)
         else { throw URLError(.badServerResponse) }
         return (Data(base64Encoded: response.body) ?? Data(), http)
     }

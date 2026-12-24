@@ -39,5 +39,5 @@ while [ ${#queue[@]} -gt 0 ]; do
     done
   done
 done
-"$TOOLS/llvm-strip" --strip-unneeded "$OUT"/*.so
+# Not stripped here: Gradle strips what goes into the app and keeps the symbols for the store's crash reports.
 du -sh "$OUT"; ls -lS "$OUT" | awk 'NR>1 {printf "  %6.1f MB  %s\n", $5/1048576, $NF}' | head -8

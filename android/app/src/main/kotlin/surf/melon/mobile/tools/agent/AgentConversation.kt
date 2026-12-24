@@ -81,8 +81,8 @@ fun ConversationScreen(tabId: String, runId: String, status: StatusState?, demoS
             Host.scope.launch {
                 val target = runCatching { Melon.call<LinkTarget>("agent.link", params("tabId" to tabId, "url" to url)) }.getOrNull() ?: return@launch
                 val web = target.web
-                if (web != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web))) }
-                else file = target
+                if (web != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                else if (target.path != null) file = target
             }
             Unit
         }

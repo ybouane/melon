@@ -384,7 +384,7 @@ private fun TabCard(tab: CardState, page: PageState, theme: ThemeState, height: 
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
                 Box(Modifier.size(30.dp).background(colors.onSurface.copy(alpha = 0.07f), RoundedCornerShape(8.dp)), Alignment.Center) {
-                    SiteIcon(tab.url, 18.dp)
+                    SiteIcon(tab.url, 18.dp, network = !isPrivate)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(tab.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface)
@@ -400,14 +400,14 @@ private fun TabCard(tab: CardState, page: PageState, theme: ThemeState, height: 
                 ) { Icon(Icons.Outlined.Close, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant) }
             }
             HorizontalDivider(color = colors.outlineVariant)
-            Preview(tab, theme, Modifier.fillMaxWidth().weight(1f))
+            Preview(tab, theme, isPrivate, Modifier.fillMaxWidth().weight(1f))
         }
         DropdownMenu(menu, { menu = false }) { PhoneTabMenu(tab, page.kind, page.moveTargets, { menu = false }, close) }
     }
 }
 
 @Composable
-private fun Preview(tab: CardState, theme: ThemeState, modifier: Modifier) {
+private fun Preview(tab: CardState, theme: ThemeState, isPrivate: Boolean, modifier: Modifier) {
     val data = Melon.topic<String?>("drawer.snapshot", params("id" to tab.id))
     val image = remember(data) { decode(data) }
     val accent = theme.accentColor
@@ -420,7 +420,7 @@ private fun Preview(tab: CardState, theme: ThemeState, modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f), RoundedCornerShape(22.dp)).padding(16.dp)) {
-                SiteIcon(tab.url, 44.dp)
+                SiteIcon(tab.url, 44.dp, network = !isPrivate)
             }
             Text(tab.address, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

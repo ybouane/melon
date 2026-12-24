@@ -17,12 +17,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import surf.melon.mobile.tablet.LinkMenu
 
 /** What a page puts over the whole app: its dialogs, the choice of a file to upload, and a full-screen video. */
 @Composable
 fun BrowserOverlays() {
     PageDialogHost()
     UploadMenu()
+    LinkMenu.Host()
     FullScreenVideo()
 }
 

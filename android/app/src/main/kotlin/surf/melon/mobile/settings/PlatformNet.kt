@@ -53,7 +53,7 @@ internal fun installHttp() {
                 val headers = r.headers.names().associate { name ->
                     name.split('-').joinToString("-") { it.lowercase().replaceFirstChar(Char::uppercase) } to r.header(name).orEmpty()
                 }
-                params("status" to r.code, "headers" to headers, "body" to Base64.encodeToString(r.body.bytes(), Base64.NO_WRAP))
+                params("status" to r.code, "headers" to headers, "body" to Base64.encodeToString(r.body.bytes(), Base64.NO_WRAP), "url" to r.request.url.toString())
             }
         }
     }

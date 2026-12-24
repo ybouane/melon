@@ -40,6 +40,7 @@ import surf.melon.mobile.tools.files.FilesTool
 import surf.melon.mobile.tools.git.GitTool
 import surf.melon.mobile.tools.terminal.TerminalTool
 import surf.melon.mobile.notes.NotesScreen
+import surf.melon.mobile.tablet.LocalPadLayout
 import surf.melon.mobile.ui.StateView
 
 @Serializable
@@ -90,6 +91,8 @@ fun ToolScreen(app: AppState, route: RouteState) {
 /** The Spaces button every tool's bar carries: one tap opens the drawer, two a new tab on this device. */
 @Composable
 fun SpacesButton() {
+    // On a tablet the sidebar is the Spaces list, and the toolbar has its button while it is away.
+    if (LocalPadLayout.current) return
     Box(
         Modifier.padding(horizontal = 4.dp).size(44.dp).clip(CircleShape)
             .combinedClickable(onDoubleClick = { Melon.send("app.quickTab") }, onClick = { Melon.send("app.drawer", params("on" to true)) })

@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
@@ -132,7 +133,19 @@ fun SpaceSwitcher(state: SwitcherState, theme: ThemeState, modifier: Modifier = 
             }
         }
     }
-    Box(modifier.fillMaxWidth().onSizeChanged { width = it.width }.then(gestures)) {
+    // A mouse wheel scrolls the tablet's row of icons sideways.
+    val wheel = if (!sidebar) Modifier else Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type != PointerEventType.Scroll) continue
+                val change = event.changes.first()
+                scroll.dispatchRawDelta(change.scrollDelta.y * 48.dp.toPx())
+                change.consume()
+            }
+        }
+    }
+    Box(modifier.fillMaxWidth().onSizeChanged { width = it.width }.then(gestures).then(wheel)) {
         Row(
             Modifier.fillMaxWidth().horizontalScroll(scroll, enabled = sidebar)
                 .padding(horizontal = if (sidebar) 10.dp else 16.dp, vertical = if (sidebar) 6.dp else 8.dp),

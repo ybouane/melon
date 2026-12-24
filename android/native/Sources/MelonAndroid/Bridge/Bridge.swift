@@ -64,6 +64,12 @@ enum Bridge {
         immediates[name] = { try encoder.encode(run(try decode($0))) }
     }
 
+    /// Like `immediate`, answering bytes as they are (a terminal frame).
+    static func immediateBytes<P: Decodable>(_ name: String, _ run: @escaping @MainActor (P) -> Data) {
+        precondition(immediates[name] == nil, "Bridge: \(name) registered twice")
+        immediates[name] = { run(try decode($0)) }
+    }
+
     static func answer(_ name: String, _ payload: Data) -> Data? {
         do { return try immediates[name]?(payload) } catch {
             emit(MELON_EVENT_ERROR, name: name, Data(error.localizedDescription.utf8))

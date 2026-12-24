@@ -127,7 +127,7 @@ enum AppFeature {
         let model = { AppHost.model! }
         Bridge.topic("app") { state() }
         Bridge.action("app.system") { (p: Flag) in AppHost.system.dark = p.on }
-        Bridge.action("app.background") { model().didEnterBackground() }
+        Bridge.action("app.background") { model().didEnterBackground(); DefaultsStore.save() }
         Bridge.action("app.foreground") { model().didBecomeActive() }
         Bridge.action("app.openURL") { (p: Link) in if let url = URL(string: p.url) { model().handle(url: url) } }
         Bridge.action("app.drawer") { (p: Flag) in if p.on { model().showDrawer() } else { model().isDrawerPresented = false } }
