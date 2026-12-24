@@ -1595,7 +1595,7 @@ const PAGE_RADIUS = settings.pageCorners;
           ref={card}
           host={host}
           asks={asks}
-          useRecoveryKey={() => {
+          onRecoveryKey={() => {
             setSettingsPane("account");
             setShowSettings(true);
           }}

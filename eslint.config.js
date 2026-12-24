@@ -44,4 +44,9 @@ export default tseslint.config(
       "prefer-const": "warn",
     },
   },
+  {
+    // A hook after an early return: React throws when the condition changes, and the page goes blank.
+    files: ["{apps,packages}/**/*.{ts,tsx}"],
+    rules: { "react-hooks/rules-of-hooks": "error" },
+  },
 );

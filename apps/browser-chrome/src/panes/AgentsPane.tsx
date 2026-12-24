@@ -1862,22 +1862,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftModel, draftPlatform, current?.model, current?.adapter, creating, platforms]);
 
-  if (!spaceId)
-    return (
-      <div className="ag">
-        <div className="mln-empty">
-          <div className="mln-empty__icon">
-            <StepGlyph icon="agent" size={20} />
-          </div>
-          <div className="mln-empty__title">Agents need a project</div>
-          <div className="mln-empty__hint">
-            Open this from a Space that has a folder, so the agent knows where to work.
-          </div>
-        </div>
-        <style>{CSS}</style>
-      </div>
-    );
-
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
   // An open session shows its own model and effort (the thread's config, live from the Core), never the new-session ones.
@@ -1996,6 +1980,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     document.addEventListener("visibilitychange", onFront);
     return () => document.removeEventListener("visibilitychange", onFront);
   }, [refreshPlan]);
+  // Below every hook: the Space's folder can be added or removed while this is open.
+  if (!spaceId)
+    return (
+      <div className="ag">
+        <div className="mln-empty">
+          <div className="mln-empty__icon">
+            <StepGlyph icon="agent" size={20} />
+          </div>
+          <div className="mln-empty__title">Agents need a project</div>
+          <div className="mln-empty__hint">
+            Open this from a Space that has a folder, so the agent knows where to work.
+          </div>
+        </div>
+        <style>{CSS}</style>
+      </div>
+    );
+
   // Claude Code compacts with its own /compact; Codex with thread/compact/start. Others can't.
   const canCompact = current?.adapter === "claude" || current?.adapter === "codex";
   const compact = () => {

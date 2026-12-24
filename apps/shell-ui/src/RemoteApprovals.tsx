@@ -335,7 +335,7 @@ export const SshPasswordDialog = forwardRef<HTMLDivElement, { host: Host; reques
 );
 
 /** The stacked cards (ApprovalPanels: 380 wide, 12 from the corner, 10 apart). */
-export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: RemoteAsks; useRecoveryKey(): void }>(function ApprovalStack({ host, asks, useRecoveryKey }, ref) {
+export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: RemoteAsks; onRecoveryKey(): void }>(function ApprovalStack({ host, asks, onRecoveryKey }, ref) {
   const call = (method: string, params: object) => callCore(host, method as never, params, 30_000);
   return (
     <div ref={ref} className="approval-stack">
@@ -359,7 +359,7 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
           words={asks.waiting}
           recover={() => {
             asks.closeWaiting();
-            useRecoveryKey();
+            onRecoveryKey();
           }}
           close={asks.closeWaiting}
         />
