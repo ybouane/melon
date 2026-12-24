@@ -2,14 +2,14 @@
  * Codex holders (docs/AGENT-SESSIONS.md §7.3). While any `codex app-server` (CLI, the Codex app inside ChatGPT.app, an
  * IDE extension, T3, another Melon) has a thread loaded, it holds an exclusive lock on
  * `<CODEX_HOME or ~/.codex>/thread-writer-locks/<threadId>.lock`. Lock files stay behind after release, so a holder
- * is a process that has the file OPEN (lsof on macOS, /proc/*\/fd on Linux) — never probed by taking the lock, which
+ * is a process that has the file OPEN (lsof on macOS, /proc/*\/fd on Linux, the Restart Manager on Windows) — never probed by taking the lock, which
  * would make another client fail with "already has an active writer". Busy vs idle comes from the rollout tail.
  */
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Holder } from "@melon/types";
-import { appOf, lsofHolders, procFdHolders, type Exec, type ProcTable } from "./proc.js";
+import { appOf, lsofHolders, procFdHolders, windowsHolders, type Exec, type ProcTable } from "./proc.js";
 
 export const codexDir = (env: NodeJS.ProcessEnv = process.env): string => env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
 export const codexLockPath = (threadId: string, env: NodeJS.ProcessEnv = process.env): string => join(codexDir(env), "thread-writer-locks", `${threadId}.lock`);
@@ -30,7 +30,12 @@ export async function codexLockHolders(lockPaths: string[], opts: { exec?: Exec;
     real.set(p, p);
   }
   const platform = opts.platform ?? process.platform;
-  const found = platform === "linux" && !opts.exec ? procFdHolders([...real.keys()]) : await lsofHolders([...new Set(real.values())], opts.exec);
+  const found =
+    platform === "win32"
+      ? await windowsHolders([...new Set(real.values())], opts.exec)
+      : platform === "linux" && !opts.exec
+        ? procFdHolders([...real.keys()])
+        : await lsofHolders([...new Set(real.values())], opts.exec);
   for (const [name, pids] of found) {
     const p = real.get(name) ?? name;
     out.set(p, [...new Set([...(out.get(p) ?? []), ...pids])]);

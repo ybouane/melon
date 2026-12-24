@@ -25,38 +25,38 @@ export async function sessionAvailability(
   const out = new Map<string, NonNullable<NativeSessionInfo["availability"]>>();
   if (!sessions.length) return out;
   const env = o.env ?? process.env;
+  const own = o.ownPids ?? new Set<number>();
+  const corePid = o.corePid ?? process.pid;
+  const ids = new Set(sessions.filter((s) => s.provider === "claude").map((s) => s.sessionId));
+  const files = ids.size ? (readClaudeSessions(env) ?? []).filter((f) => ids.has(f.sessionId)) : [];
+  const codex = sessions.filter((s) => s.provider === "codex");
+  const locks = codex.length
+    ? await codexLockHolders(
+        codex.map((s) => codexLockPath(s.sessionId, env)),
+        { ...(o.exec ? { exec: o.exec } : {}), ...(o.platform ? { platform: o.platform } : {}) },
+      ).catch(() => new Map<string, number[]>())
+    : new Map<string, number[]>();
+  if (!files.length && !locks.size) return out;
   let procs: ProcTable;
   try {
-    procs = await listProcesses(o.exec ?? realExec);
+    procs = await listProcesses(o.exec ?? realExec, o.platform);
   } catch {
     return out;
   }
-  const own = o.ownPids ?? new Set<number>();
-  const corePid = o.corePid ?? process.pid;
-  if (sessions.some((s) => s.provider === "claude")) {
-    const files = readClaudeSessions(env);
-    if (files) {
-      const held = claudeHolders(files, procs, own, corePid);
-      for (const s of sessions) {
-        if (s.provider !== "claude") continue;
-        const h = held.get(s.sessionId);
-        if (h) out.set(`claude:${s.sessionId}`, { state: h.busy ? "running_external" : "open_external", label: h.holder.label });
-      }
+  if (files.length) {
+    const held = claudeHolders(files, procs, own, corePid);
+    for (const s of sessions) {
+      if (s.provider !== "claude") continue;
+      const h = held.get(s.sessionId);
+      if (h) out.set(`claude:${s.sessionId}`, { state: h.busy ? "running_external" : "open_external", label: h.holder.label });
     }
   }
-  const codex = sessions.filter((s) => s.provider === "codex");
-  if (codex.length) {
-    const locks = await codexLockHolders(
-      codex.map((s) => codexLockPath(s.sessionId, env)),
-      { ...(o.exec ? { exec: o.exec } : {}), ...(o.platform ? { platform: o.platform } : {}) },
-    ).catch(() => new Map<string, number[]>());
-    for (const s of codex) {
-      const pids = locks.get(codexLockPath(s.sessionId, env));
-      if (!pids?.length) continue;
-      const busy = s.path ? codexRolloutBusy(s.path) : false;
-      const h = codexHolder(pids, procs, own, busy, corePid);
-      if (h) out.set(`codex:${s.sessionId}`, { state: busy ? "running_external" : "open_external", label: h.label });
-    }
+  for (const s of codex) {
+    const pids = locks.get(codexLockPath(s.sessionId, env));
+    if (!pids?.length) continue;
+    const busy = s.path ? codexRolloutBusy(s.path) : false;
+    const h = codexHolder(pids, procs, own, busy, corePid);
+    if (h) out.set(`codex:${s.sessionId}`, { state: busy ? "running_external" : "open_external", label: h.label });
   }
   return out;
 }

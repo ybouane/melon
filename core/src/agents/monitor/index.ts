@@ -46,6 +46,8 @@ export class NativeMonitor {
   private inflight: Promise<void> | null = null;
   /** First-seen times per thread+pid, so a holder's `since`/`busySince` stay put across checks. */
   private seen = new Map<string, { since: number; busySince?: number }>();
+  /** Windows: asking costs a PowerShell start each time, so the 2 s checks reuse an answer for a few seconds. */
+  private kept = new Map<string, { at: number; value: unknown }>();
 
   constructor(private d: MonitorDeps) {}
 
@@ -57,36 +59,43 @@ export class NativeMonitor {
   async check(threadId: string): Promise<Observation> {
     const t = this.d.store.getThread(threadId);
     if (!t) return { state: "none" };
-    const [o] = await this.observe([t]);
+    const [o] = await this.observe([t], true);
     const obs = o ?? { state: "none" as const };
     this.applyIfChanged(t, obs);
     return obs;
   }
 
   /** Observe several threads with one `ps` (and one `lsof`). */
-  async observe(threads: ThreadRow[]): Promise<Observation[]> {
+  async observe(threads: ThreadRow[], fresh = false): Promise<Observation[]> {
     const local = (t: ThreadRow): boolean => !t.internal?.host && !this.d.isRemote?.(t.threadId);
     const targets = threads.map((t) => ({ t, ref: this.d.store.getRef(t.threadId) }));
     const relevant = targets.filter(({ t, ref }) => DETECTED.has(t.provider) && ref?.nativeId && (ref.host ?? "") === "" && local(t));
     if (!relevant.length) return threads.map(() => ({ state: "none" }));
     const exec = this.d.exec ?? realExec;
-    let procs: ProcTable;
-    try {
-      procs = await listProcesses(exec);
-    } catch {
-      procs = new Map();
-    }
+    const platform = this.d.platform ?? process.platform;
     const own = this.d.ownPids();
     const corePid = this.d.corePid ?? process.pid;
     const claudeFiles = relevant.some(({ t }) => t.provider === "claude") ? readClaudeSessions(this.env) : [];
-    const claude = claudeFiles ? claudeHolders(claudeFiles, procs, own, corePid) : new Map();
+    // Only the files that name one of these sessions, so the processes are listed only when there is something to check.
+    const ids = new Set(relevant.map(({ ref }) => ref!.nativeId));
+    const wanted = (claudeFiles ?? []).filter((f) => ids.has(f.sessionId) && !own.has(f.pid));
     const codexThreads = relevant.filter(({ t }) => t.provider === "codex");
-    const locks = codexThreads.length
-      ? await codexLockHolders(
-          codexThreads.map(({ ref }) => codexLockPath(ref!.nativeId, this.env)),
-          { ...(this.d.exec ? { exec: this.d.exec } : {}), ...(this.d.platform ? { platform: this.d.platform } : {}) },
-        ).catch(() => new Map<string, number[]>())
+    const lockPaths = codexThreads.map(({ ref }) => codexLockPath(ref!.nativeId, this.env));
+    const locks = lockPaths.length
+      ? await this.recent(`locks:${lockPaths.join("\n")}`, fresh, platform, () =>
+          codexLockHolders(lockPaths, { ...(this.d.exec ? { exec: this.d.exec } : {}), platform }).catch(() => new Map<string, number[]>()),
+        )
       : new Map<string, number[]>();
+    let procs: ProcTable = new Map();
+    if (wanted.length || locks.size) {
+      const pids = [...wanted.map((f) => f.pid), ...[...locks.values()].flat()].join(",");
+      try {
+        procs = await this.recent(`procs:${pids}`, fresh, platform, () => listProcesses(exec, platform));
+      } catch {
+        procs = new Map();
+      }
+    }
+    const claude = claudeFiles ? claudeHolders(wanted, procs, own, corePid) : new Map();
     const live = new Set(this.d.liveThreads());
     return targets.map(({ t, ref }): Observation => {
       if (!ref?.nativeId || !DETECTED.has(t.provider) || (ref.host ?? "") !== "" || !local(t)) return { state: "none" };
@@ -110,6 +119,16 @@ export class NativeMonitor {
       }
       return { state: "none" };
     });
+  }
+
+  private async recent<T>(key: string, fresh: boolean, platform: NodeJS.Platform, ask: () => Promise<T>): Promise<T> {
+    if (platform !== "win32") return ask();
+    const hit = this.kept.get(key);
+    if (!fresh && hit && Date.now() - hit.at < 5_000) return hit.value as T;
+    const value = await ask();
+    for (const [k, v] of this.kept) if (Date.now() - v.at >= 5_000) this.kept.delete(k);
+    this.kept.set(key, { at: Date.now(), value });
+    return value;
   }
 
   private held(t: ThreadRow, holder: Holder, busy: boolean): Observation {

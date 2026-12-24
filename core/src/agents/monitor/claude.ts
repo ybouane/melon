@@ -9,7 +9,7 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, r
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Holder } from "@melon/types";
-import { appOf, normStart, type ProcTable } from "./proc.js";
+import { appOf, startedAs, type ProcTable } from "./proc.js";
 
 export interface ClaudeSessionFile {
   pid: number;
@@ -46,7 +46,8 @@ export function readClaudeSessions(env: NodeJS.ProcessEnv = process.env): Claude
         sessionId: j.sessionId,
         ...(typeof j.cwd === "string" ? { cwd: j.cwd } : {}),
         ...(typeof j.startedAt === "number" ? { startedAt: j.startedAt } : {}),
-        ...(typeof j.procStart === "string" ? { procStart: j.procStart } : {}),
+        // Newer Claude Code on Windows names it `procStartFt`.
+        ...(typeof j.procStart === "string" ? { procStart: j.procStart } : typeof j.procStartFt === "string" ? { procStart: j.procStartFt } : {}),
         ...(typeof j.status === "string" ? { status: j.status } : {}),
         ...(typeof j.statusUpdatedAt === "number" ? { statusUpdatedAt: j.statusUpdatedAt } : {}),
         ...(typeof j.kind === "string" ? { kind: j.kind } : {}),
@@ -76,7 +77,7 @@ export function claudeHolders(files: ClaudeSessionFile[], procs: ProcTable, own:
     if (own.has(f.pid) || p.ppid === corePid) continue;
     let confidence: Holder["confidence"] = "certain";
     if (f.procStart) {
-      if (normStart(f.procStart) !== p.lstart) continue; // the pid was reused by another process
+      if (!startedAs(p, f.procStart)) continue; // the pid was reused by another process
     } else confidence = "heuristic";
     const app = appOf(f.pid, procs, corePid);
     const sdk = f.entrypoint && f.entrypoint.startsWith("sdk");
