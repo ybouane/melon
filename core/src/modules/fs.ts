@@ -4,7 +4,7 @@
  */
 import { RpcError } from "@melon/rpc-protocol";
 import { contentVersion, decodeText, detectEncoding, encodeText } from "./text-encoding.js";
-import { access, constants, cp, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, cp, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { execFile, spawn } from "node:child_process";
 import type { Dirent } from "node:fs";
 import {
@@ -44,7 +44,7 @@ const archives = new Map<string, Archive>();
 const ARCHIVE_TTL_MS = 60 * 60 * 1000;
 async function removeArchive(a: Archive): Promise<void> {
   if (a.ssh) await remoteArchiveRemove(a.ssh, a.file).catch(() => {});
-  else await rm(a.file, { force: true }).catch(() => {});
+  else await rm(dirname(a.file), { recursive: true, force: true }).catch(() => {}); // the folder made for it
 }
 function sweepArchives(now = Date.now()): void {
   for (const [id, a] of archives) {
@@ -310,7 +310,8 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           archives.set(id, { spaceId, ssh: space.folder.ssh, file, size: r.size, at: Date.now() });
           return { id, filename: `${name}.tar.gz`, size: r.size };
         }
-        const file = join(tmpdir(), `melon-download-${id}.zip`);
+        // Its own folder: the temp folder is shared, and what's in the archive isn't for other people on this computer.
+        const file = join(await mkdtemp(join(tmpdir(), "melon-download-")), "archive.zip");
         for (const z of zipCommands(file, items.map((item) => ctx.resolveInSpace(space, item)))) {
           await new Promise<void>((done, fail) => {
             const p = spawn(z.command, z.args, { cwd: z.cwd, stdio: ["ignore", "ignore", "pipe"] });

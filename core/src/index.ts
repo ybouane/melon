@@ -7,7 +7,7 @@
 import { surviveStrayErrors } from "./stray-errors.js";
 import { isEntry } from "./platform.js";
 import { EventBus } from "./bus.js";
-import { loadConfig } from "./config.js";
+import { keepPrivate, loadConfig } from "./config.js";
 import { createContext } from "./ctx.js";
 import { buildModules, Router } from "./router.js";
 import { SpaceStore } from "./store/spaceStore.js";
@@ -41,6 +41,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   const socketPath = process.env.MELON_SOCK || undefined;
   delete process.env.MELON_SOCK;
   const config = loadConfig();
+  keepPrivate(config.home);
   const bus = new EventBus();
   const store = new SpaceStore(config);
   await store.init();
