@@ -3,7 +3,8 @@
  *. Subclasses implement `command()` and `parseLine()`.
  */
 import type { AdapterCaps, AdapterId, AgentAdapter, AgentEvent, AgentRequest, PermissionDecision } from "@melon/types";
-import { AsyncQueue, spawnLines, which, type SpawnedProc } from "./util.js";
+import { isAbsolute, resolve } from "node:path";
+import { AsyncQueue, envPath, findWindowsProgram, spawnLines, which, withCliPath, type SpawnedProc } from "./util.js";
 
 export interface CommandSpec {
   bin: string;
@@ -45,11 +46,14 @@ export abstract class BaseCliAdapter implements AgentAdapter {
     const extraEnv = req.extra?.env as Record<string, string> | undefined;
     const base = { ...(spec.env ?? process.env), ...(extraEnv ?? {}) };
     // A GUI-launched Core has a minimal PATH: add where these CLIs usually install (detection already looks there).
-    const home = base["HOME"] ?? "";
-    const extra = [`${home}/.local/bin`, `${home}/.cursor/bin`, `${home}/.opencode/bin`, "/opt/homebrew/bin", "/usr/local/bin"];
-    const env = { ...base, PATH: [base["PATH"], ...extra].filter(Boolean).join(":") };
+    const env = withCliPath(base);
+    // Windows looks a bare name up in the working folder first, which here is somebody's project.
+    const bin =
+      process.platform === "win32" && !isAbsolute(spec.bin) && !/[\\/]/.test(spec.bin)
+        ? (findWindowsProgram(spec.bin, envPath(env)) ?? resolve("/melon-missing", spec.bin))
+        : spec.bin;
     this.proc = spawnLines(
-      spec.bin,
+      bin,
       spec.args,
       { cwd: req.cwd, env },
       {

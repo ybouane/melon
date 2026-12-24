@@ -2,7 +2,9 @@
 import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { access, constants } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { findNpmShim } from "./npmShim.js";
 
 /**
  * A push-driven async queue: producers call push()/close(); consumers `for await`.
@@ -46,11 +48,64 @@ export function executableName(bin: string, platform: NodeJS.Platform = process.
   return platform === "win32" ? `${bin}.exe` : bin;
 }
 
-/** Resolve a binary name on PATH; returns the absolute path or null. */
-export async function which(bin: string, searchPath: string = process.env.PATH ?? "", platform: NodeJS.Platform = process.platform): Promise<string | null> {
-  for (const dir of searchPath.split(platform === "win32" ? ";" : ":")) {
-    if (!dir) continue;
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Windows names the variable `Path`, and a copy of `process.env` is an ordinary object that keeps that spelling. */
+const pathKeys = (env: Env): string[] => Object.keys(env).filter((k) => k.toUpperCase() === "PATH");
+
+/** `env`'s PATH. With two spellings on Windows, the one added last (on top of the inherited one). */
+export function envPath(env: Env, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") return env.PATH ?? "";
+  const key = pathKeys(env).at(-1);
+  return (key && env[key]) || "";
+}
+
+/** `env` with the folders agent CLIs usually install into appended to its PATH. */
+export function withCliPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  inherited: Env = process.env,
+  osHome: string = homedir(),
+): NodeJS.ProcessEnv {
+  const windows = platform === "win32";
+  const p = windows ? win32 : posix;
+  const home = windows ? env.USERPROFILE || osHome : (env.HOME ?? "");
+  // Without a home folder these would be folders at the root of the drive, which others may be able to write.
+  const extra = home ? [".local", ".cursor", ".opencode"].map((d) => p.join(home, d, "bin")) : [];
+  if (!windows) extra.push("/opt/homebrew/bin", "/usr/local/bin");
+  const value = [envPath(env, platform), ...extra].filter(Boolean).join(windows ? ";" : ":");
+  const out = { ...env };
+  // The inherited spelling, so that merging with the inherited environment again replaces it rather than adding one.
+  const key = windows ? (pathKeys(inherited)[0] ?? pathKeys(env)[0] ?? "Path") : "PATH";
+  if (windows) for (const k of pathKeys(out)) delete out[k];
+  out[key] = value;
+  return out;
+}
+
+/**
+ * The full path of the program `bin` on Windows: a `.exe` on PATH, else the native program an npm shim there starts.
+ * Only absolute PATH folders: a bare name, or a relative entry, would be looked up in the working folder.
+ */
+export function findWindowsProgram(bin: string, searchPath: string, platform: NodeJS.Platform = "win32"): string | null {
+  for (const dir of searchPath.split(";")) {
+    if (!dir || !isAbsolute(dir)) continue;
     const full = join(dir, executableName(bin, platform));
+    try {
+      if (statSync(full).isFile()) return full;
+    } catch {
+      // keep looking
+    }
+  }
+  const shim = findNpmShim(bin, searchPath, { platform });
+  return shim && !shim.script ? shim.path : null;
+}
+
+/** Resolve a binary name on PATH; returns the absolute path or null. */
+export async function which(bin: string, searchPath: string = envPath(process.env), platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  if (platform === "win32") return findWindowsProgram(bin, searchPath, platform);
+  for (const dir of searchPath.split(":")) {
+    if (!dir) continue;
+    const full = join(dir, bin);
     try {
       await access(full, constants.X_OK);
       return full;

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { envPath } from "../util.js";
 
 export const ANTIGRAVITY_MANIFEST_BASE = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
 /** `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors. */
@@ -67,7 +68,7 @@ export interface AntigravityBinary {
 const EXE = process.platform === "win32" ? "agy.exe" : "agy";
 
 function pathCandidates(env: NodeJS.ProcessEnv): string[] {
-  const dirs = (env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter(Boolean);
+  const dirs = envPath(env).split(process.platform === "win32" ? ";" : ":").filter(Boolean);
   const extra = [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
   return [...new Set([...dirs, ...extra])].map((d) => join(d, EXE)).filter((p) => existsSync(p));
 }

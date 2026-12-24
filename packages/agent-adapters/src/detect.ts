@@ -10,12 +10,14 @@
 import { execFile } from "node:child_process";
 import { access, constants, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentEvent, ModelInfo, ProviderHealth } from "@melon/types";
 import { claudePlanLimits, claudeStreamWindows } from "./claude.js";
 import { CodexRpcClient } from "./codexRpc.js";
-import { executableName, which } from "./util.js";
+import { findNpmShim } from "./npmShim.js";
+import { envPath, executableName, which } from "./util.js";
+import { codexInNodeModules, codexInPackage } from "./codexBinary.js";
 
 const HOME = homedir();
 const CLAUDE_FALLBACKS = [
@@ -44,24 +46,6 @@ async function executable(p: string): Promise<boolean> {
 
 import { probeAntigravity } from "./antigravity/account.js";
 import { grokApiKey, probeGrok } from "./grok/account.js";
-/** `@openai/codex` ships a native binary per platform next to the SDK; the last-resort copy. */
-async function vendoredCodex(): Promise<string | null> {
-  try {
-    const req = createRequire(import.meta.url);
-    const sdkDir = join(req.resolve("@openai/codex-sdk"), "..", "..");
-    const pnpmRoot = join(sdkDir, "..", "..", "..");
-    const dirs = await readdir(pnpmRoot).catch(() => [] as string[]);
-    const triple = process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin";
-    for (const d of dirs.filter((x) => x.startsWith("@openai+codex@") && x.includes(process.platform))) {
-      const p = join(pnpmRoot, d, "node_modules/@openai/codex/vendor", triple, "bin/codex");
-      if (await executable(p)) return p;
-    }
-  } catch {
-    // not resolvable from here
-  }
-  return null;
-}
-
 /**
  * The `claude` to run, found the way the person's own shell would: the one on this process's PATH, else the one their
  * login shell finds (a GUI-launched app has no shell PATH, so an nvm/npm/bun install was missed and the SDK fell back to
@@ -177,8 +161,15 @@ export function compareVersions(a: string, b: string): number {
 export async function findCodexBinary(): Promise<string | null> {
   const hit = await which("codex");
   if (hit) return hit;
+  // Windows: npm's `codex.cmd` starts a script that starts the package's native program; run that one.
+  if (process.platform === "win32") {
+    const shim = findNpmShim("codex", envPath(process.env));
+    const native = shim?.script ? codexInPackage(dirname(dirname(shim.path))) : null;
+    if (native) return native;
+  }
   for (const p of CODEX_FALLBACKS) if (await executable(p)) return p;
-  return vendoredCodex();
+  // The last resort: the copy next to the bundled SDK.
+  return codexInNodeModules(dirname(fileURLToPath(import.meta.url)));
 }
 
 function run(bin: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv): Promise<{ code: number; out: string }> {
@@ -503,10 +494,10 @@ export async function probeCodex(env: NodeJS.ProcessEnv = process.env): Promise<
 // A simple CLI: find the binary, ask its version, and read its own sign-in report. Unknown output never blocks use
 // (it can also run from API keys in the environment), so only an explicit "not logged in" warns.
 
-const OPENCODE_FALLBACKS = [join(HOME, ".opencode/bin/opencode"), join(HOME, ".local/bin/opencode"), "/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"];
+const OPENCODE_FALLBACKS = [join(HOME, ".opencode/bin", executableName("opencode")), join(HOME, ".local/bin", executableName("opencode")), "/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"];
 
 async function findBinary(name: string, fallbacks: string[], env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
-  const hit = await which(name, env.PATH ?? "");
+  const hit = await which(name, envPath(env));
   if (hit) return hit;
   for (const p of fallbacks) if (await executable(p)) return p;
   return null;

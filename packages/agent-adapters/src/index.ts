@@ -23,7 +23,8 @@ export { setAntigravityHome, antigravityGeminiHome, antigravityHome, installMana
 export { findAntigravity } from "./antigravity/install.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
-export { imageMime } from "./util.js";
+export { imageMime, envPath, withCliPath } from "./util.js";
+export { findNpmShim, npmShimTarget, type ShimTarget, type ShimOptions } from "./npmShim.js";
 export { createAdapter } from "./registry.js";
 export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, CLAUDE_INSTALL_POSIX, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
