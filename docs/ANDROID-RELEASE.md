@@ -73,6 +73,7 @@ Agents run on your own computer or server with your own Claude or Codex account.
 ```
 
 **Category:** Communication (where Play lists browsers). **Website:** https://melon.surf
+**Contact email:** android@melon.surf, shown on the store page.
 **Privacy policy:** https://melon.surf/privacy, the page the desktop apps link to. Check that it covers the Android app.
 
 **Graphics:** `tooling/promo/play.sh` renders the icon, feature graphic, six phone and six tablet screenshots into
@@ -86,12 +87,14 @@ privacy policy before submitting.
 
 | Data | Collected | Shared | Notes |
 |---|---|---|---|
-| Email address | Yes, only with an account | No | Sign-in. Linked to the user; app functionality |
-| Web browsing history | Yes, only with sync on | No | End-to-end encrypted before it leaves the device |
+| Email address, user ID | Yes, only with an account | No | Sign-in and account management; optional |
+| Device or other IDs | Yes, only with an account | No | A random id and public keys for each signed-in device |
+| Browsing history, tabs, notes and other synced data | No | No | End-to-end encrypted: Play does not count data the developer cannot read as collected |
 | Location, camera, microphone, files | No | No | Given to a website or read by the app on the device; not sent to us |
 | Analytics, advertising ids, crash logs | No | No | Play's own vitals are collected by Google |
 
-Data is encrypted in transit. An account can be deleted in the app (Settings ▸ Account ▸ Delete Account).
+Data is encrypted in transit. An account can be deleted in the app (Settings ▸ Account ▸ Delete Account); the form's
+deletion link is https://melon.surf/privacy#delete-account.
 
 ## Permissions, and why
 
