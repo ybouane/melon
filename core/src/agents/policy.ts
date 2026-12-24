@@ -25,6 +25,7 @@ import {
   setAvailability,
   settle,
   startTurn,
+  isActive,
 } from "./ops.js";
 import { codexForkTurn, copyHistory, forkPoint, forkSource, requireForkable } from "./fork.js";
 import { applyProviderEvents, requestIdFor, resolveRequestItem, resumeAfterRequest } from "./reduce.js";
@@ -288,8 +289,12 @@ function createThread(tx: Tx, cmd: Extract<AgentCommand, { type: "thread.create"
 }
 
 // ── dispatch (§12.1) ──────────────────────────────────────────────────────────────────────────────────────────────
-function dispatch(tx: Tx, cmd: Extract<AgentCommand, { type: "turn.dispatch" }>, caller: Caller): Decision {
-  const t = requireThread(tx, cmd.threadId);
+/**
+ * `held` is the caller's own copy of the thread, when it has one and saves it afterwards. Every load is a fresh copy, so
+ * loading a second one here would let the caller's save erase what starting the turn wrote (the active turn).
+ */
+function dispatch(tx: Tx, cmd: Extract<AgentCommand, { type: "turn.dispatch" }>, caller: Caller, held?: ThreadRow): Decision {
+  const t = held ?? requireThread(tx, cmd.threadId);
   const text = cmd.text ?? "";
   if (!text.trim() && !cmd.attachments?.length) throw new RpcError("invalid_params", "The message is empty.");
   if (text.length > MAX_INPUT_CHARS) throw new RpcError("invalid_params", `The message is too long (${text.length.toLocaleString("en-US")} characters; at most ${MAX_INPUT_CHARS.toLocaleString("en-US")}).`);
@@ -439,7 +444,10 @@ function sendNow(tx: Tx, t: ThreadRow, turn: Turn, done: (o: string, id?: string
 
 // ── interrupt (§12.4) ─────────────────────────────────────────────────────────────────────────────────────────────
 function interrupt(tx: Tx, t: ThreadRow, turnId: string | undefined, o: { pause: boolean }): Decision {
-  const turn = turnId ? tx.turn(turnId) : activeTurn(tx, t);
+  // A turn still marked as running that the thread no longer counts as its active one has nothing left to stop: Stop
+  // ends it, so the conversation can't stay "working" for ever.
+  const stray = (x: Turn | undefined) => !!x && isActive(x.status) && x.turnId !== t.activeTurnId && x.origin !== "external" && x.origin !== "import";
+  const turn = turnId ? tx.turn(turnId) : (activeTurn(tx, t) ?? tx.turnsWhere(t.threadId, ["starting", "running", "waiting", "interrupting"]).find(stray));
   const out = (outcome: string): Decision => {
     recount(tx, t);
     tx.putThread(t);
@@ -453,6 +461,10 @@ function interrupt(tx: Tx, t: ThreadRow, turnId: string | undefined, o: { pause:
     return out("cancelled");
   }
   if (isTerminal(turn.status)) return out("noop");
+  if (stray(turn)) {
+    endWithoutProvider(tx, t, turn, "interrupted", { message: "Stopped.", cause: "user_interrupt" });
+    return out("interrupted");
+  }
   if (turn.status === "interrupting") return out("interrupting");
   // T3 ThreadStop: a Stop holds the queue; the next message the user sends releases it.
   if (o.pause && queued(tx, t.threadId).length) t.queuePaused = { reason: "stopped", since: tx.now };
@@ -744,7 +756,7 @@ function lostBackgroundWork(tx: Tx, t: ThreadRow, why: string): void {
   addNotice(tx, t, `${why} while the agent waited on background work (${list}). That work stopped with it.${resumable ? " Melon asked the agent to pick it back up." : ""}`, { notice: "info" });
   if (!resumable) return;
   try {
-    dispatch(tx, { type: "turn.dispatch", commandId: "", threadId: t.threadId, text: lostWorkPrompt(lost, why), mode: "auto", origin: "continuation" }, CORE);
+    dispatch(tx, { type: "turn.dispatch", commandId: "", threadId: t.threadId, text: lostWorkPrompt(lost, why), mode: "auto", origin: "continuation" }, CORE, t);
   } catch {
     /* it can't be sent now (an empty thread, a closed session): the notice says what happened */
   }

@@ -227,6 +227,7 @@ interface Entry {
   key: string;
   idle?: ReturnType<typeof setTimeout>;
   releasing?: boolean;
+  discarded?: boolean;
 }
 
 export const nativeKey = (t: Pick<ThreadRow, "threadId" | "provider">, ref?: NativeRef): string =>
@@ -342,6 +343,7 @@ export class RuntimeRegistry {
         if (ev.t === "turn.started") this.disarmIdle(entry);
         if (ev.t === "turn.settled") this.armIdle(threadId, entry);
         if (ev.t === "exit") break;
+        if (entry.discarded) continue;
         this.hooks.onEvent(threadId, entry.sessionId, ev);
         // A refused sign-in stays refused in that process: it keeps the login it started with. Closed, the next message
         // starts one that reads the new login.
@@ -374,10 +376,12 @@ export class RuntimeRegistry {
     await gone;
   }
 
-  forceClose(threadId: string): void {
+  /** `discard`: nothing more it says is heard (its turn is not the thread's, so its end must not end another one). */
+  forceClose(threadId: string, o: { discard?: boolean } = {}): void {
     const e = this.live.get(threadId);
     if (!e) return;
     e.releasing = true;
+    if (o.discard) e.discarded = true;
     this.retiring.set(e.key, e.runtime.exited());
     e.runtime.forceClose();
   }

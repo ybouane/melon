@@ -152,8 +152,20 @@ export class EffectWorker {
         turn = store.getTurn(turnId);
         if (!turn || turn.status !== "starting") return;
         const promptUuid = randomUUID();
+        const hand = { turnId, text: turn.text, ...(turn.attachments ? { attachments: turn.attachments } : {}), promptUuid, ...(turn.compact ? { compact: true } : {}) };
         try {
-          runtime.dispatch({ turnId, text: turn.text, ...(turn.attachments ? { attachments: turn.attachments } : {}), promptUuid, ...(turn.compact ? { compact: true } : {}) });
+          try {
+            runtime.dispatch(hand);
+          } catch (err) {
+            // The runtime is on a turn the thread knows nothing about: it would refuse every message until it exits.
+            // The thread is the record, so that process is closed and the message goes to a new one.
+            if ((err as RpcError).code !== "busy") throw err;
+            logWarn("agents", `runtime of ${e.threadId} was busy with no turn of the thread's: restarting it`, err);
+            registry.forceClose(e.threadId, { discard: true });
+            runtime = await registry.acquire(e.threadId, "dispatch");
+            if (store.getTurn(turnId)?.status !== "starting") return;
+            runtime.dispatch(hand);
+          }
         } catch (err) {
           this.run({ type: "turn.startFailed", commandId: "", threadId: e.threadId, turnId, code: (err as RpcError).code ?? "internal", message: (err as Error).message });
           return;

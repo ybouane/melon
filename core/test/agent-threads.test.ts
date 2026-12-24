@@ -1165,3 +1165,63 @@ test("the agent's process dying while background work runs asks it to pick the w
     await h.stop();
   }
 });
+
+test("recovery: the continuation a restart sends for lost background work is the thread's active turn, and its answer shows", async () => {
+  const home = await mkdtemp(join(tmpdir(), "melon-athlost-"));
+  const h = await harness({ home, makeFake: (spec) => new BgFake(spec) });
+  const id = await waitingAgent(h);
+  await h.stop();
+
+  const h2 = await harness({ home });
+  try {
+    await until(() => h2.fakes.length === 1 && h2.fakes[0]!.dispatched.length === 1);
+    const turnId = h2.fakes[0]!.dispatched[0]!.turnId;
+    assert.equal(thread(h2, id).activeTurnId, turnId, "recovery's own save must not erase the active turn");
+    await until(() => h2.svc.store.getTurn(turnId)!.status === "running");
+    h2.fakes[0]!.settle("completed", "picked it back up");
+    await until(() => h2.svc.store.getTurn(turnId)!.status === "completed");
+    assert.ok(h2.svc.store.itemsOfTurns(id, [turnId]).some((i) => i.payload.text === "picked it back up"));
+  } finally {
+    await h2.stop();
+  }
+});
+
+test("a running turn the thread no longer counts as active: Stop ends it", async () => {
+  const h = await harness();
+  try {
+    const id = newThread(h);
+    const r = send(h, id, "go", "start");
+    await until(running(h, id));
+    // As left behind by the restart bug: the thread forgot its active turn.
+    h.svc.run({ type: "thread.touch", commandId: "", threadId: id, patch: { activeTurnId: undefined } });
+    h.svc.run({ type: "turn.interrupt", commandId: randomUUID(), threadId: id, turnId: r.turnId! });
+    assert.equal(h.svc.store.getTurn(r.turnId!)!.status, "interrupted");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a runtime still busy with a turn the thread doesn't know is replaced, and the message goes through", async () => {
+  class Stuck extends FakeRuntime {
+    busy = false;
+    override dispatch(t: DispatchTurn): void {
+      if (this.busy) throw Object.assign(new Error("A turn is already running in this Claude session."), { code: "busy" });
+      super.dispatch(t);
+    }
+  }
+  const h = await harness({ makeFake: (spec) => new Stuck(spec) });
+  try {
+    const id = newThread(h);
+    send(h, id, "one", "start");
+    await until(running(h, id));
+    h.fakes[0]!.settle();
+    await until(() => !thread(h, id).activeTurnId);
+    (h.fakes[0] as Stuck).busy = true;
+    const r = send(h, id, "two", "start");
+    await until(() => h.svc.store.getTurn(r.turnId!)!.status === "running");
+    assert.equal(h.fakes.length, 2);
+    assert.equal(h.fakes[0]!.forced, true);
+  } finally {
+    await h.stop();
+  }
+});
