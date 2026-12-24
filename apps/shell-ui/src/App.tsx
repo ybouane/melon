@@ -45,7 +45,8 @@ import { StartPage } from "./StartPage.js";
 import { nudgeEditor, SpaceEditor, type SpaceLook } from "./SpaceEditor.js";
 import { Archive } from "./Archive.js";
 import { Downloads } from "./Downloads.js";
-import { noteForTab, runCapture, taskFromTab } from "./connected.js";
+import { noteForTab, runCapture, saveReport, taskFromTab, watchForReport } from "./connected.js";
+import { copyText, selectionOn, useQuick } from "./quick.js";
 import { DownloadFly, DownloadToast, FLY_MS } from "./DownloadArrival.js";
 import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { track } from "./telemetry.js";
@@ -609,6 +610,9 @@ const PAGE_RADIUS = settings.pageCorners;
     return () => clearInterval(timer);
   }, [command, activeId, active?.url]);
 
+  const quick = useQuick();
+  /** The tab Report a Broken Page is watching. */
+  const [watched, setWatched] = useState<string>();
   const newTab = useCallback(() => setBar({ target: "new", text: "" }), []);
   const run = useCallback(
     (name: string) => {
@@ -1796,6 +1800,28 @@ const PAGE_RADIUS = settings.pageCorners;
               peek={(url, ask) => activeId && command({ type: "page.peek", page: activeId, url, ...(ask ? { ask } : {}) })}
               ask={settings.askProvider}
               onPage={!!active && /^https?:/.test(active.url)}
+              page={
+                active && !IS_PRIVATE && /^https?:/.test(pages[active.id]?.url ?? active.url)
+                  ? { title: active.title, url: pages[active.id]?.url ?? active.url, selection: () => selectionOn(host, active.id) }
+                  : undefined
+              }
+              quick={quick}
+              runQuick={(q) => {
+                if (q.kind === "command") openTab(toolURL(q.value as Parameters<typeof toolURL>[0]), "tab");
+                else if (q.kind === "space") spaces.some((s) => s.id === q.value) && dispatch({ type: "space", space: q.value });
+                else void copyText(q.value);
+              }}
+              report={
+                WINDOW_ROLE !== "primary" || !active || !/^https?:/.test(active.url)
+                  ? undefined
+                  : {
+                      watching: watched === active.id,
+                      run: (what) => {
+                        if (what === "watch") void watchForReport(host, active).then((ok) => ok && setWatched(active.id));
+                        else void saveReport(host, active, what, (url) => openTab(url, "tab"));
+                      },
+                    }
+              }
               capture={IS_PRIVATE || !space ? undefined : (c) => void runCapture(host, space.id, c, active, (url) => openTab(url, "tab"))}
             />
           )}

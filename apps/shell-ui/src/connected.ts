@@ -91,6 +91,39 @@ export async function runCapture(
   return addTask(host, spaceId, { title: c.title, ...(c.due ? { due: c.due } : {}) });
 }
 
+/**
+ * Report a Broken Page: reload the page and note what goes wrong on it, then save that as a note in the Space or hand it
+ * to an agent's draft (docs/BROWSER-MCP.md). Answers whether the page is being watched.
+ */
+export async function watchForReport(host: Host, tab: Tab): Promise<boolean> {
+  try {
+    await callCore(host, "browser.watchPage", { tabId: tab.id }, 30_000);
+    say(host, "Watching this page", "Make the problem happen again, then choose Save Problem Report in the command bar.");
+    return true;
+  } catch (e) {
+    say(host, "Couldn't watch this page", reason(e));
+    return false;
+  }
+}
+
+export async function saveReport(host: Host, tab: Tab, to: "note" | "agent", open: (url: string) => void): Promise<void> {
+  try {
+    const r = await callCore<{ id: string; title: string; markdown: string; url?: string; watched: boolean }>(host, "browser.reportPage", { tabId: tab.id }, 15_000);
+    const { node } = await callCore<{ node: { id: string } }>(host, "notes.create", {
+      spaceId: tab.space,
+      parentId: null,
+      kind: "note",
+      title: r.title,
+      markdown: r.markdown,
+      ...(r.url ? { url: r.url } : {}),
+    });
+    open(to === "agent" ? `melon://agents/?plan=report&report=${encodeURIComponent(r.id)}` : `melon://notes/?note=${encodeURIComponent(node.id)}`);
+    if (!r.watched) say(host, "The page has loaded again since", "The report only has what the browser kept by itself. Report a Broken Page starts over.");
+  } catch (e) {
+    say(host, "Couldn't save the report", reason(e));
+  }
+}
+
 /** The command bar's row for it. */
 export function captureRow(c: Capture, page: boolean): { title: string; hint: string } {
   if (c.kind === "note")

@@ -8,3 +8,4 @@ export * from "./everywhere.js";
 export * from "./address.js";
 export * from "./selection.js";
 export * from "./capture.js";
+export * from "./quick.js";

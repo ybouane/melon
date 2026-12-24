@@ -17,6 +17,7 @@ import type { Host } from "@melon/bridge";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
 import { Line, type LineName } from "./settingsKit.js";
+import { copyText } from "./quick.js";
 import type { Space } from "./spaces.js";
 import "./remote-setup.css";
 
@@ -65,20 +66,6 @@ function resolvedSummary(r: SshResolved) {
 function hostDetail(h: SshHost) {
   if (h.source === "known-hosts") return `Connected before${h.port ? ` · port ${h.port}` : ""}`;
   return `~/.ssh/config${h.hostName ? ` · ${h.user ? `${h.user}@` : ""}${h.hostName}` : ""}`;
-}
-
-/** Copy text (the shell page may not hold the clipboard permission: fall back to a selection copy). */
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const t = document.createElement("textarea");
-    t.value = text;
-    document.body.append(t);
-    t.select();
-    document.execCommand("copy");
-    t.remove();
-  }
 }
 
 export function RemoteHostSetup(p: {

@@ -28,6 +28,7 @@ import {
   Toggle,
   type LineName,
 } from "./settingsKit.js";
+import { QuickSettings } from "./QuickSettings.js";
 import "./settings.css";
 import { onLinux, OS } from "./os";
 
@@ -128,7 +129,7 @@ export const SettingsPanel = forwardRef<HTMLDivElement, Props>(function Settings
             {pane === "general" && <GeneralPane {...props} />}
             {pane === "appearance" && <AppearancePane {...props} />}
             {pane === "spaces" && <SpacesPane {...props} />}
-            {pane === "shortcuts" && <ShortcutsPane host={props.host} />}
+            {pane === "shortcuts" && <ShortcutsPane {...props} />}
             {pane === "account" && <Account host={props.host} spaces={props.spaces} reloadSpaces={props.reloadSpaces} />}
             {pane === "privacy" && <PrivacyPane {...props} />}
             {pane === "importing" && <ImportPane host={props.host} profile={props.profile} />}
@@ -655,7 +656,7 @@ const MODIFIER_KEYS = new Set([16, 17, 18, 91, 92]);
  * keys (Esc cancels, Delete or Backspace removes it), right-click to reset or remove, and pick per shortcut who wins
  * when a page uses the same keys. Customized shortcuts come first; a red mark flags two commands on the same keys.
  */
-function ShortcutsPane({ host }: { host: Host }) {
+function ShortcutsPane({ host, spaces }: Pick<Props, "host" | "spaces">) {
   const [query, setQuery] = useState("");
   const [recording, setRecording] = useState<string | null>(null);
   const [, bump] = useState(0);
@@ -774,6 +775,7 @@ function ShortcutsPane({ host }: { host: Host }) {
         </Section>
       ))}
       {sections.length === 0 && <p className="sd-lead">No shortcut matches “{query}”.</p>}
+      {!q && <QuickSettings spaces={spaces} />}
     </>
   );
 }
