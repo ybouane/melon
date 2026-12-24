@@ -43,6 +43,20 @@ selected tab that fits its headline and its own Space look. Each one is a `launc
 The sidebar is remembered per orientation (shown by default in landscape, hidden in portrait): take 3 while it is hidden
 (last in landscape after `tap Hide sidebar`, first in portrait) and the rest after `tap Show sidebar`.
 
+## Google Play images
+
+`play.sh` renders the Play twins of the six slides into `assets/promo/`: phone (`play-phone-<n>.jpg`, 1440×2560) and tablet
+(`play-tablet-<n>.jpg`, 2560×1440, used for both the 7" and 10" slots), in plain Android frames (`play.html`, `play.css`),
+plus the feature graphic and the 512 px icon. Play refuses a screenshot longer than twice its width, hence other sizes.
+
+The captures go in `captures/android-phone/<n>.png` and `captures/android-tablet/<n>.png`: debug build on the `Melon_Phone`
+(1080×2424) and `Melon_Tablet` (2560×1600) emulators in demo mode, the `MELON_DEMO_*` switches passed as intent extras
+(`adb shell am start -S -n surf.melon.mobile/.MainActivity --es MELON_DEMO 1 …`), status bar set with SystemUI's demo mode
+(9:41, full battery). The tablet scenes are the iPad table above; `MELON_DEMO_TERMINAL` needs the file inside the app
+(`run-as surf.melon.mobile`). The phone scenes: 1 a web page, 2 the drawer over it, 3 `MELON_DEMO_TAB=t1
+MELON_DEMO_AGENT=markdown`, 4 `MELON_DEMO_SPACE=server`, 5 the drawer of `MELON_DEMO_SPACE=web` in light appearance, 6 Private
+Browsing's start screen. The phone's slide 1 is a Wikipedia page: melon.surf shows an Apple download button.
+
 ## Taking the screenshots
 
 `capture/run_all.sh` drives an isolated Melon (own profile, `MELON_HOME`, mock Keychain) over a full-display wallpaper and

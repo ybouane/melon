@@ -69,8 +69,9 @@ Agents run on your own computer or server with your own Claude or Codex account.
 
 **Category:** Communication (where Play lists browsers). **Website:** https://melon.surf
 
-**Graphics needed:** 512×512 icon (from the iOS `AppIcon.png`), 1024×500 feature graphic, at least four phone
-screenshots, and 7" and 10" tablet screenshots.
+**Graphics:** `tooling/promo/play.sh` renders the icon, feature graphic, six phone and six tablet screenshots into
+`assets/promo/play-*` (see [tooling/promo/README.md](../tooling/promo/README.md#google-play-images)). The tablet set fills
+both the 7" and 10" slots.
 
 ## Data safety form
 

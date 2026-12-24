@@ -1,0 +1,22 @@
+/* A plain Android phone and tablet for the Google Play images, no particular maker's: a dark metal band, an even black
+   border and a camera (a hole in the phone's screen, a dot in the tablet's border). Size them with --w (the width). */
+.device{padding:calc(var(--w)*var(--edge));width:var(--w);border-radius:calc(var(--w)*var(--round));
+  background:linear-gradient(135deg,#6b6d70 0%,#2b2c2e 18%,#55575a 40%,#222325 62%,#66686b 82%,#2a2b2d 100%);
+  box-shadow:0 calc(var(--w)*.07) calc(var(--w)*.13) rgba(0,0,0,.42),0 calc(var(--w)*.016) calc(var(--w)*.032) rgba(0,0,0,.35);}
+.device::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  box-shadow:inset 0 0 0 calc(var(--w)*.002) rgba(255,255,255,.45),inset 0 0 0 calc(var(--w)*.005) rgba(0,0,0,.35)}
+.device .bezel{position:relative;background:#050506;padding:calc(var(--w)*var(--bezel));
+  border-radius:calc(var(--w)*(var(--round) - var(--edge)))}
+.device .screen{position:relative;width:100%;overflow:hidden;background:#000;
+  border-radius:calc(var(--w)*(var(--round) - var(--edge) - var(--bezel)))}
+.device .screen img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.device .cam{position:absolute;left:50%;transform:translate(-50%,-50%);border-radius:50%;
+  background:radial-gradient(circle at 40% 35%,#1d2a3a,#05070a 70%);box-shadow:0 0 0 calc(var(--w)*.002) #000}
+
+.phone{--w:1040px;--edge:.012;--bezel:.024;--round:.135}
+.phone .screen{aspect-ratio:1080/2424}
+.phone .cam{top:calc(var(--w)*.076);width:calc(var(--w)*.038);height:calc(var(--w)*.038)}
+
+.slate{--w:1760px;--edge:.005;--bezel:.02;--round:.036}
+.slate .screen{aspect-ratio:2560/1600}
+.slate .cam{top:calc(var(--w)*.01);width:calc(var(--w)*.007);height:calc(var(--w)*.007)}

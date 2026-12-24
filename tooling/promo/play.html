@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Melon Google Play image</title>
+<!-- Google Play graphics, the App Store images' twin: the same wallpapers, headline style and order, with a real Android
+     capture in a plain Android frame. #<1-6> is a phone slide (1440x2560, captures/android-phone/<n>.png), #<1-6>t a
+     tablet slide (2560x1440, captures/android-tablet/<n>.png), #feature the 1024x500 feature graphic. play.sh renders
+     them. Play refuses a screenshot longer than twice its width, so these aren't the App Store sizes. -->
+<link rel="stylesheet" href="play.css">
+<style>
+@font-face{font-family:"Instrument Serif";font-style:normal;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Regular.woff2) format("woff2")}
+@font-face{font-family:"Instrument Serif";font-style:italic;font-weight:400;src:url(../../assets/fonts/InstrumentSerif-Italic.woff2) format("woff2")}
+@font-face{font-family:"Inter Variable";font-weight:100 900;src:url(../../assets/fonts/Inter-Variable.woff2) format("woff2-variations")}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1440px;height:2560px;overflow:hidden;background:#000;font-family:"Inter Variable",Inter,-apple-system,sans-serif;color:#fff;-webkit-font-smoothing:antialiased}
+.wall{position:absolute;inset:0;background-size:cover;image-rendering:pixelated}
+.scrim{position:absolute;left:0;right:0;top:0;height:980px;background:linear-gradient(180deg,rgba(5,8,14,.78),rgba(5,8,14,.55) 50%,rgba(5,8,14,0))}
+.foot{position:absolute;left:0;right:0;bottom:0;height:420px;background:linear-gradient(0deg,rgba(5,8,14,.55),rgba(5,8,14,0))}
+.head{position:absolute;left:0;right:0;top:120px;text-align:center;padding:0 80px}
+h1{text-wrap:balance;font-family:"Instrument Serif",serif;font-weight:400;font-size:146px;line-height:.98;letter-spacing:-1.5px;text-shadow:0 4px 40px rgba(0,0,0,.55)}
+h1 em{font-style:italic;color:#ffd9c7}
+.sub{text-wrap:balance;margin:32px auto 0;max-width:1180px;font-size:48px;line-height:1.3;font-weight:500;color:rgba(255,255,255,.95);text-shadow:0 2px 24px rgba(0,0,0,.65)}
+.device{position:absolute;left:50%;transform:translateX(-50%)}
+html.tablet,.tablet body{width:2560px;height:1440px}
+.tablet .scrim{height:560px}
+.tablet .foot{height:220px}
+.tablet .head{top:48px}
+.tablet h1{font-size:122px}
+.tablet .sub{margin-top:18px;max-width:2200px;font-size:40px}
+html.feature,.feature body{width:1024px;height:500px}
+.feature .scrim{height:500px;background:rgba(5,8,14,.5)}
+.feature .foot,.feature .device{display:none}
+.feature .head{top:50%;transform:translateY(-50%);padding:0 60px}
+.feature h1{font-size:82px}
+.feature .sub{margin-top:20px;font-size:27px;max-width:760px}
+</style>
+</head>
+<body>
+<div class="wall"></div><div class="foot"></div><div class="scrim"></div>
+<div class="head"><h1></h1><div class="sub"></div></div>
+<div class="device"><div class="bezel"><div class="screen"><img alt=""></div><span class="cam"></span></div></div>
+<script type="module">
+const hash = location.hash.slice(1);
+const feature = hash === "feature", tablet = hash.endsWith("t");
+const N = parseInt(hash) || 1;
+const root = document.documentElement.classList;
+root.toggle("tablet", tablet);
+root.toggle("feature", feature);
+const CFG = {
+  1: {wall: "wall-alpine.png", pos: "50% 50%", h: "The browser for <em>every project.</em>", s: "Fast, clean browsing, with your Spaces, tools and agents a tap away."},
+  2: {wall: "wall-dusk.png", pos: "80% 50%", h: `Your Spaces, <em>${tablet ? "on your tablet." : "in your pocket."}</em>`, s: "Tabs, tools and folders, synced from your computer."},
+  3: {wall: "wall-workshop.png", pos: "50% 50%", h: "Your agents, <em>wherever you are.</em>", s: "Follow Claude Code and Codex. Reply, approve and review their changes."},
+  4: {wall: "wall-sky.png", pos: "72% 50%", h: "Every project, <em>one tap away.</em>", s: "Jump back into your Spaces, terminals and agents."},
+  5: {wall: "wall-village.png", pos: "50% 50%", h: "Encrypted, <em>end to end.</em>", s: "Your Spaces sync between your devices, and only they can read them."},
+  6: {wall: "wall-canyon.png", pos: "40% 50%", h: "Private <em>by default.</em>", s: "No tracking, private tabs, and the search engine you choose."},
+};
+const c = CFG[N];
+document.querySelector(".wall").style.backgroundImage = `url(${c.wall})`;
+document.querySelector(".wall").style.backgroundPosition = c.pos;
+document.querySelector("h1").innerHTML = c.h;
+document.querySelector(".sub").textContent = c.s;
+const device = document.querySelector(".device");
+device.classList.add(tablet ? "slate" : "phone");
+await document.fonts.ready;
+if (!feature) {
+  await new Promise((r) => { const i = document.querySelector(".screen img"); i.onload = i.onerror = r; i.src = `captures/android-${tablet ? "tablet" : "phone"}/${N}.png`; });
+  const headBottom = document.querySelector(".head").getBoundingClientRect().bottom;
+  device.style.top = `${Math.round(headBottom + (tablet ? 46 : 84))}px`;   // runs off the bottom edge
+}
+</script>
+</body>
+</html>
