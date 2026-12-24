@@ -49,7 +49,7 @@ fun SyncKeySheet(app: AppState) {
         if (state == "ready" && previous != null && previous != "ready") closeSheet()
         previous = state
     }
-    PageStack { SyncKeyFlow(leading = if (vault?.state == "newRecoveryKey") null else ({ BarButton("Later", ::closeSheet) })) }
+    PageStack { SyncKeyFlow(leading = { BarButton("Later", ::closeSheet) }) }
 }
 
 /** "<name> wants to sync with your account": shown when this device holds the key. */

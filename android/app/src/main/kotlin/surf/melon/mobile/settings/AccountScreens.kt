@@ -15,9 +15,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -95,7 +98,8 @@ internal fun AccountView(trailing: (@Composable () -> Unit)? = null) {
             }
             "signedOut" -> {
                 Section("Sign in to Melon", "We'll email you a sign-in code. Your synced Spaces, tabs and tools follow you to this ${deviceNoun()}.") {
-                    FieldRow(email, "Email", { email = it }, Modifier.focusRequester(focus).testTag("account-email"),
+                    FieldRow(email, "Email", { email = it },
+                        Modifier.focusRequester(focus).testTag("account-email").semantics { contentType = ContentType.EmailAddress },
                         options = emailKeyboard, actions = KeyboardActions(onGo = { start() }))
                 }
                 Section {

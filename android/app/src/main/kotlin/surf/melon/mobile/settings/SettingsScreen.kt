@@ -18,11 +18,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Palette
@@ -150,21 +151,23 @@ private fun SectionScope.ServerLink(server: ServerRowState, demo: Boolean) = Div
         },
     ) {
         Box(Modifier.background(cardColor())) {
+            val connected = server.status?.route != null
             SectionScope.FormRow(
                 server.name,
-                icon = if (server.keyChanged) Icons.Outlined.GppMaybe else Icons.Outlined.DesktopWindows,
-                iconTint = if (server.keyChanged) statusAmber else MaterialTheme.colorScheme.primary,
+                icon = if (server.keyChanged) Icons.Filled.GppMaybe else Icons.Outlined.DesktopWindows,
+                iconTint = if (server.keyChanged) warningOrange else MaterialTheme.colorScheme.primary,
                 chevron = true,
                 tag = "server-${server.name}",
                 onClick = { pages.push(Page("server-${server.id}") { ServerDetailView(server.id) }) },
-                // The status is the long part: the name stays on one line and the route shortens.
-                longTrailing = true,
-                trailing = {
+                longTrailing = !connected,
+                // A connected server also says its route, which takes a line of its own.
+                below = if (connected) ({ ConnectionStatusLabel(server.status) }) else null,
+                trailing = if (connected) null else ({
                     // Nothing on the phone is using it: no connection is kept open for it (one opens when a Space needs it).
                     val status = server.status
                     if (status == null) Text("Not in use", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
                     else ConnectionStatusLabel(status)
-                },
+                }),
             )
         }
     }
@@ -184,7 +187,7 @@ private fun SectionScope.SearchEngineRow(state: SettingsState) {
                     DropdownMenuItem({ Text(engine.title) }, {
                         open = false
                         Melon.send("settings.engine", params("id" to engine.id))
-                    })
+                    }, leadingIcon = { if (engine.id == state.engine) Icon(Icons.Filled.Check, "Selected") })
                 }
             }
         }

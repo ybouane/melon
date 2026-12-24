@@ -24,7 +24,11 @@ enum Bridge {
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        e.dateEncodingStrategy = .millisecondsSince1970
+        // Whole milliseconds: Kotlin reads them as `Long`, and a fraction crashes it.
+        e.dateEncodingStrategy = .custom { date, coder in
+            var value = coder.singleValueContainer()
+            try value.encode(Int64((date.timeIntervalSince1970 * 1000).rounded()))
+        }
         return e
     }()
     static let decoder: JSONDecoder = {

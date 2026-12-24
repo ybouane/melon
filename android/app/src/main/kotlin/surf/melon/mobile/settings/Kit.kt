@@ -190,6 +190,8 @@ internal fun SectionScope.FormRow(
     onClick: (() -> Unit)? = null,
     /** `trailing` is long text that takes the rest of the row, not a switch or a small control. */
     longTrailing: Boolean = false,
+    /** Under the title: what is too long to sit beside it (iOS wraps a `LabeledContent` this way). */
+    below: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) = Divided {
     var modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -201,6 +203,7 @@ internal fun SectionScope.FormRow(
         Column((if (value == null && !longTrailing) Modifier.weight(1f) else Modifier).padding(end = 12.dp)) {
             Text(title, color = if (enabled) titleColor else MaterialTheme.colorScheme.onSurfaceVariant)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            below?.invoke()
         }
         if (value != null) {
             Text(value, Modifier.weight(1f), textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,10 +231,12 @@ internal fun SectionScope.ActionRow(
     enabled: Boolean = true,
     busy: Boolean = false,
     tag: String? = null,
+    /** It opens another page. */
+    chevron: Boolean = false,
     onClick: () -> Unit,
 ) {
     val color = if (danger) destructive else MaterialTheme.colorScheme.primary
-    FormRow(title, icon = icon, titleColor = color, iconTint = color, enabled = enabled, tag = tag, onClick = onClick,
+    FormRow(title, icon = icon, titleColor = color, iconTint = color, enabled = enabled, tag = tag, onClick = onClick, chevron = chevron,
         trailing = if (busy) ({ CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }) else null)
 }
 
@@ -265,6 +270,8 @@ internal fun SectionScope.FieldRow(
 }
 
 internal val statusGreen = Color(0xFF4DCC73)
+/** iOS's system orange, for a warning's symbol. */
+internal val warningOrange = Color(0xFFFF9500)
 internal val statusAmber = Color(0xFFF5B340)
 internal val statusRed = Color(0xFFF26159)
 

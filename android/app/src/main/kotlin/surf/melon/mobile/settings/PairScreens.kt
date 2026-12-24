@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Warning
@@ -103,7 +103,7 @@ internal fun PairView(initialLink: String?, embedded: Boolean) {
             }
             "connecting" -> PairMessage(null, "Connecting…", "Checking ${state.serverName ?: "the server"}'s identity.") {}
             "waiting" -> PairingWait(state)
-            "paired" -> PairMessage(Icons.Outlined.CheckCircle, "Paired", "This phone can now open ${state.serverName}'s Spaces.") {
+            "paired" -> PairMessage(Icons.Filled.CheckCircle, "Paired", "This phone can now open ${state.serverName}'s Spaces.") {
                 Button(::close, Modifier.testTag("pair-done")) { Text("Done") }
             }
             "failed" -> PairMessage(Icons.Outlined.Warning, "Couldn't Pair", state.message.orEmpty()) {

@@ -43,6 +43,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.StateView
@@ -74,7 +77,7 @@ internal fun SyncKeyFlow(leading: (@Composable () -> Unit)? = null) {
             "waiting" -> ApprovePhoneView(vault)
             "changed" -> Centered {
                 StateView(
-                    "arrow.triangle.branch", "Sync Was Reset",
+                    "exclamationmark.arrow.triangle.2.circlepath", "Sync Was Reset",
                     "Sync was set up again on another device. If that was you, continue with the new key. If it wasn't, change your email password and keep this off.",
                     actionTitle = "Use the New Key",
                 ) { Melon.send("vault.acceptNewKey") }
@@ -212,10 +215,15 @@ private fun RecoveryEntryView() {
     val pages = LocalPages.current
     var text by remember { mutableStateOf("") }
     val work = rememberWork()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(350)   // once the page has slid in
+        runCatching { focus.requestFocus() }
+    }
     FormPage("Recovery Key") {
         Section("Recovery Key", "Enter the 24 words in order. The first four letters of each word are enough.") {
             FieldRow(
-                text, "", { text = it }, Modifier.testTag("recovery-entry"),
+                text, "", { text = it }, Modifier.focusRequester(focus).testTag("recovery-entry"),
                 options = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace), lines = 6,
             )

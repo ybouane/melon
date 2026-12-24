@@ -14,8 +14,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GppMaybe
 import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -86,7 +86,7 @@ internal fun ServerDetailView(serverId: String) {
         }
         if (server.keyChanged) {
             NoticeCard(
-                Icons.Outlined.GppMaybe, statusAmber, "Server Identity Changed",
+                Icons.Filled.GppMaybe, warningOrange, "Server Identity Changed",
                 "${server.name} answered with a different identity key than the one this phone paired with. The server may have been reinstalled, or something may be impersonating it. Melon stopped connecting to it. Check the server, then pair again with a new code.",
                 Modifier.testTag("key-changed-warning"),
             )
@@ -98,12 +98,16 @@ internal fun ServerDetailView(serverId: String) {
         }
         Section {
             server.status?.let { status -> FormRow("Status", longTrailing = true, trailing = { ConnectionStatusLabel(status) }) }
-            server.routeSummary?.let { FormRow("Route", value = it, tag = "server-active-route") }
+            server.routeSummary?.let { route ->
+                FormRow("Route", tag = "server-active-route", below = {
+                    Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                })
+            }
             server.fingerprint?.let { fingerprint ->
-                FormRow("Identity", longTrailing = true, trailing = {
+                FormRow("Identity", below = {
                     SelectionContainer {
                         Text(fingerprint, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
-                            textAlign = TextAlign.End, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 })
             }
@@ -145,9 +149,9 @@ internal fun ServerDetailView(serverId: String) {
         val pairAgain = server.keyChanged || server.needsPairing
         Section(footer = if (pairAgain) null else "If the server moved (a new network, a new tunnel), scan its pairing code again or paste its address. This doesn't pair the phone again.") {
             if (pairAgain) {
-                ActionRow("Pair Again", icon = Icons.Outlined.QrCodeScanner) { pages.push(Page("pair") { PairView(null, embedded = true) }) }
+                ActionRow("Pair Again", icon = Icons.Outlined.QrCodeScanner, chevron = true) { pages.push(Page("pair") { PairView(null, embedded = true) }) }
             } else {
-                ActionRow("Update Server Address", icon = Icons.Outlined.Sync, tag = "server-update-address") {
+                ActionRow("Update Server Address", icon = Icons.Outlined.Sync, tag = "server-update-address", chevron = true) {
                     pages.push(Page("address") { UpdateAddressView(serverId, server.name) })
                 }
                 ActionRow("Reconnect", icon = Icons.Outlined.Refresh, tag = "server-reconnect") { Melon.send("server.reconnect") }

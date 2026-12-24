@@ -82,7 +82,7 @@ enum PadFeature {
         case "[": return p.shift ? .previousTab : page ? .back : nil
         case "]": return p.shift ? .nextTab : page ? .forward : nil
         case "s": return p.ctrl && p.meta ? .sidebar : p.shift ? .spaces : nil
-        case "\\": return p.shift ? .spaces : .splitView
+        case "\\": return plain ? .splitView : .spaces
         case "t": return plain ? .newTab : nil
         case "w": return plain && page ? .closeTab : nil
         case "r": return plain && page ? .reload : nil

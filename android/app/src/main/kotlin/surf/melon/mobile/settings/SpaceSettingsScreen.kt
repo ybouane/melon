@@ -109,7 +109,9 @@ internal fun SpaceSettingsView(spaceId: String) {
         space.connection?.let { connection ->
             Section("Connection", connection.footer) {
                 FormRow("Status", longTrailing = true, trailing = { ConnectionStatusLabel(connection.status) })
-                connection.routeSummary?.let { FormRow("Route", value = it) }
+                connection.routeSummary?.let { route ->
+                    FormRow("Route", below = { Text(route, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) })
+                }
                 connection.offline?.let { TextRow(it, MaterialTheme.colorScheme.onSurfaceVariant) }
                 connection.connectTitle?.let {
                     ActionRow(it, icon = Icons.Outlined.Refresh, tag = "space-reconnect") {
@@ -117,7 +119,7 @@ internal fun SpaceSettingsView(spaceId: String) {
                     }
                 }
                 connection.serverId?.let { id ->
-                    ActionRow("Server Details", icon = Icons.Outlined.Info) { pages.push(Page("server-$id") { ServerDetailView(id) }) }
+                    ActionRow("Server Details", icon = Icons.Outlined.Info, chevron = true) { pages.push(Page("server-$id") { ServerDetailView(id) }) }
                 }
             }
         }

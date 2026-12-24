@@ -5,7 +5,6 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,14 +54,14 @@ internal fun PasswordsView() {
         when {
             all == null -> {}
             all.isEmpty() -> Box(Modifier.fillMaxWidth().size(360.dp)) {
-                StateView("", "No Passwords", "Passwords you save in Melon on your computer appear here.")
+                StateView("key", "No Passwords", "Passwords you save in Melon on your computer appear here.")
             }
             shown.isEmpty() -> Box(Modifier.fillMaxWidth().size(360.dp)) {
                 StateView("magnifyingglass", "No Results for “$query”", "Check the spelling or try a new search.")
             }
             else -> Section {
                 for (p in shown) {
-                    FormRow(p.site, subtitle = p.username.ifEmpty { "No username" }, icon = Icons.Outlined.Key, chevron = true,
+                    FormRow(p.site, subtitle = p.username.ifEmpty { "No username" }, chevron = true,
                         onClick = { pages.push(Page("password-${p.id}") { PasswordDetailView(p) }) })
                 }
             }

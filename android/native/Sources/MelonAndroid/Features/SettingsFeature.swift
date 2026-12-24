@@ -55,6 +55,7 @@ enum SettingsFeature {
         }
         Bridge.action("settings.suggestions") { (p: Value) in
             UserDefaults.standard.set(p.on, forKey: SearchSuggestions.settingKey)
+            DefaultsStore.save()
             Bridge.refresh("settings")
         }
         Bridge.action("settings.tint") { (p: Value) in model.phone.settings.tintBrowserChrome = p.on }

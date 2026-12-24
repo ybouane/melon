@@ -32,7 +32,7 @@ import surf.melon.mobile.core.AppState
 internal fun BoxScope.PageOptionsPopover(app: AppState, dismiss: () -> Unit) {
     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
     Surface(
-        Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 56.dp, bottom = 12.dp).width(400.dp).heightIn(max = 620.dp)
+        Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 56.dp, bottom = 12.dp).width(400.dp).heightIn(max = 680.dp)
             .pointerInput(Unit) { detectTapGestures { } }
             .semantics { paneTitle = "Page options" },
         shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer,
