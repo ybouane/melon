@@ -194,13 +194,21 @@ export class SpaceStore {
     await rm(this.spaceDir(id), { recursive: true, force: true });
   }
 
-  async saveLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
+  /** In turn, like the Space's other changes: two layouts saved at once are both kept. */
+  saveLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
+    return this.inTurn(id, () => this.applyLayout(id, name, tree));
+  }
+
+  private async applyLayout(id: SpaceId, name: string, tree: unknown): Promise<void> {
     const existing = (await this.readLayout(id)) ?? { active: name, arrangements: [] };
     const idx = existing.arrangements.findIndex((a) => a.name === name);
     if (idx >= 0) existing.arrangements[idx] = { name, tree };
     else existing.arrangements.push({ name, tree });
     existing.active = name;
-    await writeFile(join(this.spaceDir(id), "layout.json"), JSON.stringify(existing, null, 2));
+    const file = join(this.spaceDir(id), "layout.json");
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    await writeFile(tmp, JSON.stringify(existing, null, 2));
+    await rename(tmp, file);
   }
 
   private async readLayout(id: SpaceId): Promise<SavedLayout | null> {

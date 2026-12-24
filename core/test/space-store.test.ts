@@ -58,3 +58,12 @@ test("a rename made while Spaces are reordered isn't undone", async () => {
     );
   }
 });
+
+test("two layouts saved at the same moment are both kept", async () => {
+  const { s } = await store();
+  const space = await s.createSpace({ name: "A" });
+  await Promise.all(["one", "two", "three"].map((n) => s.saveLayout(space.id, n, { n })));
+  const layout = (await s.getSpace(space.id))?.layout ?? JSON.parse(await readFile(join(process.env.MELON_HOME!, "spaces", space.id, "layout.json"), "utf8"));
+  assert.deepEqual(layout.arrangements.map((a: { name: string }) => a.name), ["one", "two", "three"]);
+  assert.equal(layout.active, "three");
+});
