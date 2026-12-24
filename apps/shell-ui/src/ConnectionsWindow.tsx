@@ -163,6 +163,7 @@ function deviceGlyph(platform?: string): IconName {
   switch (platform?.toLowerCase()) {
     case "ios":
     case "iphone":
+    case "android":
       return "iphone";
     case "ipados":
     case "ipad":
@@ -188,6 +189,8 @@ function platformName(platform?: string): string {
     case "ipados":
     case "ipad":
       return "iPad";
+    case "android":
+      return "Android";
     case "linux":
       return "Linux";
     case "win32":

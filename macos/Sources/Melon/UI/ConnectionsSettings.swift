@@ -435,7 +435,7 @@ private struct DeviceRow: View {
 enum DeviceIcon {
     static func symbol(_ platform: String?) -> String {
         switch platform?.lowercased() {
-        case "ios", "iphone": return "iphone"
+        case "ios", "iphone", "android": return "iphone"
         case "ipados", "ipad": return "ipad"
         case "linux": return "server.rack"
         case "win32", "windows": return "pc"
@@ -447,6 +447,7 @@ enum DeviceIcon {
         case "darwin", "macos", "mac": return "Mac"
         case "ios", "iphone": return "iPhone"
         case "ipados", "ipad": return "iPad"
+        case "android": return "Android"
         case "linux": return "Linux"
         case "win32", "windows": return "Windows"
         case nil, "": return "Unknown device"
