@@ -211,9 +211,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   };
 
   // ── sequenced event fan-out ─────────────────────────────────────────────────────────────────────
-  const allowedFor = (c: Conn, event: string, space: () => string | null): boolean => {
+  const allowedFor = (c: Conn, event: string, space: () => string | null, payload: unknown): boolean => {
     const need = Object.hasOwn(EVENT_SCOPE, event) ? EVENT_SCOPE[event] : undefined;
     if (!need || !hasScope(c, need)) return false;
+    // A notification that says something of a task's, say, is only for a device that may see the tasks.
+    const also = event === "notify" ? (payload as { scope?: Scope } | null)?.scope : undefined;
+    if (also && !hasScope(c, also)) return false;
     if (!c.device.spaces) return true;
     // Space-less but harmless for any device that may use agents (model ids and effort levels).
     if (SPACELESS_EVENTS.has(event)) return true;
@@ -249,7 +252,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     for (const c of conns) {
       // Agent thread frames go only to the sessions subscribed to that thread (docs/AGENT-SESSIONS.md §11.1).
       if (scoped && !o.ctx.runtime.agentSubs.wants(subId(c), event, payload)) continue;
-      if (allowedFor(c, event, space) && c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, frame);
+      if (allowedFor(c, event, space, payload) && c.ch.isOpen) c.ch.send(FrameType.Rpc, 0, frame);
     }
   });
 
@@ -578,7 +581,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
         });
         conns.add(c);
         if (resume !== undefined && !gap)
-          for (const e of ring) if (e.seq > resume && allowedFor(c, e.event, lazySpace(e.event, e.payload))) sendApp(c, { t: "evt", event: e.event, payload: e.payload, seq: e.seq });
+          for (const e of ring) if (e.seq > resume && allowedFor(c, e.event, lazySpace(e.event, e.payload), e.payload)) sendApp(c, { t: "evt", event: e.event, payload: e.payload, seq: e.seq });
         return;
       }
       switch (m.t) {

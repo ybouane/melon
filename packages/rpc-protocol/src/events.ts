@@ -122,7 +122,14 @@ export interface CoreEvents {
     at: number;
   };
   /** Generic toast/notification surfaced by the shell. */
-  notify: { level: "info" | "warn" | "error"; title: string; body?: string; spaceId?: string };
+  notify: {
+    level: "info" | "warn" | "error";
+    title: string;
+    body?: string;
+    spaceId?: string;
+    /** What another device must be allowed to see to get it, when that is more than the Space itself. */
+    scope?: "tasks";
+  };
 }
 
 export type CoreEventName = keyof CoreEvents;

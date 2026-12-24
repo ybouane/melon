@@ -57,6 +57,7 @@ import type {
   SshResolved,
   SpaceSync,
   Task,
+  TaskDetails,
   TaskStatus,
   TerminalSession,
 } from "@melon/types";
@@ -498,15 +499,16 @@ export interface RpcMethods {
 
   // ── tasks ──────────────────────────────────────────────────────────────────
   "tasks.list": { params: { spaceId: SpaceId }; result: Task[] };
-  "tasks.create": { params: { spaceId: SpaceId; title: string }; result: Task };
+  "tasks.create": { params: { spaceId: SpaceId; title: string } & TaskDetails; result: Task };
   "tasks.update": {
-    params: { spaceId: SpaceId; id: string; patch: { title?: string; status?: TaskStatus } };
+    params: { spaceId: SpaceId; id: string; patch: { title?: string; status?: TaskStatus } & TaskDetails };
     result: Task;
   };
 
   // ── mcp ──────────────────────────────────────────────────────────────────────
   /**
    * Agent browser control (docs/BROWSER-MCP.md): the shell's long poll for the next command the Core wants done in a tab
+  "tasks.remove": { params: { spaceId: SpaceId; id: string }; result: void };
    * (null after `wait` ms with none), and its answer. Local shell only; never offered to a remote device or a tool page.
    */
   "browser.next": { params: { /** ms to hold the poll open (at most 25 000) */ wait?: number }; result: { id: string; op: string; args: Record<string, unknown> } | null };

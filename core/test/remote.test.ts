@@ -152,6 +152,23 @@ test("an event goes to another device only when it's listed: what sync decrypted
   c.close();
 });
 
+test("a reminder names a task, so it only goes to a device that may see tasks", async () => {
+  const seen: Record<string, string[]> = { spaces: [], tasks: [] };
+  const watch = async (name: string, scopes: string[]) => {
+    const { c } = await enrolled(name, scopes);
+    c.on("event", (_event, payload) => seen[name]!.push((payload as { title: string }).title));
+    return c;
+  };
+  const a = await watch("spaces", ["spaces"]);
+  const b = await watch("tasks", ["spaces", "tasks"]);
+  runtime.ctx.bus.emit("notify", { level: "info", title: "Reminder", body: "Call Dana", scope: "tasks" });
+  runtime.ctx.bus.emit("notify", { level: "info", title: "News" });
+  for (let i = 0; i < 50 && !(seen.spaces!.includes("News") && seen.tasks!.includes("News")); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(seen, { spaces: ["News"], tasks: ["Reminder", "News"] });
+  a.close();
+  b.close();
+});
+
 test("reaching the port authorizes nothing: an unknown device is denied", async () => {
   resetLimits();
   const d = await newDevice("stranger");
