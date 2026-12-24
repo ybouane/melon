@@ -1,11 +1,13 @@
 # Releasing Melon for Android
 
-Nothing here is automatic: building is local, and uploading to the Play Console is a manual step by the owner.
+Building is local. Nothing reaches Google Play on its own: an upload is something you run or do in the Play Console.
 
 ## Version
 
 The Android app carries the iPhone app's version (`ios/Version.xcconfig`, written by `tooling/versions.mjs`).
-`versionName` is that version; `versionCode` is `major * 1000000 + minor * 1000 + patch`, so it only ever goes up.
+`versionName` is that version; `versionCode` is `(major * 1000000 + minor * 1000 + patch) * 100 + build`, so it only ever
+goes up. Play takes a version code once: to upload the same version again, set `MELON_ANDROID_BUILD` to the next number
+(0 to 99, 0 when unset).
 
 ## Signing (once)
 
@@ -18,6 +20,9 @@ The Android app carries the iPhone app's version (`ios/Version.xcconfig`, writte
    keyAlias=upload
    keyPassword=…
    ```
+
+   The file can also live outside the repository: name it in `MELON_ANDROID_KEYSTORE`. A relative `storeFile` is read
+   from that file's folder.
 
 3. Back both up somewhere safe. Enrol in Play App Signing: Google holds the app key, this one only signs uploads.
 

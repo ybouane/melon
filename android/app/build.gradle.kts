@@ -21,10 +21,17 @@ val releaseCloudUrl = providers.environmentVariable("MELON_ANDROID_CLOUD_URL")
     .filter { it.startsWith("https://") }.orElse(namedCloudUrl).get()
 val cloudBuildKey = providers.environmentVariable("MELON_ANDROID_CLOUD_BUILD_KEY")
     .orElse(providers.gradleProperty("melonCloudBuildKey")).orElse("").get()
-// The upload key, if this machine has it: android/keystore.properties (never committed; see docs/ANDROID-RELEASE.md).
-val uploadKey = rootDir.resolve("keystore.properties").takeIf { it.exists() }?.let { file ->
+// The upload key, if this machine has it: android/keystore.properties (never committed), or the file that
+// MELON_ANDROID_KEYSTORE names (see docs/ANDROID-RELEASE.md). A relative storeFile is read from that file's folder.
+val namedKeyFile = providers.environmentVariable("MELON_ANDROID_KEYSTORE").orNull?.takeIf { it.isNotEmpty() }?.let(::File)
+require(namedKeyFile == null || namedKeyFile.isFile) { "MELON_ANDROID_KEYSTORE names no file: $namedKeyFile" }
+val uploadKeyFile = (namedKeyFile ?: rootDir.resolve("keystore.properties")).absoluteFile
+val uploadKey = uploadKeyFile.takeIf { it.exists() }?.let { file ->
     Properties().apply { file.inputStream().use { load(it) } }
 }
+// Play takes a version code only once, so its last two digits count the builds of one version.
+val melonBuild = providers.environmentVariable("MELON_ANDROID_BUILD").orElse("0").get().toInt()
+require(melonBuild in 0..99) { "MELON_ANDROID_BUILD is 0 to 99, not $melonBuild" }
 
 android {
     namespace = "surf.melon.mobile"
@@ -35,7 +42,7 @@ android {
         minSdk = 28
         targetSdk = 37
         versionName = melonVersion.joinToString(".")
-        versionCode = melonVersion.let { (major, minor, patch) -> major * 1_000_000 + minor * 1_000 + patch }
+        versionCode = melonVersion.let { (major, minor, patch) -> (major * 1_000_000 + minor * 1_000 + patch) * 100 + melonBuild }
         // x86_64 (emulators, Chromebooks) is added by build-native.sh when it is built.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         buildConfigField("String", "CLOUD_URL", "\"$cloudUrl\"")
@@ -44,7 +51,7 @@ android {
     signingConfigs {
         uploadKey?.let { key ->
             create("upload") {
-                storeFile = rootDir.resolve(key.getProperty("storeFile"))
+                storeFile = uploadKeyFile.parentFile.resolve(key.getProperty("storeFile"))
                 storePassword = key.getProperty("storePassword")
                 keyAlias = key.getProperty("keyAlias")
                 keyPassword = key.getProperty("keyPassword")
