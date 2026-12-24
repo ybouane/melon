@@ -46,6 +46,8 @@ jobs:
         run: pnpm --filter @melon/browser-chrome test
       - name: Sanitizer checks (in Chrome)
         run: node tooling/test-sanitize.mjs
+      - name: Content blocker checks (in Chrome)
+        run: node tooling/test-content-rules.mjs
   audit:
     # A serious advisory in what ships fails the run; one in a development tool is only reported.
     runs-on: ubuntu-22.04
