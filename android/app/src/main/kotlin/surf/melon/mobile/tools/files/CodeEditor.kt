@@ -84,7 +84,7 @@ private class CodeSpan(color: Int) : ForegroundColorSpan(color)
 private class FindSpan(color: Int) : BackgroundColorSpan(color)
 
 data class EditorColors(
-    val text: Int, val background: Int, val number: Int, val selection: Int, val found: Int, val current: Int, val syntax: List<Int>,
+    val text: Int, val background: Int, val number: Int, val currentNumber: Int, val separator: Int, val selection: Int, val found: Int, val current: Int, val syntax: List<Int>,
 )
 
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility", "AppCompatCustomView")
@@ -96,6 +96,7 @@ class CodeEditText(context: Context, private val state: EditorState) : EditText(
         textAlign = Paint.Align.RIGHT
     }
     private val gutterFill = Paint()
+    private val separator = Paint()
     private val lineBounds = Rect()
     private var colors: EditorColors? = null
     private var loading = false
@@ -325,6 +326,10 @@ class CodeEditText(context: Context, private val state: EditorState) : EditText(
         index()
         val gutter = paddingLeft - 6 * density
         canvas.drawRect(scrollX.toFloat(), scrollY.toFloat(), scrollX + gutter, (scrollY + height).toFloat(), gutterFill)
+        separator.color = colors?.separator ?: 0
+        canvas.drawRect(scrollX + gutter - 1, scrollY.toFloat(), scrollX + gutter, (scrollY + height).toFloat(), separator)
+        // The line the cursor is on is numbered a little darker while typing.
+        val caret = if (isFocused && editable && selectionStart >= 0) lineOf(selectionStart) else -1
         val s = text
         var row = l.getLineForVertical(max(0, scrollY - totalPaddingTop))
         while (row < l.lineCount) {
@@ -332,7 +337,9 @@ class CodeEditText(context: Context, private val state: EditorState) : EditText(
             if (lineBounds.top + totalPaddingTop > scrollY + height) break
             val start = l.getLineStart(row)
             if (start == 0 || (start <= s.length && s[start - 1] == '\n')) {
-                canvas.drawText((lineOf(start) + 1).toString(), scrollX + gutter - 6 * density, baseline.toFloat(), numbers)
+                val line = lineOf(start)
+                numbers.color = (if (line == caret) colors?.currentNumber else colors?.number) ?: 0
+                canvas.drawText((line + 1).toString(), scrollX + gutter - 6 * density, baseline.toFloat(), numbers)
             }
             row++
         }
@@ -414,7 +421,8 @@ fun editorColors(): EditorColors? {
     return table?.let { rows ->
         EditorColors(
             text = scheme.onSurface.toArgb(), background = scheme.background.toArgb(),
-            number = scheme.onSurfaceVariant.copy(alpha = 0.55f).toArgb(), selection = scheme.primary.copy(alpha = 0.3f).toArgb(),
+            number = scheme.onSurfaceVariant.copy(alpha = 0.55f).toArgb(), currentNumber = scheme.onSurfaceVariant.toArgb(),
+            separator = scheme.outlineVariant.copy(alpha = 0.7f).toArgb(), selection = scheme.primary.copy(alpha = 0.3f).toArgb(),
             found = (if (dark) 0x66B58900L else 0x66FFD54FL).toInt(), current = (if (dark) 0xCCB58900L else 0xFFFFB300L).toInt(),
             syntax = rows.map { if (it.size == 2) (0xFF000000L or it[if (dark) 1 else 0]).toInt() else faint },
         )

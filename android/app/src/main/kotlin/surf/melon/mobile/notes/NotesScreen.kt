@@ -35,14 +35,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Button
@@ -192,7 +198,7 @@ private fun Frame(
                 title = { Text(title, style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = navigation,
                 actions = { actions() },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, actionIconContentColor = MaterialTheme.colorScheme.onSurface),
             )
         },
     ) { padding ->
@@ -241,8 +247,8 @@ private fun NotesHome(app: AppState, spaceId: String, open: (String) -> Unit) {
             Box {
                 IconButton({ adding = true }) { Icon(Icons.Outlined.Add, "Add") }
                 DropdownMenu(adding, { adding = false }) {
-                    DropdownMenuItem({ Text("New Note") }, onClick = { adding = false; newNote(null) })
-                    DropdownMenuItem({ Text("New Folder") }, onClick = { adding = false; newFolder(null) })
+                    DropdownMenuItem({ Text("New Note") }, leadingIcon = { Icon(Icons.Outlined.EditNote, null) }, onClick = { adding = false; newNote(null) })
+                    DropdownMenuItem({ Text("New Folder") }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { adding = false; newFolder(null) })
                 }
             }
         },
@@ -351,18 +357,21 @@ private fun TreeRow(
             }
             DropdownMenu(menu, { menu = false }) {
                 @Composable
-                fun item(label: String, color: Color = Color.Unspecified, run: () -> Unit) =
-                    DropdownMenuItem({ Text(label, color = color) }, onClick = { menu = false; run() })
+                fun item(label: String, icon: ImageVector, color: Color = Color.Unspecified, run: () -> Unit) =
+                    DropdownMenuItem(
+                        { Text(label, color = color) }, onClick = { menu = false; run() },
+                        leadingIcon = { Icon(icon, null, tint = if (color == Color.Unspecified) scheme.onSurfaceVariant else color) },
+                    )
                 if (node.isFolder) {
-                    item("New Note Here", run = newNote)
-                    item("New Folder Here", run = newFolder)
+                    item("New Note Here", Icons.Outlined.EditNote, run = newNote)
+                    item("New Folder Here", Icons.Outlined.CreateNewFolder, run = newFolder)
                     HorizontalDivider()
                 }
-                item("Rename", run = rename)
-                item("Change Icon", run = changeIcon)
-                item("Move…", run = move)
+                item("Rename", Icons.Outlined.Edit, run = rename)
+                item("Change Icon", Icons.Outlined.Mood, run = changeIcon)
+                item("Move…", Icons.Outlined.Folder, run = move)
                 HorizontalDivider()
-                item("Delete", scheme.error, delete)
+                item("Delete", Icons.Outlined.Delete, scheme.error, delete)
             }
         }
     }
@@ -438,14 +447,14 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
             if (note?.exists == true) Box {
                 IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Change Icon") }, onClick = { menu = false; picking = true })
-                    DropdownMenuItem({ Text("Move…") }, onClick = { menu = false; commit(); moving = true })
+                    DropdownMenuItem({ Text("Change Icon") }, leadingIcon = { Icon(Icons.Outlined.Mood, null) }, onClick = { menu = false; picking = true })
+                    DropdownMenuItem({ Text("Move…") }, leadingIcon = { Icon(Icons.Outlined.Folder, null) }, onClick = { menu = false; commit(); moving = true })
                     HorizontalDivider()
-                    DropdownMenuItem({ Text("Copy as Markdown") }, onClick = {
+                    DropdownMenuItem({ Text("Copy as Markdown") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
                         menu = false
                         export { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Note", it)) }
                     })
-                    DropdownMenuItem({ Text("Share…") }, onClick = {
+                    DropdownMenuItem({ Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = {
                         menu = false
                         export {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it)
@@ -454,7 +463,10 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
                         }
                     })
                     HorizontalDivider()
-                    DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirming = true })
+                    DropdownMenuItem(
+                        { Text("Delete", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; confirming = true },
+                        leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                    )
                 }
             }
         },

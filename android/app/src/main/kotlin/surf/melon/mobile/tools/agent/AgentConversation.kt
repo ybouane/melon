@@ -53,9 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tools.ToolState
 import surf.melon.mobile.ui.StateView
 
 /** One item of the list: a row, or one block of a reply. */
@@ -65,7 +67,9 @@ private class Part(val state: RowState, val part: Int) {
 
 /** The conversation: the timeline, and the composer with its banners, queue and status under it. */
 @Composable
-fun ConversationScreen(tabId: String, runId: String, status: StatusState?, demoScroll: List<Int>?, attachments: Attachments) {
+fun ConversationScreen(
+    app: AppState, tabId: String, tool: ToolState, runId: String, status: StatusState?, demoScroll: List<Int>?, attachments: Attachments,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember(tabId, runId) { RowStore(tabId) }
@@ -164,7 +168,7 @@ fun ConversationScreen(tabId: String, runId: String, status: StatusState?, demoS
     }
 
     output?.let { CommandOutputSheet(tabId, it) { output = null } }
-    file?.let { AgentFileViewer(tabId, it) { file = null } }
+    file?.let { AgentFileSheet(app, tabId, tool, it) { file = null } }
     DemoScroll(demoScroll, status?.loaded == true, list, follow)
 }
 

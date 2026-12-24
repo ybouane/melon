@@ -78,7 +78,7 @@ fun AgentTool(app: AppState, tabId: String, tool: ToolState) {
             if (screen == null || !screen.ready) return@Box
             key(runId) {
                 val attachments = remember { Attachments() }
-                if (screen.conversation && runId != null) ConversationScreen(tabId, runId, status, screen.demoScroll, attachments)
+                if (screen.conversation && runId != null) ConversationScreen(app, tabId, tool, runId, status, screen.demoScroll, attachments)
                 else NewAgentScreen(tabId, attachments)
             }
         }

@@ -42,9 +42,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -205,9 +207,11 @@ private fun Block(block: DocBlock, key: String, path: String, modifier: Modifier
         }
         "quote" -> Row(modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(scheme.onSurfaceVariant.copy(alpha = 0.45f)))
-            Column(Modifier.padding(start = 10.dp)) {
-                val inner = block.blocks.orEmpty()
-                inner.forEachIndexed { i, b -> Block(b, key, path, Modifier.padding(top = if (i == 0) 0.dp else gap(inner[i - 1], b).dp)) }
+            CompositionLocalProvider(LocalContentColor provides scheme.onSurfaceVariant) {
+                Column(Modifier.padding(start = 10.dp)) {
+                    val inner = block.blocks.orEmpty()
+                    inner.forEachIndexed { i, b -> Block(b, key, path, Modifier.padding(top = if (i == 0) 0.dp else gap(inner[i - 1], b).dp)) }
+                }
             }
         }
         "code" -> CodeBlock(block, modifier)

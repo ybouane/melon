@@ -10,6 +10,8 @@ final class ToolSessions {
     private var sessions: [String: RemoteSession] = [:]
     private var errors: [String: String] = [:]
     @ObservationIgnored private var connecting: Set<String> = []
+    /// The tools whose server was up when last looked at.
+    @ObservationIgnored private var up: Set<String> = []
 
     /// Nil until the tool is connected (the tool's screen is only shown once it is).
     static func context(tabId: String) -> ToolContext? {
@@ -36,6 +38,11 @@ final class ToolSessions {
     }
 
     func retry(_ tabId: String) { errors[tabId] = nil; connect(tabId) }
+    /// True the first time `tabId`'s server is seen up after being down: iOS tries again by itself then.
+    func cameBack(_ tabId: String, isUp: Bool) -> Bool {
+        if !isUp { up.remove(tabId); return false }
+        return up.insert(tabId).inserted
+    }
     func connected(_ tabId: String) -> Bool { sessions[tabId] != nil }
     func error(_ tabId: String) -> String? { errors[tabId] }
 }
@@ -71,6 +78,10 @@ enum ToolFeature {
     static func register() {
         Bridge.topic("tool") { (p: Tab) in state(p.tabId) }
         Bridge.action("tool.retry") { (p: Tab) in ToolSessions.shared.retry(p.tabId) }
+        // A tool opened again tries again after an earlier failure, as iOS's screen does each time it appears.
+        Bridge.action("tool.appear") { (p: Tab) in
+            if ToolSessions.shared.error(p.tabId) != nil { ToolSessions.shared.retry(p.tabId) }
+        }
     }
 
     private static func state(_ tabId: String) -> ToolScreenState {
@@ -99,7 +110,9 @@ enum ToolFeature {
             out.state = connectionState(status, tab: tab, computer: computer, error: ToolSessions.shared.error(tabId))
             // Connect on first sight, and again when the server comes back after a failure.
             let isUp = if case .connected = status { true } else { false }
-            if ToolSessions.shared.error(tabId) == nil || (isUp && ToolSessions.shared.error(tabId) == nil) {
+            if ToolSessions.shared.cameBack(tabId, isUp: isUp), ToolSessions.shared.error(tabId) != nil {
+                Task { ToolSessions.shared.retry(tabId) }
+            } else if ToolSessions.shared.error(tabId) == nil {
                 Task { ToolSessions.shared.connect(tabId) }
             }
         }

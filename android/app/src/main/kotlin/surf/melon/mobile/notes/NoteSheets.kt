@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Eco
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.outlined.SportsSoccer
 import androidx.compose.material.icons.outlined.WavingHand
 import androidx.compose.material3.DropdownMenu
@@ -122,22 +125,30 @@ fun NoteIconPicker(current: String?, pick: (String?) -> Unit, dismiss: () -> Uni
     }
 
     val sheet = rememberModalBottomSheetState()
-    ModalBottomSheet(dismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
+    ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
         SheetBar("Change Icon", dismiss) {
             Box {
                 IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                 DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Random Emoji") }, onClick = {
+                    DropdownMenuItem({ Text("Random Emoji") }, leadingIcon = { Icon(Icons.Outlined.Shuffle, null) }, onClick = {
                         menu = false
                         catalog?.groups?.randomOrNull()?.emoji?.randomOrNull()?.firstOrNull()?.let(::choose)
                     })
-                    if (current != null) DropdownMenuItem({ Text("Remove Icon", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; pick(null); dismiss() })
+                    if (current != null) DropdownMenuItem(
+                        { Text("Remove Icon", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; pick(null); dismiss() },
+                        leadingIcon = { Icon(Icons.Outlined.Cancel, null, tint = MaterialTheme.colorScheme.error) },
+                    )
                 }
             }
         }
         // Searching takes the whole height, as on the iPhone: at half height the keyboard would cover the results.
         Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { sheet.expand() } }) { SearchField(query, "Search emoji") { query = it } }
-        val shown = catalog ?: return@ModalBottomSheet
+        val shown = catalog
+        // Full height from the start: a sheet that opens short and grows would stay at its full height, not half.
+        if (shown == null) {
+            Box(Modifier.fillMaxSize())
+            return@ModalBottomSheet
+        }
         val names = remember(shown) { shown.groups.flatMap { it.emoji }.associate { it[0] to it[1] } }
         val searching = query.isNotBlank()
         val sections: List<Pair<String, List<String>>> =
@@ -202,11 +213,14 @@ fun NoteMoveSheet(id: String, tint: Color, dismiss: () -> Unit) {
         Melon.send("notes.move", params("id" to id, "parentId" to parent))
         dismiss()
     }
-    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState()) {
+    ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState()) {
         val t = targets
         SheetBar(t?.title ?: "Move", dismiss)
-        if (t == null) return@ModalBottomSheet
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        if (t == null) {
+            Box(Modifier.fillMaxSize())
+            return@ModalBottomSheet
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
             item { MoveRow("Top Level", 0, t.top, { Icon(Icons.Outlined.Inbox, null, tint = tint) }) { move(null) } }
             items(t.rows, key = { it.id }) { row ->
                 MoveRow(row.title, row.depth, row.current, { NoteGlyph(row.icon, isFolder = true, expanded = false, tint = tint) }) { move(row.id) }

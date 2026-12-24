@@ -235,7 +235,6 @@ enum AgentFeature {
     private struct Folder: Decodable { var tabId: String; var dir: String }
     private struct Pick: Decodable { var tabId: String; var id: String; var inSpaceFolder: Bool? }
     private struct Link: Decodable { var tabId: String; var url: String }
-    private struct FileRequest: Decodable { var tabId: String; var path: String; var fallbacks: [String] }
 
     struct Draft: Encodable { var revision: Int; var text: String }
     struct LinkTarget: Encodable { var path: String?; var fallbacks: [String]; var web: String? }
@@ -420,10 +419,6 @@ enum AgentFeature {
             // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.
             let resolved = AgentFileLink.resolve(target.path, cwd: model(p.tabId)?.thread?.cwd)
             return LinkTarget(path: resolved, fallbacks: resolved == target.path ? [] : [target.path])
-        }
-        Bridge.query("agent.file") { (p: FileRequest) -> AgentFileView in
-            guard let t = tab(p.tabId) else { return AgentFileView(path: p.path, error: "The session isn't open.") }
-            return await AgentFileView.read(t.ctx, path: p.path, fallbacks: p.fallbacks)
         }
     }
 }

@@ -1,7 +1,10 @@
 package surf.melon.mobile.tools.agent
 
 import android.provider.Settings
-import android.text.format.DateUtils
+import android.icu.text.DisplayContext
+import android.icu.text.RelativeDateTimeFormatter
+import android.icu.text.RelativeDateTimeFormatter.RelativeUnit
+import android.icu.util.ULocale
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -46,11 +49,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
@@ -117,7 +124,7 @@ fun agentIcon(name: String): ImageVector = if (name == "checkmark.circle.fill") 
     "arrow.triangle.2.circlepath" -> Icons.Outlined.Sync
     "square.and.arrow.down" -> Icons.Outlined.SaveAlt
     "arrow.turn.down.right" -> Icons.Outlined.SubdirectoryArrowRight
-    "arrow.up.forward.circle" -> Icons.Outlined.ArrowCircleUp
+    "arrow.up.forward.circle" -> steerIcon
     "text.append" -> Icons.AutoMirrored.Outlined.PlaylistAdd
     "paperplane" -> Icons.AutoMirrored.Outlined.Send
     "stop.circle" -> Icons.Outlined.StopCircle
@@ -126,8 +133,37 @@ fun agentIcon(name: String): ImageVector = if (name == "checkmark.circle.fill") 
     "list.bullet.clipboard" -> Icons.AutoMirrored.Outlined.ListAlt
     "text.alignleft" -> Icons.AutoMirrored.Outlined.Notes
     "search", "magnifyingglass" -> Icons.Outlined.Search
-    "sparkle", "sparkles" -> Icons.Outlined.AutoAwesome
+    "sparkle" -> sparkleIcon
+    "sparkles" -> Icons.Outlined.AutoAwesome
     else -> symbolIcon(name) ?: Icons.Outlined.Circle
+}
+
+/** iOS's arrow.up.forward.circle: Material's arrow in a circle only points straight, so it is turned an eighth. */
+private val steerIcon: ImageVector by lazy {
+    val up = Icons.Outlined.ArrowCircleUp
+    ImageVector.Builder("ArrowCircleUpForward", up.defaultWidth, up.defaultHeight, up.viewportWidth, up.viewportHeight).apply {
+        group(rotate = 45f, pivotX = up.viewportWidth / 2, pivotY = up.viewportHeight / 2) {
+            for (node in up.root) if (node is VectorPath) addPath(
+                node.pathData, node.pathFillType, fill = node.fill, fillAlpha = node.fillAlpha, stroke = node.stroke,
+                strokeAlpha = node.strokeAlpha, strokeLineWidth = node.strokeLineWidth, strokeLineCap = node.strokeLineCap,
+                strokeLineJoin = node.strokeLineJoin, strokeLineMiter = node.strokeLineMiter,
+            )
+        }
+    }.build()
+}
+
+/** iOS's sparkle (Claude's mark in the lists): one four-pointed star, where Material only has a cluster of them. */
+private val sparkleIcon: ImageVector by lazy {
+    ImageVector.Builder("Sparkle", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 2f)
+            curveTo(12.9f, 8f, 16f, 11.1f, 22f, 12f)
+            curveTo(16f, 12.9f, 12.9f, 16f, 12f, 22f)
+            curveTo(11.1f, 16f, 8f, 12.9f, 2f, 12f)
+            curveTo(8f, 11.1f, 11.1f, 8f, 12f, 2f)
+            close()
+        }
+    }.build()
 }
 
 /** "12s", "1m 05s", "1h 02m" (AgentPresentation.formatElapsed). */
@@ -220,9 +256,24 @@ fun AgentCard(
     )
 }
 
-/** "5 min. ago", as iOS's short relative style reads. */
-fun relativeTime(ms: Double): String =
-    DateUtils.getRelativeTimeSpanString(ms.toLong(), System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+/** "5 min. ago", "1 wk. ago", as iOS's short relative style reads (DateUtils gives a date after a week). */
+fun relativeTime(ms: Double): String {
+    val seconds = ((System.currentTimeMillis() - ms.toLong()) / 1000).coerceAtLeast(0)
+    val day = 86_400L
+    val (count, unit) = when {
+        seconds < 60 -> seconds to RelativeUnit.SECONDS
+        seconds < 3600 -> seconds / 60 to RelativeUnit.MINUTES
+        seconds < day -> seconds / 3600 to RelativeUnit.HOURS
+        seconds < 7 * day -> seconds / day to RelativeUnit.DAYS
+        seconds < 30 * day -> seconds / (7 * day) to RelativeUnit.WEEKS
+        seconds < 365 * day -> seconds / (30 * day) to RelativeUnit.MONTHS
+        else -> seconds / (365 * day) to RelativeUnit.YEARS
+    }
+    val format = RelativeDateTimeFormatter.getInstance(
+        ULocale.getDefault(), null, RelativeDateTimeFormatter.Style.SHORT, DisplayContext.CAPITALIZATION_NONE,
+    )
+    return format.format(count.toDouble(), RelativeDateTimeFormatter.Direction.LAST, unit)
+}
 
 /** Terminal output with its SGR colors and weights. */
 @Composable
@@ -262,7 +313,7 @@ fun ProviderGlyph(provider: String, name: String) {
         contentAlignment = Alignment.Center,
     ) {
         androidx.compose.material3.Icon(
-            if (provider == "codex") Icons.Outlined.Code else Icons.Outlined.AutoAwesome, name, Modifier.size(14.dp),
+            if (provider == "codex") Icons.Outlined.Code else sparkleIcon, name, Modifier.size(14.dp),
             tint = if (provider == "codex") LocalContentColor.current else AgentColors.orange,
         )
     }

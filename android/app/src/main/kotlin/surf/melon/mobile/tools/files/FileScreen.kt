@@ -26,16 +26,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.WrapText
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -64,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import surf.melon.mobile.ui.IndeterminateBar
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
@@ -137,30 +147,46 @@ object FileStacks {
         stacks[owner] = get(owner).dropLast(1)
         EditorStates.drop(top.key)
     }
+
+    /** Every file of [owner] closed, unsaved edits and all (a sheet being dismissed). */
+    fun close(owner: String) {
+        for (entry in get(owner)) {
+            Melon.send("files.file.close", params("key" to entry.key))
+            EditorStates.drop(entry.key)
+        }
+        stacks.remove(owner)
+    }
 }
 
-/** The top one of [owner]'s open files. [canLeave]: popping the last goes back to the screen under it. */
+/**
+ * The top one of [owner]'s open files. [canLeave]: popping the last goes back to the screen under it. [done]: the files
+ * are in a sheet over another screen, which has a Done button instead of the Spaces one.
+ */
 @Composable
-fun FileStack(app: AppState, tabId: String, tool: ToolState, owner: String, canLeave: Boolean) {
+fun FileStack(app: AppState, tabId: String, tool: ToolState, owner: String, canLeave: Boolean, done: (() -> Unit)? = null) {
     val stack = FileStacks[owner]
     val top = stack.lastOrNull() ?: return
     androidx.compose.runtime.key(top.key) {
         FileViewer(
             app, tabId, tool, top,
             onBack = if (canLeave || stack.size > 1) ({ FileStacks.pop(owner) }) else null,
-            onOpen = { FileStacks.push(owner, it) },
+            onOpen = { FileStacks.push(owner, it) }, done = done,
         )
     }
 }
 
-/** One open file. [onBack] is null for the root of an editor tab; [onOpen] pushes another file over this one. */
+/** One open file. [onBack] is null for the root of an editor tab or a sheet; [onOpen] pushes another file over this one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FileViewer(app: AppState, tabId: String, tool: ToolState, entry: FileEntry, onBack: (() -> Unit)?, onOpen: (String) -> Unit) {
+fun FileViewer(
+    app: AppState, tabId: String, tool: ToolState, entry: FileEntry, onBack: (() -> Unit)?, onOpen: (String) -> Unit,
+    done: (() -> Unit)? = null,
+) {
     val editor = remember(entry.key) { EditorStates[entry.key] }
     val owner = "file:${entry.key}"
     val scope = rememberCoroutineScope()
-    var discarding by remember { mutableStateOf(false) }
+    /** Where to go once unsaved changes have been discarded. */
+    var discarding by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     DisposableEffect(entry.key) {
         Melon.send("files.file.open", params("key" to entry.key, "tabId" to tabId, "path" to entry.path, "fallbacks" to entry.fallbacks))
@@ -182,10 +208,10 @@ fun FileViewer(app: AppState, tabId: String, tool: ToolState, entry: FileEntry, 
         }
     }
 
-    fun leave() {
-        if (editor.dirty) discarding = true else onBack?.invoke()
+    fun leave(to: (() -> Unit)?) {
+        if (editor.dirty) discarding = to else to?.invoke()
     }
-    if (onBack != null) BackHandler { leave() }
+    if (onBack != null || done != null) BackHandler { leave(onBack ?: done) }
 
     fun save(force: Boolean) {
         scope.launch {
@@ -201,15 +227,21 @@ fun FileViewer(app: AppState, tabId: String, tool: ToolState, entry: FileEntry, 
     val markdownPreview = state?.isMarkdown == true && (if (editor.editing) editor.markdownEditPreview else !editor.markdownSource)
     val htmlPreview = state?.isHTML == true && editor.htmlPreview && !editor.editing
 
+    val background = when {
+        state?.phase == "missing" -> groupedBackground()
+        state?.phase == "preview" && state.kind in listOf("image", "svg", "pdf") -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.background
+    }
     ToolScaffold(
-        app, tool, title = state?.name ?: entry.path.substringAfterLast('/'),
+        app, tool, title = state?.name ?: entry.path.substringAfterLast('/'), background = background,
         navigation = {
             Row {
-                if (onBack != null) IconButton(::leave) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-                SpacesButton()
+                if (onBack != null) IconButton({ leave(onBack) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+                if (done == null) SpacesButton()
             }
         },
         actions = {
+            if (done != null) TextButton({ leave(done) }) { Text("Done", fontWeight = FontWeight.SemiBold) }
             val s = state ?: return@ToolScaffold
             if (s.phase == "text") {
                 if (s.isMarkdown) IconButton({
@@ -308,12 +340,14 @@ fun FileViewer(app: AppState, tabId: String, tool: ToolState, entry: FileEntry, 
             },
         )
     }
-    if (discarding) ConfirmDialog(
-        "Discard Changes?", "Your changes to ${state?.name ?: "this file"} haven't been saved.", "Discard",
-        onDismiss = { discarding = false },
-    ) {
-        editor.dirty = false
-        onBack?.invoke()
+    discarding?.let { to ->
+        ConfirmDialog(
+            "Discard Changes?", "Your changes to ${state?.name ?: "this file"} haven't been saved.", "Discard",
+            onDismiss = { discarding = null },
+        ) {
+            editor.dirty = false
+            to()
+        }
     }
 }
 
@@ -328,9 +362,9 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
         IconButton({ open = true }) { Icon(Icons.Outlined.MoreVert, "More") }
         DropdownMenu(open, { open = false }) {
             if (!markdownPreview) {
-                DropdownMenuItem({ Text("Find") }, onClick = { open = false; editor.htmlPreview = false; editor.findOpen = true })
-                Toggle("Wrap Lines", s.wraps) { open = false; Melon.send("files.option", params("name" to "wraps", "on" to !s.wraps)) }
-                Toggle("Line Numbers", s.lineNumbers) { open = false; Melon.send("files.option", params("name" to "lineNumbers", "on" to !s.lineNumbers)) }
+                DropdownMenuItem({ Text("Find") }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { open = false; editor.htmlPreview = false; editor.findOpen = true })
+                Toggle("Wrap Lines", Icons.AutoMirrored.Outlined.WrapText, s.wraps) { open = false; Melon.send("files.option", params("name" to "wraps", "on" to !s.wraps)) }
+                Toggle("Line Numbers", Icons.Outlined.FormatListNumbered, s.lineNumbers) { open = false; Melon.send("files.option", params("name" to "lineNumbers", "on" to !s.lineNumbers)) }
                 HorizontalDivider()
             }
             // Edits included; reading a rendered Markdown file there is no editor to ask.
@@ -338,11 +372,12 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
                 open = false
                 Melon.send("files.file.export", params("key" to entry.key, "text" to if (editor.editing) editor.text else null, "share" to share))
             }
-            DropdownMenuItem({ Text("Save to Files") }, onClick = { export(false) })
-            DropdownMenuItem({ Text("Share") }, onClick = { export(true) })
+            DropdownMenuItem({ Text("Save to Files") }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { export(false) })
+            DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { export(true) })
             if (editor.editing && editor.dirty) {
                 HorizontalDivider()
-                DropdownMenuItem({ Text("Revert Changes", color = MaterialTheme.colorScheme.error) }, onClick = {
+                val revert = MaterialTheme.colorScheme.error
+                DropdownMenuItem({ Text("Revert Changes", color = revert) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null, tint = revert) }, onClick = {
                     open = false
                     editor.editing = false
                     editor.dirty = false
@@ -354,9 +389,9 @@ private fun TextMenu(entry: FileEntry, editor: EditorState, s: FileState, markdo
 }
 
 @Composable
-private fun Toggle(label: String, on: Boolean, action: () -> Unit) {
+private fun Toggle(label: String, icon: ImageVector, on: Boolean, action: () -> Unit) {
     DropdownMenuItem(
-        { Text(label) }, onClick = action,
+        { Text(label) }, onClick = action, leadingIcon = { Icon(icon, null) },
         trailingIcon = if (on) ({ Icon(Icons.Outlined.Check, "On") }) else null,
     )
 }
@@ -371,13 +406,18 @@ private fun SaveMenu(entry: FileEntry, s: FileState) {
         IconButton({ open = true }, enabled = s.actions.transfer == null) { Icon(Icons.Outlined.MoreVert, "Save or Share") }
         DropdownMenu(open, { open = false }) {
             fun run(action: String) { open = false; perform(owner, action, s.path, s.local) }
-            DropdownMenuItem({ Text("Save to Files") }, onClick = { run("save") })
-            if (s.savesToPhotos) DropdownMenuItem({ Text(if (s.isVideo) "Save to Photos" else "Save Image to Photos") }, onClick = { run("photos") })
-            DropdownMenuItem({ Text("Share…") }, onClick = { run("share") })
-            s.local?.let { local -> DropdownMenuItem({ Text("Open With…") }, onClick = { open = false; openWith(context, local) }) }
+            DropdownMenuItem({ Text("Save to Files") }, leadingIcon = { Icon(Icons.Outlined.SaveAlt, null) }, onClick = { run("save") })
+            if (s.savesToPhotos) DropdownMenuItem(
+                { Text(if (s.isVideo) "Save to Photos" else "Save Image to Photos") },
+                leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) }, onClick = { run("photos") },
+            )
+            DropdownMenuItem({ Text("Share…") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { run("share") })
+            s.local?.let { local ->
+                DropdownMenuItem({ Text("Open With…") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) }, onClick = { open = false; openWith(context, local) })
+            }
             if (s.canShowAsText) {
                 HorizontalDivider()
-                DropdownMenuItem({ Text("Show as Text") }, onClick = { open = false; Melon.send("files.file.showAsText", params("key" to entry.key)) })
+                DropdownMenuItem({ Text("Show as Text") }, leadingIcon = { Icon(Icons.Outlined.Description, null) }, onClick = { open = false; Melon.send("files.file.showAsText", params("key" to entry.key)) })
             }
         }
     }
@@ -391,7 +431,8 @@ private fun Downloading(s: FileState, cancel: () -> Unit) {
     ) {
         Icon(Icons.Outlined.ArrowCircleDown, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Downloading ${s.name}", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2)
-        LinearProgressIndicator({ if (s.bytes > 0) (s.received / s.bytes).toFloat() else 0f }, Modifier.width(260.dp))
+        if (s.bytes > 0) LinearProgressIndicator({ (s.received / s.bytes).toFloat() }, Modifier.width(260.dp))
+        else IndeterminateBar(Modifier.width(260.dp))
         Text(s.progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(cancel) { Text("Cancel") }
     }

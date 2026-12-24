@@ -1,12 +1,16 @@
 package surf.melon.mobile.ui
 
+import android.provider.Settings
 import android.util.Base64
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,17 +20,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
+import kotlin.math.cos
 
 /** A full-screen explanation with one action (iOS's StateView). */
 @Composable
@@ -61,5 +78,58 @@ fun SpaceIcon(icon: String?, image: String?, name: String, size: Dp = 18.dp) {
             symbol != null -> Icon(symbol, null, Modifier.size(size))
             else -> Text(letter, fontSize = (size.value * 0.8f).sp, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/** 0 to 1 to 0, eased, every 1.8 s, from the frame clock (so it keeps going with system animations off). */
+@Composable
+private fun pendingPhase(period: Long): Float {
+    val time by produceState(0L) { while (true) withFrameMillis { value = it } }
+    return (time % period) / period.toFloat()
+}
+
+@Composable
+private fun stillMotion(): Boolean {
+    val context = LocalContext.current
+    return remember { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+}
+
+/**
+ * The bar for a download whose size isn't known (iOS's IndeterminateBar): a piece going from end to end and back; with
+ * system animations off the whole bar pulses gently instead. Only shown while the file is coming in.
+ */
+@Composable
+fun IndeterminateBar(modifier: Modifier = Modifier) {
+    val phase = (1 - cos(pendingPhase(1800) * 2 * PI.toFloat())) / 2
+    val still = stillMotion()
+    val track = MaterialTheme.colorScheme.secondaryContainer
+    val tint = MaterialTheme.colorScheme.primary
+    Canvas(modifier.fillMaxWidth().height(4.dp).semantics { contentDescription = "Downloading, size unknown" }) {
+        val round = CornerRadius(size.height / 2)
+        drawRoundRect(track, cornerRadius = round)
+        val width = size.width * (if (still) 1f else 0.32f)
+        drawRoundRect(
+            tint, Offset(if (still) 0f else (size.width - width) * phase, 0f), Size(width, size.height), round,
+            alpha = if (still) 0.3f + 0.5f * phase else 1f,
+        )
+    }
+}
+
+/** The ring's form of the same: a short arc going round (pulsing in place with system animations off). */
+@Composable
+fun IndeterminateArc(modifier: Modifier = Modifier, strokeWidth: Dp = 3.dp) {
+    val still = stillMotion()
+    val phase = pendingPhase(if (still) 1800 else 1000)
+    val track = MaterialTheme.colorScheme.secondaryContainer
+    val tint = MaterialTheme.colorScheme.primary
+    Canvas(modifier.semantics { contentDescription = "Downloading, size unknown" }) {
+        val inset = strokeWidth.toPx() / 2
+        val arc = Size(size.width - inset * 2, size.height - inset * 2)
+        val stroke = Stroke(strokeWidth.toPx(), cap = StrokeCap.Round)
+        drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = stroke)
+        drawArc(
+            tint, if (still) -90f else phase * 360 - 90, 90f, false, Offset(inset, inset), arc,
+            alpha = if (still) 0.65f + 0.35f * cos(phase * 2 * PI.toFloat()) else 1f, style = stroke,
+        )
     }
 }

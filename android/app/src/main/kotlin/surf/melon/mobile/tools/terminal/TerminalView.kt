@@ -615,6 +615,10 @@ class TerminalView(context: Context, private val tabId: String) : View(context) 
         val clipboard = event.isMetaPressed || (event.isCtrlPressed && event.isShiftPressed)
         if (clipboard && keyCode == KeyEvent.KEYCODE_C) return true.also { call("terminal.key", "key" to "copy"); invalidate() }
         if (clipboard && keyCode == KeyEvent.KEYCODE_V) return true.also { call("terminal.key", "key" to "paste") }
+        if (clipboard && keyCode == KeyEvent.KEYCODE_A) return true.also {
+            select("all")
+            post { if (frame?.hasSelection == true) showMenu() }
+        }
         if (event.isMetaPressed) return super.onKeyDown(keyCode, event)
         val name = when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> "up"

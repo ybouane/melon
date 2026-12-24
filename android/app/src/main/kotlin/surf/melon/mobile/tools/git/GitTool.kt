@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.UnfoldMore
@@ -180,6 +182,7 @@ fun GitTool(app: AppState, tabId: String, tool: ToolState) {
 
     ToolScaffold(
         app, tool,
+        background = groupedBackground(),
         bottomBar = {
             Box(Modifier.fillMaxWidth().background(groupedBackground()).navigationBarsPadding().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                 Button({ committing = true }, enabled = state?.staged?.isNotEmpty() == true) {
@@ -274,7 +277,7 @@ private fun Count(ahead: Boolean, n: Int) {
 @Composable
 private fun Header(title: String, action: String?, run: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 20.dp, top = 14.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         action?.let { TextButton(run) { Text(it, style = MaterialTheme.typography.labelLarge) } }
     }
 }
@@ -323,7 +326,7 @@ private fun FileRow(tabId: String, file: GitFile, staged: Boolean, open: () -> U
             }
             DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem({ Text(swipe.label) }, leadingIcon = { Icon(swipe.icon, null) }, onClick = { menu = false; toggle() })
-                DropdownMenuItem({ Text("Copy Path") }, onClick = {
+                DropdownMenuItem({ Text("Copy Path") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = {
                     menu = false
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", file.path))
                 })
@@ -473,7 +476,8 @@ private fun BranchSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
             busy = null
         }
     }
-    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    // Half height first, then the whole of it below the status bar (iOS's medium and large heights).
+    ModalBottomSheet(dismiss, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState()) {
         SheetBar("Branches", dismiss)
         SearchField(query, "Branches") { query = it }
         error?.let { Text(it, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error) }

@@ -7,6 +7,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,9 +25,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,21 +41,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -173,8 +195,10 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
     fun go(name: String, args: kotlinx.serialization.json.JsonObject) {
         scope.launch { runCatching { Melon.call<Opened>(name, args) }.getOrNull()?.file?.let(open) }
     }
-    fun up() = go("files.up", params("tabId" to tabId))
-    fun show(dir: String) = Melon.send("files.show", params("tabId" to tabId, "path" to dir, "up" to false))
+    // Which way the next folder slides in: from the start side when going up.
+    var goingUp by remember { mutableStateOf(false) }
+    fun up() { goingUp = true; go("files.up", params("tabId" to tabId)) }
+    fun show(dir: String) { goingUp = false; Melon.send("files.show", params("tabId" to tabId, "path" to dir, "up" to false)) }
 
     fun upload(uris: List<android.net.Uri>) = copyPicked(context, uris) { paths, error ->
         Melon.send("files.upload", params("tabId" to tabId, "paths" to paths, "error" to error))
@@ -187,6 +211,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
 
     ToolScaffold(
         app, tool, title = state?.title ?: tool.title,
+        background = groupedBackground(),
         titleContent = state?.let { s ->
             {
                 TitleMenu(s, goTo = { asking = Ask.GO_TO }) {
@@ -206,19 +231,20 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
             Box {
                 IconButton({ adding = true }, enabled = state?.canAdd == true) { Icon(Icons.Outlined.Add, "Add") }
                 DropdownMenu(adding, { adding = false }) {
-                    DropdownMenuItem({ Text("Upload from Files") }, onClick = { adding = false; documents.launch(arrayOf("*/*")) })
-                    DropdownMenuItem({ Text("Upload Photos or Videos") }, onClick = {
+                    Item("Upload from Files", Icons.Outlined.Folder) { adding = false; documents.launch(arrayOf("*/*")) }
+                    Item("Upload Photos or Videos", Icons.Outlined.PhotoLibrary) {
                         adding = false
                         media.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    })
+                    }
                     HorizontalDivider()
-                    DropdownMenuItem({ Text("New Folder") }, onClick = { adding = false; asking = Ask.NEW_FOLDER })
+                    Item("New Folder", Icons.Outlined.CreateNewFolder) { adding = false; asking = Ask.NEW_FOLDER }
                 }
             }
         },
     ) {
         val s = state ?: return@ToolScaffold
-        Column(Modifier.fillMaxSize().background(groupedBackground())) {
+        // Above the keyboard: a search with no match says so in what is left of the screen.
+        Column(Modifier.fillMaxSize().background(groupedBackground()).consumeWindowInsets(WindowInsets.navigationBars).imePadding()) {
             SearchField(s.query, "Search ${s.title}") { Melon.send("files.search", params("tabId" to tabId, "query" to it)) }
             PullToRefreshBox(
                 refreshing,
@@ -231,6 +257,18 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                 },
                 Modifier.weight(1f).fillMaxWidth(),
             ) {
+              AnimatedContent(
+                  s, Modifier.fillMaxSize(),
+                  transitionSpec = {
+                      if (initialState.searching || targetState.searching) EnterTransition.None togetherWith ExitTransition.None
+                      else {
+                          val side = if (goingUp) -1 else 1
+                          (slideInHorizontally(tween(280)) { it * side } + fadeIn(tween(280))) togetherWith
+                              (slideOutHorizontally(tween(280)) { -it * side } + fadeOut(tween(280)))
+                      }
+                  },
+                  contentKey = { if (it.searching) "?" else it.dir }, label = "folder",
+              ) { s -> Box(Modifier.fillMaxSize()) {
                 val rows = if (s.searching) s.results else s.rows
                 val list = lists.getOrPut(if (s.searching) "?" + s.query else s.dir) { LazyListState() }
                 LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
@@ -264,6 +302,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                     s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     s.empty -> Message(Icons.Outlined.FolderOpen, "Empty Folder")
                 }
+              } }
             }
         }
     }
@@ -276,7 +315,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
         Ask.GO_TO -> InputDialog(
             "Go to Folder", "", "../docs, src/lib or /full/path", "Go", message = "A full path, or one from this folder.",
             valid = { it.isNotBlank() }, onDismiss = { asking = null },
-        ) { go("files.go", params("tabId" to tabId, "typed" to it)) }
+        ) { goingUp = false; go("files.go", params("tabId" to tabId, "typed" to it)) }
         null -> {}
     }
     renaming?.let { row ->
@@ -303,8 +342,8 @@ private fun TitleMenu(state: FolderState, goTo: () -> Unit, copy: () -> Unit) {
             Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp))
         }
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text("Go to Folder…") }, onClick = { open = false; goTo() })
-            DropdownMenuItem({ Text("Copy Path") }, onClick = { open = false; copy() })
+            Item("Go to Folder…", Icons.Outlined.SubdirectoryArrowRight) { open = false; goTo() }
+            Item("Copy Path", Icons.Outlined.ContentCopy) { open = false; copy() }
         }
     }
 }
@@ -338,21 +377,24 @@ private fun FileRow(
             }
             DropdownMenu(menu, { menu = false }) {
                 if (!row.isDirectory) {
-                    Item("Save to Files") { menu = false; perform("save") }
-                    if (row.photos) Item("Save to Photos") { menu = false; perform("photos") }
-                    Item("Share…") { menu = false; perform("share") }
+                    Item("Save to Files", Icons.Outlined.SaveAlt) { menu = false; perform("save") }
+                    if (row.photos) Item("Save to Photos", Icons.Outlined.AddPhotoAlternate) { menu = false; perform("photos") }
+                    Item("Share…", Icons.Outlined.Share) { menu = false; perform("share") }
                     HorizontalDivider()
                 }
-                Item("Copy Path") { menu = false; copyPath() }
-                Item("Rename…") { menu = false; rename() }
+                Item("Copy Path", Icons.Outlined.ContentCopy) { menu = false; copyPath() }
+                Item("Rename…", Icons.Outlined.Edit) { menu = false; rename() }
                 HorizontalDivider()
-                Item("Delete", scheme.error) { menu = false; delete() }
+                Item("Delete", Icons.Outlined.Delete, scheme.error) { menu = false; delete() }
             }
         }
     }
 }
 
 @Composable
-private fun Item(label: String, color: Color = Color.Unspecified, action: () -> Unit) {
-    DropdownMenuItem({ Text(label, color = color) }, onClick = action)
+private fun Item(label: String, icon: ImageVector, color: Color = Color.Unspecified, action: () -> Unit) {
+    DropdownMenuItem(
+        { Text(label, color = color) }, onClick = action,
+        leadingIcon = { Icon(icon, null, tint = if (color == Color.Unspecified) MaterialTheme.colorScheme.onSurfaceVariant else color) },
+    )
 }

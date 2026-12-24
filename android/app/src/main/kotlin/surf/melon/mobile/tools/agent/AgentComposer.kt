@@ -258,11 +258,13 @@ fun ComposerBar(
 
 @Composable
 private fun SendCircle(icon: ImageVector, label: String, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(color.copy(alpha = if (enabled) 1f else 0.38f))
+        // Nothing to send: grey, not a faded accent.
+        Modifier.size(40.dp).clip(CircleShape).background(if (enabled) color else scheme.onSurface.copy(alpha = 0.1f))
             .clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimary.copy(alpha = if (enabled) 1f else 0.6f)) }
+    ) { Icon(icon, null, Modifier.size(22.dp), tint = if (enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.3f)) }
 }
 
 /** A tap sends the follow-up setting; a press and hold has the other choices. */

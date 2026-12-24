@@ -18,8 +18,11 @@ fun symbolIcon(name: String?): ImageVector? = when (name?.removeSuffix(".fill"))
     "briefcase" -> Icons.Outlined.WorkOutline
     "hammer", "wrench.and.screwdriver" -> Icons.Outlined.Build
     "paintbrush", "paintpalette" -> Icons.Outlined.Palette
-    "book", "books.vertical", "book.closed" -> Icons.Outlined.MenuBook
+    "book", "books.vertical" -> Icons.Outlined.MenuBook
+    "book.closed" -> Icons.Outlined.Book
     "server.rack" -> Icons.Outlined.Dns
+    "key" -> Icons.Outlined.Key
+    "exclamationmark.arrow.triangle.2.circlepath" -> Icons.Outlined.SyncProblem
     "cloud", "icloud" -> Icons.Outlined.Cloud
     "icloud.slash" -> Icons.Outlined.CloudOff
     "lock", "lock.shield" -> Icons.Outlined.Lock

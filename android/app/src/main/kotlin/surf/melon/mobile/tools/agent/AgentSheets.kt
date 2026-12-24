@@ -60,8 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.tools.files.FileStack
+import surf.melon.mobile.tools.files.FileStacks
 import surf.melon.mobile.ui.StateView
 
 /** `text` cut into its lines, styles kept. */
@@ -76,34 +80,24 @@ private fun splitLines(text: AnnotatedString): List<AnnotatedString> {
     }
 }
 
-/**
- * Monospaced lines that scroll both ways, drawing only the ones in view (a command can print thousands). With
- * [numbers], each line carries its number.
- */
+/** Monospaced lines that scroll both ways, drawing only the ones in view (a command can print thousands). */
 @Composable
-private fun CodeLines(
-    text: AnnotatedString, modifier: Modifier = Modifier, numbers: Boolean = false, followEnd: Boolean = false, style: TextStyle = monoStyle,
-) {
+private fun CodeLines(text: AnnotatedString, modifier: Modifier = Modifier, followEnd: Boolean = false, style: TextStyle = monoStyle) {
     val lines = remember(text) { splitLines(text) }
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val charWidth = remember(style, density) { with(density) { measurer.measure("0000000000", style).size.width.toDp() } / 10 }
-    val digits = lines.size.toString().length
-    val gutter = if (numbers) charWidth * (digits + 2) else 0.dp
     val longest = remember(lines) { lines.maxOfOrNull { it.length } ?: 0 }
     val list = rememberLazyListState()
     if (followEnd) LaunchedEffect(text) { if (lines.isNotEmpty()) list.scrollToItem(lines.size - 1) }
     BoxWithConstraints(modifier) {
         // Wide enough for the longest line (a tab or a wide character gets the slack), at least the view.
-        val width = maxOf(maxWidth, gutter + charWidth * (longest.coerceAtMost(2000) + 4) + 24.dp)
+        val width = maxOf(maxWidth, charWidth * (longest.coerceAtMost(2000) + 4) + 24.dp)
         Box(Modifier.horizontalScroll(rememberScrollState())) {
             SelectionContainer {
                 LazyColumn(Modifier.width(width).fillMaxHeight(), state = list) {
                     items(lines.size) { i ->
-                        Row(Modifier.padding(horizontal = 12.dp)) {
-                            if (numbers) Text((i + 1).toString(), Modifier.width(gutter).padding(end = charWidth), style = style, color = AgentColors.tertiary, textAlign = TextAlign.End, maxLines = 1)
-                            Text(lines[i], style = style, softWrap = false, maxLines = 1)
-                        }
+                        Text(lines[i], Modifier.padding(horizontal = 12.dp), style = style, softWrap = false, maxLines = 1)
                     }
                 }
             }
@@ -168,37 +162,18 @@ private fun Outcome(symbol: String, label: String, color: androidx.compose.ui.gr
     }
 }
 
-/** A file a link in the conversation names, read from the Space's computer. */
+/** A file a link in the conversation names, in Melon's file view over the conversation (iOS's sheet). */
 @Composable
-fun AgentFileViewer(tabId: String, target: LinkTarget, onDone: () -> Unit) {
+fun AgentFileSheet(app: AppState, tabId: String, tool: ToolState, target: LinkTarget, onDone: () -> Unit) {
     val path = target.path ?: return
-    var file by remember(path) { mutableStateOf<FileView?>(null) }
-    LaunchedEffect(path) {
-        file = runCatching { Melon.call<FileView>("agent.file", params("tabId" to tabId, "path" to path, "fallbacks" to target.fallbacks)) }
-            .getOrElse { FileView(path = path, error = it.message) }
+    val owner = "link:$tabId"
+    DisposableEffect(path) {
+        FileStacks.push(owner, path, target.fallbacks)
+        onDispose { FileStacks.close(owner) }
     }
     Dialog(onDone, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         DialogBarIcons(dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f)
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text((file?.path ?: path).substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
-                    actions = { TextButton(onDone) { Text("Done") } },
-                )
-            },
-        ) { padding ->
-            Box(Modifier.padding(padding).fillMaxSize()) {
-                val f = file
-                val picture = remember(f?.image) { f?.image?.let { decodePicture(Base64.decode(it, Base64.DEFAULT), 2048) } }
-                when {
-                    f == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(28.dp) }
-                    f.error != null -> StateView("doc", "Can't Open the File", f.error)
-                    picture != null -> androidx.compose.foundation.Image(picture.asImageBitmap(), path, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    f.text != null -> CodeLines(highlighted(f.text, f.tokens), Modifier.fillMaxSize(), numbers = true)
-                    else -> StateView("doc", "Can't Open the File", "Melon can't show this file.")
-                }
-            }
-        }
+        FileStack(app, tabId, tool, owner, canLeave = false, done = onDone)
     }
 }
 

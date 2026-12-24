@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -392,13 +393,15 @@ private fun PlanCard(row: AgentRow, actions: RowActions) {
             if (revising) {
                 OutlinedTextField(store.feedback[row.id].orEmpty(), { store.feedback[row.id] = it }, Modifier.fillMaxWidth(), placeholder = { Text("What should change?") }, maxLines = 6)
             }
+            // Narrower padding than Material's, so the three fit on one row of a phone as they do on the iPhone.
+            val padding = PaddingValues(horizontal = 14.dp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 FilledTonalButton({
                     if (revising) decide(false, false, store.feedback[row.id].orEmpty().takeIf { it.isNotBlank() })
                     else store.revising[row.id] = true
-                }) { Text(if (revising) "Send Feedback" else "Keep Planning") }
-                FilledTonalButton({ decide(true, true, null) }) { Text("Build, Ask First") }
-                Button({ decide(true, false, null) }) { Text("Build") }
+                }, contentPadding = padding) { Text(if (revising) "Send Feedback" else "Keep Planning") }
+                FilledTonalButton({ decide(true, true, null) }, contentPadding = padding) { Text("Build, Ask First") }
+                Button({ decide(true, false, null) }, contentPadding = padding) { Text("Build") }
             }
         }
     }
@@ -420,7 +423,7 @@ private fun ApprovalCard(row: AgentRow, actions: RowActions) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     { actions.send("agent.decide", "id" to row.requestId, "allow" to false) }, Modifier.weight(1f).height(48.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AgentColors.red),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                 ) { Text("Deny") }
                 Button({ actions.send("agent.decide", "id" to row.requestId, "allow" to true) }, Modifier.weight(1f).height(48.dp)) { Text("Allow") }
             }
@@ -561,8 +564,14 @@ private fun DiffBox(lines: List<DiffLine>, more: Int?) {
         SelectionContainer {
             Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 320.dp).padding(vertical = 2.dp)) {
                 lines.forEach { line ->
-                    Text(
-                        line.t.ifEmpty { " " },
+                    val mark = when (line.k) { "add" -> "+"; "del" -> "-"; else -> " " }
+                    val color = when (line.k) {
+                        "add" -> AgentColors.green
+                        "del" -> AgentColors.red
+                        "hunk" -> AgentColors.secondary
+                        else -> Color.Unspecified
+                    }
+                    Row(
                         Modifier.fillMaxWidth().background(
                             when (line.k) {
                                 "add" -> AgentColors.green.copy(alpha = 0.16f)
@@ -571,8 +580,10 @@ private fun DiffBox(lines: List<DiffLine>, more: Int?) {
                                 else -> Color.Transparent
                             },
                         ).padding(horizontal = 8.dp, vertical = 1.dp),
-                        style = monoStyle, softWrap = false, color = if (line.k == "hunk") AgentColors.secondary else Color.Unspecified,
-                    )
+                    ) {
+                        Text(mark, Modifier.width(16.dp), style = monoStyle, color = color)
+                        Text(line.t.ifEmpty { " " }, style = monoStyle, softWrap = false, color = color)
+                    }
                 }
                 if (more != null) Text("$more more lines", Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall, color = AgentColors.secondary)
             }

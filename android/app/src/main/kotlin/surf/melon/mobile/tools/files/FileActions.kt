@@ -61,6 +61,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import surf.melon.mobile.ui.IndeterminateBar
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
@@ -69,7 +70,7 @@ import surf.melon.mobile.core.params
 // presenter): Swift does the transfers, this shows them and hands files to Android.
 
 @Serializable
-data class TransferState(val title: String, val fraction: Double, val detail: String)
+data class TransferState(val title: String, val fraction: Double, val indeterminate: Boolean = false, val detail: String)
 
 @Serializable
 data class Handoff(val path: String, val name: String)
@@ -154,7 +155,7 @@ private fun TransferCard(transfer: TransferState, cancel: () -> Unit) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(transfer.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)
-                LinearProgressIndicator({ transfer.fraction.toFloat() }, Modifier.fillMaxWidth())
+                if (transfer.indeterminate) IndeterminateBar() else LinearProgressIndicator({ transfer.fraction.toFloat() }, Modifier.fillMaxWidth())
                 Text(transfer.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(cancel) { Icon(Icons.Outlined.Close, "Stop") }

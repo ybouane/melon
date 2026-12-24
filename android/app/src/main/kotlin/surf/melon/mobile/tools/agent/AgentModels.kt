@@ -137,4 +137,3 @@ data class AgentRow(
 @Serializable data class Dir(val name: String, val path: String)
 @Serializable data class Dirs(val dirs: List<Dir> = emptyList(), val error: String? = null, val hasUp: Boolean)
 @Serializable data class Up(val dir: String? = null)
-@Serializable data class FileView(val path: String, val text: String? = null, val tokens: List<Int>? = null, val image: String? = null, val error: String? = null)

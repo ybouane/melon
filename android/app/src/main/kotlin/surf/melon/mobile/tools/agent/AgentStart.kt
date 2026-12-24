@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,8 +78,13 @@ fun NewAgentScreen(tabId: String, attachments: Attachments) {
     val draft = rememberDraft(tabId, "new")
     var choosingFolder by remember { mutableStateOf(false) }
     val act = { name: String, extra: Array<Pair<String, Any?>> -> Melon.send(name, params("tabId" to tabId, *extra)) }
+    // Dragging the page puts the keyboard away, as on the iPhone.
+    val scroll = rememberScrollState()
+    val dragged by scroll.interactionSource.collectIsDraggedAsState()
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.LaunchedEffect(dragged) { if (dragged) focus.clearFocus() }
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             val s = start ?: return@Column
             Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.semantics(mergeDescendants = true) { heading() }, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -333,13 +340,14 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
         runCatching { Melon.call<Up>("agent.folderUp", params("tabId" to tabId, "dir" to dir)).dir }.getOrNull()?.let { dir = it }
         goingUp = false
     }
-    ModalBottomSheet(onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), contentColor = MaterialTheme.colorScheme.onSurface) {
+    // The whole height below the status bar, as the iPhone's sheet.
+    ModalBottomSheet(onDone, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onDone) { Text("Cancel") }
             Text("Folder", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             TextButton({ Melon.send("agent.folder", params("tabId" to tabId, "dir" to dir)); onDone() }) { Text("Use This Folder") }
         }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(min = 320.dp)) {
+        LazyColumn(Modifier.fillMaxSize()) {
             item {
                 FolderRow("Up", Icons.Outlined.NorthWest, enabled = listing?.hasUp == true) { goingUp = true }
                 HorizontalDivider(color = AgentColors.separator)
@@ -365,7 +373,7 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
 
 @Composable
 private fun FolderRow(name: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    val color = if (enabled) MaterialTheme.colorScheme.onSurface else AgentColors.tertiary
+    val color = if (enabled) AgentColors.accent else AgentColors.tertiary
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),

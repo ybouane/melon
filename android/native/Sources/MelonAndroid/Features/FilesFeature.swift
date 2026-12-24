@@ -247,6 +247,8 @@ struct FileRowState: Encodable {
 struct TransferState: Encodable {
     var title: String
     var fraction: Double
+    /// The size isn't known.
+    var indeterminate: Bool
     var detail: String
 }
 
@@ -265,6 +267,7 @@ struct ActionsState: Encodable {
     init(_ a: FileActions, message: String? = nil) {
         transfer = a.transfer.map { t in
             TransferState(title: t.title, fraction: t.total > 0 ? min(1, Double(t.done) / Double(t.total)) : 0,
+                          indeterminate: t.total <= 0,
                           detail: t.total > 0 ? "\(fileSize(t.done)) of \(fileSize(t.total))" : fileSize(t.done))
         }
         self.message = a.message ?? message
@@ -458,7 +461,8 @@ enum FilesFeature {
         return FileState(
             path: m.shownPath, name: m.name, computer: m.ctx.computer, phase: phase, why: why,
             symbol: FileTypes.symbol(forPath: m.shownPath, isDirectory: false), size: fileSize(size), bytes: Double(size),
-            received: Double(received), progress: "\(fileSize(received)) of \(fileSize(size))", local: local, kind: kindName(m.kind),
+            received: Double(received), progress: size > 0 ? "\(fileSize(received)) of \(fileSize(size))" : fileSize(received),
+            local: local, kind: kindName(m.kind),
             isMarkdown: m.isMarkdown, isHTML: m.isHTML, lossy: m.lossy, saving: m.saving, conflict: m.conflict, contentID: m.contentID,
             suggestions: m.suggestions?.map { p in
                 let dir = (p as NSString).deletingLastPathComponent

@@ -23,9 +23,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,7 @@ data class ToolState(
 @Composable
 fun ToolScreen(app: AppState, route: RouteState) {
     val tabId = route.tabId ?: return
+    LaunchedEffect(tabId) { Melon.send("tool.appear", params("tabId" to tabId)) }
     val tool = Melon.topic<ToolState>("tool", params("tabId" to tabId)) ?: return
     if (tool.ready) {
         when (tool.kind) {
@@ -103,7 +106,7 @@ fun SpacesButton() {
 
 /**
  * The frame of a tool's screen: title, the Spaces button (or [navigation], for a pushed page), [actions], and the
- * banner when the connection has dropped.
+ * banner when the connection has dropped. [background] is the bar's and the page's (a grouped list's grey).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,10 +118,11 @@ fun ToolScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     titleContent: (@Composable () -> Unit)? = null,
     bottomBar: @Composable () -> Unit = {},
+    background: Color = MaterialTheme.colorScheme.background,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = background,
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -127,15 +131,18 @@ fun ToolScaffold(
                 },
                 navigationIcon = navigation,
                 actions = actions,
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                // Both sides in the label colour, as on iPhone; only a disabled action is grey.
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, actionIconContentColor = MaterialTheme.colorScheme.onSurface),
             )
         },
         bottomBar = bottomBar,
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) { content() }
+            // Over the tool, as on iPhone: it mustn't resize what is underneath (a terminal would tell its server).
             tool.banner?.let { text ->
                 Surface(
-                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp).clip(CircleShape)
+                    Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clip(CircleShape)
                         .clickable { Melon.send("tool.retry", params("tabId" to (app.route?.tabId ?: ""))) },
                     color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape,
                 ) {
@@ -146,7 +153,6 @@ fun ToolScaffold(
                     }
                 }
             }
-            content()
         }
     }
 }
