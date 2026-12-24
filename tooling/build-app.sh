@@ -384,7 +384,11 @@ if [ "$EMBEDDED_ENGINE" = "1" ]; then
     if [ "$RELEASE" = "1" ]; then
       ent="$ENT_HELPER"
       case "$h" in *"(Renderer)"|*"(GPU)") ent="$ROOT/tooling/melon.helper.renderer.entitlements";; esac
-      codesign --force "${RT[@]}" --entitlements "$ent" --sign "$SIGN_ID" "$V/Helpers/$h.app"
+      # The Alerts helper only hands notifications to macOS: no compiler and no outside library, so no exemptions.
+      case "$h" in
+        *"(Alerts)") codesign --force "${RT[@]}" --sign "$SIGN_ID" "$V/Helpers/$h.app" ;;
+        *) codesign --force "${RT[@]}" --entitlements "$ent" --sign "$SIGN_ID" "$V/Helpers/$h.app" ;;
+      esac
     else
       codesign --force --sign "$SIGN_ID" --timestamp=none "$V/Helpers/$h.app" 2>/dev/null || true
     fi
