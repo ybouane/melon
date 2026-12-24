@@ -286,3 +286,12 @@ test("a mini app that reported its address while loading takes its name once it 
   const reloading = reduce(run(open("a", { url: "melon://agents/?run=r" }), { type: "update", id: "a", url: "melon://agents/?run=r", title: "Fix the login bug" } as TabsAction), { type: "update", id: "a", url: "melon://agents/?run=r", title: "melon://agents/?run=r" } as TabsAction);
   assert.equal(reloading.tabs[0].title, "Fix the login bug");
 });
+
+test("closing a favorite tab puts it to sleep instead of removing it", () => {
+  const state = run(open("a"), { type: "favorite", id: "a", favorite: true });
+  const closed = reduce(state, { type: "close", id: "a" });
+  assert.equal(closed.tabs.length, 1);
+  assert.equal(closed.tabs[0]!.asleep, true);
+  const forced = reduce(closed, { type: "close", id: "a", force: true });
+  assert.equal(forced.tabs.length, 0);
+});

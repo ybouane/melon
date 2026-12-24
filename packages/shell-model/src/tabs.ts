@@ -228,7 +228,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const peers = state.tabs.filter((t) => t.space === tab.space && (!t.asleep || t === tab));
       const index = peers.indexOf(tab);
       // A favorite of every Space is only unloaded: closing it here would take it from every Space.
-      const sleeps = (tab.pinned || tab.everywhere) && !action.force;
+      const sleeps = (tab.pinned || tab.favorite || tab.everywhere) && !action.force;
       const mate = splitOf(state, tab.id);
       const next = mate ? leaves(mate).find((id) => id !== tab.id) : (peers[index + 1] ?? peers[index - 1])?.id;
       const active = { ...state.active };
