@@ -131,16 +131,20 @@ final class Updater: ObservableObject {
 
     // MARK: configuration
 
+    /// A build made to test updates (MELON_UPDATE_TESTING=1 tooling/build-app.sh): only there can the environment name
+    /// another feed or release key. In a release, whatever starts Melon could otherwise have it install something else.
+    nonisolated static var testing: Bool { Bundle.main.object(forInfoDictionaryKey: "MelonUpdateTesting") as? Bool == true }
+
     /// Only an official build updates itself: a self-build has no Melon Cloud, and the environment overrides (for testing
     /// a feed) can't switch the updater on in one either.
     static var feedURL: URL? {
         guard CloudConfig.enabled else { return nil }
-        if let s = ProcessInfo.processInfo.environment["MELON_UPDATE_URL"], let u = URL(string: s) { return u }
+        if testing, let s = ProcessInfo.processInfo.environment["MELON_UPDATE_URL"], let u = URL(string: s) { return u }
         return CloudConfig.baseURL
     }
 
     static var releaseKey: Curve25519.Signing.PublicKey? {
-        let s = ProcessInfo.processInfo.environment["MELON_RELEASE_PUBKEY"]
+        let s = (testing ? ProcessInfo.processInfo.environment["MELON_RELEASE_PUBKEY"] : nil)
             ?? Bundle.main.object(forInfoDictionaryKey: "MelonReleasePublicKey") as? String
         guard let s, let raw = Data(base64URL: s) else { return nil }
         return try? Curve25519.Signing.PublicKey(rawRepresentation: raw)

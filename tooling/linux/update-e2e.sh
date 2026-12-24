@@ -18,7 +18,7 @@ require("fs").writeFileSync(process.argv[1] + "/key.pem", privateKey.export({ ty
   lin_ssh "pkill -u \$(id -u) -x chrome; pkill -f '[f]eed.py'; rm -rf $E; mkdir -p $E/feed $E/rel
     rsync -a $REMOTE/apps/melon/out/linux/ $E/melon/
     printf %s '$OLD' > $E/melon/version.txt
-    printf '{\"feed\":\"http://127.0.0.1:8098\"}' > $E/melon/update.json
+    printf '{\"feed\":\"http://127.0.0.1:8098\",\"pubkey\":\"%s\"}' '$(cat "$KEYS/pub")' > $E/melon/update.json
     rsync -a $E/melon/ $E/rel/melon/
     printf %s '$NEW' > $E/rel/melon/version.txt; rm -f $E/rel/melon/update.json
     tar -czf $E/feed/Melon.tgz -C $E/rel melon; rm -rf $E/rel
@@ -32,15 +32,14 @@ fs.writeFileSync(dir + "/melon.json", JSON.stringify({ update: { version: ver, u
   lin_rsync "$KEYS/melon.json" "$(lin_target):$E/feed/melon.json"
   lin_rsync "$LIN_TOOLS/fixtures/feed.py" "$(lin_target):$E/feed.py"
   lin_ssh "(setsid python3 $E/feed.py $E/feed >/dev/null 2>&1 </dev/null &); sleep 1; curl -s http://127.0.0.1:8098/v1/updates/melon | head -c 120; echo"
-  cp "$KEYS/pub" "$KEYS/../melon-e2e-pub" 2>/dev/null; echo "public key: $(cat "$KEYS/pub")  (keys in $KEYS)"; echo "$(cat "$KEYS/pub")" > /tmp/melon-e2e-pubkey ;;
+  cp "$KEYS/pub" "$KEYS/../melon-e2e-pub" 2>/dev/null; echo "public key: $(cat "$KEYS/pub")  (keys in $KEYS)"; ;;
 start)
-  PUB=$(cat /tmp/melon-e2e-pubkey)
-  MELON_LINUX_HOME="$E/home" MELON_LINUX_ENV="MELON_RELEASE_PUBKEY=$PUB MELON_SHOT_DIR=/tmp/shots" LIN_E2E=1 \
+  MELON_LINUX_HOME="$E/home" MELON_LINUX_ENV="MELON_SHOT_DIR=/tmp/shots" LIN_E2E=1 \
     lin_ssh "pkill -u \$(id -u) -x chrome; true"
   # run.sh starts apps/<name>/out/linux/chrome; this copy lives elsewhere (outside the AppArmor profile's path, hence --no-sandbox), so start it by hand.
   lin_ssh "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
     mkdir -p /tmp/shots $E/home; cd $E/melon
-    (MELON_RELEASE_PUBKEY=$PUB MELON_SHOT_DIR=/tmp/shots setsid nohup ./chrome --no-sandbox --user-data-dir=$E/home --no-first-run --melon-home=$E/home/melon --remote-debugging-port=9222 >$E/chrome.log 2>&1 </dev/null &)
+    (MELON_SHOT_DIR=/tmp/shots setsid nohup ./chrome --no-sandbox --user-data-dir=$E/home --no-first-run --melon-home=$E/home/melon --remote-debugging-port=9222 >$E/chrome.log 2>&1 </dev/null &)
     sleep 8; pgrep -a chrome | head -1 | cut -c1-120"
   "$LIN_TOOLS/tunnel.sh" ;;
 state)

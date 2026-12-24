@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { verifyMessage } from "../remote/crypto.js";
-import { compareVersions, isReleaseVersion, RELEASE_PUBKEY } from "../remote/updater.js";
+import { compareVersions, DEFAULT_RELEASE_PUBKEY, isReleaseVersion } from "../remote/updater.js";
 
 const exec = promisify(execFile);
 
@@ -93,10 +93,13 @@ export function packageManagerHint(appDir: string, run: typeof spawnSync = spawn
 export const releaseMessage = (r: Pick<Release, "version" | "sha256">, os: string, arch: string) =>
   `melon|${r.version}|${os}|${arch}|${r.sha256.toLowerCase()}`;
 
-export function readFeedConfig(appDir: string): { feed?: string; channel?: string } {
+/** What the build says about its updates. `pubkey` is for a fork with its own release key: it comes with the program, never
+ *  from the environment, which any program that starts Melon can set. */
+export function readFeedConfig(appDir: string): { feed?: string; channel?: string; pubkey?: string } {
   try {
-    const j = JSON.parse(readFileSync(join(appDir, "update.json"), "utf8")) as { feed?: string; channel?: string };
-    return { feed: typeof j.feed === "string" ? j.feed : undefined, channel: typeof j.channel === "string" ? j.channel : undefined };
+    const j = JSON.parse(readFileSync(join(appDir, "update.json"), "utf8")) as Record<string, unknown>;
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    return { feed: text(j.feed), channel: text(j.channel), pubkey: text(j.pubkey) };
   } catch {
     return {};
   }
@@ -133,7 +136,7 @@ export class Updater {
       channel: opts.channel ?? cfg.channel ?? "stable",
       os: opts.os ?? (isWindows() ? "windows" : "linux"),
       arch: opts.arch ?? (process.arch === "arm64" ? "arm64" : "x64"),
-      pubkey: opts.pubkey ?? RELEASE_PUBKEY,
+      pubkey: opts.pubkey ?? cfg.pubkey ?? DEFAULT_RELEASE_PUBKEY,
       fetchImpl: opts.fetchImpl ?? fetch,
       appImage: opts.appImage ?? (process.env.MELON_PACKAGE === "appimage" && process.env.APPIMAGE ? process.env.APPIMAGE : undefined),
     };

@@ -87,6 +87,10 @@ if [ "${MELON_OFFICIAL:-0}" = "1" ]; then
     [ "$(printf '%s=' "$MELON_RELEASE_PUBKEY" | tr '_-' '/+' | base64 -D 2>/dev/null | wc -c | tr -d ' ')" = "32" ] \
       || die "MELON_RELEASE_PUBKEY must be the base64url raw 32-byte Ed25519 release key "
     CLOUD_PLIST+="  <key>MelonReleasePublicKey</key><string>$(xml "$MELON_RELEASE_PUBKEY")</string>"$'\n'
+    if [ "${MELON_UPDATE_TESTING:-}" = 1 ]; then # MELON_UPDATE_URL / MELON_RELEASE_PUBKEY at launch: never in a release
+      [ -z "${MELON_RELEASE_IDENTITY:-}" ] || die "MELON_UPDATE_TESTING=1 is for test builds, not for a release"
+      CLOUD_PLIST+="  <key>MelonUpdateTesting</key><true/>"$'\n'
+    fi
   else
     echo "    note: no MELON_RELEASE_PUBKEY — this build won't update itself"
   fi

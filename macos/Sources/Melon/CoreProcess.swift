@@ -132,6 +132,7 @@ final class CoreProcess {
         // The update channel this Mac follows, for the servers it updates (core/src/remote/channel.ts).
         env["MELON_UPDATE_CHANNEL"] = CloudConfig.updateChannel
         // The key released runtimes must be signed with (a fork's own key; the Core pins Melon's by default).
+        if !Updater.testing { env["MELON_UPDATE_URL"] = nil; env["MELON_RELEASE_PUBKEY"] = nil }
         if env["MELON_RELEASE_PUBKEY"] == nil, let k = Bundle.main.object(forInfoDictionaryKey: "MelonReleasePublicKey") as? String {
             env["MELON_RELEASE_PUBKEY"] = k
         }
