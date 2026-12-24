@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<!--
+  Melon's AppleScript dictionary: read-only, with Chrome's names and four-character codes, so scripts and launchers
+  written for Chrome can read the front tab. No commands and no settable properties, on purpose (see
+  Sources/Melon/Support/Scripting.swift for what is and isn't shown).
+-->
+<dictionary title="Melon Terminology">
+  <suite name="Standard Suite" code="core" description="Common classes for all applications.">
+    <!-- The only commands: questions. Nothing here opens, changes or closes anything. -->
+    <command name="count" code="corecnte" description="Return the number of elements of a particular class within an object.">
+      <cocoa class="NSCountCommand"/>
+      <access-group identifier="*"/>
+      <direct-parameter type="specifier" description="The objects to count."/>
+      <parameter name="each" code="kocl" type="type" optional="yes" description="The class of objects to count.">
+        <cocoa key="ObjectClass"/>
+      </parameter>
+      <result type="integer" description="The number of elements."/>
+    </command>
+    <command name="exists" code="coredoex" description="Verify that an object exists.">
+      <cocoa class="NSExistsCommand"/>
+      <access-group identifier="*"/>
+      <direct-parameter type="any" description="The object in question."/>
+      <result type="boolean" description="Did the object exist?"/>
+    </command>
+
+    <class name="application" code="capp" description="Melon.">
+      <cocoa class="NSApplication"/>
+      <element type="window" access="r" description="The browser windows, front to back. Private windows are not listed.">
+        <cocoa key="orderedWindows"/>
+      </element>
+      <property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+      <property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?">
+        <cocoa key="isActive"/>
+      </property>
+      <property name="version" code="vers" type="text" access="r" description="The version of the application."/>
+    </class>
+
+    <class name="window" code="cwin" plural="windows" description="A browser window.">
+      <cocoa class="MelonScriptWindow"/>
+      <element type="tab" access="r" description="The tabs of the window's current Space.">
+        <cocoa key="tabs"/>
+      </element>
+      <property name="id" code="ID  " type="text" access="r" description="Unique ID of the window.">
+        <cocoa key="uniqueID"/>
+      </property>
+      <property name="name" code="pnam" type="text" access="r" description="The title of the active tab.">
+        <cocoa key="name"/>
+      </property>
+      <property name="active tab" code="acTa" type="tab" access="r" description="The active tab (the focused pane of a split view).">
+        <cocoa key="activeTab"/>
+      </property>
+    </class>
+  </suite>
+
+  <suite name="Chromium Suite" code="CrSu" description="Chrome's names for tabs.">
+    <class name="tab" code="CrTb" plural="tabs" description="A tab.">
+      <cocoa class="MelonScriptTab"/>
+      <property name="id" code="ID  " type="text" access="r" description="Unique ID of the tab.">
+        <cocoa key="uniqueID"/>
+      </property>
+      <property name="title" code="pnam" type="text" access="r" description="The title of the tab. Empty for Melon's own pages and tools.">
+        <cocoa key="title"/>
+      </property>
+      <property name="URL" code="URL " type="text" access="r" description="The address of the tab. Empty for Melon's own pages and tools.">
+        <cocoa key="URL"/>
+      </property>
+    </class>
+  </suite>
+</dictionary>

@@ -122,6 +122,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Melon"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/"
+# The read-only AppleScript dictionary (NSAppleScriptEnabled + OSAScriptingDefinition in Info.plist below).
+cp "$ROOT/macos/Melon.sdef" "$APP/Contents/Resources/"
 # The site's typefaces (Instrument Serif, Inter; OFL), registered at launch for the first-run guide.
 cp -R "$ROOT/assets/fonts" "$APP/Contents/Resources/Fonts"
 
@@ -197,6 +199,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Copyright © 2026 The Melon Authors. Apache License 2.0.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleScriptEnabled</key><true/>
+  <key>OSAScriptingDefinition</key><string>Melon.sdef</string>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSSupportsSuddenTermination</key><false/>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
