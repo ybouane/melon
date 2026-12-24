@@ -47,6 +47,12 @@ final class TabSnapshots {
         if let file = file(tabId) { try? FileManager.default.removeItem(at: file) }
     }
 
+    /// Drops the pictures of tabs that no longer exist.
+    func prune(keeping ids: Set<String>) {
+        guard let dir, let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for f in files where !ids.contains(f.deletingPathExtension().lastPathComponent) { try? FileManager.default.removeItem(at: f) }
+    }
+
     func removePrivate() {
         for id in memoryOnly { images.removeValue(forKey: id) }
         memoryOnly.removeAll()
