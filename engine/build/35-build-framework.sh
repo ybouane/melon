@@ -9,6 +9,7 @@
 #   * (default): build the full mac_framework_bundle //melon/embedder:Melon (links the whole
 #                browser + //extensions stack — HOURS), then copy it to engine/build/out/.
 #
+# MELON_NINJA_JOBS caps the parallel jobs (default: ninja's own).
 # Prereqs: ./build/20-apply.sh (MELON_INTEGRATE=1, so the overlay + patch 0003 are in the tree)
 # and ./build/25-configure.sh (gn gen) must have run. A standard ninja is required (the pyenv
 # jobserver-pipe ninja no-ops — see _common.sh); we prefer Homebrew's.
@@ -47,13 +48,13 @@ if [ "${1:-}" = "--check" ]; then
     OBJS="$OBJS obj/melon/embedder/melon_embedder/${f%.*}.o"
   done
   # -k 0: keep going so every overlay compile error shows in one pass (they hide behind the first failing TU).
-  "$NINJA" -C "out/$OUT_NAME" -k 0 $OBJS
+  "$NINJA" ${MELON_NINJA_JOBS:+-j "$MELON_NINJA_JOBS"} -C "out/$OUT_NAME" -k 0 $OBJS
   echo "==> melon_embedder compiles. Re-run without --check for the full framework link."
   exit 0
 fi
 
 echo "==> Building Melon.framework + child-process helpers (full link — this takes HOURS)…"
-"$NINJA" -C "out/$OUT_NAME" melon/embedder:Melon melon/embedder:melon_helper_app_default \
+"$NINJA" ${MELON_NINJA_JOBS:+-j "$MELON_NINJA_JOBS"} -C "out/$OUT_NAME" melon/embedder:Melon melon/embedder:melon_helper_app_default \
          melon/embedder:melon_helper_app_renderer melon/embedder:melon_helper_app_gpu
 
 # ── Populate the framework Resources/ + Libraries/ from the already-built Chromium framework ──

@@ -12,7 +12,7 @@ raise_limits
 NINJA=/opt/homebrew/bin/ninja
 ./build/restore-quarantine.sh "$SRC"
 cd "$SRC"
-"$NINJA" -C "out/$OUT_NAME" chrome
+"$NINJA" ${MELON_NINJA_JOBS:+-j "$MELON_NINJA_JOBS"} -C "out/$OUT_NAME" chrome
 cd "$ENGINE"
 MELON_FW_DEST="$ENGINE/build/out-x64" ./build/35-build-framework.sh
 lipo -archs "$ENGINE/build/out-x64/Melon.framework/Melon"
