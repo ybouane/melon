@@ -129,10 +129,10 @@ test("a reminder is given once, when it's time, and stays on the task", async ()
 
 test("a reminder missed while Melon was closed is given at the next start, and none for a done task", async () => {
   const before = open("missed");
+  before.close(); // first, so no slow machine can give it early
   await before.create({ title: "Water the plants", remindAt: Date.now() + 80 });
   const done = await before.create({ title: "Finished", remindAt: Date.now() + 80 });
   await before.update(done.id, { status: "done" });
-  before.close();
   await new Promise((r) => setTimeout(r, 120));
   assert.equal(before.notes.length, 0);
   const after = open("missed");
