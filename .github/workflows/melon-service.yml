@@ -15,17 +15,16 @@ jobs:
       matrix:
         include:
           # darwin binaries are signed ad hoc here (hardened runtime + JIT).
-          - { os: macos-14, name: darwin-arm64, bun: "darwin:arm64", node: "darwin:arm64" }
-          - { os: macos-13, name: darwin-x64, bun: "darwin:x64", node: "darwin:x64" }
+          - { os: macos-15, name: darwin-arm64, bun: "darwin:arm64", node: "darwin:arm64" }
+          - { os: macos-15-intel, name: darwin-x64, bun: "darwin:x64", node: "darwin:x64" }
           - { os: ubuntu-22.04, name: linux, bun: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl", node: "linux:x64 linux:x64-glibc217 linux:arm64 linux:x64-musl linux:arm64-musl" }
           - { os: windows-2022, name: windows-x64, node: "windows:x64" }
           - { os: windows-11-arm, name: windows-arm64, node: "windows:arm64" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with: { version: 9 }
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Test (Node 22)
@@ -40,5 +39,5 @@ jobs:
           for t in ${{ matrix.bun }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime bun --out dist/runtimes; done
           for t in ${{ matrix.node }}; do node tooling/package-core.mjs --os "${t%%:*}" --arch "${t#*:}" --runtime node --out dist/runtimes; done
         shell: bash
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: "melon-service-${{ matrix.name }}", path: dist/runtimes/* }

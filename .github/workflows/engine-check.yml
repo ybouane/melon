@@ -22,7 +22,7 @@ jobs:
     runs-on: [self-hosted, macOS, melon-engine]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Melon patches apply cleanly (dry-run)
         run: engine/build/check-patches.sh
       - name: Overlay Chromium headers still exist
@@ -33,6 +33,6 @@ jobs:
     runs-on: [self-hosted, macOS, melon-engine]
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Overlay compile-check
         run: engine/build/35-build-framework.sh --check
