@@ -68,6 +68,7 @@ Agents run on your own computer or server with your own Claude or Codex account.
 ```
 
 **Category:** Communication (where Play lists browsers). **Website:** https://melon.surf
+**Privacy policy:** https://melon.surf/privacy, the page the desktop apps link to. Check that it covers the Android app.
 
 **Graphics:** `tooling/promo/play.sh` renders the icon, feature graphic, six phone and six tablet screenshots into
 `assets/promo/play-*` (see [tooling/promo/README.md](../tooling/promo/README.md#google-play-images)). The tablet set fills
