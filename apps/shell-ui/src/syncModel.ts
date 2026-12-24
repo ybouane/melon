@@ -108,7 +108,7 @@ export function spaceRecord(s: Space, order: number, here: Here): Record<string,
 /** A tool tab's own place in its address (the note, the folder, the line…), synced as `params`. */
 // `command` never travels: a terminal runs it as it opens, so a record would run commands on the devices that take it in.
 const SHELL_PARAMS = ["sid", "run", "path", "spaceId", "tool", "theme", "peek", "command"];
-/** A record's address without a command for a terminal to run (a tool's address can arrive as an ordinary tab's). */
+/** A record's address without a command for a terminal to run, typed (`command`) or by ticket (`run`) (a tool's address can arrive as an ordinary tab's). */
 export function withoutCommand(url: string): string {
   let u: URL;
   try {
@@ -116,8 +116,9 @@ export function withoutCommand(url: string): string {
   } catch {
     return url;
   }
-  if (u.protocol !== "melon:" || !u.searchParams.has("command")) return url;
+  if (u.protocol !== "melon:" || (!u.searchParams.has("command") && !u.searchParams.has("run"))) return url;
   u.searchParams.delete("command");
+  u.searchParams.delete("run");
   return u.toString();
 }
 function toolFields(url: string): Record<string, unknown> {

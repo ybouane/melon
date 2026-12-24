@@ -930,13 +930,13 @@ final class CloudSync: ObservableObject {
         // `command` never travels: a terminal runs it as it opens, so a record would run commands on other devices.
         !["sid", "run", "path", "spaceId", "tool", "theme", "peek", "command"].contains(name) && name.count <= 32
     }
-    /// A record's address without a command for a terminal to run (a tool's address can arrive as an ordinary tab's).
+    /// A record's address without a command for a terminal to run, typed (`command`) or by ticket (`run`) (a tool's address can arrive as an ordinary tab's).
     static func withoutCommand(_ url: String) -> String {
         guard url.range(of: "melon:", options: [.caseInsensitive, .anchored]) != nil else { return url }
         // Unreadable: nothing of the query is kept.
         guard var c = URLComponents(string: url) else { return String(url.prefix { $0 != "?" }) }
-        guard let items = c.queryItems, items.contains(where: { $0.name == "command" }) else { return url }
-        let rest = items.filter { $0.name != "command" }
+        guard let items = c.queryItems, items.contains(where: { $0.name == "command" || $0.name == "run" }) else { return url }
+        let rest = items.filter { $0.name != "command" && $0.name != "run" }
         c.queryItems = rest.isEmpty ? nil : rest
         return c.string ?? String(url.prefix { $0 != "?" })
     }

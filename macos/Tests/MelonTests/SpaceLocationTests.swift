@@ -133,6 +133,7 @@ final class SpaceLocationTests: XCTestCase {
         XCTAssertFalse(CloudSync.syncedToolParam("command"))
         XCTAssertEqual(CloudSync.withoutCommand("melon://terminal/?sid=9&command=touch%20%2Ftmp%2Fp"), "melon://terminal/?sid=9")
         XCTAssertEqual(CloudSync.withoutCommand("MELON://terminal/?comm%61nd=id"), "MELON://terminal/")
+        XCTAssertEqual(CloudSync.withoutCommand("melon://terminal/?sid=9&run=t1"), "melon://terminal/?sid=9")
         XCTAssertFalse(CloudSync.withoutCommand("melon://terminal/?command=touch /tmp/p").contains("touch"))
         XCTAssertEqual(CloudSync.withoutCommand("https://example.test/?command=x"), "https://example.test/?command=x")
     }
