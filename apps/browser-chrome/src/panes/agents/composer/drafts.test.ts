@@ -13,7 +13,7 @@ import {
   pruneDrafts,
   saveDraft,
   saveDraftAttachments,
-  takePlanRequest,
+  REPORT_ASK, takePlanRequest, takeReportRequest,
   type KV,
 } from "./drafts.js";
 
@@ -147,5 +147,18 @@ describe("Plan My Day", () => {
       takePlanRequest("sp", kv);
     }
     expect(kv.map.size).toBe(0);
+  });
+  it("puts a report the Core holds under what was typed, and only by its id", async () => {
+    const kv = memKV();
+    const key = draftKey(null, "sp");
+    saveDraft(key, "half a thought", kv);
+    const asked: string[] = [];
+    const read = async (id: string) => (asked.push(id), { text: "<page-data>boom</page-data>" });
+    const href = open("?tool=agents&plan=report&report=r7");
+    expect(await takeReportRequest("sp", read, kv)).toBe(true);
+    expect(loadDraft(key, kv)).toBe(`half a thought\n\n${REPORT_ASK}\n\n<page-data>boom</page-data>`);
+    expect(href()).not.toContain("report");
+    expect(await takeReportRequest("sp", read, kv)).toBe(false);
+    expect(asked).toEqual(["r7"]);
   });
 });

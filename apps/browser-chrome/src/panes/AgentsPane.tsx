@@ -56,6 +56,7 @@ import {
   saveDraft,
   saveDraftAttachments,
   takePlanRequest,
+  takeReportRequest,
   PROMPT_MAX_CHARS,
 } from "./agents/composer/drafts.js";
 import { DraftSync } from "./agents/composer/draftSync.js";
@@ -1608,6 +1609,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     composerRef.current?.setMarkdown(initialDraft);
     setComposer(initialDraft);
   }, [initialDraft]);
+  // "Give the Report to an Agent": the report the Core holds goes into the new session's draft, for the person to send.
+  useEffect(() => {
+    void takeReportRequest(spaceId, (id) => client.call("browser.savedReport", { id })).then(
+      (taken) => {
+        const key = draftKey(null, spaceId);
+        if (!taken || dKeyRef.current !== key) return;
+        const draft = loadDraft(key);
+        composerRef.current?.setMarkdown(draft);
+        setComposer(draft);
+      },
+      () => {}, // Melon restarted since: the report is still a note in Notes
+    );
+  }, []);
   const onComposerChange = useCallback((md: string) => {
     setComposer(md);
     // A queued message being edited isn't the draft: the draft waits aside until the edit ends.

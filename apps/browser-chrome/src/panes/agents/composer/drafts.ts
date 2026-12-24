@@ -105,6 +105,24 @@ export function takePlanRequest(spaceId: string | undefined, kv: KV | null = sto
   if (!typed.includes(PLAN_DAY)) saveDraft(key, typed ? `${typed}\n\n${PLAN_DAY}` : PLAN_DAY, kv);
 }
 
+export const REPORT_ASK =
+  "Here is a problem report from a page I have open. Give it a clear title, a short summary and steps to reproduce, then find the likely cause in this project. Don't change anything until I say yes.";
+
+/**
+ * `?plan=report&report=<id>` (Report a Broken Page ▸ Ask an Agent): the same for a report the Core holds. `read` fetches it;
+ * the address only names it. Answers whether the draft changed.
+ */
+export async function takeReportRequest(spaceId: string | undefined, read: (id: string) => Promise<{ text: string }>, kv: KV | null = store()): Promise<boolean> {
+  const id = urlParam("report");
+  if (urlParam("plan") !== "report" || !id || urlParam("run")) return false;
+  keepInUrl({ plan: null, report: null });
+  const { text } = await read(id);
+  const key = draftKey(null, spaceId);
+  const typed = loadDraft(key, kv).trim();
+  saveDraft(key, `${typed ? `${typed}\n\n` : ""}${REPORT_ASK}\n\n${text}`, kv);
+  return true;
+}
+
 /** Images and files attached in the composer, kept with the draft (best effort: skipped when too big to store). */
 export interface DraftAttachment {
   name: string;

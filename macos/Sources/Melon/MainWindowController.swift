@@ -3201,6 +3201,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 action("folder.fill", "File Explorer", ["files", "finder", "folders", "browse files", "explorer", "directory"]) { [weak self] in self?.openTool("files") }
                 action("note.text", "Notes", ["note", "notebook", "write", "markdown", "docs"]) { [weak self] in self?.openTool("notes") }
                 action("checklist", "Tasks", ["todo", "to-do", "todos", "checklist"]) { [weak self] in self?.openTool("tasks") }
+                if let t = browser.activeTab, BrowserAgentLink.isWeb(t), !t.url.isEmpty {
+                    if Self.reportingTab == t.id {
+                        action("exclamationmark.triangle", "Save Problem Report", ["bug", "broken", "report"]) { [weak self] in self?.saveReport(t.id, toAgent: false) }
+                        action("sparkles", "Give Problem Report to an Agent", ["bug", "broken", "fix", "report"]) { [weak self] in self?.saveReport(t.id, toAgent: true) }
+                    }
+                    action("ladybug", "Report a Broken Page", ["bug", "problem", "console", "errors"]) { [weak self] in self?.watchForReport(t.id) }
+                }
                 action("folder", "Find File…", ["open file", "go to file", "quick open"]) { [weak self] in
                     guard let self, let window = self.window else { return }
                     FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
@@ -3358,6 +3365,44 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                     self?.keepPeek(h, u, split: false)
                 }
             }
+        }
+    }
+
+    /// The tab Report a Broken Page is watching (docs/BROWSER-MCP.md).
+    private static var reportingTab: UUID?
+
+    /// Reload the page and note what goes wrong on it, until it's saved.
+    private func watchForReport(_ tab: UUID) {
+        let client = model.client
+        Task { @MainActor in
+            if await client.tryRaw("browser.watchPage", params: ["tabId": tab.uuidString]) != nil {
+                Self.reportingTab = tab
+                Notifier.post(title: "Watching this page", body: "Make the problem happen again, then choose Save Problem Report in the command bar.")
+            } else {
+                Notifier.post(title: "Couldn't watch this page", body: "Wait for it to finish loading, then try again.")
+            }
+        }
+    }
+
+    /// Keep the report as a note in the Space, and open that or an agent's draft with it.
+    private func saveReport(_ tab: UUID, toAgent: Bool) {
+        struct Report: Decodable { let id: String; let title: String; let markdown: String; let url: String? }
+        struct Made: Decodable { struct N: Decodable { let id: String }; let node: N }
+        guard let sid = browser.currentSpaceId ?? model.activeSpaceId else { return }
+        let client = model.client
+        Task { @MainActor in
+            guard let r = await client.tryCall("browser.reportPage", params: ["tabId": tab.uuidString], as: Report.self) else {
+                Notifier.post(title: "Couldn't save the report", body: "The page didn't answer.")
+                return
+            }
+            var note: [String: Any] = ["spaceId": sid, "parentId": NSNull(), "kind": "note", "title": r.title, "markdown": r.markdown]
+            if let url = r.url { note["url"] = url }
+            guard let made = await client.tryCall("notes.create", params: note, as: Made.self) else {
+                Notifier.post(title: "Couldn't save the report", body: "The note couldn't be made.")
+                return
+            }
+            if toAgent { _ = self.browser.newToolTab("agents", params: ["plan": "report", "report": r.id]) }
+            else { _ = self.browser.newToolTab("notes", params: ["note": made.node.id]) }
         }
     }
 
