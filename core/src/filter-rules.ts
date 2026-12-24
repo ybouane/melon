@@ -217,6 +217,11 @@ export function filterRules(lists: string[]): Omit<DnrRule, "id">[] {
 export function melonRules(): Omit<DnrRule, "id">[] {
   return [
     {
+      priority: SITE_OFF + 1,
+      action: { type: "modifyHeaders", requestHeaders: [{ header: "sec-gpc", operation: "set", value: "1" }] },
+      condition: { resourceTypes: EVERY_TYPE },
+    },
+    {
       priority: PRIORITY.block,
       action: { type: "redirect", redirect: { transform: { queryTransform: { removeParams: CLICK_IDS } } } },
       condition: { resourceTypes: ["main_frame"], domainType: "thirdParty", requestMethods: ["get"] },

@@ -17,12 +17,19 @@ namespace melon {
 
 // The content blocker's hidden component extension, the same in every Melon (tooling/test-content-rules.mjs loads this
 // one in Chrome). Its rules are dynamic: the domain list (id 1), the sites where nothing is blocked (id 2, over every
-// other) and the Core's rules file (core/src/filter-rules.ts, ids from 10).
+// other but Global Privacy Control) and the Core's rules file (core/src/filter-rules.ts, ids from 10).
 inline constexpr char kContentBlockerId[] = "dipplmngnengbfbngfpoenkcpaoiebkp";
 inline constexpr char kContentBlockerManifest[] =
     R"({"name":"Melon Content Blocker","version":"1.1","manifest_version":3,"permissions":["declarativeNetRequest"],)"
-    R"("host_permissions":["<all_urls>"],)"
+    R"("host_permissions":["<all_urls>"],"content_scripts":[{"matches":["http://*/*","https://*/*"],"js":["gpc.js"],)"
+    R"("run_at":"document_start","world":"MAIN","all_frames":true}],)"
     R"("incognito":"spanning","key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsoqZJLZYGeMJo9WLkagS8dzXFheu6bQ19TsJYZd87uSP58s2I86sNiW0SssNOwpomtmYtoJ8XH0m7jaM7z35h8SHgpyvlMecg1ja++LDAcA3akW465+FZ/JkeBR6quAWn0yBq6pOXLjE+3/alRTERqdMi46+jYZ2rjcIGSUYS1Mhckly8g78deDQa64paBh3HeQ6STGEp6yr1ohYmbGFDVaSVMz+Cqa/a1ZlvVT49jaUFNlKHhWAn3qiOXHuQ9oNTViji1pRqqIseVN1Wjm/ZRXyGZXHflJAR9700tQG5G0F9gosFq5PcpjlRjQRPCR1L72HMa7c41soskgj/mAa9QIDAQAB"})";
+
+// Global Privacy Control as pages' scripts read it; their servers get the header (filter-rules.ts).
+inline constexpr char kContentBlockerScript[] =
+    R"(if (!("globalPrivacyControl" in Navigator.prototype))
+  Object.defineProperty(Navigator.prototype, "globalPrivacyControl", { get: () => true, enumerable: true, configurable: true });
+)";
 
 inline constexpr int kSiteOffPriority = 100;      // filter-rules.ts SITE_OFF
 inline constexpr int kLastContentRuleId = 30000;  // Chromium takes no more dynamic rules than this
@@ -30,6 +37,7 @@ inline constexpr int kLastContentRuleId = 30000;  // Chromium takes no more dyna
 inline void WriteContentBlockerFiles(const base::FilePath& dir) {
   base::CreateDirectory(dir);
   base::WriteFile(dir.Append(FILE_PATH_LITERAL("manifest.json")), kContentBlockerManifest);
+  base::WriteFile(dir.Append(FILE_PATH_LITERAL("gpc.js")), kContentBlockerScript);
 }
 
 // Adds the rules file that goes with `domains_file` (ads.txt: ads.rules.json). None yet, or a damaged one, adds nothing.
