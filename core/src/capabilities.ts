@@ -193,6 +193,7 @@ export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAcces
   melon_thread_wait: R,
   melon_events: R,
   melon_session_search: R,
+  melon_today: R,
   melon_thread_launch: W,
   melon_thread_send: W,
   melon_thread_interrupt: W,
@@ -210,6 +211,7 @@ export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAcces
   browser_wait: A,
   browser_eval: F,
   melon_queue: { list: R, read: R, "*": W },
+  melon_task: { list: R, "*": W },
   melon_pending_request: { list: R, read: R, "*": W },
 };
 

@@ -15,7 +15,9 @@ import type {
   McpAccess,
   ModelInfo,
   PlatformInfo,
+  NoteNode,
   Space,
+  Task,
   Thread,
   ThreadHistoryPage,
   ThreadRequest,
@@ -177,6 +179,38 @@ async function depthOf(env: ToolEnv, threadId: string): Promise<number> {
     id = t.parentThreadId;
   }
   return depth;
+}
+
+/** The Space asked about; one of Melon's own sessions may leave it out and means its own. */
+async function spaceOf(a: Args, env: ToolEnv): Promise<string> {
+  const given = str(a, "spaceId", { max: 200 });
+  if (given) return given;
+  if (!env.identity.threadId) throw bad("spaceId is required.");
+  return (await threadOf(env, env.identity.threadId)).spaceId;
+}
+
+/** A time as a tool takes it: ISO 8601 with its offset (or Z), so nobody's time zone is guessed. "" takes one off. */
+function time(a: Args, k: string): number | null | undefined {
+  if (a[k] === "") return null;
+  const v = str(a, k, { max: 40 });
+  if (v === undefined) return undefined;
+  const ms = /T.*(Z|[+-]\d\d:?\d\d)$/i.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(ms) || ms <= 0) throw bad(`${k} must be a date and time with its offset, like 2027-01-31T16:00:00-05:00.`);
+  return ms;
+}
+
+function taskRow(t: Task): Json {
+  return {
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    ...(t.due ? { due: iso(t.due), ...(t.status !== "done" && t.due < Date.now() ? { overdue: true } : {}) } : {}),
+    ...(t.remindAt && !t.remindedAt ? { remindAt: iso(t.remindAt) } : {}),
+    ...(t.url ? { url: t.url } : {}),
+    ...(t.noteId ? { noteId: t.noteId } : {}),
+    ...(t.agentRunId ? { threadId: t.agentRunId } : {}),
+    updatedAt: iso(t.updatedAt),
+  };
 }
 
 const iso = (ms?: number): string | undefined => (ms ? new Date(ms).toISOString() : undefined);
@@ -815,6 +849,76 @@ const TOOLS: ToolDef[] = [
       const scope = oneOf(a, "scope", ["space", "all"] as const, "space");
       const r = await env.call<{ runId: string }>("agents.importSession", { spaceId, provider, sessionId, scope });
       return { data: { threadId: r.runId } };
+    },
+  },
+  {
+    name: "melon_today",
+    title: "A Space's day",
+    description:
+      "What a Space's day looks like: its open tasks (due ones first), the sessions waiting for the person, and the names of notes changed lately. For planning: propose the plan first, and add or change tasks (melon_task) only once the person agrees.",
+    inputSchema: obj({ spaceId: { type: "string", description: "A Space id (melon_space_list). A session in Melon may omit it for its own Space." } }),
+    readOnly: true,
+    async run(a, env) {
+      const spaceId = await spaceOf(a, env);
+      const [tasks, threads, notes] = await Promise.all([
+        env.call<Task[]>("tasks.list", { spaceId }),
+        env.call<Thread[]>("agents.threads", { spaceId }),
+        // Notes may be unavailable on this machine: the rest is still worth having.
+        env.call<{ nodes: NoteNode[] }>("notes.tree", { spaceId }).catch(() => ({ nodes: [] as NoteNode[] })),
+      ]);
+      const open = tasks.filter((t) => t.status !== "done").sort((x, y) => (x.due ?? Infinity) - (y.due ?? Infinity) || y.updatedAt - x.updatedAt);
+      return {
+        data: {
+          spaceId,
+          now: iso(Date.now()),
+          tasks: open.slice(0, 100).map(taskRow),
+          ...(open.length > 100 ? { moreTasks: open.length - 100 } : {}),
+          waiting: threads.filter((t) => t.counts.pendingRequests > 0).slice(0, 20).map((t) => ({ threadId: t.threadId, title: t.title })),
+          recentNotes: notes.nodes
+            .filter((n) => n.kind === "note")
+            .sort((x, y) => y.updatedAt - x.updatedAt)
+            .slice(0, 10)
+            .map((n) => ({ noteId: n.id, title: n.title, ...(n.url ? { url: n.url } : {}), updatedAt: iso(n.updatedAt) })),
+        },
+      };
+    },
+  },
+  {
+    name: "melon_task",
+    title: "Tasks",
+    description:
+      "A Space's task list: list it, add a task, or change one (its status, time, reminder or links). Add or change tasks the person asked for or agreed to; for a plan of your own, propose it first.",
+    inputSchema: obj(
+      {
+        action: { type: "string", enum: ["list", "create", "update"] },
+        spaceId: { type: "string", description: "A Space id (melon_space_list). A session in Melon may omit it for its own Space." },
+        id: { type: "string", description: "update: the task's id." },
+        title: { type: "string" },
+        status: { type: "string", enum: ["todo", "doing", "done"], description: "update only." },
+        due: { type: "string", description: "ISO 8601 with its offset, like 2027-01-31T16:00:00-05:00; \"\" takes it off." },
+        remindAt: { type: "string", description: "When to remind the person: as due." },
+        url: { type: "string", description: "The website it's about; \"\" takes it off." },
+      },
+      ["action"],
+    ),
+    readOnly: false,
+    async run(a, env) {
+      const action = oneOf(a, "action", ["list", "create", "update"] as const);
+      const spaceId = await spaceOf(a, env);
+      if (action === "list") return { data: { spaceId, tasks: (await env.call<Task[]>("tasks.list", { spaceId })).slice(-500).map(taskRow) } };
+      const title = str(a, "title", { required: action === "create", max: 500 });
+      const url = a.url === "" ? null : str(a, "url", { max: 4096 });
+      const due = time(a, "due");
+      const remindAt = time(a, "remindAt");
+      const details = { ...(due !== undefined ? { due } : {}), ...(remindAt !== undefined ? { remindAt } : {}), ...(url !== undefined ? { url } : {}) };
+      if (action === "create") return { data: { task: taskRow(await env.call<Task>("tasks.create", { spaceId, title, ...details })) } };
+      const id = str(a, "id", { required: true, max: 200 })!;
+      const status = a.status === undefined ? undefined : oneOf(a, "status", ["todo", "doing", "done"] as const);
+      // One of Melon's own sessions that takes a task on is linked to it, so the person can open it from the list.
+      const mine = status && status !== "todo" && env.identity.threadId ? { agentRunId: env.identity.threadId } : {};
+      const patch = { ...(title ? { title } : {}), ...(status ? { status } : {}), ...details, ...mine };
+      if (!Object.keys(patch).length) throw bad("Nothing to change.");
+      return { data: { task: taskRow(await env.call<Task>("tasks.update", { spaceId, id, patch })) } };
     },
   },
   {

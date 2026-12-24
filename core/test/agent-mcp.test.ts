@@ -23,6 +23,7 @@ import { EventBus } from "../src/bus.js";
 import { loadConfig } from "../src/config.js";
 import { createContext, type CoreContext } from "../src/ctx.js";
 import { Router } from "../src/router.js";
+import { tasksModule } from "../src/modules/tasks.js";
 import { spacesModule } from "../src/modules/spaces.js";
 import { agentsModule } from "../src/modules/agents.js";
 import { mcpAgentsModule, type McpHub } from "../src/agents/mcp/server.js";
@@ -128,6 +129,7 @@ before(async () => {
   ctx = createContext(config, new EventBus(), store);
   router = new Router([
     spacesModule(ctx),
+    tasksModule(ctx),
     agentsModule(ctx, {
       noMonitorLoop: true,
       runtimeFactory: (spec) => {
@@ -206,7 +208,7 @@ test("access matrix: every tool and action, at every level (listing and calling)
   // only `forbidden` these can produce).
   const cases: Array<{ tool: string; action?: string; args: Record<string, unknown> }> = [];
   for (const [tool, need] of Object.entries(MCP_TOOL_ACCESS)) {
-    const base: Record<string, unknown> = tool === "melon_space_list" || tool === "melon_thread_list" || tool === "melon_events" ? {} : tool.startsWith("melon_session") || tool === "melon_thread_launch" ? { spaceId: "no-such-space" } : { threadId: "no-such-thread" };
+    const base: Record<string, unknown> = tool === "melon_space_list" || tool === "melon_thread_list" || tool === "melon_events" ? {} : tool.startsWith("melon_session") || tool === "melon_today" || tool === "melon_task" || tool === "melon_thread_launch" ? { spaceId: "no-such-space" } : { threadId: "no-such-thread" };
     if (tool === "melon_thread_launch") Object.assign(base, { prompt: "hi", provider: "mock", permissionMode: "default" });
     if (tool === "melon_thread_send") base.text = "hi";
     if (tool === "melon_session_import") Object.assign(base, { provider: "claude", sessionId: "abc" });
@@ -214,8 +216,8 @@ test("access matrix: every tool and action, at every level (listing and calling)
       if (tool === "melon_thread_handoff") for (const action of ["status", "release", "take_over"]) cases.push({ tool, action, args: { ...base, action } });
       else cases.push({ tool, args: base });
     } else {
-      const actions = tool === "melon_queue" ? ["list", "read", "edit", "cancel", "reorder", "promote_to_steer"] : ["list", "read", "respond"];
-      for (const action of actions) cases.push({ tool, action, args: { ...base, action, turnId: "t", requestId: "r", text: "x", answers: {} } });
+      const actions = tool === "melon_task" ? ["list", "create", "update"] : tool === "melon_queue" ? ["list", "read", "edit", "cancel", "reorder", "promote_to_steer"] : ["list", "read", "respond"];
+      for (const action of actions) cases.push({ tool, action, args: { ...base, action, turnId: "t", title: "x", id: "x", requestId: "r", text: "x", answers: {} } });
     }
   }
   for (const level of MCP_ACCESS_LEVELS) {
@@ -395,6 +397,39 @@ test("Melon's own Claude thread: an in-process server bound to it (no token); la
   assert.match(planned.text, /needs approval-required access; this client has read-only/);
   const reads = await call(deepest, "melon_thread_list", { limit: 3 });
   assert.equal(reads.isError, false);
+});
+
+test("a Space's day and its tasks: read by anyone allowed in, changed only with access; a session is linked to what it takes on", async () => {
+  const ro = byLevel.get("read-only")!;
+  const c = byLevel.get("approval-required")!;
+  const made = await call(c, "melon_task", { action: "create", spaceId: space.id, title: "Send the report", due: "2020-01-31T16:00:00-05:00", url: "https://example.com/r" });
+  assert.ok(!made.isError, made.text);
+  const task = made.data.task as { id: string; due: string; overdue?: boolean };
+  assert.equal(task.due, "2020-01-31T21:00:00.000Z");
+  assert.equal(task.overdue, true);
+  // A time without its offset would be somebody's guess.
+  const vague = await call(c, "melon_task", { action: "create", spaceId: space.id, title: "x", due: "2027-01-31T16:00:00" });
+  assert.equal(errCode(vague), "invalid_params");
+  const day = await call(ro, "melon_today", { spaceId: space.id });
+  assert.ok(!day.isError, day.text);
+  assert.deepEqual((day.data.tasks as { title: string }[]).map((t) => t.title), ["Send the report"]);
+  assert.ok(Array.isArray(day.data.waiting) && Array.isArray(day.data.recentNotes));
+  assert.equal(errCode(await call(ro, "melon_task", { action: "update", spaceId: space.id, id: task.id, status: "done" })), "forbidden");
+  assert.equal(errCode(await call(ro, "melon_today", {})), "invalid_params");
+
+  // One of Melon's own sessions: its own Space without naming it.
+  const s = hub.sdkServerFor(threadId);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await s.instance.connect(a);
+  const own = new Client({ name: "claude-thread", version: "1" });
+  await own.connect(b);
+  clients.push(own);
+  const took = await call(own, "melon_task", { action: "update", id: task.id, status: "doing", due: "" });
+  assert.ok(!took.isError, took.text);
+  const now = took.data.task as { threadId?: string; due?: string; status: string };
+  assert.equal(now.threadId, threadId);
+  assert.equal(now.due, undefined);
+  assert.equal(now.status, "doing");
 });
 
 test("at most 10 launches a minute per client", async () => {

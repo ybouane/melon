@@ -833,6 +833,8 @@ access level, not a security boundary against that user's own processes. The doc
 | `melon_thread_fork` | ≥ approval-required | fork, optionally at an item |
 | `melon_thread_handoff` | ≥ approval-required | `status | release | take_over`. Lets a terminal agent take over a Melon thread properly: release in Melon, resume in the CLI |
 | `melon_session_search` / `melon_session_import` | read-only / ≥ approval-required | the native session index (§9) |
+| `melon_today` | read-only | a Space's day: open tasks, sessions waiting for the person, names of recent notes |
+| `melon_task` | list: read-only; create/update ≥ approval-required | a Space's task list; no deleting |
 | `melon_events` | read-only | poll milestones after a cursor, long-polling up to 45 s, for clients without notifications |
 
 **Milestones**: `thread.turn_settled`, `thread.needs_input`, `thread.input_resolved`,
