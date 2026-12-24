@@ -150,7 +150,7 @@ Electron.
 A self-build is the complete browser without the optional cloud features: no account, no sync, and no network
 traffic to Melon's services.
 
-**You need:** macOS 13+ on Apple silicon, Xcode 16+ (Swift 5.9+), Node.js 22.13+ and pnpm 9 (via corepack).
+**You need:** macOS 13+ on Apple silicon, Xcode 26+ (the macOS 26 SDK), Node.js 22.13+ and pnpm 9 (via corepack).
 The engine step is the long one; see [docs/guide/building.md](docs/guide/building.md#3-engine) for details and
 for changing overlay code without a full relink.
 

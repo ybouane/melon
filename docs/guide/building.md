@@ -16,7 +16,7 @@ The times above are rough; they were not measured for this guide except where no
 Workspace and shell:
 
 - macOS 13 or later (the app's `LSMinimumSystemVersion` and `Package.swift` platform are 13).
-- Xcode with a Swift 5.9+ toolchain (`macos/Package.swift` is `swift-tools-version:5.9`; the root README asks for Xcode 16+).
+- Xcode 26 or newer: the app uses the macOS 26 SDK (Liquid Glass), though it runs on macOS 13 and later.
 - Node.js 22.13 or later for the Core (`engines.node` in `core/package.json`): its durable state uses the built-in
   `node:sqlite`. Packaged runtimes always ship Node 22 LTS (`tooling/package-core.mjs`), whatever Node builds them.
 - pnpm 9 via corepack (`packageManager: pnpm@9.15.9`).
