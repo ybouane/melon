@@ -212,7 +212,8 @@ actor ConnectionCore {
     /// The last refusal's reason (`unknown-device`, `revoked`, …), for the grant flow.
     private(set) var lastDenial: String?
 
-    init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-ios/1", clientName: String = "Melon iOS",
+    init(record: ServerRecord, identity: SecureIdentity, hub: EventHub, app: String = "melon-\(MelonPlatform.name)/1",
+         clientName: String = MelonPlatform.name == "android" ? "Melon Android" : "Melon iOS",
          invite: SecureInvite? = nil, fetchLease: (@Sendable (String) async -> CloudLease?)? = nil,
          accountProofs: (@Sendable (String) async -> [SecureAccountProof])? = nil,
          onState: @escaping @Sendable (LinkState) -> Void, onRecord: @escaping @Sendable (ServerRecord) -> Void,
