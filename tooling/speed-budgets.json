@@ -1,0 +1,58 @@
+{
+  "Core: start to first answer": {
+    "value": 274,
+    "unit": "ms"
+  },
+  "Core: memory when idle": {
+    "value": 113,
+    "unit": "MB"
+  },
+  "terminal: code loaded": {
+    "value": 0.873,
+    "unit": "MB of code"
+  },
+  "agents: code loaded": {
+    "value": 1.321,
+    "unit": "MB of code"
+  },
+  "editor: code loaded": {
+    "value": 3.911,
+    "unit": "MB of code"
+  },
+  "files: code loaded": {
+    "value": 0.593,
+    "unit": "MB of code"
+  },
+  "git: code loaded": {
+    "value": 0.444,
+    "unit": "MB of code"
+  },
+  "notes: code loaded": {
+    "value": 0.565,
+    "unit": "MB of code"
+  },
+  "tasks: code loaded": {
+    "value": 0.482,
+    "unit": "MB of code"
+  },
+  "search: code loaded": {
+    "value": 0.481,
+    "unit": "MB of code"
+  },
+  "activity: code loaded": {
+    "value": 0.479,
+    "unit": "MB of code"
+  },
+  "screenshot: code loaded": {
+    "value": 0.486,
+    "unit": "MB of code"
+  },
+  "videostudio: code loaded": {
+    "value": 2.284,
+    "unit": "MB of code"
+  },
+  "preview: code loaded": {
+    "value": 0.471,
+    "unit": "MB of code"
+  }
+}

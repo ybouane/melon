@@ -93,3 +93,15 @@ Common failures:
 | Terminal or durable state silently missing | Core's native addons were built for a different Node ABI. Rebuild the Core with the Node that runs it (`core/dist/.node`, `MELON_NODE`). |
 
 Engine-specific notes (crash causes, how the embedding works) are in [engine/EMBEDDING_STATUS.md](../../engine/EMBEDDING_STATUS.md).
+
+## Checks in a real browser
+
+These need Chrome (or `CHROME=/path/to/a/chromium`) and run in CI:
+
+| Command | What it checks |
+|---|---|
+| `node tooling/test-sanitize.mjs` | Untrusted Markdown, diagrams and SVG |
+| `node tooling/test-content-rules.mjs` | The ad and tracker blocker's rules, link cleaning, Global Privacy Control |
+| `node tooling/check-speed.mjs` | The Core's start and memory, and the code each tool loads, against `tooling/speed-budgets.json` |
+
+`node tooling/check-phishing.mjs` says how many of the newest phishing sites Melon's list blocks. Run it when the lists change.
