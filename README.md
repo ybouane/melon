@@ -212,7 +212,8 @@ docs/     Design documents and the contributor guide.
 
 Each tool loads from its **own origin** (`melon://terminal`, `melon://editor`, ...). The engine relays the
 unforgeable request origin to the Core, which decides what that tool may call. That is the security boundary; see
-[docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md).
+[docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md). Every request Melon makes on its own is listed in
+[docs/NETWORK.md](docs/NETWORK.md).
 
 ## Contributing
 
