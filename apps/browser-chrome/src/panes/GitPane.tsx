@@ -101,23 +101,26 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
     writeStored(DIFF_VIEW_KEY, v);
   };
 
+  // Counts refreshes: an answer that arrives after a newer request (a slow host, another repository chosen
+  // meanwhile) is dropped.
+  const asked = useRef(0);
   const refresh = useCallback(() => {
     if (!spaceId) return;
-    client
-      .call("git.status", { spaceId, ...rp })
-      .then((s) => {
+    const turn = ++asked.current;
+    const latest =
+      <T,>(use: (v: T) => void) =>
+      (v: T): void => {
+        if (turn === asked.current) use(v);
+      };
+    client.call("git.status", { spaceId, ...rp }).then(
+      latest((s: Parameters<typeof setStatus>[0]) => {
         setStatus(s);
         setStatusError(null);
-      })
-      .catch((e) => setStatusError(errorText(e)));
-    client
-      .call("git.worktrees", { spaceId, ...rp })
-      .then(setWorktrees)
-      .catch(() => setWorktrees([]));
-    client
-      .call("git.branches", { spaceId, ...rp })
-      .then(setBranches)
-      .catch(() => setBranches([]));
+      }),
+      latest((e: unknown) => setStatusError(errorText(e))),
+    );
+    client.call("git.worktrees", { spaceId, ...rp }).then(latest(setWorktrees), latest(() => setWorktrees([])));
+    client.call("git.branches", { spaceId, ...rp }).then(latest(setBranches), latest(() => setBranches([])));
   }, [client, spaceId, rp]);
 
   useEffect(refresh, [refresh]);
