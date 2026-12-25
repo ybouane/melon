@@ -70,6 +70,9 @@ class LspServer {
   private userDisposed = false;
   private tsserver?: string;
   private markGone: () => void = () => {};
+  private readonly gone: Promise<never>;
+  /** Its crash has been counted (see `ensure`). */
+  crashCounted = false;
   /** Latest text of every open document, so a reconnect can replay didOpen with current (unsaved) content. */
   readonly docs = new Map<string, { languageId: string; version: number; text: string }>();
 
@@ -117,10 +120,10 @@ class LspServer {
     this.proc.on("error", () => {
       this.markGone();
     });
-    const gone = new Promise<never>((_, rej) => {
+    this.gone = new Promise<never>((_, rej) => {
       this.markGone = () => rej(new Error("language server process exited"));
     });
-    gone.catch(() => {});
+    this.gone.catch(() => {});
     this.proc.on("exit", (code) => {
       this.disposed = true;
       this.markGone();
@@ -149,7 +152,7 @@ class LspServer {
     this.conn.listen();
 
     // A server that dies before answering `initialize` must fail `ready` (else every request would hang).
-    this.ready = Promise.race([this.initialize(), gone]);
+    this.ready = Promise.race([this.initialize(), this.gone]);
     this.ready.catch(() => {});
   }
 
@@ -196,6 +199,7 @@ class LspServer {
   }
 
   async didOpen(uri: string, languageId: string, text: string): Promise<void> {
+    const again = this.opened.has(uri); // replayed after a crash, or open in a second tab
     // Track first so a reconnect can replay this document even if the server dies before it was ready.
     this.opened.add(uri);
     this.docs.set(uri, { languageId, version: 1, text });
@@ -204,8 +208,11 @@ class LspServer {
     } catch {
       return;
     }
+    const now = this.docs.get(uri); // typed in, or closed, while the server was starting
+    if (this.disposed || !now) return;
+    if (again) this.conn.sendNotification("textDocument/didClose", { textDocument: { uri } });
     this.conn.sendNotification("textDocument/didOpen", {
-      textDocument: { uri, languageId, version: 1, text },
+      textDocument: { uri, languageId: now.languageId, version: now.version, text: now.text },
     });
   }
 
@@ -216,7 +223,8 @@ class LspServer {
       d.version = version;
       d.text = text;
     }
-    if (this.disposed) return; // transport is down: the reconnect replays the latest text
+    // Down, or not started yet: the didOpen that follows carries the latest text.
+    if (this.disposed || !this.caps) return;
     try {
       this.conn.sendNotification("textDocument/didChange", {
         textDocument: { uri, version },
@@ -240,7 +248,8 @@ class LspServer {
 
   async request(method: string, params: Record<string, unknown>): Promise<unknown> {
     await this.ready;
-    return this.conn.sendRequest(method, params);
+    // It may crash over this very request, which would then never be answered.
+    return Promise.race([this.conn.sendRequest(method, params), this.gone]);
   }
 
   isDisposed(): boolean {
@@ -286,6 +295,9 @@ function summarizeCaps(c: Record<string, unknown>): LspCapabilities {
     rename: !!c.renameProvider,
   };
 }
+
+const MAX_CRASHES = 5;
+const CRASH_WINDOW_MS = 3 * 60_000;
 
 export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   // Key: `${spaceId}::${bin}` — one server process per binary per Space (ts+tsx+js share one).
@@ -344,6 +356,8 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const maxAttempts = Number(process.env.MELON_LSP_RECONNECT_ATTEMPTS) || 5;
   const baseMs = Number(process.env.MELON_LSP_RECONNECT_BASE_MS) || 500;
   const reconnecting = new Map<string, Promise<LspServer | null>>();
+  /** When each server last crashed: one that keeps crashing is left alone for a while. */
+  const crashes = new Map<string, number[]>();
   let unsubscribe: (() => void) | null = null;
 
   function create(space: Space, reg: { bin: string; args: string[] }, key: string): LspServer {
@@ -422,15 +436,21 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const key = `${space.id}::${reg.bin}`;
     const pending = reconnecting.get(key);
     if (pending) return pending; // wait for the transparent reconnect instead of starting a docless server
-    let srv = servers.get(key);
-    if (srv && srv.isDisposed()) {
-      servers.delete(key);
-      srv = undefined;
+    const old = servers.get(key);
+    if (old && !old.isDisposed()) return old;
+    if (old && !old.crashCounted) {
+      old.crashCounted = true;
+      crashes.set(key, [...(crashes.get(key) ?? []), Date.now()].slice(-MAX_CRASHES));
     }
-    if (srv) return srv;
+    const recent = crashes.get(key) ?? [];
+    if (recent.length === MAX_CRASHES && Date.now() - recent[0]! < CRASH_WINDOW_MS) return null;
     if (!(await available(space, reg.bin))) return null;
-    srv = create(space, reg, key);
+    const now = servers.get(key);
+    if (now && now !== old) return now; // another call started it meanwhile
+    const srv = create(space, reg, key);
     servers.set(key, srv);
+    // It crashed: the new one gets the documents that are open, or it would know nothing until each was reopened.
+    for (const [uri, d] of old?.docs ?? []) void srv.didOpen(uri, d.languageId, d.text);
     return srv;
   }
 
@@ -446,8 +466,10 @@ export const lspModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "lsp.change": async ({ spaceId, path, languageId, version, text }) => {
         const space = await ctx.requireSpace(spaceId);
-        const srv = servers.get(`${space.id}::${SERVERS[languageId]?.bin}`);
+        let srv = servers.get(`${space.id}::${SERVERS[languageId]?.bin}`);
+        // Typing is what usually follows a crash: keep the text current for the one that replaces it, and start it.
         srv?.didChange(uriFor(space, path), version, text);
+        if (srv?.isDisposed() && !space.folder?.ssh) srv = (await ensure(space, languageId)) ?? undefined;
       },
       "lsp.close": async ({ spaceId, path, languageId }) => {
         const space = await ctx.requireSpace(spaceId);
