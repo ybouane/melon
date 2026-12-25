@@ -702,7 +702,8 @@ const TOOLS: ToolDef[] = [
       if (action === "read") return { data: { request: requestRow(r) } };
       if (r.kind !== "question") throw forbidden("Approvals can never be answered over MCP: the person answers them in Melon.");
       notSelf(env, threadId, "answer");
-      void access;
+      // An answer steers the session as a message does, so the same rule holds: not one with broader permissions.
+      within(await threadOf(env, threadId), access);
       let decision: { decision: "allow"; answers: Record<string, string[]> } | { decision: "deny"; reason: string };
       if (bool(a, "decline")) decision = { decision: "deny", reason: "Declined." };
       else {
