@@ -41,7 +41,7 @@ describe("blocklist", () => {
     const body = fs.readFileSync(file, "utf8");
     assert.match(body, /a\.example\.com/);
     assert.match(body, /b\.example\.com/);
-    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["hosts.txt"]);
+    assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith(".tmp")), []);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -52,6 +52,21 @@ describe("blocklist", () => {
     const failing = (async () => new Response("x", { status: 503 })) as unknown as typeof fetch;
     assert.equal(await refreshBlocklist(file, ["https://x.test"], failing), 0);
     assert.equal(fs.readFileSync(file, "utf8"), "old.example.com\n");
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("counts a feed that fails or sends the wrong thing with its last good list", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "melon-bl-"));
+    const file = path.join(dir, "hosts.txt");
+    const many = Array.from({ length: 1500 }, (_, i) => `h${i}.example.com`).join("\n");
+    let big = () => new Response(many);
+    const fake = (async (url: string) => (url.includes("big") ? big() : new Response("s.example.com"))) as unknown as typeof fetch;
+    const feeds = ["https://big.test/x", "https://small.test/y"];
+    assert.equal(await refreshBlocklist(file, feeds, fake), 1501);
+    for (const bad of [() => new Response("x", { status: 503 }), () => new Response("<html>oops</html>"), () => new Response("one.example.com")]) {
+      big = bad;
+      assert.equal(await refreshBlocklist(file, feeds, fake), 1501);
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -3,6 +3,7 @@
  * `MELON_BLOCKLIST_FILE`; this keeps that file fresh from public feeds. The list is downloaded, never queried
  * per URL, so nothing about the user's browsing leaves the machine. Disable with MELON_BLOCKLIST=0.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { logWarn } from "./log.js";
@@ -67,7 +68,34 @@ async function fetchFeed(url: string, fetchImpl: typeof fetch): Promise<string> 
   return text;
 }
 
-/** Download every feed and atomically rewrite `file`. Feeds that fail are skipped (the old list stays if all fail). */
+/** After this long a list that looks wrong is taken anyway: the feed really did change. */
+const DOUBT_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** An error page parses to nothing; a list that lost most of its hosts, or grew many times over, isn't the same list. */
+function plausible(now: string[], last: { hosts: string[]; age: number } | null): boolean {
+  if (now.length === 0) return false;
+  if (!last || last.hosts.length < 1000 || last.age > DOUBT_MS) return true;
+  return now.length > last.hosts.length / 3 && now.length < last.hosts.length * 5;
+}
+
+function writeAtomic(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+function readLast(file: string): { hosts: string[]; age: number } | null {
+  try {
+    return { hosts: fs.readFileSync(file, "utf8").split("\n").filter(Boolean), age: Date.now() - fs.statSync(file).mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Download every feed and atomically rewrite `file`. A feed that fails, or sends something implausible, counts with its
+ * last good list (kept beside `file`); the old file stays untouched when no feed answers.
+ */
 export async function refreshBlocklist(
   file: string,
   feeds: string[] = BLOCKLIST_FEEDS,
@@ -75,23 +103,24 @@ export async function refreshBlocklist(
 ): Promise<number> {
   const hosts = new Set<string>();
   let ok = 0;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   for (const url of feeds) {
+    const kept = `${file}.feed-${createHash("sha256").update(url).digest("hex").slice(0, 12)}`;
+    const last = readLast(kept);
+    let list = last?.hosts ?? [];
     try {
-      for (const h of parseBlocklist(await fetchFeed(url, fetchImpl))) hosts.add(h);
+      const fetched = parseBlocklist(await fetchFeed(url, fetchImpl));
+      if (!plausible(fetched, last)) throw new Error(`${fetched.length} hosts where there were ${list.length}`);
+      list = fetched;
+      writeAtomic(kept, list.join("\n"));
       ok++;
     } catch (err) {
-      logWarn("blocklist", `feed failed (${url})`, err);
+      logWarn("blocklist", `feed failed (${url})${list.length ? "; its last list is kept" : ""}`, err);
     }
+    for (const h of list) hosts.add(h);
   }
   if (ok === 0) return 0;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(
-    tmp,
-    `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].join("\n")}\n`,
-    { mode: 0o600 },
-  );
-  fs.renameSync(tmp, file);
+  writeAtomic(file, `# Melon blocklist — ${new Date().toISOString()} — ${hosts.size} hosts\n${[...hosts].join("\n")}\n`);
   return hosts.size;
 }
 
