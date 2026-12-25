@@ -136,6 +136,15 @@ const MAX_PENDING_CALLS = 256;
 /** A resume that would replay more than this is answered `gap`: the client reads afresh instead of being flooded. */
 const MAX_REPLAY_BYTES = 8 * 1024 * 1024;
 
+/** A request's path, or null when its target isn't one (`//`). Whoever reaches the port picks it, before signing in. */
+function pathOf(url: string | undefined): string | null {
+  try {
+    return new URL(url ?? "/", "http://x").pathname;
+  } catch {
+    return null;
+  }
+}
+
 /** Normalize anything thrown by a module into a typed RpcError (no stack traces leak to remote peers). */
 export function toRpcError(err: unknown): RpcError {
   if (err instanceof RpcError) return err;
@@ -168,6 +177,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   const ring: { seq: number; event: string; payload: unknown }[] = [];
   const rpcLimiter = new RateLimiter(3000, 60_000);
   const conns = new Set<Conn>();
+  /** Every admitted session, from before its hello: a revocation reaches one that only forwards ports too. */
+  const sessions = new Set<Conn>();
   const pendingSockets = new Set<SecureChannel>();
   const denialNotices = new DenialThrottle();
 
@@ -381,6 +392,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
 
   function dropConn(c: Conn, reason: "revoked" | "access changed" | "shutdown"): void {
     conns.delete(c);
+    sessions.delete(c);
     if (reason === "revoked") sendApp(c, { t: "revoked", reason: "device revoked" });
     c.ch.close(reason === "revoked" ? 4401 : reason === "shutdown" ? 1001 : 4012, reason);
   }
@@ -389,11 +401,11 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   // its own access (narrowing account access) still gets the answer to that call. Every later call re-reads the row.
   const onRevoked = (rowId: string) =>
     setImmediate(() => {
-      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "revoked");
+      for (const c of sessions) if (c.device.rowId === rowId) dropConn(c, "revoked");
     });
   const onChanged = (rowId: string) => setImmediate(() => changedNow(rowId));
   const changedNow = (rowId: string) => {
-    for (const c of conns) {
+    for (const c of sessions) {
       if (c.device.rowId !== rowId) continue;
       const now = o.authority.current(rowId);
       if (!now) dropConn(c, "revoked");
@@ -408,14 +420,14 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   // Account access was re-keyed (a device left the account): account devices reconnect and prove the new key.
   const onReauth = (rowId: string) =>
     setImmediate(() => {
-      for (const c of conns) if (c.device.rowId === rowId) dropConn(c, "access changed");
+      for (const c of sessions) if (c.device.rowId === rowId) dropConn(c, "access changed");
     });
   o.authority.on("revoked", onRevoked);
   o.authority.on("changed", onChanged);
   o.authority.on("reauth", onReauth);
   // Belt and braces: a periodic re-check catches changes made by another process (the CLI) on the same database.
   const recheck = setInterval(() => {
-    for (const rowId of new Set([...conns].map((c) => c.device.rowId))) changedNow(rowId);
+    for (const rowId of new Set([...sessions].map((c) => c.device.rowId))) changedNow(rowId);
   }, 5_000);
   recheck.unref();
 
@@ -426,7 +438,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     res.end(b);
   };
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    const path = pathOf(req.url);
+    if (path === null) return send(res, 400, { ok: false, error: { code: "invalid_params", message: "bad request" } });
     if (req.method === "GET" && path === "/v2/hello")
       // The public key too (it's public): lets a client that reached its server's HOST over SSH tell "this host now has a
       // different Melon Server identity" from "wrong address". Never trusted: the Noise handshake is what authenticates.
@@ -467,6 +480,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
 
   server.on("upgrade", (req, socket, head) => {
+    // Node leaves the socket to us from here: a peer that resets it mid-reply must not end the server.
+    socket.on("error", () => socket.destroy());
     const reject = (code: number, msg: string): void => {
       socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
       socket.destroy();
@@ -475,7 +490,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     // check: a Quick Tunnel's host name changes, and authentication never depends on reachability.)
     const origin = req.headers.origin;
     if (origin && !(o.allowedOrigins ?? []).includes(origin)) return reject(403, "Forbidden");
-    if (new URL(req.url ?? "/", "http://x").pathname !== WS_PATH) return reject(404, "Not Found");
+    if (pathOf(req.url) !== WS_PATH) return reject(404, "Not Found");
     const source = sourceOf(req);
     if (!upgradeLimiter.take(source)) return reject(429, "Too Many Requests");
     if ((handshaking.get(source) ?? 0) >= MAX_HANDSHAKES_PER_SOURCE || handshakes() >= MAX_HANDSHAKES) return reject(429, "Too Many Requests");
@@ -483,6 +498,9 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   });
 
   async function onSocket(ws: WebSocket, source: string): Promise<void> {
+    // From the first byte: an oversized or malformed frame is an `error` event, and one nobody listens for ends the
+    // process. `close` follows it, which the handshake and the session act on.
+    ws.on("error", () => {});
     let hs;
     handshaking.set(source, (handshaking.get(source) ?? 0) + 1);
     try {
@@ -531,6 +549,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
   }
 
   function attach(c: Conn): void {
+    sessions.add(c);
     let welcomed = false;
     const pending = new Map<number, AbortController>();
     c.ch.on("close", ({ code, reason }: { code?: number; reason?: string } = {}) => {
@@ -538,11 +557,20 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       // the close couldn't be sent, e.g. a full send queue).
       o.audit.write({ event: "session.closed", deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source, detail: `${code ?? ""} ${reason ?? ""}`.trim() });
       conns.delete(c);
+      sessions.delete(c);
       o.ctx.runtime.agentSubs.drop(subId(c));
       for (const a of pending.values()) a.abort();
       for (const s of c.forwards.values()) s.destroy();
     });
+    // Whatever a device sends, at most its own message is lost: a throw here would end the server for everyone.
     c.ch.on("frame", (f: Frame) => {
+      try {
+        onFrame(f);
+      } catch (e) {
+        logWarn("remote", `a message from ${c.device.name} couldn't be handled: ${(e as Error).message}`);
+      }
+    });
+    const onFrame = (f: Frame): void => {
       if (f.type === FrameType.StreamOpen) return openForward(c, f);
       if (f.type === FrameType.StreamData) return void c.forwards.get(f.channel)?.write(f.body);
       if (f.type === FrameType.StreamCtl) {
@@ -560,6 +588,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       } catch {
         return;
       }
+      if (!m || typeof m !== "object") return;
       if (!welcomed) {
         if (m.t !== "hello") return c.ch.close(4400, "hello required");
         welcomed = true;
@@ -629,7 +658,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
             .finally(() => pending.delete(m.id));
         }
       }
-    });
+    };
   }
 
   /** A TCP port forward (remote dev-server preview) as a stream channel: `ports` scope, unrestricted devices only. */
@@ -641,7 +670,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       return;
     }
     const fail = (why: string) => c.ch.send(FrameType.StreamCtl, f.channel, JSON.stringify({ closed: { code: why } }));
-    if (spec.kind !== "tcp") return fail("unsupported");
+    if (spec?.kind !== "tcp") return fail("unsupported");
     const port = Number(spec.port);
     // As the device stands now: a permission taken away since the session began opens nothing.
     const now = o.authority.current(c.device.rowId);
@@ -689,7 +718,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     setReady: () => {
       ready = true;
     },
-    connectionCount: () => conns.size + pendingSockets.size,
+    connectionCount: () => sessions.size + pendingSockets.size,
     onlineCounts: () => {
       const m = new Map<string, number>();
       for (const c of conns) m.set(c.device.rowId, (m.get(c.device.rowId) ?? 0) + 1);
@@ -704,7 +733,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       o.authority.off("reauth", onReauth);
       streamClosed = true;
       if (o.ctx.streamOut === ourStream) o.ctx.streamOut = prevStream;
-      for (const c of conns) dropConn(c, "shutdown");
+      for (const c of sessions) dropConn(c, "shutdown");
       for (const p of pendingSockets) p.close(1001, "shutdown");
       await new Promise<void>((res) => {
         wss.close();
