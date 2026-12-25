@@ -7,7 +7,7 @@
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { env as processEnv } from "node:process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TerminalSession } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -29,6 +29,15 @@ import type { CoreModule, ModuleFactory } from "./module.js";
 import { createReconnectingPty, remoteShellCommand, type IPtyLike, type PtyConnStatus } from "./remote-pty.js";
 
 const SCROLLBACK_CAP = 256 * 1024; // keep the last ~256KB of each terminal's output
+/** A busy terminal's output goes to its views at most this often. */
+const OUTPUT_GAP_MS = 8;
+/** `buf` with `data` added. Cut back only once it holds twice the cap: cutting on every chunk copied all of it each time. */
+const grow = (buf: string, data: string): string => {
+  const next = buf + data;
+  return next.length > 2 * SCROLLBACK_CAP ? next.slice(-SCROLLBACK_CAP) : next;
+};
+/** What to show or save of a buffer kept with `grow`. */
+const recent = (buf: string): string => (buf.length > SCROLLBACK_CAP ? buf.slice(-SCROLLBACK_CAP) : buf);
 
 interface NodePty {
   spawn(
@@ -41,7 +50,8 @@ interface NodePty {
 export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   const terms = new Map<
     string,
-    { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string }
+    // `send`: hand the views the output still waiting in its batch.
+    { pty: IPtyLike; session: TerminalSession; spaceId: string; sid?: string; ring: string; send: () => void }
   >();
 
   /** Kill every live terminal of a Space (ssh disconnect, or the Space was deleted). */
@@ -54,6 +64,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       } catch {
         /* already gone */
       }
+      t.send();
       ctx.streamOut({ t: "stream.close", streamId: id });
       terms.delete(id);
       ctx.runtime.ptySpaces.delete(id);
@@ -83,15 +94,23 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     }
     try {
       mkdirSync(scrollDir, { recursive: true });
-      writeFileSync(sbPath(sid), sealText(ctx.config.home, r.buf), { mode: 0o600 });
+      // Replaced in one step: a crash mid-write leaves the previous history, not half of one.
+      writeFileSync(`${sbPath(sid)}.tmp`, sealText(ctx.config.home, recent(r.buf)), { mode: 0o600 });
+      renameSync(`${sbPath(sid)}.tmp`, sbPath(sid));
     } catch (e) {
+      r.dirty = true; // tried again with the next output, and when the Core exits
       logWarn("pty", `could not persist scrollback for ${sid}`, e);
     }
   };
+  /** A terminal ended: once its output is on disk it needn't stay in memory (unless another one took over its sid). */
+  const forget = (sid: string) => {
+    flush(sid);
+    const r = rings.get(sid);
+    if (r && !r.dirty && ![...terms.values()].some((t) => t.sid === sid)) rings.delete(sid);
+  };
   const appendScroll = (sid: string, data: string) => {
     const r = rings.get(sid) ?? { buf: "", dirty: false, timer: null };
-    r.buf += data;
-    if (r.buf.length > SCROLLBACK_CAP) r.buf = r.buf.slice(r.buf.length - SCROLLBACK_CAP);
+    r.buf = grow(r.buf, data);
     r.dirty = true;
     if (!r.timer) r.timer = setTimeout(() => flush(sid), 600);
     rings.set(sid, r);
@@ -251,13 +270,15 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           for (const [tid, t] of terms) {
             if (t.sid === sid && t.spaceId === spaceId && t.session.alive) {
               resizeTerm(tid, t, cols, rows);
-              return { ...t.session, scrollback: t.ring };
+              t.send(); // it is in the scrollback: sent later, it would show twice
+              return { ...t.session, scrollback: recent(t.ring) };
             }
           }
         }
         const lib = await ptyLib();
         const id = randomUUID();
         // Seed the ring from any prior scrollback for this stable sid, so new output continues it.
+        if (sid) flush(sid); // the last output of one just closed may not be on disk yet
         const priorScrollback = sid ? loadScroll(sid) : "";
         if (sid) rings.set(sid, { buf: priorScrollback, dirty: false, timer: null });
         const remote = space.folder?.ssh;
@@ -343,25 +364,39 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           alive: true,
           createdAt: Date.now(),
         };
-        terms.set(id, { pty: p, session, spaceId, sid, ring: warmed });
+        // A busy shell prints thousands of small pieces a second: they go out together, every few milliseconds. After a
+        // quiet moment the first goes at once, so a key's echo isn't held back.
+        let pending = "";
+        let sentAt = 0;
+        let sendTimer: ReturnType<typeof setTimeout> | null = null;
+        const send = () => {
+          if (sendTimer) clearTimeout(sendTimer);
+          sendTimer = null;
+          if (!pending) return;
+          sentAt = performance.now();
+          const data = pending;
+          pending = "";
+          ctx.streamOut({ t: "stream.data", streamId: id, data });
+        };
+        terms.set(id, { pty: p, session, spaceId, sid, ring: warmed, send });
         if (warmed && sid) appendScroll(sid, warmed);
         ctx.runtime.ptySpaces.set(id, spaceId);
         p.onData((data) => {
           const t = terms.get(id);
-          if (t) {
-            t.ring += data;
-            if (t.ring.length > SCROLLBACK_CAP) t.ring = t.ring.slice(t.ring.length - SCROLLBACK_CAP); // bounded
-          }
-          ctx.streamOut({ t: "stream.data", streamId: id, data });
+          if (t) t.ring = grow(t.ring, data);
+          pending += data;
+          if (pending.length >= SCROLLBACK_CAP || performance.now() - sentAt >= OUTPUT_GAP_MS) send();
+          else sendTimer ??= setTimeout(send, OUTPUT_GAP_MS);
           if (sid) appendScroll(sid, data);
         });
         p.onExit(({ exitCode }) => {
           session.alive = false;
-          if (sid) flush(sid);
+          send();
           ctx.bus.emit("pty.exited", { spaceId, id, sid, exitCode });
           ctx.streamOut({ t: "stream.close", streamId: id });
           terms.delete(id);
           ctx.runtime.ptySpaces.delete(id);
+          if (sid) forget(sid);
         });
         ctx.streamOut({ t: "stream.open", streamId: id, kind: "pty", meta: { cwd: sessionCwd } });
         // Hand back the prior scrollback so the view can paint history before the fresh shell runs (and a warm shell's
@@ -378,14 +413,17 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         const t = terms.get(id);
         if (!t || !t.session.alive) throw new Error(`terminal not found: ${id}`);
         if (cols && rows) resizeTerm(id, t, cols, rows);
-        return { ...t.session, scrollback: t.ring };
+        t.send(); // as in pty.create
+        return { ...t.session, scrollback: recent(t.ring) };
       },
       "pty.resize": ({ id, cols, rows }) => {
         const t = terms.get(id);
         if (t) resizeTerm(id, t, cols, rows);
       },
       "pty.kill": ({ id }) => {
-        terms.get(id)?.pty.kill();
+        const t = terms.get(id);
+        t?.pty.kill();
+        t?.send();
         terms.delete(id);
       },
       // Disconnect a REMOTE space without closing it: kill its live ssh terminal sessions (the persistent
