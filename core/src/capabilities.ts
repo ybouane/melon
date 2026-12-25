@@ -16,17 +16,13 @@ import type { McpAccess } from "@melon/types";
 
 type Cap = RpcMethodName | RegExp;
 
-// Methods every tool may call (read-only Space/profile/activity context).
+// Methods every tool may call: they read its Space, or make sure it's there. Nothing here changes anything.
 const COMMON: Cap[] = [
   "spaces.get",
   "spaces.list",
   "spaces.open",
   "spaces.close",
-  "spaces.saveLayout",
   "profiles.list",
-  "ssh.hosts",
-  "ssh.check",
-  "activity.snapshot",
 ];
 
 const TOOL_CAPS: Record<string, Cap[]> = {
@@ -102,17 +98,19 @@ export function isAllowed(tool: string | null, method: string): boolean {
 /**
  * Which tools may see a Core event on their downlink (`GET /__melon/events`): the event goes to a tool that may call
  * the methods it reports on (terminal output to a tool that may run terminals, agent frames to one that may use
- * agents, file changes to one that may read files…). Space and activity context goes to every tool; anything not
+ * agents, file changes to one that may read files…). Space context goes to every tool; anything not
  * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell and chrome UI.
  * Without this, a compromised page in any tool could watch terminals and agents.
  */
 const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [
-  [/^(space\.updated|space\.removed|activity\.updated|notify)$/, null],
+  [/^(space\.updated|space\.removed|notify)$/, null],
+  [/^activity\./, "activity.snapshot"],
   [/^pty\./, "pty.create"],
   [/^fs\./, "fs.read"],
   [/^git\./, "git.status"],
   [/^lsp\./, "lsp.open"],
-  [/^(agent|agentMcp)\./, "agents.list"],
+  // (Not `agentMcp.*`: which programs may drive agents is asked and shown by the shell alone.)
+  [/^agent\./, "agents.list"],
   // A terminal that gave up reconnecting starts again when its Space's connection comes back.
   [/^remote\.status$/, ["agents.list", "pty.create"]],
   [/^task\./, "tasks.list"],
