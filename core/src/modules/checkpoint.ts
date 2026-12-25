@@ -58,18 +58,52 @@ async function context(cwd: string): Promise<Ctx> {
   }
 }
 
-/** Tree id of the working tree right now (tracked + untracked, minus ignored), or null if `cwd` isn't a git repo. */
+/** Snapshots that share an index run one after another. */
+const turns = new Map<string, Promise<unknown>>();
+
+/** The tree of the working tree as `index` sees it after adding everything (and dropping what is ignored by now). */
+async function writeTree(c: Ctx, index: string): Promise<string> {
+  const env = { ...c.env, GIT_INDEX_FILE: index };
+  // A kept index must be whole by itself: a split one points at files git expires, fsmonitor trusts a watcher.
+  const run = (args: string[]) => git(c.top, ["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", ...args], env);
+  // A file ignored since the last snapshot is left out, as it would be from an empty index.
+  const ignored = (await run(["ls-files", "-z", "-ci", "--exclude-standard"])).split("\0").filter(Boolean);
+  for (let i = 0; i < ignored.length; i += 200) await run(["update-index", "--force-remove", "--", ...ignored.slice(i, i + 200)]);
+  await run(["add", "-A", "--", "."]);
+  return (await run(["write-tree"])).trim();
+}
+
+/**
+ * Tree id of the working tree right now (tracked + untracked, minus ignored), or null if `cwd` isn't a git repo.
+ *
+ * The throwaway index is kept from one snapshot to the next: it remembers each file's size and time, so git reads only
+ * the files that changed. From an empty index it read and hashed every file, at the start and end of every turn.
+ */
 export async function snapshotTree(cwd: string): Promise<string | null> {
-  const dir = await mkdtemp(join(tmpdir(), "melon-ckpt-"));
   try {
     const c = await context(cwd);
-    const env = { ...c.env, GIT_INDEX_FILE: join(dir, "index") };
-    await git(c.top, ["add", "-A", "--", "."], env);
-    return (await git(c.top, ["write-tree"], env)).trim();
+    const dir = join(process.env.MELON_HOME ?? defaultHome(), "checkpoints", "index");
+    const index = join(dir, createHash("sha1").update(c.env.GIT_DIR ?? c.top).digest("hex").slice(0, 16));
+    const take = async (): Promise<string> => {
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      try {
+        return await writeTree(c, index);
+      } catch {
+        // git cleaned up objects the index names, or a git that was stopped left its lock: start from empty.
+        await rm(index, { force: true });
+        await rm(`${index}.lock`, { force: true });
+        return writeTree(c, index);
+      }
+    };
+    const run = (turns.get(index) ?? Promise.resolve()).then(take, take);
+    const settled = run.catch(() => undefined);
+    turns.set(index, settled);
+    void settled.then(() => {
+      if (turns.get(index) === settled) turns.delete(index);
+    });
+    return await run;
   } catch {
     return null;
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 }
 
