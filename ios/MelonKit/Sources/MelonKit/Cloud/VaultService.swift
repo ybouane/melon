@@ -12,7 +12,7 @@ import os
 /// The phone's side of vault v1 (docs/SYNC-E2E.md §4–5): keeps the account keyring in the Keychain, decides after
 /// sign-in and on every sync whether this phone creates the vault, opens its envelope, or asks another device for the
 /// key, answers other devices' key requests, and rotates the key for a new recovery key. Sync (SyncService) pushes and
-/// applies records only while `mode` is `.ready` (sealed) or `.legacy` (a Melon Cloud without encrypted sync).
+/// applies records only while `mode` is `.ready` (sealed); with `.legacy` (a Melon Cloud without encrypted sync) it only reads.
 /// The demo account's recovery words from its sign-in, used once by the vault and then forgotten.
 @MainActor
 enum ReviewUnlock {
@@ -28,7 +28,7 @@ final class VaultService: VaultImpl {
     enum Mode: Equatable {
         /// Not checked yet (or signed out).
         case unknown
-        /// Melon Cloud has no vault API: sync stays as before.
+        /// Melon Cloud has no vault API: what it holds is read, nothing is sent.
         case legacy
         /// There is (or is about to be) a vault and this phone doesn't hold its key: no push, no apply.
         case locked
