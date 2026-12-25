@@ -319,10 +319,12 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const shell = hasScope(c, "pty");
     if (!shell) await authorizeNoShellCall(o.ctx, method, params, !!restricted || held);
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
-    // Remote-only handlers (device management, pairing) get the calling device.
-    let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
-      ? { ...(params as object), __caller: { rowId: c.device.rowId, scopes: c.device.scopes, basis: c.device.basis } }
-      : params ?? {};
+    // Remote-only handlers (device management, pairing) get the calling device: always, since a call without one is this
+    // computer's own. A `__caller` the device sends itself is never kept.
+    const { __caller: _claimed, ...sent } = (params && typeof params === "object" && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
+    let p: unknown = /^(devices|pairing|account|remote)\./.test(method)
+      ? { ...sent, __caller: { rowId: c.device.rowId, scopes: c.device.scopes, basis: c.device.basis } }
+      : (params ?? {});
     if (method.startsWith("agents.") && p && typeof p === "object") {
       // Agents: who sent it (receipts), and this session's own downlink for the subscribe calls.
       p = { ...(p as object), __client: `dev:${c.device.rowId}`, subscriberId: subId(c), ...(held ? { __held: true } : {}) };

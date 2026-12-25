@@ -119,3 +119,19 @@ test("revoking a device ends a session that only forwards ports", async () => {
     echo.close();
   }
 });
+
+test("a call without parameters is still the calling device's, not this computer's", async () => {
+  const { ch } = await session("approver", ["spaces", "devices"]);
+  const answers = new Map<number, { ok: boolean; result?: { scopes?: string[] } }>();
+  ch.on("frame", (f: Frame) => {
+    if (f.type !== FrameType.Rpc) return;
+    const m = JSON.parse(f.body.toString());
+    if (m.t === "res") answers.set(m.id, m);
+  });
+  ch.send(FrameType.Rpc, 0, JSON.stringify({ t: "hello" }));
+  ch.send(FrameType.Rpc, 0, JSON.stringify({ t: "req", id: 1, method: "pairing.invite" }));
+  ch.send(FrameType.Rpc, 0, JSON.stringify({ t: "req", id: 2, method: "pairing.invite", params: "x" }));
+  assert.ok(await until(() => answers.size === 2));
+  for (const a of answers.values()) assert.deepEqual(a.result?.scopes, ["spaces"]);
+  ch.close(1000, "done");
+});
