@@ -2,7 +2,7 @@
   "name": "melon",
   "version": "0.0.1",
   "private": true,
-  "description": "Melon — an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine + Node/TS Core).",
+  "description": "Melon \u2014 an AI-first, project-centric, Chromium-based browser (native macOS shell + ungoogled-chromium engine + Node/TS Core).",
   "license": "Apache-2.0",
   "packageManager": "pnpm@9.15.9",
   "engines": {
@@ -33,9 +33,14 @@
     "@types/node": "^20.14.0",
     "eslint": "^9",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "prettier": "^3.10.3",
     "typescript": "^5.5.4",
-    "typescript-eslint": "^8.76.0"
+    "typescript-eslint": "^8.77.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "dompurify": "^3.5.2"
+    }
   }
 }
