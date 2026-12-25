@@ -3,6 +3,7 @@
  * on top, then a timeline of finished runs by day, fed by activity.snapshot + live agent.updated events. Click a row
  * to jump to that Space's Agents pane. Not an orchestration console — you *see* and jump in.
  */
+import { whileVisible } from "./agents/tick.js";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
@@ -106,8 +107,7 @@ export function ActivityPane(_props: IDockviewPanelProps): ReactNode {
   useCoreEvent("agent.updated", () => refresh());
   // Keep relative times honest while the pane sits open.
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(t);
+    return whileVisible(() => setNow(Date.now()), 30000);
   }, []);
 
   const agents = (snap?.agents ?? []).filter((a) => spaceFilter === "all" || a.spaceId === spaceFilter);
