@@ -20,6 +20,11 @@ import type { Config } from "../config.js";
 import { logUnlessMissing } from "../log.js";
 import { readJsonFile, writeFileAtomic } from "./atomicFile.js";
 
+/** An id names one folder inside the store: never a path (`../x`), the store itself (``, `.`) or its parent. Windows
+ *  drops trailing dots and spaces from a name, so those are out too. */
+const isSpaceId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 128 && !/[/\\\0]/.test(id) && !/[. ]$/.test(id);
+
 export class SpaceStore {
   constructor(private config: Config) {}
 
@@ -53,6 +58,7 @@ export class SpaceStore {
   }
 
   private spaceDir(id: string): string {
+    if (!isSpaceId(id)) throw new Error(`space not found: ${String(id)}`);
     return join(this.config.spacesDir, id);
   }
 
@@ -77,20 +83,20 @@ export class SpaceStore {
     });
   }
 
-  /** Persist a new Space order (drag-reorder). Writes `order` = position for each listed id. */
-  async reorderSpaces(orderedIds: string[]): Promise<void> {
-    await Promise.all(
+  /** Persist a new Space order (drag-reorder): `order` = position in the list. Returns the Spaces whose place changed. */
+  async reorderSpaces(orderedIds: string[]): Promise<Space[]> {
+    const moved = await Promise.all(
       orderedIds.map((id, i) =>
         this.inTurn(id, async () => {
           const space = await this.getSpace(asSpaceId(id));
-          if (!space) return;
+          if (!space || space.order === i) return null;
           space.order = i;
-          const { layout, ...rest } = space;
-          void layout;
-          await this.writeSpace(rest as Space);
+          await this.writeSpace(space);
+          return space;
         }),
       ),
     );
+    return moved.filter((s) => s !== null);
   }
 
   async getSpace(id: SpaceId): Promise<Space | null> {
