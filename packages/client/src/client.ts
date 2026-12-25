@@ -21,6 +21,8 @@ import {
 /** The downlink counts as dead after this long without a byte (the Core's heartbeat is every 25 s). */
 const STALL_MS = 70_000;
 const STALL_TICK_MS = 5_000;
+/** The most typed input joined into one request (characters). */
+const SEND_MAX = 64 * 1024;
 
 type EventHandler<E extends CoreEventName> = (payload: CoreEventPayload<E>) => void;
 type StreamHandler = (data: string) => void;
@@ -53,6 +55,8 @@ export class MelonClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   // Stream input (PTY keystrokes) must arrive in order; chain the POSTs so they never race/reorder.
   private sendChain: Promise<unknown> = Promise.resolve();
+  /** Input waiting for its turn, oldest first. */
+  private toSend: { streamId: string; data: string }[] = [];
 
   constructor(opts: ClientOptions = {}) {
     this.base = opts.url ?? MelonClient.defaultBase();
@@ -146,13 +150,23 @@ export class MelonClient {
 
   /** Send raw input to a stream (e.g. PTY keystrokes). Ordered. */
   sendStream(streamId: string, data: string): void {
-    this.sendChain = this.sendChain.then(() =>
-      fetch(this.base + "/__melon/stream", {
+    // What is typed while a request is under way goes with the next one, together: fast typing, a paste or a mouse
+    // program would otherwise make one request per key, each waiting for the one before.
+    const last = this.toSend[this.toSend.length - 1];
+    if (last && last.streamId === streamId && last.data.length + data.length <= SEND_MAX) {
+      last.data += data;
+      return;
+    }
+    const next = { streamId, data };
+    this.toSend.push(next);
+    this.sendChain = this.sendChain.then(() => {
+      this.toSend.shift();
+      return fetch(this.base + "/__melon/stream", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ streamId, data }),
-      }).catch(() => {}),
-    );
+        body: JSON.stringify(next),
+      }).catch(() => {});
+    });
   }
 
   /// The long-lived downlink: read newline-delimited-JSON ServerFrames until it drops, then reconnect.
