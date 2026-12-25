@@ -35,9 +35,15 @@ enum TestIsolation {
 
 /// Melon's app-data dir — bookmarks/history live here, not in any repo.
 enum AppPaths {
+    /// Unit tests run without `main.swift`, so nothing isolates them: one that names no folder of its own would write over
+    /// the person's open tabs. Under XCTest the real folder is never used.
+    private static let testFolder: URL? = NSClassFromString("XCTestCase") == nil ? nil
+        : FileManager.default.temporaryDirectory.appendingPathComponent("melon-tests-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+
     static var support: URL {
         // MELON_APP_SUPPORT redirects every per-user store (tests/smoke runs must never touch real user data).
         let base = ProcessInfo.processInfo.environment["MELON_APP_SUPPORT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? testFolder
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Melon", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -194,10 +200,12 @@ final class HistoryStore: ObservableObject {
 
     init() { load() }
 
-    func record(url: String, title: String, favicon: String?, now: Double) {
+    /// `visit: false` when the page was only renamed (its title came in, or changed while it is open).
+    func record(url: String, title: String, favicon: String?, now: Double, visit: Bool = true) {
         guard let u = URL(string: url), u.scheme == "http" || u.scheme == "https" else { return }
+        let visits = items.first { $0.url == url }.map { ($0.visitCount ?? 1) + (visit ? 1 : 0) } ?? 1
         items.removeAll { $0.url == url }
-        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now), at: 0)
+        items.insert(LinkEntry(url: url, title: title.isEmpty ? url : title, faviconURL: favicon, date: now, visitCount: visits), at: 0)
         if items.count > cap { items.removeLast(items.count - cap) }
         save()
     }
