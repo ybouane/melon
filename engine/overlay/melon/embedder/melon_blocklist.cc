@@ -74,12 +74,12 @@ class Blocklist {
   bool Contains(const std::string& host) {
     Refresh();
     // The host and every parent domain ("a.b.evil.com" matches "evil.com").
-    std::string h = host;
+    std::string_view h = host;
     while (!h.empty()) {
-      if (hosts_.count(h)) return true;
+      if (std::binary_search(hosts_.begin(), hosts_.end(), h)) return true;
       size_t dot = h.find('.');
-      if (dot == std::string::npos) break;
-      h = h.substr(dot + 1);
+      if (dot == std::string_view::npos) break;
+      h.remove_prefix(dot + 1);
     }
     return false;
   }
@@ -104,21 +104,25 @@ class Blocklist {
     if (!base::GetFileInfo(path_, &info) || info.last_modified == loaded_mtime_) return;
     std::string data;
     if (!base::ReadFileToString(path_, &data)) return;
-    std::set<std::string> next;
-    for (std::string_view line : base::SplitStringPiece(data, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    // The list has some 150,000 hosts and is read on the UI thread: kept as the file's own text and one sorted view per
+    // host, not a string each.
+    hosts_.clear();  // before the text they point into is replaced
+    text_ = base::ToLowerASCII(data);
+    for (std::string_view line : base::SplitStringPiece(text_, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
       if (line.empty() || line[0] == '#') continue;
       std::vector<std::string_view> parts =
           base::SplitStringPiece(line, " \t", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
       if (parts.empty()) continue;
       std::string_view host = parts.back();  // "host" or "0.0.0.0 host"
-      next.insert(base::ToLowerASCII(host));
+      hosts_.push_back(host);
     }
-    hosts_ = std::move(next);
+    std::sort(hosts_.begin(), hosts_.end());
     loaded_mtime_ = info.last_modified;
   }
 
   base::FilePath path_;
-  std::set<std::string> hosts_;
+  std::string text_;
+  std::vector<std::string_view> hosts_;  // sorted; views into text_
   std::set<std::string> allowed_;
   base::Time loaded_mtime_;
   base::TimeTicks last_check_;
