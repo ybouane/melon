@@ -255,6 +255,11 @@ export const NoteEditor = forwardRef<NoteEditorHandle, NoteEditorProps>(function
         if (!e.defaultPrevented) onClick(e);
       }}
       onKeyDown={onKeyDown}
+      // A middle-click follows a link without onClick: only a web page may open that way.
+      onAuxClick={(e) => {
+        const a = (e.target as HTMLElement).closest("a[href]");
+        if (a && !/^https?:\/\//i.test(a.getAttribute("href") ?? "")) e.preventDefault();
+      }}
       data-ready={ready || undefined}
     />
   );

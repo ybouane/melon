@@ -172,6 +172,8 @@ ${COMPOSER_CSS}
 .ag-diffview__mode{align-self:flex-end}
 .ag-pdiff{display:flex;flex-direction:column;gap:8px;border-radius:8px;overflow:hidden}
 /* user message: rendered markdown, attached files */
+/* A reply's own inline styles can't draw outside it (safeHtml.ts). */
+.ag-prose{clip-path:inset(-3px)}
 .ag-user__bubble.is-rich{white-space:normal}
 .ag-user__bubble.is-rich .ag-say{position:static}
 .ag-user__bubble.is-rich .ag-prose>:first-child>:first-child{margin-top:0}

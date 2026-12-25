@@ -85,9 +85,9 @@ function isDiff(text: string): boolean {
 /**
  * The language to highlight a fence with: its label (or an alias), else a confident read of its content (JSON, a
  * diff, markup, a shell command), else highlight.js's guess when it's sure. "shell" means our shell highlighter, null
- * plain text.
+ * plain text. `guess` false leaves highlight.js's guess out: it tries every language.
  */
-export function codeLanguage(label: string | undefined, text: string, hljs: HLJSApi | null): string | null {
+export function codeLanguage(label: string | undefined, text: string, hljs: HLJSApi | null, guess = true): string | null {
   const raw = (label ?? "").trim().split(/[\s{]/)[0]!.toLowerCase().replace(/^\./, "");
   if (raw) {
     if (SHELL_LANGS.has(raw)) return "shell";
@@ -102,7 +102,7 @@ export function codeLanguage(label: string | undefined, text: string, hljs: HLJS
   if (looksLikeShell(text)) return "shell";
   const sig = signature(text);
   if (sig && (!hljs || hljs.getLanguage(sig))) return sig;
-  if (!hljs || text.length > 20_000) return null;
+  if (!guess || !hljs || text.length > 20_000) return null;
   const g = hljs.highlightAuto(text, GUESS);
   if (!g.language || g.relevance < 4) return null;
   const second = g.secondBest;

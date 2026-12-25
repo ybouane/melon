@@ -6,7 +6,6 @@
  */
 import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { marked } from "marked";
-import DOMPurify from "dompurify";
 // Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram
 // detectors ("No diagram type detected").
 import mermaidBundleUrl from "mermaid/dist/mermaid.min.js?url";
@@ -14,6 +13,7 @@ import { baseName, splitMarkdownBlocks } from "../agentModel.js";
 import { CopyButton, ImageStrip, imagePathsIn } from "./ui.js";
 import { ProseCtx } from "./context.js";
 import { getHljs, loadHljs } from "./hljs.js";
+import { linkHref, sanitizeDiagram, sanitizeHtml } from "../safeHtml.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "../codeBlock.js";
 
 export { ProseCtx, getHljs, loadHljs };
@@ -30,6 +30,8 @@ export function useHljs(): boolean {
 }
 export const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** The text `renderMarkdown` is on is still arriving. */
+let arriving = false;
 
 marked.use({
   renderer: {
@@ -39,7 +41,7 @@ marked.use({
       if (l === "mermaid") return `<div class="ag-mermaid"><pre><code>${escapeHtml(text)}</code></pre></div>`;
       // The label (or an alias), else a confident read of the content (codeBlock.ts); shell has its own highlighter.
       const hljs = getHljs();
-      const lang = codeLanguage(lang0, text, hljs);
+      const lang = codeLanguage(lang0, text, hljs, !arriving);
       const body = highlightCode(text, lang, hljs);
       return `<div class="ag-pre">${copyButtonHtml("ag-codecopy")}<pre><code class="hljs${lang ? ` language-${escapeHtml(lang)}` : ""}">${body}</code></pre></div>`;
     },
@@ -51,8 +53,14 @@ marked.use({
   },
 });
 
-export function renderMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+/** `streaming`: more is coming, so an unlabelled code block's language isn't guessed yet (too slow on every frame). */
+export function renderMarkdown(text: string, streaming = false): string {
+  arriving = streaming;
+  try {
+    return sanitizeHtml(marked.parse(text, { async: false }) as string, { ADD_ATTR: ["target"] });
+  } finally {
+    arriving = false;
+  }
 }
 
 /** Rendered finished blocks by text (an LRU): a block is parsed once, however often its row mounts. */
@@ -174,10 +182,7 @@ async function drawMermaid(root: HTMLElement): Promise<void> {
       // The source is the block's own code text (the fallback that stays visible if drawing fails).
       const src = el.querySelector("code")?.textContent ?? "";
       const { svg } = await mermaid.render(`ag-mmd-${++mermaidSeq}`, src);
-      el.innerHTML = DOMPurify.sanitize(svg, {
-        USE_PROFILES: { svg: true, svgFilters: true, html: true },
-        ADD_TAGS: ["foreignObject", "style"],
-      });
+      el.innerHTML = sanitizeDiagram(svg);
       el.classList.add("is-drawn");
     } catch (e) {
       broken(el, e);
@@ -190,7 +195,7 @@ export const ProseBlock = memo(function ProseBlock(props: { text: string; stream
   const ready = useHljs();
   // An unclosed fence is still being written: highlight it once it's complete. `ready` re-renders once highlighting loads.
   const html = useMemo(
-    () => (props.streaming ? renderMarkdown(props.text) : renderBlockCached(props.text)),
+    () => (props.streaming ? renderMarkdown(props.text, true) : renderBlockCached(props.text)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.text, props.streaming, ready],
   );
@@ -261,7 +266,7 @@ export function AssistantText(props: {
     const a = target.closest("a");
     if (a) {
       e.preventDefault();
-      const href = a.getAttribute("href") ?? "";
+      const href = linkHref(a);
       const t = fileTarget(href);
       if (t) props.onOpen(t.path, t.line);
       else if (/^https?:/i.test(href)) window.open(href, "_blank");
