@@ -3,7 +3,9 @@
  * disk; the external Space store lives under the OS app-support dir, keyed by Space id —
  * repos are referenced by path and never touched by default.
  */
+import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { logWarn } from "./log.js";
 import { defaultHome } from "./platform.js";
 
 export interface Config {
@@ -13,6 +15,18 @@ export interface Config {
   profilesDir: string;
   /** WebSocket port for the state-sync/intents bridge. */
   port: number;
+}
+
+/** Melon's data (Spaces, notes, terminal history, agents' files) is this person's alone: on Linux a new folder is
+ *  usually readable by everyone on the computer. */
+export function keepPrivate(home: string): void {
+  if (process.platform === "win32") return;
+  try {
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (statSync(home).mode & 0o077) chmodSync(home, 0o700);
+  } catch (e) {
+    logWarn("config", `couldn't make ${home} private`, e); // someone else's folder, or a disk without permissions
+  }
 }
 
 export function loadConfig(): Config {

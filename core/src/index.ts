@@ -5,8 +5,9 @@
  * state-sync bridge, then waits.
  */
 import { isEntry } from "./platform.js";
+import { surviveStrayErrors } from "./strayErrors.js";
 import { EventBus } from "./bus.js";
-import { loadConfig } from "./config.js";
+import { keepPrivate, loadConfig } from "./config.js";
 import { createContext } from "./ctx.js";
 import { buildModules, Router } from "./router.js";
 import { SpaceStore } from "./store/spaceStore.js";
@@ -43,6 +44,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   const socketPath = process.env.MELON_SOCK || undefined;
   delete process.env.MELON_SOCK;
   const config = loadConfig();
+  keepPrivate(config.home);
   const bus = new EventBus();
   const store = new SpaceStore(config);
   await store.init();
@@ -125,10 +127,7 @@ if (isMain) {
   pinSecretKeyFromEnv(); // keep the master key out of the env every spawned terminal/agent inherits
   pinCloudBuildFromEnv(); // and the official build's cloud key
   const socketPath = process.env.MELON_SOCK || undefined; // boot() takes it out of the env
-  // One forgotten catch in any module must not take every terminal and agent down with the process.
-  process.on("unhandledRejection", (reason) => {
-    console.error("[melon-service] unhandled rejection:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
-  });
+  surviveStrayErrors();
   readShellToken()
     .then((shellToken) => boot(shellToken ? { shellToken } : {}))
     .then(({ port }) => {
