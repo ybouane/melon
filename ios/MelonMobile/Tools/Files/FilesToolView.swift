@@ -69,6 +69,12 @@ private struct FolderView: View {
 
     var body: some View {
         List {
+            if !model.searching, model.keepsListing, let error = model.error {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.load() } }
+                }
+            }
             if model.searching, let found = model.found, !found.hits.isEmpty {
                 Section {
                     ForEach(found.hits, id: \.path) { hit in result(hit) }
@@ -112,8 +118,8 @@ private struct FolderView: View {
         .overlay {
             if model.searching { searchOverlay }
             else if model.entries == nil, model.error == nil { ProgressView() }
-            else if let error = model.error { StateView(symbol: "folder.badge.questionmark", title: "Can't Open Folder", message: error, actionTitle: "Try Again") { Task { await model.load() } } }
-            else if model.listed.isEmpty { ContentUnavailableView("Empty Folder", systemImage: "folder") }
+            else if !model.keepsListing, let error = model.error { StateView(symbol: "folder.badge.questionmark", title: "Can't Open Folder", message: error, actionTitle: "Try Again") { Task { await model.load() } } }
+            else if model.listed.isEmpty, model.error == nil { ContentUnavailableView("Empty Folder", systemImage: "folder") }
         }
         .searchable(text: $model.query, prompt: "Search \(title)")
         .textInputAutocapitalization(.never)

@@ -11,6 +11,8 @@ struct AgentFolderPicker: View {
     @State private var dirs: [FsEntry] = []
     @State private var error: String?
     @State private var loading = true
+    /// The folder `dirs` lists.
+    @State private var listed: String?
 
     init(ctx: ToolContext, folder: Binding<String>) {
         self.ctx = ctx
@@ -30,7 +32,10 @@ struct AgentFolderPicker: View {
                         Button { dir = FsPaths.folder(e.path) } label: { Label(e.name, systemImage: "folder") }
                     }
                     if loading { ProgressView() }
-                    else if let error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                    else if let error {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                        Button("Try Again", systemImage: "arrow.clockwise") { Task { await load() } }
+                    }
                     else if dirs.isEmpty { Text("No folders in here").foregroundStyle(.secondary) }
                 } header: { Text(dir.isEmpty ? "This Space's folder" : dir).textCase(nil) }
             }
@@ -43,16 +48,26 @@ struct AgentFolderPicker: View {
                 }
             }
             .task(id: dir) { await load() }
+            .task {
+                // A listing that failed, or went stale, while the connection was down is asked for again.
+                for await e in ctx.session.events() where e.name == "melon.reconnected" || e.name == "melon.resync" { await load() }
+            }
         }
     }
 
     private func load() async {
+        let asked = dir
+        if listed != asked { dirs = [] }
         loading = true
         error = nil
         do {
-            dirs = try await AgentFolders.list(ctx, dir)
+            let found = try await AgentFolders.list(ctx, asked)
+            // An answer for a folder that has been left says nothing about this one.
+            guard !Task.isCancelled, asked == dir else { return }
+            dirs = found
+            listed = asked
         } catch {
-            dirs = []
+            guard !Task.isCancelled, asked == dir else { return }
             self.error = error.localizedDescription
         }
         loading = false

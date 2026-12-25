@@ -193,15 +193,26 @@ final class FolderModel {
         searchRun += 1
     }
 
+    /// Whether what was listed before stays up when a later listing fails: not when the folder itself is gone.
+    var keepsListing: Bool { entries != nil && error?.contains("ENOENT") != true }
+
     func load() async {
-        do { entries = try await ctx.session.fsTree(spaceId: ctx.spaceId, dir: dir); error = nil }
-        catch { self.error = error.localizedDescription }
+        do {
+            let listing = try await ctx.session.fsTree(spaceId: ctx.spaceId, dir: dir)
+            entries = listing
+            error = nil
+        } catch {
+            // The folder was left while it was loading: nothing failed.
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
     }
 
     /// Refetch when something inside this folder is added, removed or changed.
     func listen() async {
         for await e in ctx.session.events() {
-            if e.name == "melon.resync" { await load(); continue }
+            // Changes made while the connection was down may not be replayed, and a listing that failed then can work now.
+            if e.name == "melon.resync" || e.name == "melon.reconnected" { await load(); continue }
             guard e.name == "fs.changed", e.payload["spaceId"]?.string == ctx.spaceId,
                   let path = e.payload["event"]?["path"]?.string else { continue }
             let parent = (path as NSString).deletingLastPathComponent
