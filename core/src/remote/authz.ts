@@ -38,6 +38,10 @@ export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
   "vault.signDeviceKey",
 ]);
 
+/** Reading another browser on this computer (its passwords, cookies, history) or removing this computer's notes is for
+ *  the person sitting at it. No Melon client asks another machine for these (`spaces.*` is never forwarded). */
+const LOCAL_ONLY_FAMILY = /^(spaces\.(import[A-Z]\w*|noteTree|removeNotes)|notes\.removeSpace)$/;
+
 const PREFIX_SCOPE: Record<string, Scope> = {
   spaces: "spaces",
   profiles: "spaces",
@@ -76,7 +80,7 @@ export function authorize(p: Principal, method: string): void {
       throw new RpcError("permission_denied", `capability denied: ${p.tool} may not call ${method}`);
     return;
   }
-  if (LOCAL_ONLY_METHODS.has(method))
+  if (LOCAL_ONLY_METHODS.has(method) || LOCAL_ONLY_FAMILY.test(method))
     throw new RpcError("permission_denied", `${method} is only available to this machine's Melon`);
   const need = scopeForMethod(method);
   if (p.spaces && (need === "admin" || need === "secrets" || need === "ports"))
