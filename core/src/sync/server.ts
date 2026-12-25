@@ -500,7 +500,7 @@ export async function startSyncServer(
       delete headers["x-melon-context"];
       const denied = tcpDenial(headers);
       if (denied) return deny403(w, denied);
-    } else if (path.startsWith("/__melon/") || path === "/shot" || path === "/clip") {
+    } else if (/^\/(__melon|shot|clip|models)(\/|$)/.test(path)) {
       const denied = unixOriginDenial(headers["x-melon-origin"]);
       if (denied) return deny403(w, denied);
     }
@@ -1002,6 +1002,10 @@ function serveFramedConn(
   shellToken?: string,
 ): void {
   let acc = Buffer.alloc(0);
+  /** Received and not yet joined onto `acc`: joined once there is enough for the next part, since doing it on every
+   *  chunk copied a large upload over and over. */
+  let parts: Buffer[] = [];
+  let held = 0;
   let phase: "headlen" | "head" | "body" | "done" = "headlen";
   let headLen = 0;
   let bodyLen = 0;
@@ -1080,7 +1084,13 @@ function serveFramedConn(
     sock.destroy();
   };
   sock.on("data", (chunk: Buffer) => {
-    acc = Buffer.concat([acc, chunk]);
+    if (phase === "done") return; // the request is in: nothing more is expected
+    parts.push(chunk);
+    held += chunk.length;
+    if (acc.length + held < (phase === "headlen" ? 4 : phase === "head" ? headLen : bodyLen)) return;
+    acc = Buffer.concat([acc, ...parts]);
+    parts = [];
+    held = 0;
     for (;;) {
       if (phase === "headlen") {
         if (acc.length < 4) return;

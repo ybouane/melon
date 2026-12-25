@@ -159,3 +159,16 @@ test("a second Core never takes over a socket another live Core serves, and a re
   assert.ok(existsSync(sock), "listening again");
   assert.equal(JSON.parse((await call(undefined, "spaces.list")).body).ok, true);
 });
+
+test("screenshots, recordings and models are only for Melon's own pages", async () => {
+  for (const url of ["/shot/x", "/clip/x", "/models/ocr/x"]) {
+    assert.equal((await framed({ method: "GET", url, origin: "https://evil.example", headers: {} })).status, 403, url);
+    assert.equal((await framed({ method: "GET", url, origin: "melon://screenshot", headers: {} })).status, 404, url);
+  }
+});
+
+test("a body that arrives in many pieces is put back together", async () => {
+  const body = JSON.stringify({ method: "spaces.list", params: {}, pad: "x".repeat(4 * 1024 * 1024) });
+  const r = await framed({ method: "POST", url: "/__melon/rpc", headers: { "content-type": "application/json" } }, body);
+  assert.equal(JSON.parse(r.body).ok, true);
+});
