@@ -60,7 +60,7 @@ import { refreshWindowsPath } from "../platform.js";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule } from "./module.js";
-import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
+import { agentEnvSecrets, allSecrets, assertSecretName } from "../secrets-store.js";
 import { openNativeProviderRuntime, providerAction, setUpNativeProviders } from "../agents/providerRuntimes.js";
 import { sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
@@ -156,6 +156,23 @@ function attachmentsOf(v: unknown): TurnAttachment[] | undefined {
 export interface AgentsModuleOptions {
   runtimeFactory?: RuntimeFactory;
   noMonitorLoop?: boolean;
+}
+
+/** Environment variables a client asks for when it starts a session, held to the rule secrets are: none that would make
+ *  the agent's process load other code or run another program. */
+export function requestedEnv(asked: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!asked || typeof asked !== "object") return out;
+  for (const [name, value] of Object.entries(asked)) {
+    if (typeof value !== "string") continue;
+    try {
+      assertSecretName(name);
+    } catch {
+      continue;
+    }
+    out[name] = value;
+  }
+  return out;
 }
 
 export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): CoreModule => {
@@ -306,7 +323,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
       return openNativeProviderRuntime(t, spec, {
         ...(model.modelArg ? { modelArg: model.modelArg } : {}),
-        env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+        env: { ...agentEnvSecrets(ctx.config.home), ...requestedEnv(first?.extra?.env) },
         keyTypes,
         onLegacy: (e) => onRaw(t.threadId, e),
       });
@@ -320,7 +337,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     startRequests.delete(t.threadId);
     const extra: Record<string, unknown> = {
       ...(first?.extra ?? {}),
-      env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+      env: { ...agentEnvSecrets(ctx.config.home), ...requestedEnv(first?.extra?.env) },
       permissionMode: t.permissionMode ?? "auto",
       ...(t.effort ? { effort: t.effort } : {}),
       ...(ssh ? { ssh, remotePath: t.cwd } : {}),
