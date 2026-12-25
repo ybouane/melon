@@ -27,7 +27,6 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
 import { gitGuardArgs } from "../remote/noShell.js";
-import { logDebug } from "../log.js";
 import { refreshWindowsPath } from "../platform.js";
 import { programPath } from "../programs.js";
 
@@ -109,7 +108,8 @@ export function parsePorcelainStatus(raw: string): GitStatus {
   if (tokens[i]?.startsWith("## ")) {
     // A repo with no commit yet reports "## No commits yet on main" / "## Initial commit on main" (older git).
     const head = tokens[i]!.slice(3).replace(/^(?:No commits yet on|Initial commit on) /, "");
-    const m = /^([^.\s]+)(?:\.\.\.(\S+))?(?:\s\[(.*)\])?/.exec(head);
+    // A branch name may hold dots ("release/1.2") but never two in a row, so "..." is where the upstream starts.
+    const m = /^(\S+?)(?:\.\.\.(\S+))?(?:\s\[(.*)\])?$/.exec(head);
     if (m) {
       const name = m[1] ?? "";
       out.branch = name && !head.includes("(no branch)") ? name : "(detached)";
@@ -320,9 +320,25 @@ const DIFF_FLAGS = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-pre
 const SEP = "\x1f"; // unit separator for --pretty fields (safe inside commit subjects)
 
 export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
-  async function readStatus(space: Space): Promise<GitStatus> {
-    const raw = await gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]);
-    return parsePorcelainStatus(raw);
+  // Several panes ask for the status at the same moment (a window coming back). One `git status` runs per repository;
+  // whoever asks meanwhile shares the one after it, because the running one may have started before their change.
+  const statusReads = new Map<string, { now: Promise<GitStatus>; next?: Promise<GitStatus> }>();
+  function readStatus(space: Space): Promise<GitStatus> {
+    const key = JSON.stringify([space.id, space.folder?.ssh, space.folder?.path]);
+    const start = (): Promise<GitStatus> => {
+      const read: { now: Promise<GitStatus>; next?: Promise<GitStatus> } = {
+        now: gitRaw(space, ["status", "--porcelain=v1", "-b", "-z"]).then(parsePorcelainStatus),
+      };
+      statusReads.set(key, read);
+      const done = () => {
+        if (!read.next && statusReads.get(key) === read) statusReads.delete(key);
+      };
+      read.now.then(done, done);
+      return read.now;
+    };
+    const running = statusReads.get(key);
+    if (!running) return start();
+    return (running.next ??= running.now.then(start, start));
   }
 
   async function emitStatus(space: Space, repo?: string): Promise<GitStatus> {
@@ -406,12 +422,20 @@ export const gitModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       "git.discard": async ({ spaceId, repo, paths  }) => {
         const space = await at(spaceId, repo);
-        // Revert tracked changes to HEAD, then remove any untracked files among the given paths.
-        await gitRaw(space, ["checkout", "--", ...paths]).catch((e) => logDebug("git", "discard: checkout skipped", e));
-        await gitRaw(space, ["clean", "-fd", "--", ...paths]).catch((e) =>
-          logDebug("git", "discard: clean skipped", e),
-        );
-        await emitStatus(space, repo);
+        if (!paths.length) return;
+        // `checkout` refuses the whole list when one path in it is new, so it gets only the tracked files. New files are
+        // removed only once the edits are back: a failure (an unmerged file) is reported with nothing deleted.
+        // Paths are names, never patterns.
+        const literal = "--literal-pathspecs";
+        try {
+          const listed = await gitRaw(space, [literal, "ls-files", "-z", "--", ...paths]);
+          const tracked = [...new Set(listed.split("\0").filter(Boolean))]; // an unmerged file is listed once per side
+          for (let i = 0; i < tracked.length; i += 200)
+            await gitRaw(space, [literal, "checkout", "-q", "--", ...tracked.slice(i, i + 200)]);
+          await gitRaw(space, [literal, "clean", "-fdq", "--", ...paths]);
+        } finally {
+          await emitStatus(space, repo);
+        }
       },
       "git.commit": async ({ spaceId, repo, message, paths, expectBranch  }) => {
         const space = await at(spaceId, repo);
