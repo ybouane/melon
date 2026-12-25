@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   asProfileId,
@@ -29,12 +29,22 @@ export class SpaceStore {
   constructor(private config: Config) {}
 
   async init(): Promise<void> {
+    await this.keepPrivate();
     await mkdir(this.config.spacesDir, { recursive: true });
     await mkdir(this.config.profilesDir, { recursive: true });
     // Ensure a default profile exists (a shareable named profile users can join).
     const profiles = await this.listProfiles();
     if (profiles.length === 0) await this.createProfile("Default");
     await this.migrateProfiles();
+  }
+
+  /** Melon's data (Spaces, notes, terminal history, agents' files) is one person's: on Linux a new folder is usually
+   *  readable by every user of the computer. */
+  private async keepPrivate(): Promise<void> {
+    await mkdir(this.config.home, { recursive: true, mode: 0o700 });
+    if (process.platform === "win32" || ((await stat(this.config.home)).mode & 0o077) === 0) return;
+    // Someone else's folder, or a disk without permissions, is left as it is.
+    await chmod(this.config.home, 0o700).catch((e) => logUnlessMissing("spaces", "couldn't make the data folder private", e));
   }
 
   /// One-time migration: pin each space's `profileId` to its OWN id. The web partition is now keyed by
