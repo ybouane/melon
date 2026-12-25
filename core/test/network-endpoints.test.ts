@@ -14,6 +14,7 @@ const CONTACTED: Record<string, string> = {
   "melon.surf": "Melon Cloud",
   "updates.melon.surf": "on-device model downloads",
   "clients2.google.com": "Web Store extension downloads and update checks",
+  "update.googleapis.com": "which installed extensions have a newer version",
   "safebrowsing.googleapis.com": "Google Safe Browsing (builds with a key)",
   "translate-pa.googleapis.com": "page translation, opt-in",
   "suggestqueries.google.com": "search suggestions (Google)",
