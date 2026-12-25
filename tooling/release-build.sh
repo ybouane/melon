@@ -2,13 +2,14 @@
 # A release build is official, non-component, ThinLTO and PGO, as the macOS engine is; everything else is a fast-linking
 # component build. MELON_OFFICIAL=1 or MELON_RELEASE=1 asks for a release build, MELON_RELEASE=0 for a development one;
 # with neither, an out folder stays what it already is (a new one is a development build).
+# MELON_RELEASE=0 wins over MELON_OFFICIAL=1.
 
 # melon_gn_args <out folder> <base args.gn> <cpu>: writes args.gn when the folder has none or is of the other kind.
 melon_gn_args() {
   local out="$1" base="$2" cpu="$3" have="" want=""
   [ ! -f "$out/args.gn" ] || { have=dev; ! grep -q '^is_official_build *= *true' "$out/args.gn" || have=release; }
-  if [ "${MELON_OFFICIAL:-0}" = "1" ] || [ "${MELON_RELEASE:-}" = "1" ]; then want=release
-  elif [ "${MELON_RELEASE:-}" = "0" ]; then want=dev
+  if [ "${MELON_RELEASE:-}" = "0" ]; then want=dev
+  elif [ "${MELON_OFFICIAL:-0}" = "1" ] || [ "${MELON_RELEASE:-}" = "1" ]; then want=release
   else want="${have:-dev}"; fi
   [ "$want" != "$have" ] || return 0
   [ -z "$have" ] || echo "==> $out was a $have build; rewriting args.gn for a $want build (everything recompiles)"
