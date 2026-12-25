@@ -866,6 +866,21 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       .then((s) => setGit({ branch: s.branch, ahead: s.ahead, files: s.files }))
       .catch(() => setGit(null));
   }, [client, spaceId]);
+  /** The same, once for a run of changes: an agent's tool calls come several a second. */
+  const gitSoon = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshGitSoon = useCallback(() => {
+    gitSoon.current ??= setTimeout(() => {
+      gitSoon.current = null;
+      refreshGit();
+    }, 500);
+  }, [refreshGit]);
+  useEffect(
+    () => () => {
+      if (gitSoon.current) clearTimeout(gitSoon.current);
+      gitSoon.current = null;
+    },
+    [refreshGit],
+  );
 
   // The agents and their models. In a remote Space this asks the server, which may not be reachable yet (a tab
   // restored before the link is up, a tunnel reconnecting): retry with a growing pause, and again when the link comes
@@ -982,7 +997,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     setEventsByRun((m) => ({ ...m, [runId]: [...(m[runId] ?? []), ...fresh.map((x) => x.event)] }));
   };
   useCoreEvent("agent.event", (p) => {
-    if (headRef.current[p.runId] === undefined) {
+    if (coreSpeaksV2() === true) {
+      // The thread subscription shows it; the legacy log is never loaded, so nothing is kept for it.
+    } else if (headRef.current[p.runId] === undefined) {
       (pendingRef.current[p.runId] ??= []).push({ seq: p.seq, event: p.event });
       // The open session's history never loaded (the call failed, e.g. while its server was reconnecting): load it now
       // instead of parking its live events forever.
@@ -993,7 +1010,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       p.event.t === "file_changed" ||
       (p.event.t === "status" && p.event.state === "done")
     )
-      refreshGit();
+      refreshGitSoon();
   });
 
   const loadingRef = useRef<Set<string>>(new Set());
@@ -1848,22 +1865,6 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftModel, draftPlatform, current?.model, current?.adapter, creating, platforms]);
 
-  if (!spaceId)
-    return (
-      <div className="ag">
-        <div className="mln-empty">
-          <div className="mln-empty__icon">
-            <StepGlyph icon="agent" size={20} />
-          </div>
-          <div className="mln-empty__title">Agents need a project</div>
-          <div className="mln-empty__hint">
-            Open this from a Space that has a folder, so the agent knows where to work.
-          </div>
-        </div>
-        <style>{CSS}</style>
-      </div>
-    );
-
   const activePlatform = platforms.find((p) => p.id === (current?.adapter ?? draftPlatform));
   const models = activePlatform?.models ?? [];
   // An open session shows its own model and effort (the thread's config, live from the Core), never the new-session ones.
@@ -1984,6 +1985,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     document.addEventListener("visibilitychange", onFront);
     return () => document.removeEventListener("visibilitychange", onFront);
   }, [refreshPlan]);
+  // Below every hook: the Space's folder can be added or removed while this is open.
+  if (!spaceId)
+    return (
+      <div className="ag">
+        <div className="mln-empty">
+          <div className="mln-empty__icon">
+            <StepGlyph icon="agent" size={20} />
+          </div>
+          <div className="mln-empty__title">Agents need a project</div>
+          <div className="mln-empty__hint">
+            Open this from a Space that has a folder, so the agent knows where to work.
+          </div>
+        </div>
+        <style>{CSS}</style>
+      </div>
+    );
+
   // Claude Code compacts with its own /compact; Codex with thread/compact/start. Others can't.
   const canCompact = current?.adapter === "claude" || current?.adapter === "codex";
   const compact = () => {
