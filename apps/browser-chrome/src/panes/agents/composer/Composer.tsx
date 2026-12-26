@@ -430,22 +430,34 @@ const RichComposer = forwardRef<ComposerHandle, ComposerProps>(function RichComp
   const pickRef = useRef(pick);
   pickRef.current = pick;
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      focus: () => editorRef.current?.commands.focus(),
-      setMarkdown: (md, caret = "end") => {
-        const ed = editorRef.current;
-        if (ed) setContent(ed, md, caret);
+  // The editor can be destroyed while this is still mounted: Tiptap drops one whose first render reaches the screen late
+  // (a pane that arrives through Suspense) and makes another a render later. A destroyed editor throws on any command,
+  // so text meant for it waits for the next one.
+  const pending = useRef<{ md: string; caret: "start" | "end" } | null>(null);
+  const live = (): Editor | null => (editorRef.current && !editorRef.current.isDestroyed ? editorRef.current : null);
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || !editor || editor.isDestroyed) return;
+    pending.current = null;
+    setContent(editor, p.md, p.caret);
+  }, [editor]);
+
+  useImperativeHandle(ref, () => {
+    const set = (md: string, caret: "start" | "end"): void => {
+      const ed = live();
+      if (ed) setContent(ed, md, caret);
+      else pending.current = { md, caret };
+    };
+    return {
+      focus: () => live()?.commands.focus(),
+      setMarkdown: (md, caret = "end") => set(md, caret),
+      getMarkdown: () => {
+        const ed = live();
+        return ed ? docToMarkdown(ed.state.doc) : (pending.current?.md ?? propsRef.current.initialMarkdown ?? "");
       },
-      getMarkdown: () => (editorRef.current ? docToMarkdown(editorRef.current.state.doc) : ""),
-      clear: () => {
-        const ed = editorRef.current;
-        if (ed) setContent(ed, "", "start");
-      },
-    }),
-    [],
-  );
+      clear: () => set("", "start"),
+    };
+  }, []);
 
   return (
     <>

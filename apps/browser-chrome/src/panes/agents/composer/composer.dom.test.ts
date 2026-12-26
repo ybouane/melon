@@ -238,3 +238,21 @@ describe("pasted HTML", () => {
     expect(out).toBe("<p>Hi there link</p><ul><li>one</li></ul>");
   });
 });
+
+describe("composer whose editor was destroyed under it", () => {
+  it("takes text without throwing (Tiptap drops an editor that reaches the screen late)", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const ref = createRef<ComposerHandle>();
+    const props = { ref, mode: "rich" as const, placeholder: "", onChange: () => {}, onSubmit: () => {}, slashCommands: [] };
+    await act(async () => root.render(createElement(Composer, props)));
+    (host.querySelector(".cmp") as unknown as { editor: Editor }).editor.destroy();
+    expect(() => {
+      ref.current!.setMarkdown("a saved draft");
+      ref.current!.focus();
+    }).not.toThrow();
+    expect(ref.current!.getMarkdown()).toBe("a saved draft");
+    act(() => root.unmount());
+  });
+});

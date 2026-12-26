@@ -23,4 +23,10 @@ describe("lazy panes", () => {
   it("says so when the code can't be loaded, instead of staying blank", async () => {
     expect(await show(() => Promise.reject(new Error("gone")))).toContain("couldn't be loaded");
   });
+  it("says so when the pane throws while drawing, instead of staying blank", async () => {
+    const broken = (): never => {
+      throw new Error("boom");
+    };
+    expect(await show(async () => broken)).toContain("stopped working");
+  });
 });

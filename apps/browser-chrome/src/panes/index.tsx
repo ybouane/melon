@@ -4,7 +4,7 @@
  *
  * Each pane's code is loaded when it is first shown: a tool tab is a page of its own and needs only its tool.
  */
-import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { PANE, type PaneComponents } from "@melon/layout";
 
@@ -22,13 +22,37 @@ function LoadFailed(): ReactNode {
   );
 }
 
+/** A pane that throws while drawing would otherwise take the whole page with it, leaving a blank tab. */
+class Guard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override componentDidCatch(e: unknown): void {
+    console.error(e);
+  }
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="mln-empty" role="alert">
+        <div className="mln-empty__title">This tool stopped working</div>
+        <button type="button" className="mln-btn" onClick={() => location.reload()}>
+          Reload
+        </button>
+      </div>
+    );
+  }
+}
+
 export function pane(load: () => Promise<Pane>): (props: IDockviewPanelProps) => ReactNode {
   const Body = lazy(async () => ({ default: await load().catch((): Pane => LoadFailed) }));
   return function LoadedPane(props) {
     return (
-      <Suspense fallback={null}>
-        <Body {...props} />
-      </Suspense>
+      <Guard>
+        <Suspense fallback={null}>
+          <Body {...props} />
+        </Suspense>
+      </Guard>
     );
   };
 }
