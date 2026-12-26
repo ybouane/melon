@@ -129,6 +129,8 @@ export type AgentCommand =
   | { type: "thread.fork"; commandId: string; threadId: string; atItemId?: string; atNativeId?: string; title?: string; newThreadId?: string; nativeId?: string; transcriptPath?: string }
   | { type: "thread.revertNote"; commandId: string; threadId: string; text: string }
   | { type: "thread.touch"; commandId: string; threadId: string; patch: Partial<Pick<Thread, "title" | "model" | "effort" | "permissionMode">> }
+  /** The provider moved the session to another folder (Claude's `/cd`). Core only: no client may choose a folder. */
+  | { type: "thread.relocate"; commandId: string; threadId: string; cwd: string; path: string }
   /** Provider events of one runtime, batched for 50 ms (§5). */
   | { type: "provider.batch"; commandId: string; threadId: string; sessionId: string; events: ProviderEvent[] }
   /** The runtime registry: a runtime came up for the thread, or its process exited. */

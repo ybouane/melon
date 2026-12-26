@@ -14,7 +14,7 @@ import { ProviderEventIngestor } from "./ingest.js";
 import { backfillThreads, foldLegacyEvents, LegacyProjection, type LegacyHooks } from "./legacy.js";
 import { CORE, type AgentCommand, type Caller, type Observation } from "./model.js";
 import { NativeMonitor } from "./monitor/index.js";
-import { claudeLogPath } from "./monitor/claude.js";
+import { claudeLogPath, claudeMovedTo } from "./monitor/claude.js";
 import { findCodexRollout } from "./monitor/codex.js";
 import type { Exec } from "./monitor/proc.js";
 import { Orchestrator } from "./orchestrator.js";
@@ -114,6 +114,7 @@ export class AgentService {
       liveThreads: () => this.registry.liveThreads(),
       openThreads: () => this.subs.openThreads(),
       isRemote: (threadId) => this.sshThreads.has(threadId) || !!o.isRemote?.(threadId),
+      follow: (threadId) => this.followMovedFolder(threadId),
       apply: (threadId, observation) => {
         if (!this.disposed) this.run({ type: "ownership.observe", commandId: "", threadId, observation });
       },
@@ -258,8 +259,24 @@ export class AgentService {
     return undefined;
   }
 
+  /** Claude's `/cd` moved the session: from now on it runs in the new folder. */
+  private followMovedFolder(threadId: string): void {
+    if (this.disposed) return;
+    const t = this.store.getThread(threadId);
+    const ref = this.store.getRef(threadId);
+    if (!t || t.deletedAt || t.provider !== "claude" || !ref?.nativeId || ref.host || t.internal?.host || !this.isLocal(threadId)) return;
+    // Melon's own process still runs in the old folder: it is stopped, but never in the middle of its work.
+    const live = this.registry.get(threadId);
+    if (live && (t.activeTurnId || live.hasBackgroundWork?.())) return;
+    const moved = claudeMovedTo(t.cwd, ref.nativeId, this.o.monitorEnv ?? process.env);
+    if (!moved) return;
+    this.run({ type: "thread.relocate", commandId: "", threadId, cwd: moved.cwd, path: moved.path });
+    if (live) void this.registry.release(threadId).catch((e) => logWarn("agents", "could not stop the process left in the old folder", e));
+  }
+
   /** Check the holder before a command that would take the session (dispatch on an idle thread, Take over). */
   async precheck(threadId: string): Promise<Observation | null> {
+    this.followMovedFolder(threadId);
     const t = this.store.getThread(threadId);
     if (!t || this.registry.has(threadId) || !this.isLocal(threadId)) return null;
     return this.monitor.check(threadId);

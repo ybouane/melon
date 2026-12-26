@@ -127,6 +127,15 @@ export function decide(tx: Tx, cmd: AgentCommand, caller: Caller): Decision {
       tx.putThread(t);
       return { threadId: t.threadId, outcome: "updated" };
     }
+    case "thread.relocate": {
+      const t = requireThread(tx, cmd.threadId);
+      const ref = tx.ref(cmd.threadId);
+      t.cwd = cmd.cwd;
+      if (ref) tx.putRef({ ...ref, path: cmd.path });
+      addNotice(tx, t, `This session moved to ${cmd.cwd}. It carries on there.`, { notice: "info" });
+      tx.putThread(t);
+      return { threadId: t.threadId, outcome: "updated" };
+    }
     case "provider.batch": {
       const t = tx.thread(cmd.threadId);
       if (!t) return { outcome: "noop" };

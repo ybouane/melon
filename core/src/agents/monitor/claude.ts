@@ -7,7 +7,7 @@
  */
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Holder } from "@melon/types";
 import { appOf, startedAs, type ProcTable } from "./proc.js";
 
@@ -108,6 +108,110 @@ export function claudeLogPath(cwd: string, sessionId: string, env: NodeJS.Proces
     return existsSync(real) ? real : direct;
   } catch {
     return direct;
+  }
+}
+
+const projectName = (dir: string): string => dir.replace(/[^a-zA-Z0-9]/g, "-");
+const resolved = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+/** Is `folder` the project folder Claude keeps the sessions of `dir` in? It cuts a very long name short and adds a hash. */
+const isProjectOf = (folder: string, dir: string): boolean => folder === projectName(dir) || (folder.length > 200 && projectName(dir).startsWith(folder.slice(0, 200)));
+
+/**
+ * Claude Code's `/cd` moves a session: its file goes to the new folder's project folder (a link stays at the old place)
+ * and what it writes from then on is stamped with the new folder. Claude carries the session on there, so Melon has to.
+ * Returns the folder and the file it moved to, or null when it is still where `cwd` says (or nothing shows where it went).
+ */
+export function claudeMovedTo(cwd: string, sessionId: string, env: NodeJS.ProcessEnv = process.env): { cwd: string; path: string } | null {
+  let file: string | null;
+  try {
+    file = realpathSync(claudeLogPath(cwd, sessionId, env));
+  } catch {
+    file = findSession(sessionId, env); // no link was left behind
+  }
+  if (!file) return null;
+  const folder = basename(dirname(file));
+  if (isProjectOf(folder, cwd) || isProjectOf(folder, resolved(cwd))) return null;
+  // Looked at every couple of seconds: a file that told nothing is only read again once it has changed.
+  let stamp: string;
+  try {
+    const st = statSync(file);
+    stamp = `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return null;
+  }
+  if (toldNothing.get(file) === stamp) return null;
+  const to = lastFolderOf(file, folder);
+  if (!to) toldNothing.set(file, stamp);
+  return to ? { cwd: to, path: file } : null;
+}
+
+const toldNothing = new Map<string, string>();
+
+/** The newest file of a session in any project folder. */
+function findSession(sessionId: string, env: NodeJS.ProcessEnv): string | null {
+  const projects = join(claudeDir(env), "projects");
+  let best: { path: string; at: number } | null = null;
+  try {
+    for (const d of readdirSync(projects)) {
+      try {
+        const path = realpathSync(join(projects, d, `${sessionId}.jsonl`));
+        const at = statSync(path).mtimeMs;
+        if (!best || at > best.at) best = { path, at };
+      } catch {
+        /* not this project */
+      }
+    }
+  } catch {
+    return null;
+  }
+  return best?.path ?? null;
+}
+
+/**
+ * The newest folder stamped in the file that its project folder is named after and that exists. Records of subfolders
+ * (a `cd` in a command) and of a process still running in the old folder don't count. Reads backwards, at most 64 MB.
+ */
+function lastFolderOf(path: string, folder: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, "r");
+    let end = statSync(path).size;
+    const stop = Math.max(0, end - 64 * 1024 * 1024);
+    let rest = Buffer.alloc(0); // the start of the line the last chunk cut
+    while (end > stop) {
+      const len = Math.min(end - stop, 1024 * 1024);
+      const buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, end - len);
+      end -= len;
+      const all = Buffer.concat([buf, rest]);
+      const first = end > 0 ? all.indexOf(10) : -1;
+      if (end > 0 && first < 0) {
+        rest = all;
+        continue;
+      }
+      rest = all.subarray(0, first + 1);
+      const lines = all.subarray(first + 1).toString("utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i]!.includes('"cwd":')) continue;
+        try {
+          const cwd = (JSON.parse(lines[i]!) as { cwd?: unknown }).cwd;
+          if (typeof cwd === "string" && isProjectOf(folder, cwd) && statSync(cwd).isDirectory()) return cwd;
+        } catch {
+          /* a partial line, or a folder that is gone */
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) closeSync(fd);
   }
 }
 

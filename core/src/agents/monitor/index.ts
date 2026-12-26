@@ -27,6 +27,8 @@ export interface MonitorDeps {
   openThreads(): Set<string>;
   /** The thread's provider runs on another machine (plain SSH): its files and processes aren't here. */
   isRemote?(threadId: string): boolean;
+  /** Before a thread is looked at: take it to the folder its provider moved it to. */
+  follow?(threadId: string): void;
   /** Apply an observation that differs from what the thread says. */
   apply(threadId: string, o: Observation): void;
   exec?: Exec;
@@ -57,6 +59,7 @@ export class NativeMonitor {
 
   /** Check one thread now and apply the result. */
   async check(threadId: string): Promise<Observation> {
+    this.d.follow?.(threadId);
     const t = this.d.store.getThread(threadId);
     if (!t) return { state: "none" };
     const [o] = await this.observe([t], true);
@@ -165,6 +168,10 @@ export class NativeMonitor {
   /** One pass over `threads` (batched). */
   async tick(threads: ThreadRow[]): Promise<void> {
     if (!threads.length) return;
+    if (this.d.follow) {
+      for (const t of threads) this.d.follow(t.threadId);
+      threads = threads.flatMap((t) => this.d.store.getThread(t.threadId) ?? []);
+    }
     const obs = await this.observe(threads);
     threads.forEach((t, i) => {
       const fresh = this.d.store.getThread(t.threadId);
