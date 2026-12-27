@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import MelonKit
 
 /// This Phone's (or Private's) tabs as a vertical carousel of page cards, most recently used first (Arc Search's tab
 /// carousel, turned on its side). `leading` scrolls above the cards (pinned tabs, a note).
@@ -362,6 +363,15 @@ struct PhoneTabMenu: View {
     /// Closes with the carousel's animation and Undo; without it the tab just closes.
     var close: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var displayScale
+
+    /// A Space's icon for a menu row, which only takes a picture.
+    private func spaceImage(_ space: SyncedSpace) -> Image {
+        let renderer = ImageRenderer(content: SpaceIcon(icon: space.icon, image: space.iconImage, name: space.name, size: 17))
+        renderer.scale = displayScale
+        guard let image = renderer.uiImage else { return Image(systemName: "square.stack") }
+        return Image(uiImage: image).renderingMode(.original)
+    }
 
     var body: some View {
         let ref = TabRef.phone(tab.id)
@@ -379,7 +389,9 @@ struct PhoneTabMenu: View {
         if URL(string: tab.url)?.scheme?.hasPrefix("http") == true, !model.moveTargets.isEmpty {
             Menu {
                 ForEach(model.moveTargets) { space in
-                    Button(space.name) { model.movePhoneTab(id: tab.id, to: space.id) }
+                    Button { model.movePhoneTab(id: tab.id, to: space.id) } label: {
+                        Label { Text(space.name) } icon: { spaceImage(space) }
+                    }
                 }
             } label: {
                 Label("Move to Space", systemImage: "arrow.right.square")

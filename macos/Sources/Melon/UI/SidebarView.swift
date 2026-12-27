@@ -1108,7 +1108,7 @@ struct SidebarView: View {
         } else {
             Menu {
                 ForEach(others, id: \.id) { sp in
-                    Button(sp.name) { browser.moveSplitGroup(gid, toSpace: sp.id, follow: true) }
+                    Button { browser.moveSplitGroup(gid, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
                 }
             } label: { Label("Move to", systemImage: "arrow.right.square") }
         }
@@ -1257,7 +1257,7 @@ struct SidebarView: View {
                drop: inPinned ? pinnedDrop(tab.id, in: tab.folderId, depth: depth, isFolder: false, expanded: false) : todayDrop(tab.id),
                mute: { browser.toggleMute(tab.id) },
                archive: { browser.archiveTab(tab.id) },
-               otherSpaces: model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }.map { (id: $0.id, name: $0.name) },
+               otherSpaces: model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }.map { (id: $0.id, name: $0.name, icon: model.shownIcon($0)) },
                moveToSpace: { browser.moveTab(tab.id, toSpace: $0, follow: true) },
                toggleHeader: { browser.toggleHeader(tab.id) },
                addToNewFolder: { browser.newFolder(containing: tab.id) },
@@ -1324,7 +1324,9 @@ struct SidebarView: View {
         let others = model.spaces.filter { sp in sp.id != browser.currentSpaceId && ids.contains { browser.canMove($0, toSpace: sp.id) } }
         if !others.isEmpty {
             Menu("Move to Space") {
-                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTabs(ids, toSpace: sp.id, follow: true) } }
+                ForEach(others, id: \.id) { sp in
+                    Button { browser.moveTabs(ids, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
+                }
             }
         }
         Button("Duplicate \(noun)") { browser.performBatch { for id in ids { browser.duplicate(id) } } }
@@ -1383,7 +1385,9 @@ struct SidebarView: View {
         let others = tab.everywhere ? [] : model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
         if !others.isEmpty {
             Menu("Move to Space") {
-                ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id, follow: true) } }
+                ForEach(others, id: \.id) { sp in
+                    Button { browser.moveTab(tab.id, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
+                }
             }
         }
         Divider()
@@ -2539,7 +2543,7 @@ private struct TabRow: View {
     var mute: () -> Void = {}
     var archive: () -> Void = {}
     /// Other Spaces this tab can move to, and the move itself.
-    var otherSpaces: [(id: String, name: String)] = []
+    var otherSpaces: [(id: String, name: String, icon: String?)] = []
     var moveToSpace: (String) -> Void = { _ in }
     var toggleHeader: () -> Void = {}
     var addToNewFolder: () -> Void = {}
@@ -2893,7 +2897,9 @@ private struct TabRow: View {
             }
             if !otherSpaces.isEmpty {
                 Menu("Move to Space") {
-                    ForEach(otherSpaces, id: \.id) { sp in Button(sp.name) { moveToSpace(sp.id) } }
+                    ForEach(otherSpaces, id: \.id) { sp in
+                        Button { moveToSpace(sp.id) } label: { SpaceMenuLabel(name: sp.name, icon: sp.icon) }
+                    }
                 }
             }
             Divider()

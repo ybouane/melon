@@ -2,6 +2,7 @@ import type { Command, MenuItem } from "@melon/bridge";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Icon, type IconName } from "./icons.js";
+import { imageIconURL, isImageIcon } from "./spaceIcons.js";
 
 /**
  * A row of a native menu: what it says and what it does; `null` is a separator. A row with `submenu` opens it; one
@@ -17,6 +18,8 @@ export type MenuEntry = {
   checked?: boolean;
   keys?: string;
   icon?: IconName | string;
+  /** A Space's own icon (an emoji or `img:<id>`; "" = the default) beside its name. */
+  spaceIcon?: string;
   destructive?: boolean;
   submenu?: MenuEntry[];
 } | null;
@@ -63,6 +66,32 @@ function iconURL(name: string): Promise<string | undefined> {
   });
 }
 
+/** A Space's icon as a menu picture, 32 pixels like the glyphs: an uploaded image, else its emoji (🍉 by default). */
+async function spaceIconURL(icon: string): Promise<string | undefined> {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return undefined;
+  const uploaded = imageIconURL(icon);
+  if (uploaded) {
+    const img = new Image();
+    img.src = uploaded;
+    if (await img.decode().then(() => true, () => false)) {
+      ctx.beginPath();
+      ctx.roundRect(0, 0, 32, 32, 8);
+      ctx.clip();
+      ctx.drawImage(img, 0, 0, 32, 32);
+      return canvas.toDataURL("image/png");
+    }
+  }
+  ctx.font = "26px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = ink();
+  ctx.fillText(icon && !isImageIcon(icon) ? icon : "🍉", 16, 18);
+  return canvas.toDataURL("image/png");
+}
+
 async function toItems(entries: MenuEntry[]): Promise<MenuItem[]> {
   return Promise.all(
     tidy(entries).map(async (e): Promise<MenuItem> => {
@@ -74,6 +103,10 @@ async function toItems(entries: MenuEntry[]): Promise<MenuItem[]> {
       if (e.destructive) item.destructive = true;
       if (e.icon) {
         const url = await iconURL(e.icon);
+        if (url) item.icon = url;
+      }
+      if (e.spaceIcon !== undefined) {
+        const url = await spaceIconURL(e.spaceIcon);
         if (url) item.icon = url;
       }
       if (e.submenu) item.submenu = await toItems(e.submenu);

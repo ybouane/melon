@@ -156,6 +156,7 @@ function move(ctx: MenuContext, id: string, dir: -1 | 1) {
 /** A Space to move to; the tab goes along and is shown there (macOS `follow: true`). */
 const moveToSpace = (ctx: MenuContext, id: string, s: Space): MenuEntry => ({
   label: s.name,
+  spaceIcon: s.icon ?? "",
   run: () => {
     ctx.dispatch({ type: "move", id, space: s.id });
     ctx.dispatch({ type: "space", space: s.id });
@@ -240,6 +241,7 @@ export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: ()
             label: "Move to Space",
             submenu: spaces.map((s): MenuEntry => ({
               label: s.name,
+              spaceIcon: s.icon ?? "",
               run: () => {
                 const moved = new Set<string>();
                 for (const id of ids) {
@@ -540,6 +542,7 @@ export function splitMenu(ctx: MenuContext, member: string): MenuEntry[] {
           icon: "arrow.right.square",
           submenu: spaces.map((s): MenuEntry => ({
             label: s.name,
+            spaceIcon: s.icon ?? "",
             run: () => {
               ctx.dispatch({ type: "split.move", id: member, space: s.id });
               ctx.dispatch({ type: "space", space: s.id });

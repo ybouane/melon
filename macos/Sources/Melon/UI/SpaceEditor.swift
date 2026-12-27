@@ -69,6 +69,33 @@ enum SpaceIcons {
     }
 }
 
+/// A Space as a menu row: its icon (a menu only takes a picture, so an emoji is drawn into one) beside its name.
+struct SpaceMenuLabel: View {
+    let name: String
+    let icon: String?
+
+    var body: some View {
+        Label { Text(name) } icon: { Image(nsImage: Self.image(icon)) }
+    }
+
+    static func image(_ icon: String?) -> NSImage {
+        let picture = SpaceIcons.image(for: icon)
+        let emoji = (icon?.isEmpty == false && !(icon?.hasPrefix("img:") ?? false)) ? icon! : "🍉"
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
+            if let picture {
+                NSGraphicsContext.current?.imageInterpolation = .high
+                NSBezierPath(roundedRect: r, xRadius: 4, yRadius: 4).addClip()
+                picture.draw(in: r)
+            } else {
+                let text = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 13)])
+                let size = text.size()
+                text.draw(at: NSPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2))
+            }
+            return true
+        }
+    }
+}
+
 /// Renders a Space icon: an uploaded image or an emoji (default 🍉).
 struct SpaceIconView: View {
     let icon: String?
