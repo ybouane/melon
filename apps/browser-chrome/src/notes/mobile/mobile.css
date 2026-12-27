@@ -19,6 +19,11 @@ body {
 .nm-page .nte-root .milkdown .ProseMirror {
   min-height: 60vh;
 }
+/* The web view reaches under the keyboard and adds that room to the scroll itself, so the desktop's tall empty tail
+   (40vh) would leave a screen with no text at the end of a note. */
+.nm-page .nte-root.is-touch .milkdown .ProseMirror {
+  padding-bottom: 64px;
+}
 /* Floating menus fit a phone. */
 .nm-page .nte-root .nte-slash {
   max-width: calc(100vw - 24px);

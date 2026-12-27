@@ -3,11 +3,14 @@ import WebKit
 import MelonKit
 
 /// The notes editor page in a web view, bridged to a `NoteEditorSession`.
-@MainActor
+@MainActor @Observable
 final class NoteEditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     let session: NoteEditorSession
 
-    private(set) var webView: WKWebView!
+    @ObservationIgnored private(set) var webView: WKWebView!
+    /// The reader has scrolled into the note: the screen's header makes itself small.
+    private(set) var scrolled = false
+    @ObservationIgnored private var scrolling: NSKeyValueObservation?
 
     init(session: NoteEditorSession) {
         self.session = session
@@ -26,8 +29,23 @@ final class NoteEditorBridge: NSObject, WKScriptMessageHandler, WKNavigationDele
         wv.isInspectable = true
         #endif
         webView = wv
+        scrolling = wv.scrollView.observe(\.contentOffset) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.didScroll(view) }
+        }
         session.run = { [weak wv] js in wv?.evaluateJavaScript(js) { _, _ in } }
         loadPage()
+    }
+
+    /// Only a note with more below than the large header takes up is collapsed: a shorter one would have nothing left
+    /// to scroll once the editor grew, spring back to the top, and flip the header back and forth.
+    private func didScroll(_ view: UIScrollView) {
+        let offset = view.contentOffset.y + view.adjustedContentInset.top
+        let range = view.contentSize.height + view.adjustedContentInset.top + view.adjustedContentInset.bottom - view.bounds.height
+        if !scrolled, offset > 32, range > 160 {
+            scrolled = true
+        } else if scrolled, offset <= 1 {
+            scrolled = false
+        }
     }
 
     func stop() {

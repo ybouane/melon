@@ -312,6 +312,7 @@ private struct AgentConversationView: View {
     struct FileLink: Identifiable { var id: String { path }; var path: String; var fallbacks: [String] = [] }
     @State private var fileLink: FileLink?
 
+    @Environment(AppModel.self) private var app
     var body: some View {
         let _ = PerfProbe.body("Conversation")
         AgentTimelineList(model: model, sent: sent) { outputItem = OutputItem(id: $0) }
@@ -323,11 +324,16 @@ private struct AgentConversationView: View {
                 CommandOutputSheet(itemId: o.id, model: model).presentationDetents([.medium, .large])
             }
             // A link to a file opens it in Melon, its path taken relative to the conversation's folder (the agent's
-            // working directory), not the Space's; web links open as before.
+            // working directory), not the Space's; web links open in a new tab of this Space.
             .environment(\.openURL, OpenURLAction { url in
                 // Melon's own links (pairing with a computer is one) are never followed from what an agent wrote.
                 if ExternalLink.action(scheme: url.scheme?.lowercased() ?? "", tapped: true) == .ignore { return .discarded }
-                guard let target = AgentFileLink.target(url.absoluteString) else { return .systemAction }
+                guard let target = AgentFileLink.target(url.absoluteString) else {
+                    guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return .systemAction }
+                    outputItem = nil
+                    app.newTab(url: url, in: model.ctx.spaceId)
+                    return .handled
+                }
                 // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.
                 let resolved = AgentFileLink.resolve(target.path, cwd: model.thread?.cwd)
                 fileLink = FileLink(path: resolved, fallbacks: resolved == target.path ? [] : [target.path])

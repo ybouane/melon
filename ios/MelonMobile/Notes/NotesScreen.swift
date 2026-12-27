@@ -60,6 +60,8 @@ struct NotesHomeView: View {
             }
         }
         .listStyle(.insetGrouped)
+        // The iPad's panes don't give way to the keyboard: the last rows (a search's too) still scroll above it.
+        .contentMargins(.bottom, model.padLayout ? KeyboardWatcher.shared.height : 0, for: .scrollContent)
         .overlay {
             if tree.isEmpty {
                 ContentUnavailableView {

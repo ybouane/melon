@@ -268,8 +268,11 @@ private struct PadContent: View {
                 switch route {
                 case .web(let ref)?: BrowserScreen(ref: ref).id(ref).transition(.opacity)
                 // A tool's own text fields (an agent's composer, the terminal) stay above the keyboard, which covers the rest.
-                case .tool(let tabId)?: ToolScreen(tabId: tabId).id(tabId).transition(.opacity).padding(.bottom, keyboard.height)
-                case .notes(let spaceId)?: NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity).padding(.bottom, keyboard.height)
+                // Notes aren't lifted: the editor keeps its height and scrolls its end above the keys.
+                case .tool(let tabId)?:
+                    ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
+                        .padding(.bottom, model.directory.tab(id: tabId)?.toolKind == .notes ? 0 : keyboard.height)
+                case .notes(let spaceId)?: NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
                 case nil:
                     if focused { AddressEntryView() } else { emptyPane }
                 }

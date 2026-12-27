@@ -16,6 +16,9 @@ struct NoteScreen: View {
     @State private var renameTask: Task<Void, Never>?
     @FocusState private var titleFocused: Bool
     @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 44
+    @ScaledMetric(relativeTo: .headline) private var compactIconSize: CGFloat = 22
+    /// Scrolled into the note: the header is one line.
+    private var compact: Bool { (bridge?.scrolled ?? false) && !titleFocused }
 
     private var node: NoteNode? { model.notes.node(id: noteId) }
 
@@ -26,7 +29,9 @@ struct NoteScreen: View {
                     header(node)
                     if let bridge {
                         NoteEditorView(bridge: bridge)
-                            .ignoresSafeArea(.container, edges: .bottom)
+                            // Under the keyboard too: the editor keeps its height, and the web view adds the room to
+                            // scroll its end up above the keys.
+                            .ignoresSafeArea(.all, edges: .bottom)
                             .accessibilityLabel("Note text")
                     } else {
                         Spacer()
@@ -101,18 +106,21 @@ struct NoteScreen: View {
     }
 
     private func header(_ node: NoteNode) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        // One layout or the other around the same views, so the title field stays the same field.
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        let size = compact ? compactIconSize : iconSize
+        return layout {
             Button { pickingIcon = true } label: {
                 Group {
                     if let icon = node.icon {
-                        Text(icon).font(.system(size: iconSize))
+                        Text(icon).font(.system(size: size))
                     } else {
                         Image(systemName: "doc.text")
-                            .font(.system(size: iconSize * 0.8, weight: .light))
+                            .font(.system(size: size * 0.8, weight: .light))
                             .foregroundStyle(model.theme(for: spaceId).accent)
                     }
                 }
-                .frame(minWidth: iconSize + 8, minHeight: iconSize + 8, alignment: .leading)
+                .frame(minWidth: size + 8, minHeight: size + 8, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -120,10 +128,10 @@ struct NoteScreen: View {
             .accessibilityHint("Changes the note's icon")
 
             TextField("Untitled", text: $title, axis: .vertical)
-                .font(.largeTitle.bold())
+                .font(compact ? .headline : .largeTitle.bold())
                 .focused($titleFocused)
                 .submitLabel(.done)
-                .lineLimit(1...4)
+                .lineLimit(compact ? 1...1 : 1...4)
                 .onChange(of: title) { _, t in
                     // A newline from the keyboard's return ends editing (the title is one line).
                     if t.contains("\n") { title = t.replacingOccurrences(of: "\n", with: ""); titleFocused = false; commitTitle(); return }
@@ -138,9 +146,10 @@ struct NoteScreen: View {
                 .accessibilityLabel("Title")
         }
         .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.top, compact ? 0 : 8)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.snappy(duration: 0.22), value: compact)
     }
 
     private func commitTitle() {
