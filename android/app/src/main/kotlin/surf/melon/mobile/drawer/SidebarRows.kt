@@ -26,13 +26,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,7 +67,10 @@ import androidx.compose.ui.window.PopupProperties
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.accentColor
+import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.pill
 
 /** What the rows of one Space share. */
@@ -103,16 +105,17 @@ fun RowChrome(
     trailing: @Composable () -> Unit = {},
 ) {
     val shape = RoundedCornerShape(if (compact) 10.dp else 12.dp)
-    val plate = if (!selected) Color.Transparent else if (compact) LocalInk.current.copy(alpha = 0.14f) else theme.pill
+    // The open tab lies on glass on the phone, on the Mac's soft plate in the tablet's sidebar.
+    val plate = if (!selected) Modifier else if (compact) Modifier.background(LocalInk.current.copy(alpha = 0.14f), shape) else Modifier.glassPlate(shape, LocalInk.current)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (compact) 40.dp else 46.dp).clip(shape).background(plate).then(modifier)
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 40.dp else 46.dp).then(plate).clip(shape).then(modifier)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
     ) {
         Box(Modifier.width(if (compact) 20.dp else 22.dp), Alignment.Center) { leading() }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = if (compact) 14.sp else 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = color)
+            Text(title, fontSize = if (compact) 14.sp else 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = color)
             if (subtitle != null && !compact) {
                 Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalMuted.current)
             }
@@ -331,8 +334,9 @@ fun FavoritesGrid(context: SidebarContext, favorites: List<RowState>) {
                         Box(Modifier.weight(1f)) {
                             Reorderable(context, row, emptyList(), horizontal = true, menu = { EverywhereItem(row, it) }) { modifier ->
                                 Box(
-                                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp))
-                                        .background(if (row.selected) context.theme.pill else LocalInk.current.copy(alpha = 0.07f))
+                                    Modifier.fillMaxWidth().height(56.dp).glassPress()
+                                        .glassPlate(RoundedCornerShape(16.dp), LocalInk.current, if (row.selected) context.theme.pill else Color.Transparent)
+                                        .clip(RoundedCornerShape(16.dp))
                                         .clickable { row.tabId?.let(::openSynced) }.then(modifier)
                                         .semantics { contentDescription = row.title },
                                     Alignment.Center,

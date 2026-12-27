@@ -21,7 +21,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,6 +33,7 @@ import java.io.File
 import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.settings.Permissions
+import surf.melon.mobile.ui.ModalBottomSheet
 
 /** A page's file field, offered the ways iOS offers it: the photo library, the camera, or a file. */
 object Uploads {

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import surf.melon.mobile.ui.KeepBarIcons
 
 /**
  * The app's sheets on a tablet: a card in the middle of the window (the iPad's form sheet), not a panel from the bottom
@@ -38,6 +39,7 @@ internal fun PadSheet(locked: () -> Boolean, dismiss: () -> Unit, content: @Comp
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         SecondaryClickOpensMenus()
+        KeepBarIcons()
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (!locked()) close() } }.safeDrawingPadding()
                 .padding(24.dp),

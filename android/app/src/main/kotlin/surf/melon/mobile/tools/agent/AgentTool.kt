@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -54,6 +53,7 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.ui.DropdownMenu
 
 /**
  * The agent tool (iOS's AgentToolView): a tab without a session starts one (or carries an earlier one on); with one it

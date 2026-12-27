@@ -23,7 +23,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +52,7 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.app.closeSheet
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.OutlinedTextField
 
 /** Which pairing screen is current: a page sliding out mustn't end the pairing of the one that replaced it. */
 private var pairScreens = 0

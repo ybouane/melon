@@ -1,5 +1,6 @@
 package surf.melon.mobile.tools
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -37,13 +38,17 @@ import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.RouteState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.notes.NotesScreen
+import surf.melon.mobile.tablet.LocalPadLayout
 import surf.melon.mobile.tools.agent.AgentTool
 import surf.melon.mobile.tools.files.FilesTool
 import surf.melon.mobile.tools.git.GitTool
 import surf.melon.mobile.tools.terminal.TerminalTool
-import surf.melon.mobile.notes.NotesScreen
-import surf.melon.mobile.tablet.LocalPadLayout
+import surf.melon.mobile.ui.GlassSurface
+import surf.melon.mobile.ui.GlassTopBar
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.ui.backdropSource
+import surf.melon.mobile.ui.rememberBackdrop
 
 @Serializable
 data class ToolState(
@@ -97,7 +102,7 @@ fun SpacesButton() {
     // On a tablet the sidebar is the Spaces list, and the toolbar has its button while it is away.
     if (LocalPadLayout.current) return
     Box(
-        Modifier.padding(horizontal = 4.dp).size(44.dp).clip(CircleShape)
+        Modifier.size(44.dp).clip(CircleShape)
             .combinedClickable(onDoubleClick = { Melon.send("app.quickTab") }, onClick = { Melon.send("app.drawer", params("on" to true)) })
             .semantics { contentDescription = "Spaces and tabs" },
         contentAlignment = Alignment.Center,
@@ -108,7 +113,6 @@ fun SpacesButton() {
  * The frame of a tool's screen: title, the Spaces button (or [navigation], for a pushed page), [actions], and the
  * banner when the connection has dropped. [background] is the bar's and the page's (a grouped list's grey).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ToolScaffold(
     app: AppState,
@@ -124,29 +128,20 @@ fun ToolScaffold(
     Scaffold(
         containerColor = background,
         topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    if (titleContent != null) titleContent()
-                    else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                },
-                navigationIcon = navigation,
-                actions = actions,
-                // Both sides in the label colour, as on iPhone; only a disabled action is grey.
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, actionIconContentColor = MaterialTheme.colorScheme.onSurface),
-            )
+            GlassTopBar(background, navigation, actions) {
+                if (titleContent != null) titleContent()
+                else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            }
         },
         bottomBar = bottomBar,
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
-            Column(Modifier.fillMaxSize()) { content() }
+            val under = rememberBackdrop()
+            Column(Modifier.fillMaxSize().backdropSource(under).background(background)) { content() }
             // Over the tool, as on iPhone: it mustn't resize what is underneath (a terminal would tell its server).
             tool.banner?.let { text ->
-                Surface(
-                    Modifier.align(Alignment.TopCenter).padding(top = 6.dp).clip(CircleShape)
-                        .clickable { Melon.send("tool.retry", params("tabId" to (app.route?.tabId ?: ""))) },
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = CircleShape,
-                ) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassSurface(Modifier.align(Alignment.TopCenter).padding(top = 6.dp), backdrop = under) {
+                    Row(Modifier.clickable { Melon.send("tool.retry", params("tabId" to (app.route?.tabId ?: ""))) }.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (tool.reconnecting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                         else Icon(Icons.Outlined.WifiOff, null, Modifier.size(16.dp))
                         Text(text, Modifier.padding(start = 8.dp), maxLines = 1, style = MaterialTheme.typography.labelLarge)

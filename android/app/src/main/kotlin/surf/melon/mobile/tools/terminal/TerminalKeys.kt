@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,6 +98,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.DropdownMenu
 
 @Serializable
 data class AccessoryKey(val label: String, val key: String, val text: String? = null, val a11y: String, val repeats: Boolean)

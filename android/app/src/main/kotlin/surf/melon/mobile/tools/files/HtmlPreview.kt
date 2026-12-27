@@ -18,9 +18,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -31,6 +31,7 @@ import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.drawnOnce
 
 /**
  * An HTML file run in a sandbox, as the desktop editor's Preview does (iOS's HTMLPreview): the page Swift builds runs in
@@ -48,6 +49,7 @@ fun HtmlPreview(key: String, contentID: Int) {
     AndroidView(
         factory = { context ->
             WebView(context).apply {
+                drawnOnce()
                 // Sized by its parent: with wrap-content params the page's viewport height (vh) is zero.
                 layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {

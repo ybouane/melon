@@ -6,10 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -17,11 +14,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CompletableDeferred
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.OutlinedTextField
 
 /** A question about a page: the page's own alert, confirm or prompt, or one of Melon's. */
 class PageDialog(
@@ -66,8 +65,6 @@ fun PageDialogHost() {
             PageDialog.queue.remove(dialog)
             dialog.onChoose(action, text)
         }
-        // More than one action (Allow Once, Always Allow…): one under the other, as they don't fit side by side.
-        val stacked = dialog.actions.size > 1
         AlertDialog(
             onDismissRequest = {
                 PageDialog.queue.remove(dialog)
@@ -81,22 +78,9 @@ fun PageDialogHost() {
                 }
             },
             confirmButton = {
-                if (stacked) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                        dialog.actions.forEach { a ->
-                            TextButton(onClick = { done(a) }) { Text(a, fontWeight = if (a == dialog.preferred) FontWeight.Bold else null) }
-                        }
-                        dialog.cancel?.let { TextButton(onClick = { done(null) }) { Text(it) } }
-                    }
-                } else {
-                    dialog.actions.firstOrNull()?.let { a -> TextButton(onClick = { done(a) }) { Text(a) } }
-                }
+                dialog.actions.forEach { a -> AlertButton({ done(a) }) { Text(a, fontWeight = if (a == dialog.preferred) FontWeight.Bold else null) } }
             },
-            dismissButton = if (stacked || dialog.cancel == null) {
-                null
-            } else {
-                { TextButton(onClick = { done(null) }) { Text(dialog.cancel) } }
-            },
+            dismissButton = dialog.cancel?.let { cancel -> { AlertButton({ done(null) }) { Text(cancel) } } },
         )
     }
 }

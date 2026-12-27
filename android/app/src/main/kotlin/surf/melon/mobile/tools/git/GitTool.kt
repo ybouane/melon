@@ -47,14 +47,11 @@ import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -107,6 +104,10 @@ import surf.melon.mobile.tools.files.groupedBackground
 import surf.melon.mobile.tools.files.swipeGreen
 import surf.melon.mobile.tools.files.swipeOrange
 import surf.melon.mobile.tools.files.swipeRed
+import surf.melon.mobile.ui.BarText
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.ModalBottomSheet
+import surf.melon.mobile.ui.OutlinedTextField
 
 // The Git tool (iOS's GitToolView): the branch, what is staged and what isn't, diffs, commit and switching branches.
 
@@ -419,8 +420,9 @@ private fun CommitSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         SheetBar("Commit", dismiss) {
             if (busy) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
-            else TextButton(
-                {
+            else BarText(
+                "Commit", enabled = message.isNotBlank(),
+                onClick = {
                     busy = true
                     error = null
                     scope.launch {
@@ -433,8 +435,7 @@ private fun CommitSheet(tabId: String, state: GitState, dismiss: () -> Unit) {
                         busy = false
                     }
                 },
-                enabled = message.isNotBlank(),
-            ) { Text("Commit", fontWeight = FontWeight.SemiBold) }
+            )
         }
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 32.dp)) {
             item {

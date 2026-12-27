@@ -40,14 +40,11 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -85,7 +82,13 @@ import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.BarText
+import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.IndeterminateBar
+import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.ui.SheetBar
 
 @Serializable private data class LibraryEntry(val id: String, val title: String, val url: String, val display: String, val at: Double = 0.0)
 @Serializable private data class HistoryDay(val day: String, val entries: List<LibraryEntry>)
@@ -99,14 +102,7 @@ import surf.melon.mobile.ui.IndeterminateBar
 /** A sheet's title bar, with Done (as iOS's sheets have). */
 @Composable
 internal fun SheetTitle(title: String, leading: @Composable () -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) { leading() }
-        Text(
-            title, Modifier.align(Alignment.Center).padding(horizontal = 72.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-        )
-        TextButton(onClick = ::closeSheet, Modifier.align(Alignment.CenterEnd)) { Text("Done") }
-    }
+    SheetBar(title, leading = { leading() }, trailing = { BarText("Done", onClick = ::closeSheet) })
 }
 
 @Composable
@@ -287,17 +283,15 @@ fun HistorySheet(app: AppState) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear history") },
-            text = {
-                Column {
-                    state?.ranges.orEmpty().forEach { range ->
-                        TextButton(onClick = {
-                            confirmClear = false
-                            Melon.send("library.history.clear", params("id" to range.id))
-                        }) { Text(range.title, color = MaterialTheme.colorScheme.error) }
-                    }
+            confirmButton = {
+                state?.ranges.orEmpty().forEach { range ->
+                    AlertButton(onClick = {
+                        confirmClear = false
+                        Melon.send("library.history.clear", params("id" to range.id))
+                    }) { Text(range.title, color = MaterialTheme.colorScheme.error) }
                 }
             },
-            confirmButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = { confirmClear = false }) { Text("Cancel") } },
         )
     }
 }
@@ -344,7 +338,7 @@ fun FavoritesSheet(app: AppState) {
             onDismissRequest = { imported = null },
             title = { Text("Bookmarks") },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { imported = null }) { Text("OK") } },
+            confirmButton = { AlertButton(onClick = { imported = null }) { Text("OK") } },
         )
     }
     renaming?.let { favorite ->
@@ -358,12 +352,12 @@ fun FavoritesSheet(app: AppState) {
                 OutlinedTextField(name, { name = it }, Modifier.focusRequester(focus), singleLine = true, label = { Text("Name") })
             },
             confirmButton = {
-                TextButton(onClick = {
+                AlertButton(onClick = {
                     Melon.send("library.favorites.rename", params("id" to favorite.id, "title" to name.text))
                     renaming = null
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
     }
 }

@@ -93,6 +93,7 @@ import kotlinx.coroutines.withContext
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.drawnOnce
 
 // How the phone shows a file that isn't edited: pictures, SVG, PDF, video and audio, and text too big to edit.
 
@@ -183,6 +184,7 @@ fun SvgPreview(path: String) {
     AndroidView(
         factory = {
             WebView(it).apply {
+                drawnOnce()
                 webViewClient = object : WebViewClient() {
                     // Without this the app dies with the web view's renderer.
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { crashed = true; return true }

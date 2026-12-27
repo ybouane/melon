@@ -58,7 +58,10 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.themeOf
+import surf.melon.mobile.ui.LocalBackdrop
 import surf.melon.mobile.ui.SpaceBackground
+import surf.melon.mobile.ui.backdropSource
+import surf.melon.mobile.ui.rememberBackdrop
 
 /** The tablet layout is on: the sidebar is the Spaces list, so tools carry no Spaces button. */
 val LocalPadLayout = staticCompositionLocalOf { false }
@@ -117,14 +120,16 @@ fun PadRoot(app: AppState) {
             val overlay = app.padPeek || (floating && app.padSidebarVisible)
             val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
-            Crossfade(theme, animationSpec = tween(300), label = "space") { SpaceBackground(it, Modifier.fillMaxSize()) }
-
+            // What the floating sidebar looks through to.
+            val behind = rememberBackdrop()
             val hidden by rememberUpdatedState(!app.padSidebarVisible && !app.padPeek)
+            Box(Modifier.fillMaxSize().backdropSource(behind)) {
+            Crossfade(theme, animationSpec = tween(300), label = "space") { SpaceBackground(it, Modifier.fillMaxSize()) }
             Row(Modifier.fillMaxSize().edgeSwipe { hidden }.windowInsetsPadding(insets)) {
                 AnimatedVisibility(
                     pinned,
-                    enter = if (settled) expandHorizontally(spring(dampingRatio = 0.9f, stiffness = 400f), Alignment.End) + fadeIn() else EnterTransition.None,
-                    exit = shrinkHorizontally(spring(dampingRatio = 0.95f, stiffness = 400f), Alignment.End) + fadeOut(),
+                    enter = if (settled) expandHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f), Alignment.End) + fadeIn() else EnterTransition.None,
+                    exit = shrinkHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f), Alignment.End) + fadeOut(),
                 ) {
                     Row(Modifier.fillMaxHeight()) {
                         PadSidebar(app, theme, Modifier.width(sidebarWidth), floating = false, onTouch = ::dismissKeyboard)
@@ -133,11 +138,12 @@ fun PadRoot(app: AppState) {
                 }
                 PadContent(app, theme, Modifier.weight(1f).fillMaxHeight().padding(start = if (pinned) 0.dp else Gap))
             }
+            }
 
             // Over the page: a popover from the left edge, or the sidebar of a narrow window.
             AnimatedVisibility(overlay, enter = fadeIn(), exit = fadeOut()) {
                 Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f))
+                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f))
                         .pointerInput(Unit) { detectTapGestures { Melon.send("pad.dismissSidebar") } }
                         .semantics {
                             contentDescription = "Close sidebar"
@@ -147,14 +153,14 @@ fun PadRoot(app: AppState) {
             }
             AnimatedVisibility(
                 overlay,
-                enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { -it },
-                exit = slideOutHorizontally(spring(stiffness = 400f, visibilityThreshold = IntOffset(1, 1))) { -it },
+                enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 224f, visibilityThreshold = IntOffset(1, 1))) { -it },
+                exit = slideOutHorizontally(spring(dampingRatio = 0.95f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { -it },
             ) {
-                PadSidebar(
+                CompositionLocalProvider(LocalBackdrop provides behind) { PadSidebar(
                     app, theme,
                     Modifier.fillMaxHeight().windowInsetsPadding(insets).padding(Gap).width(min(app.padSidebarWidth.dp + 20.dp, width - 60.dp)),
                     floating = true, onTouch = ::dismissKeyboard,
-                )
+                ) }
             }
             BackHandler(enabled = overlay) { Melon.send("pad.dismissSidebar") }
         }

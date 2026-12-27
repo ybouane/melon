@@ -60,6 +60,6 @@ enum ThemeFeature {
             Data(SpaceColors.meshPixels(p.accent, hex2: p.accent2, light: p.light, width: p.width, height: p.height)).base64EncodedString()
         }
         /// The Mac's film grain tile, one byte a pixel.
-        Bridge.query("theme.grain") { Data(SpaceColors.grainBytes(384)).base64EncodedString() }
+        Bridge.query("theme.grain") { Data(SpaceColors.grainBytes(768)).base64EncodedString() }
     }
 }

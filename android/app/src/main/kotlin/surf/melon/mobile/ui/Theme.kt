@@ -2,13 +2,24 @@ package surf.melon.mobile.ui
 
 import android.graphics.Bitmap
 import android.util.Base64
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
@@ -21,8 +32,18 @@ import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.nio.ByteBuffer
+import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
@@ -52,7 +73,56 @@ fun MelonTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
             outlineVariant = Color(0x2E3C3C43), secondaryContainer = Color(0xFFE5E5EA), onSecondaryContainer = Color.Black,
         )
     }
-    MaterialTheme(colorScheme = colors, content = content)
+    MaterialTheme(colorScheme = colors, typography = MelonType) {
+        CompositionLocalProvider(LocalIndication provides PressShade, content = content)
+    }
+}
+
+/** Material's type at iOS's sizes and spacing: its own spreads the letters of body text apart. */
+private val MelonType = Typography().run {
+    fun TextStyle.at(size: Float, line: Float, weight: FontWeight? = fontWeight) =
+        copy(fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp, fontWeight = weight)
+    copy(
+        headlineSmall = headlineSmall.at(20f, 25f, FontWeight.SemiBold), titleLarge = titleLarge.at(22f, 28f), titleMedium = titleMedium.at(17f, 22f, FontWeight.SemiBold),
+        titleSmall = titleSmall.at(15f, 20f, FontWeight.SemiBold), bodyLarge = bodyLarge.at(17f, 22f), bodyMedium = bodyMedium.at(15f, 20f),
+        bodySmall = bodySmall.at(12.5f, 16.5f), labelLarge = labelLarge.at(15f, 20f), labelMedium = labelMedium.at(12.5f, 16f), labelSmall = labelSmall.at(11f, 14f),
+    )
+}
+
+/** What is pressed darkens (or lightens) a little and lets go softly, as on iOS, instead of Android's ripple. */
+private object PressShade : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = PressShadeNode(interactionSource)
+    override fun equals(other: Any?) = other === this
+    override fun hashCode() = 7
+}
+
+private class PressShadeNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+    private val shade = Animatable(0f)
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            var presses = 0
+            var hovers = 0
+            var focus = 0
+            source.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> presses++
+                    is PressInteraction.Release, is PressInteraction.Cancel -> presses--
+                    is HoverInteraction.Enter -> hovers++
+                    is HoverInteraction.Exit -> hovers--
+                    is FocusInteraction.Focus -> focus++
+                    is FocusInteraction.Unfocus -> focus--
+                }
+                val target = if (presses > 0) 0.10f else if (focus > 0) 0.08f else if (hovers > 0) 0.05f else 0f
+                launch { shade.animateTo(target, tween(if (target > shade.value) 60 else 260)) }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        if (shade.value > 0f) drawRect(currentValueOf(LocalContentColor).copy(alpha = 1f), alpha = shade.value)
+    }
 }
 
 fun argb(value: Long) = Color(value.toInt())
@@ -85,9 +155,28 @@ private suspend fun meshImage(theme: ThemeState): ImageBitmap? {
 private suspend fun grainImage(): ImageBitmap {
     grainCache?.let { return it }
     val bytes = Base64.decode(Melon.call<String>("theme.grain"), Base64.DEFAULT)
-    val side = 384
+    val side = 768
     val pixels = IntArray(side * side) { val v = bytes[it].toInt() and 0xFF; (0xFF shl 24) or (v shl 16) or (v shl 8) or v }
     return Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888).asImageBitmap().also { grainCache = it }
+}
+
+/**
+ * How a Space's panel lies over what is behind it (iOS's `SpaceBackgroundView.glassTint`): Glass takes the Space's ink at
+ * its See-through strength, This Phone is neutral. Null for Flat, which is opaque: [SpaceBackground].
+ */
+@Composable
+fun ThemeState.panelGlass(): GlassLook? = when (style) {
+    "flat" -> null
+    "glass" -> GlassLook(
+        veil = if (light) Color(0xFFF4F4F6).copy(alpha = 0.55f) else Color(0xFF323234).copy(alpha = 0.76f),
+        tint = argb(glassTint).let { it.copy(alpha = minOf(0.92f, it.alpha * 1.45f)) }, blur = 38.dp, dark = !light, solid = 1f, rim = true, shadow = 18.dp,
+    )
+    else -> isSystemInDarkTheme().let { dark ->
+        GlassLook(
+            veil = if (dark) Color(0xFF1C1C1E).copy(alpha = 0.68f) else Color(0xFFFCFCFD).copy(alpha = 0.70f),
+            tint = if (dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.18f), blur = 30.dp, dark = dark, solid = 1f, shadow = 18.dp,
+        )
+    }
 }
 
 /**

@@ -3,9 +3,10 @@ package surf.melon.mobile.drawer
 import android.content.Context
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -66,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -85,9 +87,16 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
+import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassLook
+import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.SpaceBackground
 import surf.melon.mobile.ui.accentColor
+import surf.melon.mobile.ui.argb
+import surf.melon.mobile.ui.glass
+import surf.melon.mobile.ui.panelGlass
 
 /** Room the grab region takes above the pages (iOS's 46 pt band, partly over the header's own top padding). */
 private val GrabBand = 46.dp
@@ -99,14 +108,14 @@ private fun close() = Melon.send("app.drawer", params("on" to false))
 fun Drawer(app: AppState) {
     AnimatedVisibility(app.drawer, enter = fadeIn(), exit = fadeOut()) {
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (app.theme.light) 0.14f else 0.3f))
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.08f))
                 .pointerInput(Unit) { detectTapGestures { close() } },
         )
     }
     AnimatedVisibility(
         app.drawer,
-        enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { it },
-        exit = slideOutVertically(spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset(1, 1))) { it },
+        enter = slideInVertically(spring(dampingRatio = 0.88f, stiffness = 224f, visibilityThreshold = IntOffset(1, 1))) { it },
+        exit = slideOutVertically(spring(dampingRatio = 0.95f, stiffness = 260f, visibilityThreshold = IntOffset(1, 1))) { it },
     ) { DrawerPanel(app) }
 }
 
@@ -141,7 +150,7 @@ private fun DrawerPanel(app: AppState) {
             Modifier.fillMaxSize()
                 // It never rises above where it rests.
                 .offset { IntOffset(0, drag.value.roundToInt().coerceAtLeast(0)) }
-                .shadow(18.dp, shape)
+                .spaceGlass(theme, shape)
                 .clip(shape)
                 .pointerInput(Unit) { detectTapGestures { } }
                 .semantics {
@@ -149,7 +158,10 @@ private fun DrawerPanel(app: AppState) {
                     dismiss { close(); true }
                 },
         ) {
-            Crossfade(theme, animationSpec = tween(300), label = "surface") { SpaceBackground(it, Modifier.fillMaxSize()) }
+            // Flat is opaque; the others are the glass itself.
+            Crossfade(theme.takeIf { it.style == "flat" }, animationSpec = tween(300), label = "surface") { flat ->
+                if (flat != null) SpaceBackground(flat, Modifier.fillMaxSize())
+            }
             DrawerContent(app, Modifier.fillMaxSize().navigationBarsPadding(), topInset = GrabBand - 20.dp)
             // The grabber: a full-width band, tall enough to catch a thumb anywhere along the top.
             Box(
@@ -209,7 +221,9 @@ fun DrawerContent(app: AppState, modifier: Modifier = Modifier, sidebar: Boolean
 
     Column(modifier.padding(top = topInset)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { ids.getOrElse(it) { "" } }) { index ->
+            // A tablet doesn't list This Tablet, but shows its tabs while one of them (a link from another app) is on screen.
+            if (state.selected !in ids) SpacePage(app, state.selected, sidebar = sidebar)
+            else HorizontalPager(pager, Modifier.fillMaxSize(), key = { ids.getOrElse(it) { "" } }) { index ->
                 val id = ids.getOrNull(index) ?: return@HorizontalPager
                 SpacePage(app, id, sidebar = sidebar)
             }
@@ -247,8 +261,8 @@ private fun UndoToast(app: AppState, closed: UndoState) {
     val density = LocalDensity.current.density
     val accent = app.themeOf(if (closed.isPrivate) "private" else "phone").accentColor
     val colors = MaterialTheme.colorScheme
-    Surface(
-        shape = CircleShape, color = colors.surfaceContainerHigh, shadowElevation = 10.dp,
+    GlassSurface(
+        look = Glass.panel().copy(lens = 0.dp),
         modifier = Modifier.widthIn(max = 420.dp).offset { IntOffset(0, down.value.roundToInt()) }
             .draggable(
                 rememberDraggableState { delta -> scope.launch { down.snapTo((down.value + delta).coerceAtLeast(-12f)) } },
@@ -282,6 +296,15 @@ private fun UndoToast(app: AppState, closed: UndoState) {
             }
         }
     }
+}
+
+/** The panel's glass, going from one Space's tint to the next. */
+@Composable
+internal fun Modifier.spaceGlass(theme: ThemeState, shape: Shape): Modifier {
+    val look = theme.panelGlass() ?: GlassLook(argb(theme.surface).copy(alpha = 0.6f), blur = 30.dp, dark = !theme.light, solid = 1f, shadow = 18.dp)
+    val veil by animateColorAsState(look.veil, tween(300), label = "veil")
+    val tint by animateColorAsState(look.tint, tween(300), label = "tint")
+    return glass(shape, look.copy(veil = veil, tint = tint))
 }
 
 /** What Swift asks of this feature. */

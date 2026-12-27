@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,6 +57,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,17 +85,15 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tablet.isTabletDevice
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.Glass
 import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.controlTint
+import surf.melon.mobile.ui.glass
+import surf.melon.mobile.ui.glassPress
 
-/** A floating control over the page: Material's surface where iOS has Liquid Glass. */
-@Composable
-private fun barColor(state: PageState): Color {
-    val base = MaterialTheme.colorScheme.surfaceContainer
-    return state.tint?.controlTint?.compositeOver(base) ?: base
-}
-
-private val barBorder @Composable get() = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+/** The Space's tone in the glass of the controls over its pages. */
+private val PageState.barTint: Color get() = tint?.controlTint ?: Color.Transparent
 
 /** The page loading as a fill across the address bar, fading out once it's done. */
 @Composable
@@ -133,9 +132,9 @@ fun BottomToolbar(state: PageState) {
                     onDragStart = { total = 0f },
                     onDragEnd = {
                         if (total > 34.dp.toPx()) Melon.send("web.chrome", params("key" to current.key, "collapsed" to true))
-                        scope.launch { dragY.animateTo(0f) }
+                        scope.launch { dragY.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 439f)) }
                     },
-                    onDragCancel = { scope.launch { dragY.animateTo(0f) } },
+                    onDragCancel = { scope.launch { dragY.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 439f)) } },
                 ) { change, amount ->
                     change.consume()
                     total += amount
@@ -157,8 +156,8 @@ fun BottomToolbar(state: PageState) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CircleControl(state: PageState, icon: ImageVector, label: String, modifier: Modifier) {
-    Surface(Modifier.size(50.dp), shape = CircleShape, color = barColor(state), contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp, border = barBorder) {
-        Box(modifier.semantics { contentDescription = label }, contentAlignment = Alignment.Center) { Icon(icon, null) }
+    Box(Modifier.size(50.dp).glassPress(1.12f).glass(CircleShape, Glass.control(state.barTint)).clip(CircleShape)) {
+        Box(modifier.semantics { contentDescription = label }, contentAlignment = Alignment.Center) { Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface) }
     }
 }
 
@@ -251,11 +250,9 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
             then(switched)
         }
     }
-    Surface(
-        modifier.height(50.dp), shape = CircleShape, color = barColor(state), contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 6.dp, border = barBorder,
-    ) {
+    Box(modifier.height(50.dp).glassPress(1.03f).glass(CircleShape, Glass.control(state.barTint)).clip(CircleShape)) {
         Box(
-            Modifier
+            Modifier.fillMaxSize()
                 .addressProgress(state)
                 .pointerInput(Unit) {
                     var total = 0f
@@ -268,11 +265,11 @@ private fun AddressPill(state: PageState, modifier: Modifier) {
                                     if (switched) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     scope.launch {
                                         if (switched) dragX.snapTo(-dx / 2)
-                                        dragX.animateTo(0f, spring(dampingRatio = 0.85f))
+                                        dragX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 385f))
                                     }
                                 }
                             } else {
-                                scope.launch { dragX.animateTo(0f, spring(dampingRatio = 0.85f)) }
+                                scope.launch { dragX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 385f)) }
                             }
                         },
                         onDragCancel = { scope.launch { dragX.animateTo(0f) } },
@@ -345,10 +342,10 @@ fun addressOverflow(url: String?, whole: Boolean = false): TextOverflow =
 @Composable
 fun MiniAddressBar(state: PageState) {
     val host = state.host.ifEmpty { "Melon" }
-    Surface(
-        onClick = { Melon.send("web.chrome", params("key" to state.key, "collapsed" to false)) },
-        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp).semantics { contentDescription = "Address, ${state.host.ifEmpty { "empty" }}" },
-        shape = CircleShape, color = barColor(state), contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 4.dp, border = barBorder,
+    Box(
+        Modifier.padding(top = 2.dp, bottom = 6.dp).glassPress().glass(CircleShape, Glass.control().copy(lens = 8.dp, shadow = 7.dp)).clip(CircleShape)
+            .clickable(role = Role.Button) { Melon.send("web.chrome", params("key" to state.key, "collapsed" to false)) }
+            .semantics { contentDescription = "Address, ${state.host.ifEmpty { "empty" }}" },
     ) {
         Row(
             Modifier.addressProgress(state).height(28.dp).padding(horizontal = 14.dp),

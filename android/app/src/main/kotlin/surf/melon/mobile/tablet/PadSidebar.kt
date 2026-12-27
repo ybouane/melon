@@ -39,6 +39,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.DrawerContent
 import surf.melon.mobile.drawer.LocalMuted
 import surf.melon.mobile.drawer.SpaceInk
+import surf.melon.mobile.drawer.spaceGlass
 import surf.melon.mobile.ui.SpaceBackground
 
 /**
@@ -51,7 +52,7 @@ internal fun PadSidebar(app: AppState, theme: ThemeState, modifier: Modifier, fl
     val touch by rememberUpdatedState(onTouch)
     Box(
         modifier
-            .then(if (floating) Modifier.shadow(24.dp, shape).clip(shape) else Modifier)
+            .then(if (floating) Modifier.spaceGlass(theme, shape).clip(shape) else Modifier)
             // A touch anywhere in the sidebar (a scroll, a row) puts the keyboard away.
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -63,7 +64,7 @@ internal fun PadSidebar(app: AppState, theme: ThemeState, modifier: Modifier, fl
             .then(if (floating) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
             .semantics { paneTitle = "Sidebar" },
     ) {
-        if (floating) SpaceBackground(theme, Modifier.matchParentSize())
+        if (floating && theme.style == "flat") SpaceBackground(theme, Modifier.matchParentSize())
         SpaceInk(theme) {
             Column(Modifier.fillMaxHeight()) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp), horizontalArrangement = Arrangement.End) {

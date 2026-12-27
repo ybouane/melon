@@ -43,18 +43,14 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,6 +89,11 @@ import kotlinx.coroutines.launch
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.ui.glassPlate
 
 /** The model menu's items: providers as sections, models as choices. */
 @Composable
@@ -181,10 +182,7 @@ fun ComposerBar(
     val alternateNow by rememberUpdatedState(alternate)
     val stopNow by rememberUpdatedState(if (busy) stop else null)
 
-    Surface(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
-        shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
+    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).glassPlate(RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp))) {
         Column {
             AttachmentStrip(attachments, Modifier.padding(horizontal = 10.dp))
             BasicTextField(
@@ -418,7 +416,7 @@ private fun TaskBar(tasks: List<StatusState.BackgroundTask>, stop: ((String) -> 
     ) {
         tasks.forEach { t ->
             Row(
-                Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 10.dp, end = if (stop == null) 10.dp else 4.dp).height(32.dp),
+                Modifier.glassPlate(CircleShape).clip(CircleShape).padding(start = 10.dp, end = if (stop == null) 10.dp else 4.dp).height(32.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Spinner(12.dp)
@@ -445,7 +443,7 @@ private fun QueueStrip(queue: List<StatusState.Queued>, act: (op: String, turnId
     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         queue.forEach { q ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                Modifier.fillMaxWidth().glassPlate(RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))
                     .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -483,8 +481,8 @@ private fun QueueStrip(queue: List<StatusState.Queued>, act: (op: String, turnId
             { editing = null },
             title = { Text("Edit Queued Message") },
             text = { OutlinedTextField(editText, { editText = it }, Modifier.fillMaxWidth(), label = { Text("Message") }, maxLines = 8) },
-            confirmButton = { TextButton({ if (editText.isNotBlank()) act("edit", id, editText); editing = null }) { Text("Save") } },
-            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } },
+            confirmButton = { AlertButton({ if (editText.isNotBlank()) act("edit", id, editText); editing = null }) { Text("Save") } },
+            dismissButton = { AlertButton({ editing = null }) { Text("Cancel") } },
         )
     }
 }

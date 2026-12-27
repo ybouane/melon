@@ -4,6 +4,7 @@ package surf.melon.mobile.tools.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,12 +34,10 @@ import androidx.compose.material.icons.outlined.NorthWest
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -51,6 +49,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +68,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.BarText
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.ModalBottomSheet
+import surf.melon.mobile.ui.SheetBar
 
 /** Starts a session on the Space's computer, or carries an earlier one on; with the composer under it. */
 @Composable
@@ -330,7 +333,8 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
     var dir by remember { mutableStateOf(folder) }
     var listing by remember { mutableStateOf<Dirs?>(null) }
     var goingUp by remember { mutableStateOf(false) }
-    LaunchedEffect(dir) {
+    var tries by remember { mutableIntStateOf(0) }
+    LaunchedEffect(dir, tries) {
         listing = null
         listing = runCatching { Melon.call<Dirs>("agent.folders", params("tabId" to tabId, "dir" to dir)) }
             .getOrElse { Dirs(error = it.message, hasUp = false) }
@@ -342,11 +346,10 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
     }
     // The whole height below the status bar, as the iPhone's sheet.
     ModalBottomSheet(onDone, Modifier.statusBarsPadding(), sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), contentColor = MaterialTheme.colorScheme.onSurface) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onDone) { Text("Cancel") }
-            Text("Folder", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            TextButton({ Melon.send("agent.folder", params("tabId" to tabId, "dir" to dir)); onDone() }) { Text("Use This Folder") }
-        }
+        SheetBar(
+            "Folder", leading = { BarText("Cancel", onClick = onDone) },
+            trailing = { BarText("Use Folder") { Melon.send("agent.folder", params("tabId" to tabId, "dir" to dir)); onDone() } },
+        )
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 FolderRow("Up", Icons.Outlined.NorthWest, enabled = listing?.hasUp == true) { goingUp = true }
@@ -362,7 +365,10 @@ private fun FolderPicker(tabId: String, folder: String, onDone: () -> Unit) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp)) {
                     when {
                         l == null -> Spinner(20.dp)
-                        l.error != null -> Problem(l.error, AgentColors.red)
+                        l.error != null -> Column {
+                            Problem(l.error, AgentColors.red)
+                            TextButton({ tries++ }) { Text("Try Again") }
+                        }
                         l.dirs.isEmpty() -> Text("No folders in here", color = AgentColors.secondary)
                     }
                 }

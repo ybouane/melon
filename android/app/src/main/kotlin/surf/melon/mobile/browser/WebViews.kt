@@ -48,6 +48,7 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.settings.LocalNetwork
+import surf.melon.mobile.ui.drawnOnce
 
 /** What Swift's WebPage sends with a command (Platform/WebPage.swift). */
 @Serializable
@@ -191,7 +192,11 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
     }
     private var themed = ContextThemeWrapper(activity, theme)
     private val wrapper = MutableContextWrapper(themed)
-    val webView = MelonWebView(wrapper)
+    val webView = MelonWebView(wrapper).apply {
+        drawnOnce()
+        defaultFocusHighlightEnabled = false
+        thinScrollBar()
+    }
     val container: PageContainer
     val report = SwipeReport()
 
@@ -366,7 +371,10 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
             canvas.drawColor(android.graphics.Color.WHITE)
             canvas.scale(scale, scale)
             canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+            // The page only, not where it is scrolled to.
+            webView.isVerticalScrollBarEnabled = false
             webView.draw(canvas)
+            webView.isVerticalScrollBarEnabled = true
             bitmap
         }.getOrNull()
     }
@@ -632,6 +640,22 @@ class Page(activity: Context, val key: String, val gen: Int, val profile: String
                 }
             })
         }
+    }
+}
+
+/** A slim rounded bar at the edge, as iOS has, rather than Android's wide block. */
+private fun WebView.thinScrollBar() {
+    val dp = resources.displayMetrics.density
+    scrollBarSize = (6 * dp).toInt()
+    isHorizontalScrollBarEnabled = false
+    if (android.os.Build.VERSION.SDK_INT >= 29) {
+        val thumb = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 2 * dp
+            setColor(0x66808080)
+            setSize((3 * dp).toInt(), 0)
+        }
+        verticalScrollbarThumbDrawable = android.graphics.drawable.InsetDrawable(thumb, 0, (3 * dp).toInt(), (3 * dp).toInt(), (3 * dp).toInt())
+        verticalScrollbarTrackDrawable = null
     }
 }
 

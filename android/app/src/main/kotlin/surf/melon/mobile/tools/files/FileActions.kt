@@ -40,9 +40,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,10 +61,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
-import surf.melon.mobile.ui.IndeterminateBar
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassSurface
+import surf.melon.mobile.ui.IndeterminateBar
 
 // Saving, sharing and uploading a Space's files, with one progress card while bytes move (iOS's FileActions and its
 // presenter): Swift does the transfers, this shows them and hands files to Android.
@@ -148,10 +150,7 @@ fun ActionsLayer(owner: String, actions: ActionsState) {
 
 @Composable
 private fun TransferCard(transfer: TransferState, cancel: () -> Unit) {
-    Surface(
-        Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 6.dp,
-    ) {
+    GlassSurface(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(), RoundedCornerShape(22.dp), Glass.panel()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(transfer.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyMedium)

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,9 +82,12 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tablet.wheelStopsAtTheTop
+import surf.melon.mobile.ui.DropdownMenu
 import surf.melon.mobile.ui.MelonTheme
 import surf.melon.mobile.ui.accentColor
 import surf.melon.mobile.ui.faint
+import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.ink
 import surf.melon.mobile.ui.muted
 import surf.melon.mobile.ui.pill
@@ -170,8 +172,8 @@ fun SpaceMenu(page: PageState, flat: Boolean = false) {
     fun send(name: String, vararg pairs: Pair<String, Any?>) = Melon.send(name, params(*pairs))
     Box {
         Box(
-            Modifier.size(if (flat) 36.dp else 44.dp).clip(CircleShape)
-                .background(if (flat) Color.Transparent else LocalInk.current.copy(alpha = 0.08f))
+            Modifier.size(if (flat) 36.dp else 48.dp)
+                .then(if (flat) Modifier else Modifier.glassPress(1.12f).glassPlate(CircleShape, LocalInk.current)).clip(CircleShape)
                 .clickable { open = true }.semantics { contentDescription = "${page.name} options" },
             Alignment.Center,
         ) { Icon(Icons.Outlined.MoreHoriz, null, tint = if (flat) LocalMuted.current else LocalInk.current) }
@@ -240,7 +242,7 @@ private fun CarouselPage(page: PageState, theme: ThemeState) {
                     Spacer(Modifier.width(6.dp))
                 }
                 Row(
-                    Modifier.heightIn(min = 36.dp).clip(CircleShape).background(LocalInk.current.copy(alpha = 0.09f))
+                    Modifier.heightIn(min = 38.dp).glassPress().glassPlate(CircleShape, LocalInk.current).clip(CircleShape)
                         .clickable { Melon.send("drawer.newTab", params("spaceId" to page.id)) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -268,7 +270,7 @@ private fun PrivateNote(modifier: Modifier = Modifier) {
             Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp, color = LocalMuted.current,
         )
         Box(
-            Modifier.heightIn(min = 36.dp).clip(CircleShape).background(LocalInk.current.copy(alpha = 0.09f))
+            Modifier.heightIn(min = 38.dp).glassPress().glassPlate(CircleShape, LocalInk.current).clip(CircleShape)
                 .clickable { Melon.send("drawer.private", params("on" to false)) }.padding(horizontal = 14.dp)
                 .semantics { contentDescription = "Close Private Browsing" },
             Alignment.Center,
@@ -284,8 +286,8 @@ private fun PinnedChips(page: PageState, theme: ThemeState) {
             var menu by remember(tab.id) { mutableStateOf(false) }
             Box {
                 Row(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape)
-                        .background(if (tab.selected) theme.accentColor.copy(alpha = 0.4f) else LocalInk.current.copy(alpha = 0.08f))
+                    Modifier.heightIn(min = 40.dp).glassPress()
+                        .glassPlate(CircleShape, LocalInk.current, if (tab.selected) theme.accentColor.copy(alpha = 0.4f) else Color.Transparent).clip(CircleShape)
                         .combinedClickable(
                             onLongClick = { haptic("tap"); menu = true },
                             onClick = { Melon.send("drawer.open", params("kind" to "phone", "id" to tab.id)) },

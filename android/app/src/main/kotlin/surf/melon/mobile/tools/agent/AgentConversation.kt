@@ -58,7 +58,12 @@ import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.StateView
+import surf.melon.mobile.ui.backdropSource
+import surf.melon.mobile.ui.glassPress
+import surf.melon.mobile.ui.rememberBackdrop
+import surf.melon.mobile.ui.softTop
 
 /** One item of the list: a row, or one block of a reply. */
 private class Part(val state: RowState, val part: Int) {
@@ -114,13 +119,16 @@ fun ConversationScreen(
     }
     LaunchedEffect(status?.openOutput) { status?.openOutput?.let { output = it } }
 
+    val timeline = rememberBackdrop()
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             CompositionLocalProvider(LocalLinks provides links, LocalPictures provides pictures) {
-                Timeline(tabId, store, list, follow, status, actions)
+                Box(Modifier.fillMaxSize().backdropSource(timeline).background(MaterialTheme.colorScheme.background).softTop(), Alignment.TopCenter) {
+                    Timeline(tabId, store, list, follow, status, actions)
+                }
             }
             if (status?.refreshing == true) {
-                Surface(Modifier.padding(top = 8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 2.dp) {
+                GlassSurface(Modifier.padding(top = 8.dp), backdrop = timeline) {
                     Row(
                         Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics(mergeDescendants = true) { contentDescription = "Updating the conversation" },
                         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -131,10 +139,7 @@ fun ConversationScreen(
                 }
             }
             if (!follow.following && store.rows.isNotEmpty()) {
-                Surface(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp), shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 3.dp,
-                ) {
+                GlassSurface(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).glassPress(1.14f), backdrop = timeline) {
                     Box(
                         Modifier.size(40.dp).clickable {
                             follow.following = true

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassSurface
 
 /** Find on Page (iOS uses the system's find bar). */
 object FindBar {
@@ -85,8 +88,8 @@ fun FindOnPageBar() {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackHandler { FindBar.close() }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 8.dp) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    GlassSurface(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), RoundedCornerShape(30.dp), Glass.panel()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(
                 FindBar.query, FindBar::search,
                 Modifier.weight(1f).focusRequester(focus),
@@ -95,7 +98,7 @@ fun FindOnPageBar() {
                 suffix = { if (FindBar.query.isNotEmpty()) Text("${FindBar.current} of ${FindBar.count}") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { FindBar.step(true) }),
-                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent),
                 shape = androidx.compose.foundation.shape.CircleShape,
             )
             IconButton(onClick = { FindBar.step(false) }, enabled = FindBar.count > 0) { Icon(Icons.Outlined.KeyboardArrowUp, "Previous match") }

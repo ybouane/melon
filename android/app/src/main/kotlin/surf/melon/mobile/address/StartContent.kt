@@ -1,11 +1,5 @@
 package surf.melon.mobile.address
 
-import kotlin.math.sin
-import kotlin.math.cos
-import kotlin.math.PI
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,19 +8,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -40,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
@@ -48,12 +45,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import surf.melon.mobile.browser.Favicon
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.AgentStatusDot
 import surf.melon.mobile.drawer.BadgeState
 import surf.melon.mobile.ui.argb
+import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.ui.glassPress
+import surf.melon.mobile.ui.softTop
 import surf.melon.mobile.ui.symbolIcon
 
 /** The empty state of the fresh search screen: the wordmark, favorites, and the agents and tabs to jump back into. */
@@ -68,7 +71,7 @@ internal fun StartContent(state: AddressState, hero: MelonHeroField, paused: Boo
         LaunchedEffect(height, state.tabs.size, state.agents.size) { scroll.scrollTo(scroll.maxValue) }
         Column(
             // Scrolling takes the keyboard along, as on the iPhone.
-            Modifier.fillMaxWidth().imeNestedScroll().verticalScroll(scroll).heightIn(min = height).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } },
+            Modifier.fillMaxWidth().imeNestedScroll().softTop(36.dp) { scroll.value / 60f }.verticalScroll(scroll).heightIn(min = height).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } },
             // The tablet's start page has no field under it: its content is centered in the pane.
             verticalArrangement = Arrangement.spacedBy(26.dp, if (state.padLayout) Alignment.CenterVertically else Alignment.Bottom),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -120,7 +123,7 @@ private fun FavoritesGrid(favorites: List<FavoriteTile>) {
                         Modifier.weight(1f).clickable(interactionSource = null, indication = null) { Melon.send("address.favorite", params("id" to favorite.id)) },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Surface(Modifier.size(58.dp), shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f)) {
+                        Box(Modifier.size(58.dp).glassPress().glassPlate(RoundedCornerShape(18.dp)), propagateMinConstraints = true) {
                             Box(contentAlignment = Alignment.Center) { Favicon(favorite.url, 26.dp) }
                         }
                         Text(favorite.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)

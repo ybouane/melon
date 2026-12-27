@@ -3,7 +3,6 @@ package surf.melon.mobile.app
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -11,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import surf.melon.mobile.settings.SheetLock
 import surf.melon.mobile.browser.ArchiveSheet
 import surf.melon.mobile.browser.DownloadsSheet
 import surf.melon.mobile.browser.FavoritesSheet
@@ -25,9 +23,11 @@ import surf.melon.mobile.settings.AccountSheet
 import surf.melon.mobile.settings.ApproveDeviceSheet
 import surf.melon.mobile.settings.PairSheet
 import surf.melon.mobile.settings.SettingsSheet
+import surf.melon.mobile.settings.SheetLock
 import surf.melon.mobile.settings.SpaceSettingsSheet
 import surf.melon.mobile.settings.SyncKeySheet
 import surf.melon.mobile.tablet.PadSheet
+import surf.melon.mobile.ui.ModalBottomSheet
 
 fun closeSheet() = Melon.send("app.closeSheet")
 
@@ -49,7 +49,7 @@ fun SheetHost(app: AppState, pad: Boolean = false) {
                 confirmValueChange = { it != SheetValue.Hidden || !SheetLock.locked },
             ),
             properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !SheetLock.locked),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            glass = sheet.kind == "pageOptions",
             // Named: the light theme's surfaceContainer equals surfaceVariant, so it would be inferred as the grey text color.
             contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = if (sheet.kind == "pageOptions") Modifier else Modifier.fillMaxSize(),

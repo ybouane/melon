@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import surf.melon.mobile.app.LocalDismissSheet
 import surf.melon.mobile.browser.PageOptionsSheet
 import surf.melon.mobile.core.AppState
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassSurface
 
 /**
  * The page's options as a popover under their button, as on the iPad and the Mac (a sheet on a screen this size is far
@@ -31,12 +33,11 @@ import surf.melon.mobile.core.AppState
 @Composable
 internal fun BoxScope.PageOptionsPopover(app: AppState, dismiss: () -> Unit) {
     Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
-    Surface(
+    GlassSurface(
         Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 56.dp, bottom = 12.dp).width(400.dp).heightIn(max = 680.dp)
             .pointerInput(Unit) { detectTapGestures { } }
             .semantics { paneTitle = "Page options" },
-        shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface, shadowElevation = 12.dp,
+        shape = RoundedCornerShape(24.dp), look = Glass.panel(),
     ) {
         CompositionLocalProvider(LocalDismissSheet provides dismiss) {
             Box(Modifier.fillMaxWidth().padding(top = 12.dp)) { PageOptionsSheet(app) }

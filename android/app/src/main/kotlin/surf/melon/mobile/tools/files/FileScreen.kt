@@ -24,8 +24,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.WrapText
@@ -44,9 +44,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -83,13 +81,16 @@ import androidx.compose.ui.unit.dp
 import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import surf.melon.mobile.ui.IndeterminateBar
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.SpacesButton
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.IndeterminateBar
 
 // One file of a Space (iOS's FileEditorView): code and text in a highlighted editor, rendered Markdown and HTML,
 // previews of pictures, PDF, video and audio, and a way to save or share anything.
@@ -330,14 +331,12 @@ fun FileViewer(
             onDismissRequest = { choose("cancel") },
             title = { Text("This file changed on ${state.computer} since you opened it.", style = MaterialTheme.typography.titleMedium) },
             confirmButton = {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    TextButton({ editor.editing = false; editor.dirty = false; choose("reload"); editor.view?.hideKeyboard() }) {
-                        Text("Reload Their Version", color = MaterialTheme.colorScheme.error)
-                    }
-                    TextButton({ choose("overwrite"); save(true) }) { Text("Overwrite With Mine") }
-                    TextButton({ choose("cancel") }) { Text("Cancel") }
+                AlertButton({ editor.editing = false; editor.dirty = false; choose("reload"); editor.view?.hideKeyboard() }) {
+                    Text("Reload Their Version", color = MaterialTheme.colorScheme.error)
                 }
+                AlertButton({ choose("overwrite"); save(true) }) { Text("Overwrite With Mine") }
             },
+            dismissButton = { AlertButton({ choose("cancel") }) { Text("Cancel") } },
         )
     }
     discarding?.let { to ->

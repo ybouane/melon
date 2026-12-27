@@ -1,9 +1,7 @@
 package surf.melon.mobile.settings
 
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +14,8 @@ import surf.melon.mobile.app.closeSheet
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
 import surf.melon.mobile.ui.StateView
 
 /** True while the sheet on screen may not be swiped away (a new account's recovery words). */
@@ -91,9 +91,9 @@ fun VaultPrompts(app: AppState) {
         title = { Text("${prompts.heldDeletes} Items Deleted Elsewhere") },
         text = { Text("Many synced items were deleted at once. Keeping them puts them back on your other devices.") },
         confirmButton = {
-            TextButton({ answer(true) }) { Text("Delete Them Here Too", color = destructive) }
-            TextButton({ answer(false) }) { Text("Keep Them") }
+            AlertButton({ answer(true) }) { Text("Delete Them Here Too", color = destructive) }
+            AlertButton({ answer(false) }) { Text("Keep Them") }
         },
-        dismissButton = { TextButton({ answer(null) }) { Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant) } },
+        dismissButton = { AlertButton({ answer(null) }) { Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant) } },
     )
 }

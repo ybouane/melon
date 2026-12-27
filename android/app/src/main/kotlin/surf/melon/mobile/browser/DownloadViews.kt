@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -31,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +52,10 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.IndeterminateArc
 
 @Serializable
@@ -84,8 +86,8 @@ fun DownloadPrompt() {
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
         title = { Text(request.title) },
         text = if (request.message.isEmpty()) null else ({ Text(request.message) }),
-        confirmButton = { TextButton(onClick = { answer(true) }) { Text("Download") } },
-        dismissButton = { TextButton(onClick = { answer(false) }) { Text("Cancel") } },
+        confirmButton = { AlertButton(onClick = { answer(true) }) { Text("Download") } },
+        dismissButton = { AlertButton(onClick = { answer(false) }) { Text("Cancel") } },
     )
 }
 
@@ -115,7 +117,7 @@ fun DownloadToast() {
 private fun Toast(item: DownloadState) {
     var dragY by remember(item.id) { mutableFloatStateOf(0f) }
     fun send(name: String) = Melon.send(name, params("id" to item.id))
-    Surface(
+    GlassSurface(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp)
             .offset { IntOffset(0, dragY.roundToInt()) }
             .pointerInput(item.id) {
@@ -130,7 +132,7 @@ private fun Toast(item: DownloadState) {
                     dragY = maxOf(0f, dragY + amount)
                 }
             },
-        shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 8.dp,
+        shape = RoundedCornerShape(22.dp), look = Glass.panel(),
     ) {
         Row(
             Modifier.clickable { send("downloads.fromToast") }.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),

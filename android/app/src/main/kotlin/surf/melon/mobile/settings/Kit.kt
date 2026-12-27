@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import surf.melon.mobile.ui.BarText
+import surf.melon.mobile.ui.SheetBar
 
 /** iOS's grouped form, in Material: a sheet of pages that push and pop, sections of rows on cards. */
 internal class Pages {
@@ -111,21 +113,16 @@ internal val destructive: Color @Composable get() = if (isSystemInDarkTheme()) C
 internal fun TopBar(title: String, leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
     val pages = LocalPages.current
     val canPop = remember { pages.stack.size > 0 }
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp)) {
-        Box(Modifier.align(Alignment.CenterStart)) {
-            if (canPop) IconButton(onClick = { pages.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } else leading?.invoke()
-        }
-        Text(
-            title, Modifier.align(Alignment.Center).padding(horizontal = 64.dp), style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        Box(Modifier.align(Alignment.CenterEnd)) { trailing?.invoke() }
-    }
+    SheetBar(
+        title,
+        leading = { if (canPop) IconButton(onClick = { pages.pop() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } else leading?.invoke() },
+        trailing = { trailing?.invoke() },
+    )
 }
 
 @Composable
 internal fun BarButton(title: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) { Text(title, fontWeight = FontWeight.SemiBold) }
+    BarText(title, onClick = onClick)
 }
 
 /** A page: its bar over scrolling sections. */

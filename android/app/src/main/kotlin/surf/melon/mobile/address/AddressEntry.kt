@@ -10,13 +10,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imeNestedScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +61,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -74,6 +74,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -94,10 +95,17 @@ import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.Glass
+import surf.melon.mobile.ui.GlassSurface
+import surf.melon.mobile.ui.Grabber
 import surf.melon.mobile.ui.MelonTheme
 import surf.melon.mobile.ui.SpaceBackground
 import surf.melon.mobile.ui.argb
 import surf.melon.mobile.ui.field
+import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.symbolIcon
 
 @Serializable
@@ -169,11 +177,19 @@ private class Field {
 
 /**
  * The keyboard-first address field (iOS's AddressEntryView). On launch (and after a long time away) it is the whole
- * screen; over a page, an agent or a tool it is a panel.
+ * screen; over a page, an agent or a tool it is a panel, which comes and goes with [slide]. On its way out ([active] is
+ * false) it stays as it was.
  */
 @Composable
-fun AddressEntry(app: AppState) {
-    val state = Melon.topic<AddressState>("address") ?: return
+fun AddressEntry(app: AppState, active: Boolean = true, slide: Modifier = Modifier) {
+    val latest = Melon.topic<AddressState>("address")
+    var state by remember { mutableStateOf(latest) }
+    if (active) state = latest
+    state?.let { AddressContent(app, it, active, slide) }
+}
+
+@Composable
+private fun AddressContent(app: AppState, state: AddressState, active: Boolean, slide: Modifier) {
     val field = remember { Field() }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -182,12 +198,12 @@ fun AddressEntry(app: AppState) {
     val hasField = state.inPanel || !state.padLayout
 
     // The field comes up (and again for another tab or Space): prefilled or empty, with the keyboard.
-    LaunchedEffect(app.focusToken, app.addressOpensNewTab, state.spaceId, state.padCommandBar, hasField) {
-        field.begin()
+    LaunchedEffect(app.focusToken, app.addressOpensNewTab, state.spaceId, state.padCommandBar, hasField, active) {
+        if (active) field.begin()
     }
-    LaunchedEffect(app.focusToken, app.drawer, app.sheet == null, hasField) {
+    LaunchedEffect(app.focusToken, app.drawer, app.sheet == null, hasField, active) {
         // Let go of the keyboard while the drawer or a sheet is up.
-        if (app.drawer || app.sheet != null || !hasField) {
+        if (app.drawer || app.sheet != null || !hasField || !active) {
             focusManager.clearFocus()
         } else {
             delay(80)
@@ -202,7 +218,7 @@ fun AddressEntry(app: AppState) {
 
     TerminalDialog(state)
     if (state.inPanel) {
-        AddressPanel(app, state, field, focus)
+        AddressPanel(app, state, field, focus, slide)
     } else {
         StartScreen(app, state, field, focus)
     }
@@ -253,7 +269,7 @@ private fun StartScreen(app: AppState, state: AddressState, field: Field, focus:
  * above it or a swipe down puts it away.
  */
 @Composable
-private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus: FocusRequester) {
+private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus: FocusRequester, slide: Modifier) {
     val pad = state.padLayout
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
@@ -267,8 +283,8 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
                 }
                 .clickable(interactionSource = null, indication = null, onClickLabel = "Close the address panel") { cancel() },
         )
-        Surface(
-            Modifier
+        GlassSurface(
+            slide
                 // The tablet's command bar floats near the top of the pane (iOS: 56 pt down), and keeps clear of the keyboard.
                 .then(
                     if (pad) Modifier.statusBarsPadding().imePadding().padding(top = 56.dp, start = 16.dp, end = 16.dp, bottom = 16.dp).widthIn(max = 680.dp)
@@ -282,7 +298,7 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
                         onDragStart = { total = 0f },
                         onDragEnd = {
                             if (total > 90.dp.toPx()) cancel()
-                            scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.85f)) }
+                            scope.launch { drag.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 385f)) }
                         },
                         onDragCancel = { scope.launch { drag.animateTo(0f) } },
                     ) { change, amount ->
@@ -294,14 +310,11 @@ private fun AddressPanel(app: AppState, state: AddressState, field: Field, focus
                 // Its own empty space doesn't dismiss it.
                 .clickable(interactionSource = null, indication = null) {},
             shape = if (pad) RoundedCornerShape(28.dp) else RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 16.dp,
+            look = Glass.panel().let { if (pad) it else it.copy(lens = 0.dp) },
         ) {
             Column(Modifier.then(if (pad) Modifier else Modifier.navigationBarsPadding().imePadding()).padding(bottom = 6.dp)) {
                 if (!pad) {
-                    Box(
-                        Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 4.dp).size(38.dp, 5.dp)
-                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), CircleShape),
-                    )
+                    Grabber(Modifier.align(Alignment.CenterHorizontally))
                 } else {
                     Spacer(Modifier.height(6.dp))
                 }
@@ -362,12 +375,6 @@ private fun SuggestionItem(state: AddressState, row: SuggestionRow, highlighted:
     }
 }
 
-/** The fill of the field and the chips: the Space's own on its surface, else Material's. */
-@Composable
-private fun chipColor(state: AddressState): Color =
-    if (!state.inPanel && (state.isPrivate || !state.isPhone) && state.theme.style != "liquid") state.theme.field
-    else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (state.inPanel) 1f else 0.92f)
-
 @Composable
 private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: FocusRequester) {
     val current by rememberUpdatedState(state)
@@ -382,7 +389,7 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
         Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 6.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(Modifier.weight(1f).heightIn(min = 52.dp), shape = CircleShape, color = chipColor(state)) {
+        Box(Modifier.weight(1f).heightIn(min = 52.dp).glassPlate(CircleShape).clip(CircleShape), propagateMinConstraints = true) {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (state.agentMode) {
                     Surface(
@@ -447,12 +454,11 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
                     Melon.send("address.cancel")
                 }) { Text("Cancel") }
             } else if (!app.drawer) {
-                Surface(
-                    onClick = { Melon.send("app.drawer", params("on" to true)) }, shape = CircleShape, color = chipColor(state),
-                    modifier = Modifier.size(52.dp).semantics { contentDescription = "Spaces and tabs" },
-                ) {
-                    Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.FilterNone, null) }
-                }
+                Box(
+                    Modifier.size(52.dp).glassPress(1.12f).glassPlate(CircleShape).clip(CircleShape)
+                        .clickable(role = Role.Button) { Melon.send("app.drawer", params("on" to true)) }.semantics { contentDescription = "Spaces and tabs" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Outlined.FilterNone, null) }
             }
         }
     }
@@ -462,7 +468,7 @@ private fun FieldRow(app: AppState, state: AddressState, field: Field, focus: Fo
 @Composable
 private fun ToolStrip(state: AddressState, field: Field, focus: FocusRequester) {
     when {
-        state.working != null -> Surface(Modifier.padding(top = 6.dp).padding(horizontal = 16.dp), shape = CircleShape, color = chipColor(state)) {
+        state.working != null -> Box(Modifier.padding(top = 6.dp).padding(horizontal = 16.dp).glassPlate(CircleShape)) {
             Row(Modifier.height(34.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Text(state.working, style = MaterialTheme.typography.labelLarge)
@@ -480,8 +486,8 @@ private fun ToolStrip(state: AddressState, field: Field, focus: FocusRequester) 
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.tools.forEach { tool ->
-                Surface(
-                    onClick = {
+                Box(
+                    Modifier.glassPress().glassPlate(CircleShape).clip(CircleShape).clickable(role = Role.Button) {
                         if (tool.kind == "agents") {
                             Melon.send("address.agentMode", params("on" to true))
                             field.value = TextFieldValue("")
@@ -489,9 +495,7 @@ private fun ToolStrip(state: AddressState, field: Field, focus: FocusRequester) 
                         } else {
                             Melon.send("address.openTool", params("id" to tool.kind))
                         }
-                    },
-                    shape = CircleShape, color = chipColor(state),
-                    modifier = Modifier.semantics { contentDescription = tool.description },
+                    }.semantics { contentDescription = tool.description },
                 ) {
                     Row(Modifier.height(38.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                         symbolIcon(tool.symbol)?.let { Icon(it, null, Modifier.size(18.dp)) }
@@ -511,14 +515,11 @@ private fun TerminalDialog(state: AddressState) {
     AlertDialog(
         onDismissRequest = { choose("") },
         title = { Text("Open a Terminal") },
-        text = {
-            Column {
-                Text(state.terminalMessage, Modifier.padding(bottom = 8.dp))
-                state.terminals.forEach { t -> TextButton(onClick = { choose(t.id) }) { Text(t.title) } }
-                TextButton(onClick = { choose("new") }) { Text(state.newTerminalTitle) }
-            }
+        text = { Text(state.terminalMessage) },
+        confirmButton = {
+            state.terminals.forEach { t -> AlertButton(onClick = { choose(t.id) }) { Text(t.title) } }
+            AlertButton(onClick = { choose("new") }) { Text(state.newTerminalTitle) }
         },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = { choose("") }) { Text("Cancel") } },
+        dismissButton = { AlertButton(onClick = { choose("") }) { Text("Cancel") } },
     )
 }

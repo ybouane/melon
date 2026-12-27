@@ -10,10 +10,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +26,8 @@ import surf.melon.mobile.core.Host as AppHost
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.drawer.shareLink
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
 
 /** A long press (or secondary click) on a web page's link or picture: what WebKit offers on the iPhone and iPad on its own. */
 object LinkMenu {
@@ -106,7 +106,7 @@ object LinkMenu {
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+            dismissButton = { AlertButton(onClick = dismiss) { Text("Cancel") } },
         )
     }
 }

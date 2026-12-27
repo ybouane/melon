@@ -65,8 +65,8 @@ import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +74,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -99,6 +100,7 @@ import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.SpacesButton
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.ui.DropdownMenu
 
 // The Files tool (iOS's FilesToolView): the Space's folders on its computer, search, upload, and each file's actions.
 
@@ -124,6 +126,7 @@ data class FolderState(
     val goingUp: Boolean,
     val loading: Boolean,
     val error: String? = null,
+    val keepsListing: Boolean = false,
     val rows: List<FileRowState>,
     val empty: Boolean,
     val canAdd: Boolean,
@@ -275,6 +278,17 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                     s.summary?.takeIf { s.searching }?.let {
                         item { Text(it, Modifier.padding(start = 32.dp, bottom = 6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
+                    if (!s.searching && s.keepsListing && s.error != null) item(key = "error") {
+                        Column(Modifier.padding(bottom = 14.dp)) {
+                            GroupRow(0, 1) {
+                                Row(Modifier.padding(start = 16.dp, end = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.Warning, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(s.error, Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton({ scope.launch { runCatching { Melon.call<Boolean>("files.refresh", params("tabId" to tabId)) } } }) { Text("Try Again") }
+                                }
+                            }
+                        }
+                    }
                     itemsIndexed(rows, key = { _, r -> r.path }) { i, row ->
                         GroupRow(i, rows.size, dividerInset = 52) {
                             FileRow(
@@ -296,11 +310,11 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                         s.searchError != null -> Message(Icons.Outlined.SearchOff, "Couldn't Search", s.searchError)
                         s.noMatch -> Message(Icons.Outlined.SearchOff, "No Results for “${s.query}”", "Check the spelling or try a new search.")
                     }
-                    s.error != null -> Message(Icons.Outlined.FolderOff, "Can't Open Folder", s.error, actionTitle = "Try Again") {
+                    s.error != null && !s.keepsListing -> Message(Icons.Outlined.FolderOff, "Can't Open Folder", s.error, actionTitle = "Try Again") {
                         scope.launch { runCatching { Melon.call<Boolean>("files.refresh", params("tabId" to tabId)) } }
                     }
                     s.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    s.empty -> Message(Icons.Outlined.FolderOpen, "Empty Folder")
+                    s.empty && s.error == null -> Message(Icons.Outlined.FolderOpen, "Empty Folder")
                 }
               } }
             }

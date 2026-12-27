@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,16 +27,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -66,6 +64,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.BarText
+import surf.melon.mobile.ui.OutlinedTextField
+import surf.melon.mobile.ui.SheetBar
+import surf.melon.mobile.ui.glassPlate
 
 // The pieces the files, git and notes screens share.
 
@@ -178,9 +182,7 @@ fun SearchField(query: String, prompt: String, onChange: (String) -> Unit) {
         if (changed) { sent.addLast(next.text); onChange(next.text) }
     }
     Row(
-        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            // A tint of the text color shows on a page and on a sheet, light or dark.
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = if (isSystemInDarkTheme()) 0.12f else 0.06f))
+        Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().glassPlate(CircleShape).clip(CircleShape)
             .padding(start = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -228,8 +230,8 @@ fun InputDialog(
                 androidx.compose.runtime.LaunchedEffect(Unit) { focus.requestFocus() }
             }
         },
-        confirmButton = { TextButton(::done, enabled = valid(value.text)) { Text(confirm) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        confirmButton = { AlertButton(::done, enabled = valid(value.text)) { Text(confirm) } },
+        dismissButton = { AlertButton(onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -240,22 +242,18 @@ fun ConfirmDialog(title: String, message: String?, action: String, onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = message?.let { { Text(it) } },
-        confirmButton = { TextButton({ onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        confirmButton = { AlertButton({ onDismiss(); onConfirm() }) { Text(action, color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { AlertButton(onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
 fun NoticeDialog(title: String, message: String, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(message) }, confirmButton = { TextButton(onDismiss) { Text("OK") } })
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(message) }, confirmButton = { AlertButton(onDismiss) { Text("OK") } })
 }
 
 /** A sheet's bar: Cancel, the title, and what confirms it. */
 @Composable
 fun SheetBar(title: String, cancel: () -> Unit, confirm: @Composable () -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 48.dp)) {
-        TextButton(cancel, Modifier.align(Alignment.CenterStart)) { Text("Cancel") }
-        Text(title, Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Box(Modifier.align(Alignment.CenterEnd)) { confirm() }
-    }
+    SheetBar(title, leading = { BarText("Cancel", onClick = cancel) }, trailing = { confirm() })
 }

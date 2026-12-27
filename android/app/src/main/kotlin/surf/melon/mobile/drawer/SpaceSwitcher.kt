@@ -29,8 +29,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +60,8 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
 import surf.melon.mobile.ui.SpaceIcon
+import surf.melon.mobile.ui.glassPlate
+import surf.melon.mobile.ui.glassPress
 import surf.melon.mobile.ui.pill
 
 /** A Space's icon in the switcher and headers: the device, the eye for Private, else the Space's own. */
@@ -157,12 +159,14 @@ fun SpaceSwitcher(state: SwitcherState, theme: ThemeState, modifier: Modifier = 
                     val shape = if (sidebar) RoundedCornerShape(10.dp) else CircleShape
                     val plate = when {
                         sidebar -> if (selected) LocalInk.current.copy(alpha = 0.16f) else Color.Transparent
-                        selected -> theme.pill
-                        else -> LocalInk.current.copy(alpha = 0.06f)
+                        // On neutral light glass the name alone tells it apart, as on the iPhone.
+                        selected && !(theme.style == "liquid" && theme.light) -> theme.pill
+                        else -> Color.Transparent
                     }
                     Row(
                         Modifier.onPlaced { places[chip.id] = it.positionInParent().x to it.size.width }
-                            .height(if (sidebar) 40.dp else 44.dp).widthIn(min = 44.dp).clip(shape).background(plate)
+                            .height(if (sidebar) 40.dp else 44.dp).widthIn(min = 44.dp)
+                            .then(if (sidebar) Modifier.clip(shape).background(plate) else Modifier.glassPress().glassPlate(shape, LocalInk.current, plate).clip(shape))
                             .clickable { Melon.send("drawer.tapSpace", params("spaceId" to chip.id)) }
                             .animateContentSize(spring(dampingRatio = 0.82f, stiffness = 380f))
                             .padding(horizontal = if (sidebar) 8.dp else if (selected) 14.dp else 10.dp)

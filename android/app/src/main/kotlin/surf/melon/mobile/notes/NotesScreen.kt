@@ -4,6 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,7 +60,6 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -108,7 +114,10 @@ import surf.melon.mobile.tools.files.SwipeAction
 import surf.melon.mobile.tools.files.SwipeRow
 import surf.melon.mobile.tools.files.groupedBackground
 import surf.melon.mobile.tools.files.swipeRed
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.GlassTopBar
 import surf.melon.mobile.ui.argb
+import surf.melon.mobile.ui.glassPlate
 
 // A synced Space's notes (iOS's NotesScreen and NoteScreen): the tree of folders and notes, and a note as a page.
 
@@ -185,7 +194,6 @@ fun NotesScreen(app: AppState, spaceId: String, tabId: String? = null) {
     NotesHome(app, spaceId) { openNote = it }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Frame(
     title: String, navigation: @Composable () -> Unit, actions: @Composable () -> Unit = {}, background: Color = groupedBackground(),
@@ -194,12 +202,7 @@ private fun Frame(
     Scaffold(
         containerColor = background,
         topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-                navigationIcon = navigation,
-                actions = { actions() },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, actionIconContentColor = MaterialTheme.colorScheme.onSurface),
-            )
+            GlassTopBar(background, navigation, { actions() }) { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) }
         },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize().imePadding()) { content() }
@@ -382,7 +385,7 @@ private fun TreeRow(
 private fun Footnote(text: String, symbol: String) {
     val icon: ImageVector = when (symbol) { "lock" -> Icons.Outlined.Lock; "wifi.slash" -> Icons.Outlined.WifiOff; else -> Icons.Outlined.Warning }
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Box(Modifier.glassPlate(CircleShape)) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -408,6 +411,9 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
     var moving by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     val titleFocus = remember { FocusRequester() }
+    // Scrolled into the note: the header is one line, until its title is tapped.
+    var scrolled by remember { mutableStateOf(false) }
+    var expanding by remember { mutableStateOf(false) }
 
     fun commit() {
         if (!edited) return
@@ -477,6 +483,28 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
             return@Frame
         }
         Column(Modifier.fillMaxSize()) {
+            AnimatedContent(
+                scrolled && !focused && !expanding,
+                transitionSpec = {
+                    (fadeIn(tween(160)) togetherWith fadeOut(tween(110))) using SizeTransform { _, _ -> spring(dampingRatio = 1f, stiffness = 800f) }
+                },
+                label = "header",
+            ) { compact -> if (compact) {
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Edit the title") { expanding = true }.padding(start = 20.dp, end = 20.dp, bottom = 6.dp).heightIn(min = 30.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                if (n.icon != null) Text(n.icon, fontSize = 20.sp)
+                else Icon(Icons.Outlined.Description, null, Modifier.size(20.dp), tint = tint)
+                Text(title.ifEmpty { "Untitled" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            } else {
+            LaunchedEffect(expanding) {
+                if (!expanding) return@LaunchedEffect
+                runCatching { titleFocus.requestFocus() }
+                delay(300)
+                expanding = false
+            }
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     Modifier.defaultMinSize(52.dp, 52.dp).clickable(onClickLabel = "Change the note's icon") { picking = true }
@@ -504,7 +532,8 @@ private fun NoteScreen(app: AppState, spaceId: String, noteId: String, back: () 
                     )
                 }
             }
-            NoteEditorWeb(noteId, spaceId, Modifier.weight(1f).fillMaxWidth())
+            } }
+            NoteEditorWeb(noteId, spaceId, Modifier.weight(1f).fillMaxWidth()) { scrolled = it }
         }
     }
 

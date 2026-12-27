@@ -1,9 +1,11 @@
 package surf.melon.mobile.browser
 
-import android.widget.FrameLayout
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -13,16 +15,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -42,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +66,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.serialization.Serializable
@@ -66,7 +75,10 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.RouteState
 import surf.melon.mobile.core.ThemeState
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.LocalBackdrop
 import surf.melon.mobile.ui.MelonTheme
+import surf.melon.mobile.ui.backdropSource
+import surf.melon.mobile.ui.rememberBackdrop
 
 /** The `web.page` topic (Features/BrowserFeature.swift). */
 @Serializable
@@ -134,32 +146,48 @@ private fun BrowserContent(app: AppState, state: PageState, primary: Boolean) {
     BackHandler(enabled = primary && (state.canGoBack || state.hasOpener)) { state.send("web.back") }
     DisposableEffect(state.key) { onDispose { if (FindBar.key == state.key) FindBar.close() } }
 
-    Box(Modifier.fillMaxSize().statusBarsPadding().then(if (follows) Modifier.imePadding() else Modifier).navigationBarsPadding()) {
-        if (state.blocked != null) {
-            HostLocalView(state)
-        } else {
-            WebPageView(state)
-            if (state.error != null && !state.isLoading) LoadErrorView(state)
+    val page = rememberBackdrop()
+    CompositionLocalProvider(LocalBackdrop provides page) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().then(if (follows) Modifier.imePadding() else Modifier)) {
+            // The page runs on under the home gesture's line, as on the iPhone; only navigation buttons keep it off them.
+            val bottom = if (state.padLayout) Modifier.navigationBarsPadding() else Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom))
+            Box(Modifier.fillMaxSize().then(bottom).backdropSource(page).background(MaterialTheme.colorScheme.background)) {
+                if (state.blocked != null) {
+                    HostLocalView(state)
+                } else {
+                    WebPageView(state)
+                    if (state.error != null && !state.isLoading) LoadErrorView(state)
+                }
+            }
+            BrowserChrome(state, primary, finding, keyboard && follows)
         }
+    }
+    if (primary) DownloadPrompt()
+}
+
+/** iOS's spring for the bar coming and going. */
+private val chromeSpring = spring(dampingRatio = 0.82f, stiffness = 273f, visibilityThreshold = IntOffset.VisibilityThreshold)
+
+/** What floats over the page: the slim bar at the top while it is read, else the toolbar, the download and the find bar. */
+@Composable
+private fun BoxScope.BrowserChrome(state: PageState, primary: Boolean, finding: Boolean, typing: Boolean) {
 
         AnimatedVisibility(
             state.collapsed && !state.padLayout && !finding,
             Modifier.align(Alignment.TopCenter),
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = slideInVertically(chromeSpring) { -it * 2 } + fadeIn(),
+            exit = slideOutVertically(chromeSpring) { -it * 2 } + fadeOut(),
         ) { MiniAddressBar(state) }
 
         // Finding, it stays above the find bar (and its keyboard), as on iPhone.
-        val toolbar = !state.collapsed && !state.padLayout && (finding || !(keyboard && follows))
-        Column(Modifier.align(Alignment.BottomCenter)) {
+        val toolbar = !state.collapsed && !state.padLayout && (finding || !typing)
+        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) {
             if (primary) DownloadToast()
-            AnimatedVisibility(toolbar, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            AnimatedVisibility(toolbar, enter = slideInVertically(chromeSpring) { it * 2 } + fadeIn(), exit = slideOutVertically(chromeSpring) { it * 2 } + fadeOut()) {
                 BottomToolbar(state)
             }
             if (finding) FindOnPageBar()
         }
-    }
-    if (primary) DownloadPrompt()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.TextDecrease
 import androidx.compose.material.icons.outlined.TextIncrease
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,6 +66,7 @@ import okhttp3.Request
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.DropdownMenu
 
 @Serializable private data class ReaderBlock(val type: String, val text: String, val level: Int? = null, val alt: String? = null)
 @Serializable private data class Article(val title: String, val byline: String? = null, val site: String? = null, val blocks: List<ReaderBlock>)

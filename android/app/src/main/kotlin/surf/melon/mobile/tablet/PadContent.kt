@@ -1,7 +1,14 @@
 package surf.melon.mobile.tablet
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,12 +36,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CropDin
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,9 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -63,9 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import surf.melon.mobile.address.AddressEntry
-import surf.melon.mobile.browser.addressOverflow
 import surf.melon.mobile.browser.BrowserScreen
 import surf.melon.mobile.browser.PageState
+import surf.melon.mobile.browser.addressOverflow
 import surf.melon.mobile.browser.shareLink
 import surf.melon.mobile.core.AppState
 import surf.melon.mobile.core.Melon
@@ -81,9 +89,13 @@ import surf.melon.mobile.drawer.SpaceInk
 import surf.melon.mobile.drawer.SyncedTabMenu
 import surf.melon.mobile.notes.NotesScreen
 import surf.melon.mobile.tools.ToolScreen
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.LocalBackdrop
 import surf.melon.mobile.ui.StateView
 import surf.melon.mobile.ui.accentColor
+import surf.melon.mobile.ui.backdropSource
 import surf.melon.mobile.ui.ink
+import surf.melon.mobile.ui.rememberBackdrop
 
 private val Card = RoundedCornerShape(14.dp)
 
@@ -98,21 +110,35 @@ internal fun PadContent(app: AppState, theme: ThemeState, modifier: Modifier) {
     // The focused pane's share of the width when split.
     var fraction by remember { mutableFloatStateOf(0.5f) }
 
+    val toolbar = rememberBackdrop()
+    val panes = rememberBackdrop()
     Box(modifier) {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().backdropSource(toolbar)) {
             PadToolbar(app, theme, options = { options = !options })
             Box(
                 Modifier.weight(1f).fillMaxWidth().padding(end = Gap, bottom = Gap)
                     .consumeWindowInsets(PaddingValues(end = Gap, bottom = Gap)),
             ) {
-                if (app.padSplitOn) SplitPanes(app, theme, fraction) { fraction = it }
-                else Pane(app, theme, app.route, focused = true, Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().backdropSource(panes)) {
+                    if (app.padSplitOn) SplitPanes(app, theme, fraction) { fraction = it }
+                    else Pane(app, theme, app.route, focused = true, Modifier.fillMaxSize())
+                }
                 // With a page in view the address field is a panel over the panes; with none it is that pane's own screen.
-                if (app.padCommandBar && app.route != null) AddressEntry(app)
+                val panel = app.padCommandBar && app.route != null
+                CompositionLocalProvider(LocalBackdrop provides panes) {
+                    androidx.compose.animation.AnimatedVisibility(panel, enter = fadeIn(tween(160)), exit = fadeOut(tween(160))) {
+                        AddressEntry(app, panel, Modifier.animateEnterExit(scaleIn(spring(dampingRatio = 0.86f, stiffness = 400f), 0.96f), scaleOut(tween(160), 0.97f)))
+                    }
+                }
                 BackHandler(enabled = app.padCommandBar) { Melon.send("address.cancel") }
             }
         }
-        if (options) PageOptionsPopover(app) { options = false }
+        CompositionLocalProvider(LocalBackdrop provides toolbar) {
+            AnimatedVisibility(
+                options, enter = fadeIn(tween(140)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 500f), 0.7f, TransformOrigin(0.94f, 0.05f)),
+                exit = fadeOut(tween(140)) + scaleOut(tween(160), 0.8f, TransformOrigin(0.94f, 0.05f)),
+            ) { Box(Modifier.fillMaxSize()) { PageOptionsPopover(app) { options = false } } }
+        }
     }
 }
 

@@ -85,6 +85,8 @@ class TerminalView(context: Context, private val tabId: String) : View(context) 
         isFocusable = true
         isFocusableInTouchMode = true
         setWillNotDraw(false)
+        // It holds the focus all the time; the system would grey it as soon as a hardware key is pressed.
+        defaultFocusHighlightEnabled = false
         contentDescription = "Terminal"
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }

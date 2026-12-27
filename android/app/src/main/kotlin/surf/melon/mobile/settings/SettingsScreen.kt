@@ -31,15 +31,12 @@ import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.UnfoldMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +55,9 @@ import surf.melon.mobile.BuildConfig
 import surf.melon.mobile.app.closeSheet
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.AlertButton
+import surf.melon.mobile.ui.AlertDialog
+import surf.melon.mobile.ui.DropdownMenu
 
 @Composable
 internal fun SettingsRoot() {
@@ -129,8 +129,8 @@ internal fun ConfirmDialog(title: String, message: String, action: String, dismi
         onDismissRequest = dismiss,
         title = { Text(title) },
         text = { Text(message) },
-        confirmButton = { TextButton({ dismiss(); confirm() }) { Text(action, color = destructive) } },
-        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+        confirmButton = { AlertButton({ dismiss(); confirm() }) { Text(action, color = destructive) } },
+        dismissButton = { AlertButton(dismiss) { Text("Cancel") } },
     )
 }
 
