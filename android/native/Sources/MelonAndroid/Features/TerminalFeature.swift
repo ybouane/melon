@@ -12,7 +12,9 @@ final class TerminalTab: TerminalDisplay {
     @ObservationIgnored private(set) var keyboard: TerminalKeyboardModel!
     @ObservationIgnored var refs = 1
     @ObservationIgnored private let computer: String
-    var keyboardMode = UserDefaults.standard.string(forKey: TerminalMetrics.keyboardModeKey) ?? "system" {
+    /// The terminal keyboard until the letters are chosen: Android shows none of its own while a hardware keyboard is
+    /// attached, and its keys have no Esc, Tab, Ctrl or arrows.
+    var keyboardMode = UserDefaults.standard.string(forKey: TerminalMetrics.keyboardModeKey) ?? "terminal" {
         didSet { UserDefaults.standard.set(keyboardMode, forKey: TerminalMetrics.keyboardModeKey); DefaultsStore.save() }
     }
     var capsAction = UserDefaults.standard.string(forKey: TerminalKeyboardModel.capsActionKey) ?? "caps" {

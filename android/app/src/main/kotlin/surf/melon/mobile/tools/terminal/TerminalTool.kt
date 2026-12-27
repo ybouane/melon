@@ -31,7 +31,6 @@ import androidx.compose.material.icons.outlined.KeyboardCommandKey
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +69,8 @@ import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
 import surf.melon.mobile.tools.ToolScaffold
 import surf.melon.mobile.tools.ToolState
+import surf.melon.mobile.ui.DropdownMenu
+import surf.melon.mobile.ui.GlassSurface
 import surf.melon.mobile.ui.StateView
 
 @Serializable
@@ -194,7 +195,7 @@ private fun KeyboardButton(shown: Boolean, state: TerminalState?, toggle: () -> 
     var menu by remember { mutableStateOf(false) }
     Box {
         Box(
-            Modifier.padding(horizontal = 4.dp).size(44.dp).clip(CircleShape)
+            Modifier.size(44.dp).clip(CircleShape)
                 .combinedClickable(onLongClickLabel = "Choose the letters or the terminal keyboard", onLongClick = { menu = true }, onClick = toggle)
                 .semantics { contentDescription = if (shown) "Hide keyboard" else "Show keyboard" },
             contentAlignment = Alignment.Center,
@@ -257,9 +258,8 @@ private fun Overlay(state: TerminalState, fit: () -> Unit, reattach: () -> Unit)
 
 @Composable
 private fun Capsule(modifier: Modifier, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    Surface(modifier.clip(CircleShape).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).height(34.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { content() }
+    GlassSurface(modifier) {
+        Row(Modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 14.dp, vertical = 6.dp).height(34.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) { content() }
     }
 }
 
