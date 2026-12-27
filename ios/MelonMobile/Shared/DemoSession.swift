@@ -57,6 +57,10 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
             return DemoFiles.resolve(params["path"]?.string ?? ".")
         case "search.find":
             return DemoFiles.find(params["query"]?.string ?? "")
+        case "search.grep":
+            return DemoFiles.grep(params["query"]?.string ?? "")
+        case "search.types":
+            return DemoFiles.types()
         case "search.files":
             return .array(DemoFiles.allPaths.map { .string($0) })
         case "fs.uploadChunk":

@@ -3,7 +3,11 @@ import SwiftUI
 import MelonKit
 
 /// A file pushed over the folder it is listed in.
-struct FsFile: Hashable { var path: String }
+struct FsFile: Hashable {
+    var path: String
+    /// The line to show, from a search inside files.
+    var line: Int?
+}
 
 /// The Space's files, one folder at a time (fs.tree loads lazily per folder). The up arrow goes to the folder above,
 /// past the Space's own too, like Files on a computer.
@@ -22,8 +26,8 @@ struct FilesToolView: View {
                 .transition(.asymmetric(insertion: .move(edge: goingUp ? .leading : .trailing),
                                         removal: .move(edge: goingUp ? .trailing : .leading)).combined(with: .opacity))
         }
-        .navigationDestination(for: FsFile.self) { file in FileEditorView(ctx: ctx, path: file.path).spacesButtonBesideBack() }
-        .navigationDestination(item: $opened) { file in FileEditorView(ctx: ctx, path: file.path).spacesButtonBesideBack() }
+        .navigationDestination(for: FsFile.self) { file in FileEditorView(ctx: ctx, path: file.path, line: file.line).spacesButtonBesideBack() }
+        .navigationDestination(item: $opened) { file in FileEditorView(ctx: ctx, path: file.path, line: file.line).spacesButtonBesideBack() }
         .onAppear {
             guard !started else { return }
             started = true
@@ -46,6 +50,8 @@ private struct FolderView: View {
     let show: (String, Bool) -> Void
     let open: (FsFile) -> Void
     @State private var model: FolderModel
+    @State private var contents: ContentSearchModel
+    @State private var scope = SearchScope.names
     @State private var typingPath = false
     @State private var path = ""
     @State private var importing = false
@@ -61,7 +67,12 @@ private struct FolderView: View {
         self.show = show
         self.open = open
         _model = State(initialValue: FolderModel(ctx: ctx, dir: dir))
+        _contents = State(initialValue: ContentSearchModel(ctx: ctx, dir: dir))
     }
+
+    private enum SearchScope { case names, contents }
+    private var inFiles: Bool { scope == .contents && model.searching }
+    private var findingNames: Bool { scope == .names && model.searching }
 
     private var actions: FileActions { model.actions }
     /// The root folder is named after the tab, which the computer can rename while `model` keeps the tab it started with.
@@ -75,7 +86,8 @@ private struct FolderView: View {
                     Button("Try Again", systemImage: "arrow.clockwise") { Task { await model.load() } }
                 }
             }
-            if model.searching, let found = model.found, !found.hits.isEmpty {
+            if inFiles { ContentSearchSections(model: contents) }
+            if findingNames, let found = model.found, !found.hits.isEmpty {
                 Section {
                     ForEach(found.hits, id: \.path) { hit in result(hit) }
                 } header: {
@@ -116,15 +128,23 @@ private struct FolderView: View {
             }
         }
         .overlay {
-            if model.searching { searchOverlay }
+            if inFiles { EmptyView() }
+            else if model.searching { searchOverlay }
             else if model.entries == nil, model.error == nil { ProgressView() }
             else if !model.keepsListing, let error = model.error { StateView(symbol: "folder.badge.questionmark", title: "Can't Open Folder", message: error, actionTitle: "Try Again") { Task { await model.load() } } }
             else if model.listed.isEmpty, model.error == nil { ContentUnavailableView("Empty Folder", systemImage: "folder") }
         }
         .searchable(text: $model.query, prompt: "Search \(title)")
+        .searchScopes($scope) {
+            Text("Names").tag(SearchScope.names)
+            Text("In Files").tag(SearchScope.contents)
+        }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .task(id: "\(model.searchRun) \(model.query)") { await model.search() }
+        .task(id: "\(scope == .names) \(model.searchRun) \(model.query)") { if scope == .names { await model.search() } }
+        .task(id: ContentSearchModel.Request(query: scope == .contents ? model.query : "", options: contents.options)) {
+            if scope == .contents { await contents.search(model.query) }
+        }
         .onDisappear { model.stopSearch() }
         .refreshable { Haptics.tap(); await model.load() }
         .navigationTitle(title)

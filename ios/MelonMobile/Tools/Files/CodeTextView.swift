@@ -11,6 +11,10 @@ final class CodeEditorController {
     /// Highlighting is ready (the background lex finished).
     var isHighlighted = false
     var lineCount = 0
+    /// The line to scroll to once the file is in.
+    fileprivate var pendingLine: Int?
+
+    init(line: Int? = nil) { pendingLine = line }
 
     /// The text as it is now (the view keeps it; SwiftUI never holds a copy of a big file per keystroke).
     var text: String { textView?.text ?? "" }
@@ -372,8 +376,52 @@ final class CodeHighlighter: NSObject, UITextViewDelegate, NSTextStorageDelegate
             self.controller.lineCount = self.document.lineCount
             self.controller.isHighlighted = true
             self.textView?.maxColumns = snap.maxLineLength
+            if let line = self.controller.pendingLine {
+                self.controller.pendingLine = nil
+                Task { [weak self] in
+                    // A file just pushed may not be on screen yet, and a view without a size can't be scrolled.
+                    for _ in 0..<40 where self?.textView?.window == nil || self?.textView?.bounds.height == 0 {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard self?.contentID == id else { return }
+                    await self?.reveal(line: line)
+                }
+            }
             self.colorVisible()
         }
+    }
+
+    /// Scroll a line to the upper third of the screen and mark it for a moment.
+    private func reveal(line: Int) async {
+        guard let tv = textView else { return }
+        let text = tv.textStorage.mutableString
+        var range = text.lineRange(for: NSRange(location: 0, length: 0))
+        var n = 1
+        while n < line, NSMaxRange(range) < text.length {
+            range = text.lineRange(for: NSRange(location: NSMaxRange(range), length: 0))
+            n += 1
+        }
+        tv.textStorage.addAttribute(.backgroundColor, value: UIColor.systemYellow.withAlphaComponent(0.3), range: range)
+        // A UITextView puts back the position it remembers whenever its height changes, which it does while the text
+        // down to the line is first laid out: ask again until it stays.
+        for _ in 0..<8 {
+            tv.scrollRangeToVisible(range)
+            tv.layoutIfNeeded()
+            let layout = tv.layoutManager
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let y = layout.boundingRect(forGlyphRange: glyphs, in: tv.textContainer).minY + tv.textContainerInset.top - tv.bounds.height / 3
+            let top = -tv.adjustedContentInset.top
+            let bottom = max(top, tv.contentSize.height + tv.adjustedContentInset.bottom - tv.bounds.height)
+            let target = min(max(y, top), bottom)
+            tv.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            try? await Task.sleep(for: .milliseconds(120))
+            // Stayed, or the reader is scrolling: leave it.
+            if abs(tv.contentOffset.y - target) < 2 || tv.isDragging || tv.isDecelerating { break }
+        }
+        colorVisible()
+        try? await Task.sleep(for: .seconds(1.6))
+        tv.textStorage.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: tv.textStorage.length))
     }
 
     // Scrolling brings new lines into view.

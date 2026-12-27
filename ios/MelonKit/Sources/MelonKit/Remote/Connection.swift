@@ -994,7 +994,7 @@ actor ConnectionCore {
         "agents.thread", "agents.threads", "agents.events", "agents.commandOutput", "agents.platforms", "agents.detectModels",
         "agents.draft", "agents.defaults", "agents.subscribeSpace", "agents.unsubscribeSpace", "remote.endpoint",
         // Browsing files: listing, going to a folder, searching and reading parts of a file.
-        "fs.tree", "fs.resolve", "fs.readRange", "fs.readBase64", "search.find",
+        "fs.tree", "fs.resolve", "fs.readRange", "fs.readBase64", "search.find", "search.grep", "search.types",
     ]
 
     /// Call a method; also returns the stream-frame mark taken when the answer arrived. A call the link dropped under is

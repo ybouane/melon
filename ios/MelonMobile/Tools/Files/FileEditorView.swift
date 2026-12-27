@@ -10,7 +10,7 @@ struct FileEditorView: View {
     let ctx: ToolContext
     @State private var model: FileEditorModel
     @State private var media = FileEditorMedia()
-    @State private var controller = CodeEditorController()
+    @State private var controller: CodeEditorController
     @State private var editing = false
     @State private var suggestion: String?
     /// A Markdown file shows its source instead of the rendered document while being read (the preview is the default).
@@ -23,8 +23,12 @@ struct FileEditorView: View {
     @AppStorage("files.lineNumbers") private var lineNumbers = true
 
     /// `fallbacks`: other places the file may be (see `FileEditorModel.fallbacks`).
-    init(ctx: ToolContext, path: String, fallbacks: [String] = []) {
+    /// `line`: the line to show first (a search result).
+    init(ctx: ToolContext, path: String, line: Int? = nil, fallbacks: [String] = []) {
         self.ctx = ctx
+        _controller = State(initialValue: CodeEditorController(line: line))
+        // A Markdown result is a line of the source, not of the rendered document.
+        _markdownSource = State(initialValue: line != nil)
         _model = State(initialValue: FileEditorModel(ctx: ctx, path: path, fallbacks: fallbacks))
     }
 

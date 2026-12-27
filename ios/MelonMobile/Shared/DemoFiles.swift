@@ -62,6 +62,28 @@ nonisolated enum DemoFiles {
                 "scanned": .number(Double(allPaths.count)), "done": true, "truncated": false]
     }
 
+    static func grep(_ query: String) -> JSON {
+        var matches: [JSON] = []
+        var files = 0
+        for path in allPaths where !query.isEmpty {
+            let before = matches.count
+            for (i, line) in (text(path) ?? "").split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let found = (String(line) as NSString).range(of: query, options: .caseInsensitive)
+                guard found.location != NSNotFound else { continue }
+                matches.append(["path": .string(path), "line": .number(Double(i + 1)), "column": .number(Double(found.location + 1)),
+                                "text": .string(String(line)), "ranges": [[.number(Double(found.location)), .number(Double(NSMaxRange(found)))]]])
+            }
+            if matches.count > before { files += 1 }
+        }
+        return ["matches": .array(matches), "total": .number(Double(matches.count)), "files": .number(Double(files)),
+                "done": true, "truncated": false]
+    }
+
+    static func types() -> JSON {
+        let counts = Dictionary(grouping: allPaths, by: { ($0 as NSString).pathExtension }).mapValues(\.count)
+        return .array(counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ["ext": .string($0.key), "count": .number(Double($0.value))] })
+    }
+
     /// Every file, for `search.files` (a "Did you mean" for a missing one).
     static let allPaths = ["Sources/TabStrip.swift", "web/SpaceCard.tsx", "docs/notes.md", "README.md", "logo.png",
                            "package.json", "web/server/limit.ts"]
