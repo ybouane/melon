@@ -15,6 +15,7 @@ import { wirePath } from "../platform.js";
 import { remoteFiles } from "./remote-fs.js";
 import { stat } from "node:fs/promises";
 import { FileSearches, localWalker, remoteWalker } from "./file-search.js";
+import { ContentSearches, countTypes } from "./content-search.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -194,6 +195,17 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   }
 
   const searches = new FileSearches();
+  const contents = new ContentSearches();
+
+  /** The folder a search runs in, checked to exist when it is on this machine. */
+  async function folderOf(space: Space, dir: string): Promise<{ host?: string; root: string; dir: string; top: string }> {
+    const from = dir || ".";
+    const host = space.folder?.ssh;
+    if (host) return { host, root: space.folder?.path ?? "~", dir: from, top: "" };
+    const top = ctx.resolveInSpace(space, from);
+    if (!(await stat(top).catch(() => null))?.isDirectory()) throw new Error(`No such folder: ${from} (ENOENT)`);
+    return { root: "", dir: from, top };
+  }
   let unsubscribe: (() => void) | null = null;
 
   return {
@@ -225,6 +237,42 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           host ? (from === "." ? rel : `${from.replace(/\/+$/, "")}/${rel}`) : ctx.spacePath(space, join(top, rel));
         return { ...state, hits: state.hits.map((h) => ({ ...h, path: name(h.path) })) };
       },
+      "search.grep": async ({ spaceId, dir, id, from, cancel, ...q }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const key = `${space.id}:${id}`;
+        if (cancel || !q.query) {
+          contents.cancel(key);
+          return { matches: [], total: 0, files: 0, done: true, truncated: false };
+        }
+        const at = await folderOf(space, dir);
+        const state = await contents.poll(
+          key,
+          () => (at.host ? { host: at.host, root: at.root, dir: at.dir } : { rg: rgPath(ctx.config.home), cwd: at.top }),
+          {
+            query: q.query,
+            regex: !!q.regex,
+            caseSensitive: !!q.caseSensitive,
+            word: !!q.word,
+            include: q.include ?? [],
+            exclude: q.exclude ?? [],
+            ignored: !!q.ignored,
+          },
+          Math.max(0, from ?? 0),
+        );
+        // Named like the listings (fs.tree): from the Space's folder, or absolute outside it.
+        const name = (rel: string): string =>
+          at.host ? (at.dir === "." ? rel : `${at.dir.replace(/\/+$/, "")}/${rel}`) : ctx.spacePath(space, join(at.top, rel));
+        return { ...state, matches: state.matches.map((m) => ({ ...m, path: name(m.path) })) };
+      },
+      "search.types": async ({ spaceId, dir }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (!space.folder) return [];
+        const at = await folderOf(space, dir);
+        const files = at.host
+          ? await remoteFiles(at.host, at.dir === "." ? at.root : at.dir.startsWith("/") ? at.dir : `${at.root}/${at.dir}`)
+          : await rgFiles(rgPath(ctx.config.home), at.top);
+        return countTypes(files);
+      },
       "search.query": async ({ spaceId, query: q, kinds, regex, caseSensitive }) =>
         query(await ctx.requireSpace(spaceId), q, kinds, { regex: !!regex, caseSensitive: !!caseSensitive }),
       "search.files": async ({ spaceId, query: q, limit }) => {
@@ -248,6 +296,8 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     },
     dispose() {
       unsubscribe?.();
+      searches.dispose();
+      contents.dispose();
       for (const key of [...lists.keys()]) forget(key);
     },
   };

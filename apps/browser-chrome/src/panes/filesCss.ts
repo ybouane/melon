@@ -88,6 +88,11 @@ export const FILES_CSS = `
 .fx-search:focus-within{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
 .fx-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:var(--text);font:12.5px var(--font-ui)}
 .fx-search input::placeholder{color:var(--text-faint)}
+.fx-search.is-content{flex:1 1 260px}
+.fx-infiles{flex:none;height:22px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--text-faint);font:600 11px var(--font-ui);white-space:nowrap;cursor:default}
+.fx-infiles:hover{background:var(--bg-hover);color:var(--text)}
+.fx-infiles.is-on{background:var(--accent-soft);color:var(--accent-text)}
+.fx-split[hidden]{display:none}
 .fx-search-x{display:inline-flex;flex:none;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer}
 .fx-search-x:hover{background:var(--bg-hover);color:var(--text)}
 .fx-bar .mln-segmented{flex:none;padding:2px}

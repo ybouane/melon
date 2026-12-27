@@ -32,7 +32,7 @@ export interface AppHostDevice {
 export const heldToThisComputer = (ctx: CoreContext, device: AppHostDevice): boolean => !!ctx.desktopApp && device.basis !== "ssh";
 
 /** The file explorer's calls: what `FILES_ANYWHERE` devices are not held to the Space's folder for. */
-const FILE_CALL = /^(fs\.|search\.find$)/;
+const FILE_CALL = /^(fs\.|search\.(find|grep|types)$)/;
 
 export async function authorizeAppHostCall(ctx: CoreContext, method: string, params: unknown, scopes: readonly Scope[]): Promise<void> {
   const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;

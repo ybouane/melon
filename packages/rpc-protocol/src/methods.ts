@@ -461,6 +461,37 @@ export interface RpcMethods {
       error?: string;
     };
   };
+  /**
+   * The file explorer's search inside files below `dir`, while it is still running. `id` is the caller's own name for
+   * one query with its options: ask again with it and `from` (the matches already received) until `done`, and send
+   * `cancel` when it is no longer wanted. `include`/`exclude` are extensions (".ts"), names, folders or globs.
+   */
+  "search.grep": {
+    params: {
+      spaceId: SpaceId;
+      dir: string;
+      id: string;
+      query: string;
+      regex?: boolean;
+      caseSensitive?: boolean;
+      word?: boolean;
+      include?: string[];
+      exclude?: string[];
+      ignored?: boolean;
+      from?: number;
+      cancel?: boolean;
+    };
+    result: {
+      matches: { path: string; line: number; column: number; text: string; ranges: [number, number][] }[];
+      total: number;
+      files: number;
+      done: boolean;
+      truncated: boolean;
+      error?: string;
+    };
+  };
+  /** The extensions of the files below `dir`, the commonest first. */
+  "search.types": { params: { spaceId: SpaceId; dir: string }; result: { ext: string; count: number }[] };
   "search.reindex": { params: { spaceId: SpaceId }; result: void };
 
   // ── notes ────────────────────────────────────────────────────────────────────

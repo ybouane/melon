@@ -86,6 +86,7 @@ import {
 } from "./filesModel.js";
 import { Banner, ConfirmSheet, PathBar, PopItem, Popover, PromptSheet, RenameInput, Thumb } from "./filesUi.js";
 import { copyImageBlob, PreviewModal, QuickLook } from "./filesQuickLook.js";
+import { CONTENT_CSS, ContentSearch, type ContentSearchHandle } from "./filesContent.js";
 import { classifyByExt } from "./filePreview.js";
 import { fileStore } from "./fileStore.js";
 
@@ -328,12 +329,16 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [qlReload, setQlReload] = useState(0);
 
   // ── Search ──
-  const [query, setQuery] = useState("");
+  // Names, or the text inside files. Both stay in the tab's URL: Back from the Editor finds the search again.
+  const [inFiles, setInFiles] = useState(() => urlParam("in") === "files");
+  const [query, setQuery] = useState(() => urlParam("find") ?? "");
+  const contentRef = useRef<ContentSearchHandle>(null);
+  useEffect(() => keepInUrl({ in: inFiles ? "files" : null, find: query || null }), [inFiles, query]);
   const [found, setFound] = useState<Found | null>(null); // fills in while the search still runs
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchRun, setSearchRun] = useState(0); // bumped to walk the folder afresh (something was renamed or deleted)
   const searchId = useRef("");
-  const searching = query.trim().length > 0;
+  const searching = !inFiles && query.trim().length > 0;
   const [goingTo, setGoingTo] = useState(false); // the path bar is a field for a typed destination
 
   // ── Editing and transient state ──
@@ -641,7 +646,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   }, [searching, spaceId, dir, client, searchRun]);
   useEffect(() => {
     const q = query.trim();
-    if (!q || !spaceId) {
+    if (!q || !spaceId || inFiles) {
       setFound(null);
       setSearchBusy(false);
       return;
@@ -666,7 +671,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       alive = false;
       clearTimeout(t);
     };
-  }, [query, spaceId, dir, client, searchRun]);
+  }, [query, spaceId, dir, client, searchRun, inFiles]);
   // A new query starts from no selection; results arriving keep what's selected.
   useEffect(() => {
     if (!query.trim()) return;
@@ -1560,8 +1565,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     if (ev.shiftKey && ev.key.toLowerCase() === "g") {
       ev.preventDefault();
       setGoingTo(true);
-    } else if (ev.key === "f") {
+    } else if (ev.key.toLowerCase() === "f") {
+      // ⌘F searches names, ⇧⌘F inside files.
       ev.preventDefault();
+      setInFiles(ev.shiftKey);
       searchRef.current?.focus();
       searchRef.current?.select();
     } else if (ev.key === "[") {
@@ -1983,7 +1990,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         }
       }}
     >
-      <style>{FILES_UI_CSS + FILES_CSS + PREVIEW_CSS}</style>
+      <style>{FILES_UI_CSS + FILES_CSS + PREVIEW_CSS + CONTENT_CSS}</style>
 
       <div className="mln-bar fx-bar">
         <span className="fx-nav">
@@ -2016,18 +2023,21 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             onMenu={(c, ev) => void showCrumbMenu(c.path, ev.clientX, ev.clientY)}
           />
         )}
-        <label className="fx-search">
+        <label className={`fx-search ${inFiles ? "is-content" : ""}`}>
           {searchBusy ? <span className="fx-spin" /> : <Ico name="search" size={15} />}
           <input
             ref={searchRef}
             value={query}
-            placeholder={`Search ${crumbs[crumbs.length - 1]?.label ?? "files"}`}
+            placeholder={inFiles ? "Search inside files" : `Search ${crumbs[crumbs.length - 1]?.label ?? "files"}`}
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
+                if (inFiles && !query) setInFiles(false);
                 setQuery("");
-                focusBody();
+                if (!inFiles) focusBody();
+              } else if (inFiles) {
+                if (contentRef.current?.key(e)) e.preventDefault();
               } else if (e.key === "ArrowDown") {
                 e.preventDefault();
                 focusBody();
@@ -2056,6 +2066,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               <Ico name="close" size={13} />
             </button>
           )}
+          <button
+            className={`fx-infiles ${inFiles ? "is-on" : ""}`}
+            title="Search inside files (⇧⌘F)"
+            aria-pressed={inFiles}
+            onClick={(e) => {
+              e.preventDefault();
+              setInFiles((v) => !v);
+              searchRef.current?.focus();
+            }}
+          >
+            In files
+          </button>
         </label>
         <div className="mln-segmented" role="group" aria-label="View">
           <button
@@ -2222,7 +2244,18 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         </Banner>
       )}
 
-      <div className="fx-split">
+      {inFiles && spaceId && (
+        <ContentSearch
+          ref={contentRef}
+          spaceId={spaceId}
+          dir={dir}
+          folderName={crumbs[crumbs.length - 1]?.label ?? "this folder"}
+          query={query}
+          onOpen={(path, line, ev) => openToolPage(toolURL("editor", { spaceId, path, line }), ev)}
+        />
+      )}
+      {/* Kept while searching inside files: the folder's selection, open folders and scroll stay as they were. */}
+      <div className="fx-split" hidden={inFiles}>
         <div className="fx-main" {...dropHandlers(dir)}>
           <div
             ref={bodyRef}
@@ -2256,6 +2289,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
                     </div>
                     <div className="mln-empty__title">{found.error ? "Couldn't search" : `Nothing matches “${found.query}”`}</div>
                     <div className="mln-empty__hint">{found.error ?? "Check the spelling, or search for part of the name."}</div>
+                    <button className="mln-btn mln-btn--primary" onClick={() => setInFiles(true)}>
+                      Search inside files
+                    </button>
                     <button className="mln-btn" onClick={() => setQuery("")}>
                       Clear search
                     </button>

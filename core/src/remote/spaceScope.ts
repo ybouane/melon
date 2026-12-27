@@ -154,7 +154,7 @@ function pathsOf(method: string, params: any): unknown[] {
     return [repo, ...inner.map((p) => (typeof p === "string" && !p.startsWith("/") ? posix.join(repo, p) : p))];
   }
   if (method === "git.repoOf") return [params.path];
-  if (method === "search.find") return [params.dir];
+  if (method === "search.find" || method === "search.grep" || method === "search.types") return [params.dir];
   if (method.startsWith("fs.")) {
     if (params.paths !== undefined && !Array.isArray(params.paths)) return [42];
     return [params.path, params.dir, params.from, params.to, ...(params.paths ?? [])];
