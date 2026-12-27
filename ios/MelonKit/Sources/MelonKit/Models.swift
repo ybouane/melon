@@ -257,10 +257,14 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
 
     public var shownTitle: String {
         if let c = customTitle, !c.isEmpty { return c }
-        if !title.isEmpty { return title }
+        // A mini app that hadn't named itself yet was saved under its address: it goes by its own name, as on the Mac.
+        if !title.isEmpty, !(toolKind != nil && title.lowercased().hasPrefix("melon://")) { return title }
         switch content {
         case .web(let url): return URL(string: url)?.host() ?? url
-        case .tool(let kind, _, _, let path): return path.map { ($0 as NSString).lastPathComponent } ?? kind.title
+        case .tool(let kind, _, _, let path):
+            if let path { return (path as NSString).lastPathComponent }
+            if kind == .files, let dir = toolParam("dir"), dir != "." { return (dir as NSString).lastPathComponent }
+            return kind.title
         }
     }
 

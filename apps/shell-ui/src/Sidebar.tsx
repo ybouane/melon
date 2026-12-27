@@ -16,6 +16,7 @@ import { Toolbar } from "./Toolbar.js";
 import { RemotePill } from "./RemotePill.js";
 import type { SpaceConnection } from "./remoteStatus.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
+import { titleOf } from "./menus/commands.js";
 import { imageIconURL } from "./spaceIcons.js";
 import "./sidebar-looks.css";
 import "./sidebar.css";
@@ -107,7 +108,7 @@ export function AddressText({ url }: { url: string }) {
 }
 
 /** A tool's address is never shown; a tab named in the sidebar shows its name. */
-const label = (tab: Tab) => tab.name || tab.title || (isStartURL(tab.url) ? "New Tab" : (toolFor(tab.url)?.name ?? tab.url));
+const label = (tab: Tab) => (!tab.name && !tab.title && isStartURL(tab.url) ? "New Tab" : titleOf(tab));
 
 /** What a tab shows when the pointer rests on it: its name, and where it is. */
 const hover = (tab: Tab) => (isToolURL(tab.url) || isStartURL(tab.url) ? label(tab) : `${label(tab)}\n${tab.url}`);

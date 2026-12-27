@@ -189,6 +189,12 @@ export function NotesPane(props: IDockviewPanelProps): ReactNode {
     }
   }, [nodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The tab is named after the note it shows, as an Editor tab is after its file.
+  const openTitle = openNode ? titleOf(openNode) : "Notes";
+  useEffect(() => {
+    document.title = openTitle;
+  }, [openTitle]);
+
   // The open note was deleted (here or elsewhere): close it.
   useEffect(() => {
     if (nodes && openId && !byId.has(openId)) setOpenId(null);

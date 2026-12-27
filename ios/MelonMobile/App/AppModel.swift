@@ -458,6 +458,8 @@ final class AppModel {
     func shownTitle(_ tab: SyncedTab) -> String {
         if let c = tab.customTitle, !c.isEmpty { return c }
         if case .tool(.agents, _, let runId?, _) = tab.content, let t = agentActivity.title(forThread: runId) { return t }
+        // A notes tab is named after the note it is on (an older computer saved it as "Notes").
+        if tab.toolKind == .notes, let id = tab.toolParam("note"), let note = notes.node(id: id) { return note.shownTitle }
         return tab.shownTitle
     }
 

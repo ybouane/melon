@@ -362,4 +362,6 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
 }
 
 /** A tool tab's name, else the page's title, else its address (the History menu and tab rows). */
-export const titleOf = (tab: Tab) => tab.name || tab.title || toolFor(tab.url)?.name || tab.url;
+/** (A mini app that hadn't named itself yet was saved under its address: it goes by its own name, as on the Mac.) */
+export const titleOf = (tab: Tab) =>
+  tab.name || (/^melon:\/\//i.test(tab.title ?? "") ? "" : tab.title) || toolFor(tab.url)?.name || tab.title || tab.url;
