@@ -7,7 +7,13 @@ The Android phone and tablet app (`android/`), on par with the iPhone and iPad a
 
 - **Full parity** with iPhone and iPad. iOS is the reference for behaviour and wording.
 - **Android System WebView** as the engine: no extensions, as on iPhone. No Chromium build of our own.
-- **Shared Swift client logic, native Android UI** (Jetpack Compose, Material 3; no imitation Liquid Glass).
+- **Shared Swift client logic, Android UI in Jetpack Compose** that looks like the iPhone's: `ui/Glass.kt` (panes over a
+  blurred picture of what is behind them) and `ui/Surfaces.kt` (menus, alerts, sheets, bars and fields; import these, not
+  Material's). Android 11 and older, and phones with window blurs switched off, get near-solid panes instead.
+- **Every `WebView` is drawn once into a hardware layer** (`WebView.drawnOnce()`): drawn again at a glass pane's size,
+  Chromium cuts its tile memory and pages go blank.
+- **The terminal opens with Melon's own keyboard**; its keyboard key, or holding the keyboard button, gives the phone's.
+- **The note editor carries fallbacks for old System WebViews** (`OLDER_WEBVIEWS`); without them notes open blank there.
 
 ## How it is put together
 
