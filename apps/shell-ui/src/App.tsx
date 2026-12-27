@@ -136,7 +136,7 @@ function MenuFace() {
 }
 
 export function App({ host }: { host: Host }) {
-  const { spaces: coreSpaces, create, update, remove, reload } = useSpaces(host);
+  const { spaces: coreSpaces, looks, create, update, remove, reload } = useSpaces(host);
   // A private window has one Space of its own, off the record (windowRole.ts).
   const spaces = useMemo(() => (IS_PRIVATE ? [PRIVATE_SPACE] : coreSpaces), [coreSpaces]);
   // The quit notice, lifted over the pages while Ctrl+Shift+Q is held (set from the menus below).
@@ -304,6 +304,8 @@ export function App({ host }: { host: Host }) {
 
   const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
+  // What the window is painted with: the Space, or before the Core has answered its theme as last seen (no default flash).
+  const painted = space ?? (coreSpaces.length ? undefined : looks.find((l) => l.id === tabs.space));
   /** The profile whose history the start page's tiles come from. */
   const startProfile = space?.profileId ?? space?.id ?? "";
   // The edited Space wears the icon being chosen, in the sidebar's title and switcher; Cancel puts the saved one back.
@@ -323,7 +325,7 @@ export function App({ host }: { host: Host }) {
           : true)) ||
     !!windowState?.fullscreen;
   const background = effectiveBackground(
-    parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
+    parseBackground(preview ? preview.background : painted?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
   );
   // The blurred wallpaper counts once there is one to show (none: a plain colour background, a desktop not known).
@@ -341,7 +343,7 @@ export function App({ host }: { host: Host }) {
         : windowState?.platform === "windows" && settings.material === "acrylic"
           ? "acrylic"
           : undefined;
-  const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background, backdrop);
+  const surface = surfaceFor(preview ? preview.accent : painted?.accent, preview ? preview.accent2 : painted?.accent2, background, backdrop);
   // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
   useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
   // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
@@ -475,7 +477,7 @@ const PAGE_RADIUS = settings.pageCorners;
     const right = top ? Math.min(p.x + p.width, window.innerWidth - WINDOW_BUTTONS) : p.x + p.width;
     return right - left - 16 < 322;
   };
-  const pageBackdrop = `#${pageBackdropColor(accentRGB(preview ? preview.accent : space?.accent), background.tone === "light")
+  const pageBackdrop = `#${pageBackdropColor(accentRGB(preview ? preview.accent : painted?.accent), background.tone === "light")
     .map((c) => Math.round(c * 255).toString(16).padStart(2, "0"))
     .join("")}`;
   const frames = JSON.stringify(
@@ -901,7 +903,7 @@ const PAGE_RADIUS = settings.pageCorners;
       className={`shell${downloads.length ? " dl" : ""}${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${railOnly ? " rail-only" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
-          "--accent": preview ? hexColor(preview.accent) : accentOf(space),
+          "--accent": preview ? hexColor(preview.accent) : accentOf(painted),
           "--surface": surface.fill,
           "--grain": surface.grain,
           "--wallpaper-saturate": surface.saturate,
@@ -917,9 +919,9 @@ const PAGE_RADIUS = settings.pageCorners;
                   PAGE_RADIUS,
                 ) : "none",
           // The command bar's selected row: a readable version of the Space's hue (Theme.selectionFill).
-          "--selection": css(meshPalette(preview ? preview.accent : space?.accent, null, false).primary),
-          "--surface-solid": css(frameColor(accentRGB(preview ? preview.accent : space?.accent), background.tone === "light")),
-          "--panel-tint": css(panelTint(accentRGB(preview ? preview.accent : space?.accent), surface.dark)),
+          "--selection": css(meshPalette(preview ? preview.accent : painted?.accent, null, false).primary),
+          "--surface-solid": css(frameColor(accentRGB(preview ? preview.accent : painted?.accent), background.tone === "light")),
+          "--panel-tint": css(panelTint(accentRGB(preview ? preview.accent : painted?.accent), surface.dark)),
         } as React.CSSProperties
       }
     >

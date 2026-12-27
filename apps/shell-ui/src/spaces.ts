@@ -99,15 +99,35 @@ export function isLight(hex: string): boolean {
 /** A color as CSS wants it: macOS stores Space colors without the "#". */
 export const hexColor = (hex: string) => (/^[0-9a-f]{3,8}$/i.test(hex) ? `#${hex}` : hex);
 
-export const accentOf = (space: Space | undefined) => (space?.accent ? hexColor(space.accent) : COLOR);
+export const accentOf = (space: Pick<Space, "accent"> | undefined) => (space?.accent ? hexColor(space.accent) : COLOR);
 
 const FIRST_KEY = "melon.shell.firstSpace";
 /** The Space this computer made on its first run (not sent to an account that has its own while it is still empty). */
 export const firstSpace = () => localStorage.getItem(FIRST_KEY) ?? undefined;
 
+/** A Space's theme, as last seen: what the window is drawn with until the Core has answered. */
+export type SpaceLook = Pick<Space, "id" | "accent" | "accent2" | "background">;
+const LOOKS_KEY = "melon.shell.spaceLooks";
+
+export function savedLooks(): SpaceLook[] {
+  try {
+    const looks = JSON.parse(localStorage.getItem(LOOKS_KEY) ?? "[]") as unknown;
+    return Array.isArray(looks) ? looks.filter((l): l is SpaceLook => typeof (l as SpaceLook | null)?.id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const saveLooks = (spaces: readonly Space[]) =>
+  localStorage.setItem(LOOKS_KEY, JSON.stringify(spaces.map(({ id, accent, accent2, background }): SpaceLook => ({ id, accent, accent2, background }))));
+
 /** The Spaces, which live in the Core. Empty until it has answered; a first run gets one. */
 export function useSpaces(host: Host) {
   const [spaces, setSpaces] = useState<readonly Space[]>([]);
+  const [looks] = useState(savedLooks);
+  useEffect(() => {
+    if (spaces.length) saveLooks(spaces);
+  }, [spaces]);
 
   useEffect(() => {
     let gone = false;
@@ -186,5 +206,5 @@ export function useSpaces(host: Host) {
     [host],
   );
 
-  return { spaces, create, update, remove, reload };
+  return { spaces, looks, create, update, remove, reload };
 }
