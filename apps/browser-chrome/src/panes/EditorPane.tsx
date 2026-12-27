@@ -569,6 +569,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
       automaticLayout: true,
       scrollBeyondLastLine: false,
       fixedOverflowWidgets: true,
+      // Monaco's shadow-root menu sits outside the editor, where the --vscode-* colors are
+      // undefined: it came out with no background, border or shadow.
+      useShadowDOM: false,
       smoothScrolling: true,
       cursorSmoothCaretAnimation: "on",
       cursorBlinking: "smooth",

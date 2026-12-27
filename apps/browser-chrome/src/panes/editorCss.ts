@@ -66,6 +66,7 @@ button.ed-stat:focus-visible{outline:none;box-shadow:inset 0 0 0 1.5px var(--acc
 .ed-root .monaco-editor .suggest-widget,.ed-root .monaco-hover{border-radius:9px;overflow:hidden}
 .ed-root .monaco-editor .find-widget{border-radius:0 0 9px 9px;box-shadow:var(--shadow-md)}
 .ed-root .monaco-editor .scrollbar .slider{border-radius:6px}
+.ed-root .context-view .monaco-scrollable-element{--vscode-cornerRadius-large:9px;--vscode-shadow-lg:var(--shadow-md)}
 
 .ed-suggest{display:flex;flex-direction:column;gap:2px;width:min(440px,90%);margin:4px 0 6px;text-align:left}
 .ed-suggest__title{font-size:11.5px;font-weight:600;color:var(--text-muted);padding:0 8px 4px}
