@@ -127,7 +127,9 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
         const id = crypto.randomUUID();
         if (last.session) sessions.current[id] = last.session;
         keepSessions();
-        return reduce(state, { type: "open", id, url: last.url, space: last.space });
+        // A tab of a Space deleted since comes back in this one (macOS reopens in the current Space).
+        const gone = Object.keys(profiles.current).length > 0 && !(last.space in profiles.current);
+        return reduce(state, { type: "open", id, url: last.url, space: gone ? state.space : last.space });
       }
       if (action.type === "close") {
         const tab = state.tabs.find((t) => t.id === action.id);

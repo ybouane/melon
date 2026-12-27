@@ -79,6 +79,26 @@ final class EverywhereFavoritesTests: XCTestCase {
         XCTAssertFalse(b.tabs.contains { $0.everywhere || $0.mirrorOf == fav })
     }
 
+    func testDeletingASpaceClosesItsTabs() {
+        let (b, fav) = browser()
+        let own = UUID(), kept = UUID()
+        b.insertSyncedTab(id: own, url: "https://a.example.com/", title: "A", spaceId: "A", pinned: true, folderId: nil)
+        b.insertSyncedTab(id: kept, url: "https://b.example.com/", title: "B", spaceId: "B", pinned: false, folderId: nil)
+        b.currentSpaceId = "B"
+        b.releaseSpace("A")
+        XCTAssertFalse(b.tabs.contains { $0.spaceId == "A" })
+        XCTAssertNil(b.info(own))
+        XCTAssertNotNil(b.info(kept))
+        XCTAssertNotNil(b.info(fav))
+        XCTAssertEqual(b.orphanSpaces(stored: ["B", "C"]), [])
+    }
+
+    func testTabsOfASpaceNoLongerStoredAreOrphans() {
+        let (b, _) = browser()
+        XCTAssertTrue(b.orphanSpaces(stored: ["B", "C"]).contains("A"))
+        XCTAssertEqual(b.orphanSpaces(stored: []), [])
+    }
+
     func testDeletingItsSpaceKeepsIt() {
         let (b, fav) = browser()
         b.releaseSpace("A")

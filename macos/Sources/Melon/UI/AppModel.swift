@@ -7,7 +7,9 @@ import SwiftUI
 @MainActor enum SpaceProfiles { static var map: [String: String] = [:]
     static let changed = Notification.Name("melonSpaceProfilesChanged")
     /// A Space (its id, the object) is being deleted: favorites of every Space move out of it.
-    static let deleted = Notification.Name("melonSpaceDeleted") }
+    static let deleted = Notification.Name("melonSpaceDeleted")
+    /// Every Space stored on this Mac, once per launch: tabs of any other are leftovers of a deleted one.
+    static let stored = Notification.Name("melonSpacesStored") }
 
 /// A running/known agent run surfaced in the Activity panel (§13.1).
 struct AgentRunInfo: Identifiable, Equatable {
@@ -134,6 +136,7 @@ final class AppModel: ObservableObject {
             let raw = try await client.callRaw("spaces.list")
             let list = (try JSONDecoder().decode([FailableDecodable<Space>].self, from: raw)).compactMap(\.value)
             apply(list)
+            await dropLeftoverTabs()
             if let data = try? JSONEncoder().encode(list) { AppDefaults.store.set(data, forKey: Self.spacesCacheKey) }
             // A Space chosen before the Core was up (the one from the cache) couldn't be brought online then.
             if connectWhenUp, let id = activeSpaceId { connectWhenUp = false; connectIfRemote(id) }
@@ -144,6 +147,15 @@ final class AppModel: ObservableObject {
         if let data = await client.tryRaw("activity.snapshot"),
            let snap = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { applySnapshot(snap) }
         checkRemoteConnections()
+    }
+
+    private var droppedLeftovers = false
+    /// Older versions kept a deleted Space's tabs in the session. The ids are the stored folders, not `spaces`: a
+    /// Space whose record can't be read is still there and keeps its tabs.
+    private func dropLeftoverTabs() async {
+        guard !droppedLeftovers, let ids = await client.tryCall("spaces.storedIds", as: [String].self) else { return }
+        droppedLeftovers = true
+        NotificationCenter.default.post(name: SpaceProfiles.stored, object: Set(ids))
     }
 
     private func apply(_ list: [Space]) {

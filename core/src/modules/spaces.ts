@@ -11,6 +11,7 @@ export const spacesModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
   name: "spaces",
   handlers: {
     "spaces.list": () => ctx.store.listSpaces(),
+    "spaces.storedIds": () => ctx.store.storedSpaceIds(),
     "local.listDir": ({ path }) => listLocalDir(path),
     "spaces.get": ({ id }) => ctx.store.getSpace(id),
     "spaces.create": async (params) => {

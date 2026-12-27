@@ -62,6 +62,12 @@ export class SpaceStore {
     return join(this.config.spacesDir, id);
   }
 
+  /** The id of every stored Space, including one whose record can't be read right now. */
+  async storedSpaceIds(): Promise<string[]> {
+    const names = await readdir(this.config.spacesDir).catch(() => []);
+    return names.filter((name) => isSpaceId(name));
+  }
+
   async listSpaces(): Promise<Space[]> {
     let ids: string[];
     try {

@@ -97,6 +97,7 @@ export interface RpcMethods {
   };
   "spaces.update": { params: { id: SpaceId; patch: Partial<Space> }; result: Space };
   "spaces.delete": { params: { id: SpaceId }; result: void };
+  "spaces.storedIds": { params: void; result: string[] };
   "spaces.reorder": { params: { order: string[] }; result: boolean };
   "ssh.disconnect": { params: { spaceId: string }; result: { killed: number } };
   "spaces.open": { params: { id: SpaceId }; result: void };

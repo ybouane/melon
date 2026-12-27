@@ -299,10 +299,22 @@ final class BrowserModel: ObservableObject {
             let space = n.object as? String
             MainActor.assumeIsolated { if let space { self?.releaseSpace(space) } }
         }
+        storedObserver = NotificationCenter.default.addObserver(forName: SpaceProfiles.stored, object: nil, queue: .main) { [weak self] n in
+            let stored = n.object as? Set<String>
+            MainActor.assumeIsolated {
+                guard let self, let stored else { return }
+                for space in self.orphanSpaces(stored: stored) {
+                    // Only this Mac's leftovers: no deletion goes to the account.
+                    CloudSync.shared.forget(spaceId: space)
+                    self.releaseSpace(space)
+                }
+            }
+        }
     }
     private var deletedObserver: NSObjectProtocol?
+    private var storedObserver: NSObjectProtocol?
     deinit {
-        for o in [profilesObserver, deletedObserver] { if let o { NotificationCenter.default.removeObserver(o) } }
+        for o in [profilesObserver, deletedObserver, storedObserver] { if let o { NotificationCenter.default.removeObserver(o) } }
     }
 
     @Published private(set) var tabs: [TabInfo] = [] {
@@ -2688,10 +2700,32 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    /// Before a Space's tabs are closed with it: favorites of every Space move out.
+    /// A deleted Space takes its tabs and folders with it (the dialog says they close). Favorites of every Space move
+    /// out of it first. Left behind, they stayed in the session: the command bar found them and switched to the gone Space.
     func releaseSpace(_ space: String) {
         releasedSpaces.insert(space)
-        if placeEverywhere() { persistSession() }
+        let moved = placeEverywhere()
+        let gone = Set(tabs.filter { $0.spaceId == space }.map(\.id))
+        lastActiveTabBySpace[space] = nil
+        guard !gone.isEmpty || folders.contains(where: { $0.spaceId == space }) else {
+            if moved { persistSession() }
+            return
+        }
+        // Not through closeTab: nothing here is to be reopened with ⇧⌘T, and Pinned tabs go too.
+        for id in gone { dropHost(id); tabThumbnails[id] = nil; loadStarted[id] = nil; navClassifier.closed(id) }
+        mru.removeAll { gone.contains($0) }
+        paneOrder.removeAll { gone.contains($0) }
+        if let a = activeTabId, gone.contains(a) { activeTabId = paneOrder.first }
+        tabs.removeAll { gone.contains($0.id) }
+        folders.removeAll { $0.spaceId == space }
+        refreshContent()
+        persistSession()
+    }
+
+    /// Spaces that tabs or folders still name but that no longer exist: `stored` is every Space this Mac holds.
+    func orphanSpaces(stored: Set<String>) -> Set<String> {
+        guard !isPrivateWindow, !stored.isEmpty else { return [] }
+        return Set(tabs.compactMap(\.spaceId) + folders.compactMap(\.spaceId)).subtracting(stored)
     }
     /// Spaces being deleted: nothing is placed in them again, though they may still be listed for a moment.
     private var releasedSpaces: Set<String> = []

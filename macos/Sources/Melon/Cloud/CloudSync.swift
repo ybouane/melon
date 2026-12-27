@@ -1262,7 +1262,6 @@ final class CloudSync: ObservableObject {
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
                 browser.releaseSpace(c.id)
-                for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
                 model.deleteSpace(c.id)
             }
         }
@@ -1913,6 +1912,14 @@ final class CloudSync: ObservableObject {
         return Self.object(rec?.data)?["spaceId"] as? String
     }
 
+    /// Drop what is known of a Space's records before removing its tabs here, so that removal isn't sent as a deletion.
+    func forget(spaceId: String) {
+        let keys = baseKeys(of: spaceId)
+        guard !keys.isEmpty else { return }
+        for k in keys { state.base[k] = nil; state.outbox[k] = nil }
+        save()
+    }
+
     private func baseKeys(of spaceId: String) -> [String] {
         state.base.compactMap { key, rec in spaceOf(key, rec) == spaceId ? key : nil }
     }
@@ -2105,7 +2112,6 @@ final class CloudSync: ObservableObject {
         syncOverride[spaceId] = false
         if model.spaces.count > 1 {
             browser.releaseSpace(spaceId)
-            for t in browser.tabs where t.spaceId == spaceId { browser.closeTab(t.id, force: true) }
             model.deleteSpace(spaceId)
         } else {
             var sync = copy; sync.enabled = false; sync.detachedAt = Date().timeIntervalSince1970 * 1000
