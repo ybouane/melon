@@ -12,7 +12,8 @@ OUTDIR="${MELON_PACKAGE_OUT:-$REPO/dist}"; mkdir -p "$OUTDIR"
 [ "${MELON_OFFICIAL:-0}" != "1" ] || [ ! -e "$D/out/win/test-overrides" ] || die "official package: the staged program is a test copy (test-overrides)"
 PKG="$OUTDIR/Melon-win-$ARCH"
 rm -rf "$PKG"; mkdir -p "$PKG"
-rsync -a "$D/out/win/" "$PKG/Melon/"
+# The Vulkan validation layer and mock driver are debugging tools (the Linux packages leave them out too).
+rsync -a --exclude 'VkLayer_khronos_validation.*' --exclude 'VkICD_mock_icd.*' "$D/out/win/" "$PKG/Melon/"
 cp "$WIN_TOOLS/install.ps1" "$PKG/install.ps1"
 # Official packages are code signed (tooling/win/sign.sh). Debug and development builds are not, unless MELON_WIN_SIGN=1.
 if { [ "${MELON_OFFICIAL:-0}" = "1" ] && [ "${MELON_WIN_SELF_BUILD:-0}" != "1" ]; } || [ "${MELON_WIN_SIGN:-0}" = "1" ]; then

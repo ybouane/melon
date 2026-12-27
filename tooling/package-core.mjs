@@ -205,6 +205,9 @@ else {
 
 // Command links in node_modules/.bin are symlinks, which Windows may refuse to unpack; nothing runs them there.
 if (os === "windows") rmSync(join(stage, "app", "node_modules", ".bin"), { recursive: true, force: true });
+// Only what runs: no sources or tests of the Core (`deploy` copies the whole package) and no source maps.
+for (const f of ["src", "test", "bin", "tsconfig.json", "tsconfig.tsbuildinfo"]) rmSync(join(stage, "app", f), { recursive: true, force: true });
+if (existsSync(join(stage, "app"))) run("find", [join(stage, "app"), "-type", "f", "-name", "*.map", "-delete"]);
 // A non-HFS volume (e.g. an external SSD) keeps xattrs as real `._*` files: they're not part of the runtime.
 run("find", [stage, "-name", "._*", "-delete"]);
 // Links into pruned or workspace-only packages dangle once installed (some still resolve here, into the repo): drop
