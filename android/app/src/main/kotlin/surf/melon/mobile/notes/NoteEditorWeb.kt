@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +38,7 @@ import kotlinx.serialization.json.put
 import surf.melon.mobile.core.Host
 import surf.melon.mobile.core.Melon
 import surf.melon.mobile.core.params
+import surf.melon.mobile.ui.drawnOnce
 
 // The notes editor page (the iPhone's own build of it) in a web view. Swift's `NoteEditorSession` talks to it: what the
 // page posts goes to Swift, and Swift's scripts run in the page.
@@ -46,10 +48,22 @@ private val main = Handler(Looper.getMainLooper())
 /** The pages on show, by key, for what Swift asks of them. */
 private val pages = HashMap<String, EditorPage>()
 
+/** What the editor uses that the system WebView of an older phone may lack (it isn't always kept up to date). */
+private const val OLDER_WEBVIEWS = """
+const add = (o, k, value) => { if (!(k in o)) Object.defineProperty(o, k, { value, writable: true, configurable: true }) };
+function at(i) { i = Math.trunc(i) || 0; return this[i < 0 ? this.length + i : i] }
+[Array, String, Object.getPrototypeOf(Int8Array)].forEach((c) => add(c.prototype, "at", at));
+add(Object, "hasOwn", (o, k) => Object.prototype.hasOwnProperty.call(o, k));
+add(Array.prototype, "findLast", function (f, t) { for (let i = this.length - 1; i >= 0; i--) if (f.call(t, this[i], i, this)) return this[i] });
+add(Array.prototype, "findLastIndex", function (f, t) { for (let i = this.length - 1; i >= 0; i--) if (f.call(t, this[i], i, this)) return i; return -1 });
+add(Array.prototype, "toSorted", function (f) { return this.slice().sort(f) });
+add(Array.prototype, "toReversed", function () { return this.slice().reverse() });
+"""
+
 /** The page as built for iOS, plus the one thing it expects of WebKit: its message handler. */
 private val source: String by lazy {
     val page = Host.context.assets.open("notes-editor/index.html").bufferedReader().use { it.readText() }
-    val shim = "<script>window.webkit={messageHandlers:{notes:{postMessage:function(m){melonNotesNative.post(JSON.stringify(m))}}}}</script>"
+    val shim = "<script>window.webkit={messageHandlers:{notes:{postMessage:function(m){melonNotesNative.post(JSON.stringify(m))}}}};(()=>{$OLDER_WEBVIEWS})()</script>"
     page.replaceFirst("<head>", "<head>$shim")
 }
 
@@ -86,8 +100,53 @@ private class EditorPage(val key: String) {
     }
 }
 
+private const val SHOW_CARET = """(() => {
+  const s = getSelection();
+  if (!s || !s.rangeCount) return;
+  let r = s.getRangeAt(0).getBoundingClientRect();
+  if (!r.height) {
+    const n = s.focusNode;
+    r = (n.nodeType === 1 ? n : n.parentElement).getBoundingClientRect();
+  }
+  const over = r.bottom + 28 - innerHeight;
+  if (over > 0) scrollBy({ top: over, behavior: "smooth" });
+})()"""
+
 /** The system's selection menu goes under the selection: above it is the editor's own formatting toolbar. */
 private class EditorWebView(context: Context) : WebView(context) {
+    /** Scrolled into the note, told on change. */
+    var onScrolled: (Boolean) -> Unit = {}
+    private var scrolled = false
+
+    init {
+        defaultFocusHighlightEnabled = false
+        if (surf.melon.mobile.BuildConfig.DEBUG) setWebContentsDebuggingEnabled(true)
+    }
+
+    /**
+     * Only a note with more below than the large header takes up counts: a shorter one would have nothing left to scroll
+     * once the editor grew, spring back to the top, and flip the header back and forth (as on the iPhone).
+     */
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        val density = resources.displayMetrics.density
+        val now = when {
+            !scrolled && t > 32 * density && computeVerticalScrollRange() - height > 160 * density -> true
+            scrolled && t <= 1 -> false
+            else -> scrolled
+        }
+        if (now != scrolled) {
+            scrolled = now
+            onScrolled(now)
+        }
+    }
+
+    /** The keyboard came up over the line being edited: bring it back into view. */
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        if (h < oh && hasFocus()) postDelayed({ evaluateJavascript(SHOW_CARET, null) }, 120)
+    }
+
     override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
         val below = object : ActionMode.Callback2() {
             override fun onCreateActionMode(mode: ActionMode, menu: Menu) = callback.onCreateActionMode(mode, menu)
@@ -112,7 +171,8 @@ private class EditorWebView(context: Context) : WebView(context) {
 // JavascriptInterface: lint loses EditorPage's type through `remember`; its `post` is annotated.
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-fun NoteEditorWeb(noteId: String, spaceId: String, modifier: Modifier = Modifier) {
+fun NoteEditorWeb(noteId: String, spaceId: String, modifier: Modifier = Modifier, onScrolled: (Boolean) -> Unit = {}) {
+    val scrolled by rememberUpdatedState(onScrolled)
     val dark = isSystemInDarkTheme()
     var renderer by remember { mutableIntStateOf(0) }
     key(noteId, renderer) {
@@ -121,6 +181,8 @@ fun NoteEditorWeb(noteId: String, spaceId: String, modifier: Modifier = Modifier
         AndroidView(
             factory = { context: Context ->
                 EditorWebView(context).apply {
+                    drawnOnce()
+                    this.onScrolled = { scrolled(it) }
                     // Sized by its parent: with wrap-content params the page's viewport height (vh) is zero.
                     layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                     settings.javaScriptEnabled = true
