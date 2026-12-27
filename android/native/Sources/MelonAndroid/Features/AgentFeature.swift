@@ -414,6 +414,11 @@ enum AgentFeature {
             // Melon's own links (pairing with a computer is one) are never followed from what an agent wrote.
             if ExternalLink.action(scheme: scheme, tapped: true) == .ignore { return LinkTarget(fallbacks: []) }
             guard let target = AgentFileLink.target(p.url) else {
+                // A web page opens in a new tab of the conversation's Space.
+                if ["http", "https"].contains(scheme), let url = URL(string: p.url), let space = model(p.tabId)?.ctx.spaceId {
+                    AppHost.model.newTab(url: url, in: space)
+                    return LinkTarget(fallbacks: [])
+                }
                 return LinkTarget(fallbacks: [], web: ["http", "https", "mailto", "tel", "sms"].contains(scheme) ? p.url : nil)
             }
             // Agents also write paths from the Space's folder while working in a subfolder: that reading is tried next.

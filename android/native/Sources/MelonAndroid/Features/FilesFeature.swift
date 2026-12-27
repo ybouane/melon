@@ -285,6 +285,8 @@ private struct FolderState: Encodable {
     var goingUp: Bool
     var loading: Bool
     var error: String?
+    /// What was listed before stays up under the error (the connection dropped).
+    var keepsListing = false
     var rows: [FileRowState]
     var empty: Bool
     var canAdd: Bool
@@ -425,6 +427,7 @@ enum FilesFeature {
             rows: listed.map { e in var r = row(e, computer: computer); r.removing = m.removing.contains(e.path); return r },
             empty: m.entries != nil && listed.isEmpty, canAdd: m.actions.transfer == nil && m.entries != nil,
             query: m.query, searching: m.searching, results: [], noMatch: false, computer: computer, actions: ActionsState(m.actions))
+        out.keepsListing = m.keepsListing
         guard m.searching else { return out }
         if let found, !found.hits.isEmpty {
             out.summary = m.summary(found)
