@@ -229,6 +229,8 @@ export const FILES_CSS = `
 .fx-pv-body{position:relative;flex:1;min-height:0;display:flex}
 .fx-pv-body .fx-ql-stage{flex:1;border-bottom:0;display:flex;flex-direction:column}
 .fx-pv-body .fx-ql-stage>*{flex:1;min-height:0}
+/* Markdown is as tall as its text: held to the stage's height, its own clip (.ed-md) cut off everything below it. */
+.fx-pv-body .fx-ql-stage>.ed-md{flex:1 0 auto}
 .fx-pv-nav{position:absolute;top:50%;z-index:2;display:grid;place-items:center;width:34px;height:34px;margin-top:-17px;border:0;border-radius:50%;color:var(--text);background:var(--bg-raised);box-shadow:0 2px 10px rgba(0,0,0,.18),inset 0 0 0 .5px var(--border);opacity:.85;cursor:default}
 .fx-pv-nav:hover{opacity:1}
 .fx-pv-prev{left:10px}.fx-pv-prev svg{transform:rotate(180deg)}
