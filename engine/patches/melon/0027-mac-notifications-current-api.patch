@@ -1,0 +1,123 @@
+--- a/chrome/services/mac_notifications/mac_notification_provider_impl.mm
++++ b/chrome/services/mac_notifications/mac_notification_provider_impl.mm
+@@ -10,6 +10,7 @@
+ #include <utility>
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/callback_helpers.h"
+ #include "chrome/common/chrome_features.h"
+@@ -31,6 +32,19 @@
+     mojo::PendingRemote<mojom::MacNotificationActionHandler> handler) {
+   DCHECK(!service_);
+ 
++  // Melon's shell posts its own notifications with UNUserNotificationCenter, and
++  // macOS refuses a bundle that also uses NSUserNotificationCenter. So the
++  // browser process uses the same API. The "(Alerts)" helper is its own bundle
++  // and keeps upstream's service.
++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch("type")) {
++    auto service_un = std::make_unique<MacNotificationServiceUN>(
++        std::move(handler), base::DoNothing(),
++        [UNUserNotificationCenter currentNotificationCenter]);
++    service_un->Bind(std::move(service));
++    service_ = std::move(service_un);
++    return;
++  }
++
+ // MacNotificationServiceNS implements the Chromium interface to the
+ // NSUserNotificationCenter deprecated API. It is in the process of being
+ // replaced by UNNotification, above, and warnings about its deprecation are not
+--- a/chrome/services/mac_notifications/mac_notification_service_un.mm
++++ b/chrome/services/mac_notifications/mac_notification_service_un.mm
+@@ -54,6 +54,11 @@
+ base::RepeatingClosure& GetOpenSystemSettingsCallbackOverride() {
+   static base::NoDestructor<base::RepeatingClosure> callback;
+   return *callback;
++}
++
++bool IsChromiumNotification(UNNotification* notification) {
++  return [notification.request.content.userInfo
++             objectForKey:mac_notifications::kNotificationId] != nil;
+ }
+ 
+ NotificationOperation GetNotificationOperationFromAction(
+@@ -576,6 +581,9 @@
+     std::vector<mojom::NotificationIdentifierPtr> notifications;
+ 
+     for (UNNotification* toast in toasts) {
++      if (!IsChromiumNotification(toast)) {
++        continue;
++      }
+       NSDictionary* user_info = toast.request.content.userInfo;
+       NSString* toast_id = [user_info objectForKey:kNotificationId];
+       NSString* toast_profile_id =
+@@ -678,7 +686,18 @@
+ 
+ void MacNotificationServiceUN::CloseAllNotifications() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+-  [notification_center_ removeAllDeliveredNotifications];
++  auto* notification_center = notification_center_;
++  [notification_center_ getDeliveredNotificationsWithCompletionHandler:^(
++                            NSArray<UNNotification*>* _Nonnull toasts) {
++    NSMutableArray* identifiers = [[NSMutableArray alloc] init];
++    for (UNNotification* toast in toasts) {
++      if (IsChromiumNotification(toast)) {
++        [identifiers addObject:toast.request.identifier];
++      }
++    }
++    [notification_center
++        removeDeliveredNotificationsWithIdentifiers:identifiers];
++  }];
+   category_manager_.ReleaseAllCategories();
+   delivered_notifications_.clear();
+ }
+@@ -876,6 +895,9 @@
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+   for (UNNotification* notification in notifications) {
++    if (!IsChromiumNotification(notification)) {
++      continue;
++    }
+     auto meta = mac_notifications::GetMacNotificationMetadata(
+         notification.request.content.userInfo);
+     std::string notification_id = DeriveMacNotificationId(meta->id);
+@@ -1109,6 +1131,11 @@
+              (void (^)(UNNotificationPresentationOptions options))
+                  completionHandler {
+   // Receiving a notification when the app is in the foreground.
++  // The shell's own stay as they were without a delegate: not shown over Melon.
++  if (!IsChromiumNotification(notification)) {
++    completionHandler(UNNotificationPresentationOptionNone);
++    return;
++  }
+   completionHandler(UNNotificationPresentationOptionSound |
+                     UNNotificationPresentationOptionList |
+                     UNNotificationPresentationOptionBanner |
+@@ -1118,6 +1145,10 @@
+ - (void)userNotificationCenter:(UNUserNotificationCenter*)center
+     didReceiveNotificationResponse:(UNNotificationResponse*)response
+              withCompletionHandler:(void (^)(void))completionHandler {
++  if (!IsChromiumNotification(response.notification)) {
++    completionHandler();
++    return;
++  }
+   if ([response.actionIdentifier
+           isEqual:UNNotificationDefaultActionIdentifier]) {
+     _recentlyHandledClickAction = true;
+--- a/chrome/browser/notifications/mac/notification_utils.cc
++++ b/chrome/browser/notifications/mac/notification_utils.cc
+@@ -204,9 +204,10 @@
+ }
+ 
+ bool IsAlertNotificationMac(const message_center::Notification& notification) {
+-  // Check if the |notification| should be shown as alert.
+-  return notification.never_timeout() ||
+-         notification.type() == message_center::NOTIFICATION_TYPE_PROGRESS;
++  // Melon: the "(Alerts)" helper posts with NSUserNotificationCenter, which
++  // macOS no longer shows, so requireInteraction and progress notifications go
++  // the same way as the rest.
++  return false;
+ }
+ 
+ mac_notifications::mojom::NotificationPtr CreateMacNotification(

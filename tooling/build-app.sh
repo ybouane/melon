@@ -289,6 +289,7 @@ if [ -d "$ENGINE_FW" ] && [ "${MELON_NO_ENGINE:-0}" != "1" ]; then
   # -R preserves the framework's Versions/Current symlink structure (and Helpers/Libraries/Resources).
   cp -R "$ENGINE_FW" "$APP/Contents/Frameworks/Melon.framework"
   EMBEDDED_ENGINE=1
+  # (Unused since engine patch 0027, which posts every web notification from the app itself.)
   # Chromium shows web notifications that stay until clicked (requireInteraction, progress) from an "(Alerts)" helper
   # whose Info.plist asks macOS for the alert style, as Chrome's does. It's the default helper under that name, wearing
   # Melon's name and icon (macOS shows them on the notification).
