@@ -1,0 +1,26 @@
+--- a/chrome/browser/ui/views/tab_sharing/tab_sharing_ui_views.cc
++++ b/chrome/browser/ui/views/tab_sharing/tab_sharing_ui_views.cc
+@@ -176,6 +176,14 @@
+ #else
+   return false;
+ #endif
++}
++
++// Melon: each Space is its own profile, so the sharing bars go on the tabs of the capturing page's profile, not on those
++// of the last used one.
++Profile* CapturerProfile(content::GlobalRenderFrameHostId capturer) {
++  auto* frame = content::RenderFrameHost::FromID(capturer);
++  return frame ? Profile::FromBrowserContext(frame->GetBrowserContext())->GetOriginalProfile()
++               : ProfileManager::GetLastUsedProfileAllowedByPolicy();
+ }
+ 
+ }  // namespace
+@@ -203,7 +211,7 @@
+     TabSharingInfoBarDelegate::TabShareType capture_type,
+     bool captured_surface_control_active)
+     : capture_session_id_(next_capture_session_id_++),
+-      profile_(ProfileManager::GetLastUsedProfileAllowedByPolicy()),
++      profile_(CapturerProfile(capturer)),
+       capturer_(capturer),
+       capturer_origin_(GetOriginFromId(capturer)),
+       can_focus_capturer_(GetOriginFromId(capturer).scheme() !=
