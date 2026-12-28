@@ -141,6 +141,7 @@ class ShellView : public views::View,
       const input::NativeWebKeyboardEvent& event) override;
   bool OnUnhandledPageKey(content::WebContents* contents,
                           const input::NativeWebKeyboardEvent& event) override;
+  void OnPageActivate(content::WebContents* contents) override;
   void OnPageFullscreen(content::WebContents* contents, bool on) override;
   std::vector<StatusBubble*> PageStatusBubbles() override;
 

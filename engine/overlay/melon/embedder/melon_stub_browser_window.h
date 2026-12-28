@@ -84,6 +84,8 @@ class MelonStubBrowserWindow : public BrowserWindow {
   // Where Chrome reports the link under the pointer (Browser::UpdateTargetURL asks the window for its status bubbles).
   using StatusBubblesHook = base::RepeatingCallback<std::vector<StatusBubble*>()>;
   void SetStatusBubblesHook(StatusBubblesHook hook) { status_bubbles_hook_ = std::move(hook); }
+  // Chrome brought the window forward, having selected the tab that asked (window.focus(), a notification's click).
+  void SetActivateHook(base::RepeatingClosure hook) { activate_hook_ = std::move(hook); }
   // The window the host draws in, for what Chrome parents to the browser's window (dialogs, the task manager).
   void SetNativeWindow(gfx::NativeWindow window) { native_window_ = window; }
 
@@ -94,7 +96,11 @@ class MelonStubBrowserWindow : public BrowserWindow {
   bool IsVisible() const override;
   void SetBounds(const gfx::Rect& bounds) override {}
   void Close() override;
-  void Activate() override {}
+  void Activate() override {
+    if (activate_hook_) {
+      activate_hook_.Run();
+    }
+  }
   void Deactivate() override {}
   bool IsActive() const override;
   void FlashFrame(bool flash) override {}
@@ -234,6 +240,7 @@ class MelonStubBrowserWindow : public BrowserWindow {
 
  private:
   KeyHook key_hook_;
+  base::RepeatingClosure activate_hook_;
   UnhandledKeyHook unhandled_key_hook_;
   FullscreenHook fullscreen_hook_;
   StatusBubblesHook status_bubbles_hook_;

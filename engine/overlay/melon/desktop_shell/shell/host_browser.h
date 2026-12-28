@@ -43,6 +43,8 @@ class HostBrowser : public TabStripModelObserver {
     // A key the page didn't use; true if the shell took it.
     virtual bool OnUnhandledPageKey(content::WebContents* contents,
                                     const input::NativeWebKeyboardEvent& event) = 0;
+    // A page asked to come forward (window.focus(), or client.focus() after a notification's click).
+    virtual void OnPageActivate(content::WebContents* contents) = 0;
     // A page asked for full screen (a video, requestFullscreen), or left it.
     virtual void OnPageFullscreen(content::WebContents* contents, bool on) = 0;
     // Where Chrome reports the link under the pointer, one per page.

@@ -3778,6 +3778,17 @@ void ShellView::Layout(PassKey) {
 }
 
 // A page in full screen fills the window, which goes full screen too (macOS TabHostView's fullscreen page).
+void ShellView::OnPageActivate(content::WebContents* contents) {
+  views::Widget* widget = GetWidget();
+  const std::string id = IdOf(contents);
+  if (!widget || id.empty()) {
+    return;
+  }
+  SendEvent(EventOf("page.focused").Set("page", id));
+  widget->Show();
+  widget->Activate();
+}
+
 void ShellView::OnPageFullscreen(content::WebContents* contents, bool on) {
   views::Widget* widget = GetWidget();
   const std::string id = on ? IdOf(contents) : fullscreen_page_;

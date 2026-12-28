@@ -61,6 +61,13 @@ HostBrowser::HostBrowser(Profile* profile, Delegate* delegate)
         }
       },
       weak_factory_.GetWeakPtr()));
+  window->SetActivateHook(base::BindRepeating(
+      [](base::WeakPtr<HostBrowser> self) {
+        if (self && self->browser_) {
+          self->delegate_->OnPageActivate(self->browser_->tab_strip_model()->GetActiveWebContents());
+        }
+      },
+      weak_factory_.GetWeakPtr()));
   window->SetStatusBubblesHook(base::BindRepeating(
       [](base::WeakPtr<HostBrowser> self) {
         return self ? self->delegate_->PageStatusBubbles() : std::vector<StatusBubble*>();
