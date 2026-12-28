@@ -1308,9 +1308,37 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         splitVC.splitView.setPosition(width, ofDividerAt: 0)
         placeTrafficLights()
         rememberSidebarWidth()
+        followSidebarDrag()
         // Then as it was left: shown, only the Spaces column, or hidden.
         if !isPrivate, let state = AppDefaults.store.string(forKey: Self.sidebarStateKey).flatMap(SidebarState.init), state != .shown {
             setSidebarState(state, persist: false, animated: false)
+        }
+    }
+
+    private var sidebarDragObserver: NSObjectProtocol?
+    /// Dragging the divider can shut the sidebar (or pull a shut one open) without going through `setSidebarState`,
+    /// which is what moves the Show Sidebar button in and the pane headers clear of the traffic lights.
+    private func followSidebarDrag() {
+        guard sidebarDragObserver == nil else { return }
+        sidebarDragObserver = NotificationCenter.default.addObserver(
+            forName: NSSplitView.didResizeSubviewsNotification, object: splitVC.splitView, queue: .main
+        ) { [weak self] note in
+            // Only a divider under the pointer says which one it is.
+            guard note.userInfo?["NSSplitViewDividerIndex"] != nil else { return }
+            // Once the drag is over: the default run loop mode doesn't run during it.
+            RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { self?.sidebarDragEnded() } }
+        }
+    }
+
+    private func sidebarDragEnded() {
+        guard !htmlFullscreenActive, sidebarAnimation == nil else { return }
+        if sidebarState == .shown, sidebarItem.isCollapsed {
+            // It comes back as wide as it was before the drag.
+            let saved = AppDefaults.store.double(forKey: Self.sidebarWidthKey)
+            if saved > 0 { floatWidth = min(max(saved, sidebarMinWidth), Self.sidebarMaxWidth) }
+            setSidebarState(.hidden, animated: false)
+        } else if sidebarState == .hidden, !sidebarItem.isCollapsed {
+            setSidebarState(.shown, animated: false)
         }
     }
 
