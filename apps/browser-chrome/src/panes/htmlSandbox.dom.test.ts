@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { assetPaths, HTML_PREVIEW_CSP, isLocalRef, sandboxedHtml } from "./htmlSandbox.js";
+import { assetPaths, HTML_PREVIEW_CSP, isLocalRef, MAX_ASSET_BYTES, readInPieces, sandboxedHtml } from "./htmlSandbox.js";
 
 describe("htmlSandbox", () => {
   it("puts the policy first and keeps connections shut", async () => {
@@ -30,6 +30,13 @@ describe("htmlSandbox", () => {
     expect(out).toContain("https://cdn.test/i.png");
     expect(out).toContain("1+1");
     expect(out).not.toContain('src="app.js"');
+  });
+  it("fetches a large file in pieces, only when the read was held to the folder", async () => {
+    const file = "0123456789";
+    const read = (held: boolean, size = file.length) => async (offset: number) => ({ dataBase64: btoa(file.slice(offset, offset + 4)), size, held });
+    expect(await readInPieces(read(true))).toBe(btoa(file));
+    expect(await readInPieces(read(false))).toBeNull();
+    expect(await readInPieces(read(true, MAX_ASSET_BYTES + 1))).toBeNull();
   });
   it("tells local references from URLs", () => {
     expect(isLocalRef("a/b.png")).toBe(true);

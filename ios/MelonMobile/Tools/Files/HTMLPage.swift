@@ -28,9 +28,36 @@ enum HTMLPage {
         return HTMLAssets.withPolicy(html, policy: policy)
     }
 
+    /// The largest file put in a page.
+    private static let limit = 25 * 1024 * 1024
+
     private static func read(_ at: HTMLAssets.At, ctx: ToolContext) async -> Data? {
-        guard let r = try? await ctx.session.call("fs.readBase64", ["spaceId": .string(ctx.spaceId), "path": .string(at.path), "within": .string(at.within)]),
-              let b64 = r["dataBase64"]?.string, b64.count < 8_000_000 else { return nil }
-        return Data(base64Encoded: b64)
+        let file: [String: JSON] = ["spaceId": .string(ctx.spaceId), "path": .string(at.path), "within": .string(at.within)]
+        do {
+            let r = try await ctx.session.call("fs.readBase64", .object(file))
+            guard let data = r["dataBase64"]?.string.flatMap({ Data(base64Encoded: $0) }), data.count <= limit else { return nil }
+            return data
+        } catch MelonKitError.server(let code, _) where code == "too_large" {
+            return await readInPieces(file, ctx: ctx)
+        } catch {
+            return nil
+        }
+    }
+
+    /// A file too big to be answered in one message. A computer whose Melon is too old to hold the read to its folder
+    /// doesn't say it did, and gets nothing.
+    private static func readInPieces(_ file: [String: JSON], ctx: ToolContext) async -> Data? {
+        var data = Data()
+        while true {
+            var params = file
+            params["offset"] = .number(Double(data.count))
+            params["length"] = .number(2 * 1024 * 1024)
+            guard let r = try? await ctx.session.call("fs.readRange", .object(params)), r["held"] == .bool(true),
+                  let size = r["size"]?.number, size <= Double(limit),
+                  let piece = r["dataBase64"]?.string.flatMap({ Data(base64Encoded: $0) }) else { return nil }
+            data.append(piece)
+            if Double(data.count) >= size { return data }
+            if piece.isEmpty { return nil }
+        }
     }
 }

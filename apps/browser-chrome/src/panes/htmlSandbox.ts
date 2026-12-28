@@ -103,6 +103,27 @@ export function assetPaths(ref: string, from: string | undefined, kind: AssetKin
 
 const dirOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
+/** The largest file fetched in pieces (one too big to be answered in one message, from another computer). */
+export const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+const PIECE = 2 * 1024 * 1024;
+
+/**
+ * A large asset's bytes as base64, piece by piece; null when it's over the limit, or the computer's Melon is too old to
+ * hold the read to the folder asked (it must say it did).
+ */
+export async function readInPieces(read: (offset: number, length: number) => Promise<{ dataBase64: string; size: number; held?: boolean }>): Promise<string | null> {
+  const pieces: string[] = [];
+  for (let offset = 0; ; ) {
+    const r = await read(offset, PIECE);
+    if (!r.held || r.size > MAX_ASSET_BYTES) return null;
+    const bytes = atob(r.dataBase64);
+    pieces.push(bytes);
+    offset += bytes.length;
+    if (offset >= r.size) return btoa(pieces.join(""));
+    if (!bytes.length) return null; // it shrank while being read
+  }
+}
+
 export interface LocalAssets {
   /** The HTML file's path, which its references are read against. */
   from: string | undefined;

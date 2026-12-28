@@ -286,17 +286,20 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         });
         return { url, name, size };
       },
-      "fs.readRange": async ({ spaceId, path, offset, length }) => {
+      "fs.readRange": async ({ spaceId, path, offset, length, within }) => {
         const space = await ctx.requireSpace(spaceId);
+        holdWithin(space, path, within, "fs.readRange");
+        // Says the read was held to `within`: an older Core ignores it, and the caller must know.
+        const held = within === undefined ? {} : { held: true };
         const off = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
         const len = Number.isFinite(length) ? Math.min(Math.max(0, Math.floor(length)), 4 * 1024 * 1024) : 0;
-        if (space.folder?.ssh) return remoteReadRange(space.folder.ssh, space.folder.path ?? "~", path, off, len);
+        if (space.folder?.ssh) return { ...(await remoteReadRange(space.folder.ssh, space.folder.path ?? "~", path, off, len)), ...held };
         const fh = await open(ctx.resolveInSpace(space, path), "r");
         try {
           const { size } = await fh.stat();
           const buf = Buffer.alloc(Math.min(len, Math.max(0, size - off)));
           const { bytesRead } = buf.length ? await fh.read(buf, 0, buf.length, off) : { bytesRead: 0 };
-          return { dataBase64: buf.subarray(0, bytesRead).toString("base64"), size };
+          return { dataBase64: buf.subarray(0, bytesRead).toString("base64"), size, ...held };
         } finally {
           await fh.close();
         }

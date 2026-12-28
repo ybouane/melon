@@ -1,4 +1,4 @@
-/** `within` on fs.read keeps a previewed page's assets inside a folder, links followed. */
+/** `within` on the fs reads keeps a previewed page's assets inside a folder, links followed. */
 import assert from "node:assert/strict";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,4 +28,7 @@ test("fs.read with within refuses a link that leaves the folder", { skip: proces
   assert.equal((await router.dispatch("fs.read", { spaceId, path: "a.css", within: "." })).content, "body{}");
   await assert.rejects(router.dispatch("fs.read", { spaceId, path: "logo.css", within: "." }), /escapes/);
   await assert.rejects(router.dispatch("fs.readBase64", { spaceId, path: join(outside, "key"), within: "." }), /escapes/);
+  await assert.rejects(router.dispatch("fs.readRange", { spaceId, path: "logo.css", offset: 0, length: 10, within: "." }), /escapes/);
+  assert.equal((await router.dispatch("fs.readRange", { spaceId, path: "a.css", offset: 0, length: 10, within: "." })).held, true);
+  assert.equal((await router.dispatch("fs.readRange", { spaceId, path: "a.css", offset: 0, length: 10 })).held, undefined);
 });

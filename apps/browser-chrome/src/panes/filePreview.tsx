@@ -14,7 +14,7 @@ import { toolURL } from "../toolUrl.js";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
-import { HTML_PREVIEW_SANDBOX, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
+import { HTML_PREVIEW_SANDBOX, readInPieces, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -52,7 +52,14 @@ function readLocalImage(
   if (!hit) {
     hit = client
       .call("fs.readBase64", { spaceId: spaceId as SpaceId, path, ...(within ? { within } : {}) })
-      .then((r) => `data:${mimeForExt(path)};base64,${r.dataBase64}`)
+      .then((r) => r.dataBase64)
+      .catch(async (e: { code?: string }) => {
+        if (e?.code !== "too_large" || !within) throw e;
+        const data = await readInPieces((offset, length) => client.call("fs.readRange", { spaceId: spaceId as SpaceId, path, offset, length, within }));
+        if (data == null) throw e;
+        return data;
+      })
+      .then((data) => `data:${mimeForExt(path)};base64,${data}`)
       .catch(() => {
         localImages.delete(key); // missing now, maybe there later: don't keep the failure
         return null;
