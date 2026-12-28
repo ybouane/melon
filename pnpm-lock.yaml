@@ -147,8 +147,8 @@ importers:
         specifier: 11.13.0
         version: 11.13.0
       marked:
-        specifier: ^14.1.0
-        version: 14.1.4
+        specifier: ^18.4.4
+        version: 18.4.4
       mediabunny:
         specifier: 1.66.8
         version: 1.66.8
@@ -3180,13 +3180,13 @@ packages:
     engines: {node: '>= 18'}
     hasBin: true
 
-  marked@14.1.4:
-    resolution: {integrity: sha512-vkVZ8ONmUdPnjCKc5uTRvmkRbx4EAi2OkTOXmfTDhZz3OFqMNBM1oTTWwTr4HY4uAEojhzPf+Fy8F1DWa3Sndg==}
-    engines: {node: '>= 18'}
-    hasBin: true
-
   marked@16.4.2:
     resolution: {integrity: sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA==}
+    engines: {node: '>= 20'}
+    hasBin: true
+
+  marked@18.4.4:
+    resolution: {integrity: sha512-ckL5Z3LCJOwBqkBvc8CyXeLTQEuudO3UPs7aqAt//ffRQX8vsX/T5aIHmyl4ppMXUwQbZCRzGCQVtlYRgPbGkA==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -7504,9 +7504,9 @@ snapshots:
 
   marked@14.0.0: {}
 
-  marked@14.1.4: {}
-
   marked@16.4.2: {}
+
+  marked@18.4.4: {}
 
   matcher@4.0.0:
     dependencies:
