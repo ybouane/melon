@@ -4731,3 +4731,10 @@ struct TabSleepMenu: View {
         Button("Why Is This Tab Awake?") { browser.explainAwake(id) }.disabled(!browser.awakeTabs.contains(id))
     }
 }
+
+/// A tab's icon as the sidebar draws it, for the screen-share picker.
+struct TabPickerIcon: View {
+    let tab: TabInfo
+    var size: CGFloat
+    var body: some View { Favicon(tab: tab, size: size, showsAgentBadge: false) }
+}

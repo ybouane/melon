@@ -365,6 +365,13 @@ typedef void (^MelonPromptHandler)(NSDictionary<NSString*, id>* info, MelonPromp
 - (NSDictionary<NSString*, id>*)securityInfoForView:(NSView*)view;
 // Mute / unmute a tab's audio, and query its muted state (tab audio controls).
 - (void)setAudioMuted:(BOOL)muted forView:(NSView*)view;
+
+/// getDisplayMedia's source picker. `info`: host, view (the asking tab's), sources [{kind: "tab"|"screen"|"window",
+/// title, view | displayId | windowId+app+pid}]. Answer with an index into sources, or -1 to refuse.
+- (void)setDisplayPickerHandler:(nullable void (^)(NSDictionary<NSString*, id>* info, void (^reply)(NSInteger index)))handler;
+/// The sharing bar's buttons (the state dictionary's "tabShare": text, stop, shareHere; empty when nothing is shared).
+- (void)stopTabShare:(NSView*)view;
+- (void)shareThisTabInstead:(NSView*)view;
 - (BOOL)isAudioMutedForView:(NSView*)view;
 - (void)reloadIn:(NSView*)view;
 - (void)reloadBypassingCacheIn:(NSView*)view;

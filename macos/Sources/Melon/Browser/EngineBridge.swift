@@ -121,6 +121,10 @@ final class EngineBridge {
     @objc optional func securityInfo(forView view: NSView) -> [String: Any]
     /// Mute / unmute a tab's audio + query it (selectors `setAudioMuted:forView:` / `isAudioMutedForView:`).
     @objc optional func setAudioMuted(_ muted: Bool, forView view: NSView)
+    /// getDisplayMedia's source picker (`setDisplayPickerHandler:`) and the sharing bar's two buttons.
+    @objc optional func setDisplayPickerHandler(_ handler: @escaping (_ info: [String: Any], _ reply: @escaping (Int) -> Void) -> Void)
+    @objc(stopTabShare:) optional func stopTabShare(_ view: NSView)
+    @objc(shareThisTabInstead:) optional func shareThisTabInstead(_ view: NSView)
     @objc optional func isAudioMuted(forView view: NSView) -> Bool
     func reload(in view: NSView)
     /// Reload without the HTTP cache (⇧⌘R). Selector `reloadBypassingCacheIn:`.

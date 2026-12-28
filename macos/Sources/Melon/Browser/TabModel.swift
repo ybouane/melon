@@ -12,6 +12,14 @@ enum TabKind: String, Codable {
 
 /// Immutable-ish value snapshot of a tab's chrome state, published to the SwiftUI sidebar/toolbar.
 /// The live rendering object (`WebTabHosting`) owns the id and pushes updated snapshots on change.
+/// The sharing bar's words while a tab is shared (engine melon_tab_sharing.h). `shareHere` is empty on a tab that
+/// can't take the share over.
+struct TabShare: Equatable {
+    var text: String
+    var stop: String
+    var shareHere: String
+}
+
 struct TabInfo: Identifiable, Equatable {
     let id: UUID
     var kind: TabKind = .web
@@ -61,6 +69,7 @@ struct TabInfo: Identifiable, Equatable {
     var capturingCamera: Bool = false
     var capturingMic: Bool = false
     var capturingScreen: Bool = false
+    var tabShare: TabShare?
     var isCapturing: Bool { capturingCamera || capturingMic || capturingScreen }
     /// Hide this tab's header (address bar / tool title) so the web card fills the whole pane — for a more
     /// compact, chrome-less view. Toggled from the sidebar context menu; works for web AND native-tool tabs.
@@ -469,6 +478,11 @@ final class BrowserModel: ObservableObject {
     @Published var folders: [TabFolder] = []
     /// URL under the cursor in the active page (Arc-style hover preview); "" when none.
     @Published var hoveredLink: String = ""
+
+    /// The tab whose engine view this is (the engine names tabs by view).
+    func tabId(showing view: NSView) -> UUID? {
+        hosts.first { ($0.value as? EngineWebTab)?.isEngineView(view) == true }?.key
+    }
 
     private var hosts: [UUID: WebTabHosting] = [:] {
         didSet { let k = Set(hosts.keys); if k != awakeTabs { awakeTabs = k } }
@@ -2476,6 +2490,7 @@ final class BrowserModel: ObservableObject {
         merged.capturingCamera = info.capturingCamera
         merged.capturingMic = info.capturingMic
         merged.capturingScreen = info.capturingScreen
+        merged.tabShare = info.tabShare
         noteHomeLanding(info, into: &merged)
         // Only a real change reaches the published list: the engine reports often (progress, the same state again),
         // and every write to `tabs` redraws the sidebar.

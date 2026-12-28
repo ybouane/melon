@@ -24,6 +24,7 @@
 #include "melon/embedder/melon_url_loader_factory.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/embedder/melon_tab_awake.h"
+#include "melon/embedder/melon_tab_sharing.h"
 #include "melon/embedder/melon_extension_updater.h"
 
 #import <AppKit/AppKit.h>
@@ -3501,6 +3502,8 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
       capture_indicator_ = dispatcher->GetMediaStreamCaptureIndicator();
       if (capture_indicator_) capture_indicator_->AddObserver(this);
     }
+    share_watcher_ = TabShareWatcher::Create(contents, base::BindRepeating(&MelonWebContentsObserver::Emit,
+                                                                          base::Unretained(this), -1.0));
   }
 
   // Report the page's state now: for a page that was already loading or loaded before the shell started observing.
@@ -3526,8 +3529,14 @@ class MelonWebContentsObserver : public content::WebContentsObserver,
   void OnIsCapturingDisplayChanged(content::WebContents* wc, bool) override {
     if (wc == web_contents()) Emit();
   }
+  void OnIsBeingMirroredChanged(content::WebContents* wc, bool) override {
+    if (wc == web_contents()) Emit();
+  }
 
-  void WebContentsDestroyed() override { ShareableTabs().erase(web_contents()); }
+  void WebContentsDestroyed() override {
+    ShareableTabs().erase(web_contents());
+    share_watcher_.reset();
+  }
 
   ~MelonWebContentsObserver() override {
     if (web_contents()) ShareableTabs().erase(web_contents());
@@ -3841,7 +3850,18 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
       state[@"capturingMic"] = @(capture_indicator_->IsCapturingAudio(wc));
       state[@"capturingScreen"] = @(capture_indicator_->IsCapturingDisplay(wc) ||
                                     capture_indicator_->IsCapturingTab(wc) ||
-                                    capture_indicator_->IsCapturingWindow(wc));
+                                    capture_indicator_->IsCapturingWindow(wc) ||
+                                    capture_indicator_->IsBeingMirrored(wc));
+    }
+    // The sharing bar while a tab is shared; an empty dictionary takes it down.
+    if (std::optional<TabShareBar> bar = GetTabShareBar(wc)) {
+      state[@"tabShare"] = @{
+        @"text" : base::SysUTF16ToNSString(bar->text),
+        @"stop" : base::SysUTF16ToNSString(bar->stop_label),
+        @"shareHere" : base::SysUTF16ToNSString(bar->share_here_label),
+      };
+    } else {
+      state[@"tabShare"] = @{};
     }
     if (progress >= 0.0) {
       state[kMelonStateProgress] = @(progress);
@@ -3873,6 +3893,7 @@ function inject(){var page=findAbout(document.documentElement);if(!page||!page.s
   StateCallback callback_;
   raw_ptr<favicon::FaviconDriver> favicon_driver_ = nullptr;  // not owned; removed in dtor.
   scoped_refptr<MediaStreamCaptureIndicator> capture_indicator_;  // observer removed in dtor.
+  std::unique_ptr<TabShareWatcher> share_watcher_;
   NSString* __strong favicon_data_url_ = nil;  // cached data: URL of the latest favicon.
   bool favicon_cleared_ = false;               // the page has no icon (yet): report "" rather than nothing.
   NSArray* __strong favicon_candidates_ = nil;  // the page's declared icons (EncodeFaviconCandidates); @[] after a new page.
@@ -4505,6 +4526,13 @@ inline bool MelonOpenExtensionPopupWindow(std::unique_ptr<content::WebContents>&
   return true;
 }
 
+// getDisplayMedia's picker, drawn by the shell (setDisplayPickerHandler:), and the view a tab is shown in.
+void (^__strong g_melon_display_picker)(NSDictionary<NSString*, id>*, void (^)(NSInteger)) = nil;
+NSView* (^__strong g_melon_view_for_contents)(content::WebContents*) = nil;
+NSView* MelonViewForContents(content::WebContents* contents) {
+  return g_melon_view_for_contents ? g_melon_view_for_contents(contents) : nil;
+}
+
 class MelonWebContentsDelegate : public content::WebContentsDelegate {
  public:
   MelonWebContentsDelegate() : controller_([[MelonContextMenuController alloc] init]) {}
@@ -4669,76 +4697,107 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
     using content::DesktopMediaID;
     const bool this_tab_only =
         request.video_type == blink::mojom::MediaStreamType::DISPLAY_VIDEO_CAPTURE_THIS_TAB;
-    const bool wants_audio = request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE;
     auto tab_id = [](content::WebContents* wc) {
       content::RenderFrameHost* rfh = wc->GetPrimaryMainFrame();
       return DesktopMediaID(
           DesktopMediaID::TYPE_WEB_CONTENTS, DesktopMediaID::kNullId,
           content::WebContentsMediaCaptureId(rfh->GetProcess()->GetDeprecatedID(), rfh->GetRoutingID()));
     };
-    DesktopMediaID media_id;
-    std::u16string app_title = u"Melon";
+    // "Share this tab instead" (the sharing bar) comes back as an update that already names the tab: switch to it
+    // without asking again, as Chrome's DisplayMediaAccessHandler does.
+    if (request.request_type == blink::MEDIA_DEVICE_UPDATE) {
+      content::WebContentsMediaCaptureId source;
+      DesktopMediaID chosen;
+      if (!request.requested_video_device_ids.empty() &&
+          content::WebContentsMediaCaptureId::Parse(request.requested_video_device_ids.front(), &source)) {
+        chosen = DesktopMediaID(DesktopMediaID::TYPE_WEB_CONTENTS, DesktopMediaID::kNullId, source);
+      }
+      FinishDisplayMedia(web_contents->GetWeakPtr(), request, std::move(callback), chosen);
+      return;
+    }
     @autoreleasepool {
       NSString* host = base::SysUTF8ToNSString(web_contents->GetLastCommittedURL().host());
-      NSString* who = host.length ? host : @"This page";
-      NSMutableArray<NSString*>* titles = [NSMutableArray array];
-      std::vector<DesktopMediaID> ids;
-      if (!this_tab_only) {
-        // Tabs first (this is what people mostly share), then screens, then windows.
-        for (content::WebContents* wc : ShareableTabs()) {
-          if (wc == web_contents || !wc->GetPrimaryMainFrame() || wc->GetBrowserContext()->IsOffTheRecord()) {
-            continue;
-          }
-          const GURL& u = wc->GetLastCommittedURL();
-          if (!u.is_valid() || u.SchemeIs("melon") || u.SchemeIs("devtools")) continue;
-          std::u16string t = wc->GetTitle();
-          [titles addObject:[NSString stringWithFormat:@"Tab: %@", base::SysUTF16ToNSString(
-                                                                       t.empty() ? base::UTF8ToUTF16(u.host()) : t)]];
-          ids.push_back(tab_id(wc));
-        }
-        CGDirectDisplayID displays[8];
-        uint32_t count = 0;
-        CGGetActiveDisplayList(8, displays, &count);
-        for (uint32_t i = 0; i < count; ++i) {
-          [titles addObject:count == 1 ? @"Entire Screen"
-                                       : [NSString stringWithFormat:@"Screen %u", i + 1]];
-          ids.emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
-        }
-        NSArray* wins = CFBridgingRelease(CGWindowListCopyWindowInfo(
-            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-        for (NSDictionary* w in wins) {
-          if ([w[(id)kCGWindowLayer] intValue] != 0) continue;
-          NSString* owner = w[(id)kCGWindowOwnerName];
-          NSString* name = w[(id)kCGWindowName];
-          if (!owner.length) continue;
-          [titles addObject:name.length ? [NSString stringWithFormat:@"Window: %@ — %@", owner, name]
-                                        : [NSString stringWithFormat:@"Window: %@", owner]];
-          ids.emplace_back(DesktopMediaID::TYPE_WINDOW,
-                           static_cast<DesktopMediaID::Id>([w[(id)kCGWindowNumber] unsignedIntValue]));
-        }
-      }
-      NSAlert* alert = [[NSAlert alloc] init];
-      NSPopUpButton* popup = nil;
       if (this_tab_only) {
-        alert.messageText = [NSString stringWithFormat:@"%@ wants to share this tab", who];
+        NSAlert* alert = [[NSAlert alloc] init];
+        alert.messageText = [NSString stringWithFormat:@"%@ wants to share this tab", host.length ? host : @"This page"];
         alert.informativeText = @"The page will be able to see this tab until sharing stops.";
-      } else {
-        alert.messageText = [NSString stringWithFormat:@"%@ wants to share your screen", who];
-        alert.informativeText = @"Choose what to share. The page will be able to see it until sharing stops.";
-        popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 380, 26) pullsDown:NO];
-        [popup addItemsWithTitles:titles];
-        alert.accessoryView = popup;
+        [alert addButtonWithTitle:@"Share"];
+        [alert addButtonWithTitle:@"Cancel"];
+        const bool share = [alert runModal] == NSAlertFirstButtonReturn;
+        FinishDisplayMedia(web_contents->GetWeakPtr(), request, std::move(callback),
+                           share ? tab_id(web_contents) : DesktopMediaID());
+        return;
       }
-      [alert addButtonWithTitle:@"Share"];
-      [alert addButtonWithTitle:@"Cancel"];
-      if ([alert runModal] == NSAlertFirstButtonReturn) {
-        if (this_tab_only) {
-          media_id = tab_id(web_contents);
-        } else if (popup.indexOfSelectedItem >= 0 && static_cast<size_t>(popup.indexOfSelectedItem) < ids.size()) {
-          media_id = ids[static_cast<size_t>(popup.indexOfSelectedItem)];
+      NSMutableArray<NSDictionary*>* sources = [NSMutableArray array];
+      auto ids = std::make_shared<std::vector<DesktopMediaID>>();
+      for (content::WebContents* wc : ShareableTabs()) {
+        if (wc == web_contents || !wc->GetPrimaryMainFrame() || wc->GetBrowserContext()->IsOffTheRecord()) {
+          continue;
         }
+        const GURL& u = wc->GetLastCommittedURL();
+        if (!u.is_valid() || u.SchemeIs("melon") || u.SchemeIs("devtools")) continue;
+        NSView* view = MelonViewForContents(wc);
+        if (!view) continue;
+        std::u16string t = wc->GetTitle();
+        [sources addObject:@{
+          @"kind" : @"tab",
+          @"title" : base::SysUTF16ToNSString(t.empty() ? base::UTF8ToUTF16(u.host()) : t),
+          @"view" : view,
+        }];
+        ids->push_back(tab_id(wc));
+      }
+      CGDirectDisplayID displays[8];
+      uint32_t count = 0;
+      CGGetActiveDisplayList(8, displays, &count);
+      for (uint32_t i = 0; i < count; ++i) {
+        [sources addObject:@{
+          @"kind" : @"screen",
+          @"title" : count == 1 ? @"Entire Screen" : [NSString stringWithFormat:@"Screen %u", i + 1],
+          @"displayId" : @(displays[i]),
+        }];
+        ids->emplace_back(DesktopMediaID::TYPE_SCREEN, static_cast<DesktopMediaID::Id>(displays[i]));
+      }
+      NSArray* wins = CFBridgingRelease(CGWindowListCopyWindowInfo(
+          kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+      for (NSDictionary* w in wins) {
+        if ([w[(id)kCGWindowLayer] intValue] != 0) continue;
+        NSString* owner = w[(id)kCGWindowOwnerName];
+        if (!owner.length) continue;
+        [sources addObject:@{
+          @"kind" : @"window",
+          @"title" : w[(id)kCGWindowName] ?: @"",
+          @"app" : owner,
+          @"pid" : w[(id)kCGWindowOwnerPID] ?: @0,
+          @"windowId" : w[(id)kCGWindowNumber] ?: @0,
+        }];
+        ids->emplace_back(DesktopMediaID::TYPE_WINDOW,
+                          static_cast<DesktopMediaID::Id>([w[(id)kCGWindowNumber] unsignedIntValue]));
+      }
+      NSView* requester = MelonViewForContents(web_contents);
+      auto pending = std::make_shared<content::MediaResponseCallback>(std::move(callback));
+      const content::MediaStreamRequest asked = request;
+      base::WeakPtr<content::WebContents> weak = web_contents->GetWeakPtr();
+      void (^reply)(NSInteger) = ^(NSInteger index) {
+        if (pending->is_null()) return;  // answered already
+        DesktopMediaID chosen;
+        if (index >= 0 && static_cast<size_t>(index) < ids->size()) chosen = (*ids)[static_cast<size_t>(index)];
+        FinishDisplayMedia(weak, asked, std::move(*pending), chosen);
+      };
+      if (g_melon_display_picker && requester) {
+        g_melon_display_picker(@{@"host" : host ?: @"", @"view" : requester, @"sources" : sources}, reply);
+      } else {
+        reply(-1);
       }
     }
+  }
+
+  static void FinishDisplayMedia(base::WeakPtr<content::WebContents> weak,
+                                 const content::MediaStreamRequest& request,
+                                 content::MediaResponseCallback callback,
+                                 content::DesktopMediaID media_id) {
+    using content::DesktopMediaID;
+    content::WebContents* web_contents = weak.get();
+    if (!web_contents) media_id = DesktopMediaID();
     // Screens and windows need the Screen Recording permission; without it macOS hands back blank frames and
     // the user sees a silent black share. Ask once (registers Melon in System Settings) and explain.
     if (!media_id.is_null() && media_id.type != DesktopMediaID::TYPE_WEB_CONTENTS &&
@@ -4760,16 +4819,16 @@ class MelonWebContentsDelegate : public content::WebContentsDelegate {
       return;
     }
     // Tab audio is supported for tab capture; screen/window audio isn't available through Chromium on macOS.
-    const bool capture_audio = wants_audio && media_id.type == DesktopMediaID::TYPE_WEB_CONTENTS;
-    const bool is_tab = media_id.type == DesktopMediaID::TYPE_WEB_CONTENTS;
+    const bool capture_audio = request.audio_type != blink::mojom::MediaStreamType::NO_SERVICE &&
+                               media_id.type == DesktopMediaID::TYPE_WEB_CONTENTS;
     GetDevicesForDesktopCapture(
         web_contents, media_id, request.video_type,
         capture_audio ? request.audio_type : blink::mojom::MediaStreamType::NO_SERVICE,
         request.security_origin, capture_audio, request.disable_local_echo,
         request.suppress_local_audio_playback, request.restrict_own_audio,
-        // Chrome's tab-share UI (TabSharingUI) is an infobar on a Browser tab strip; screens/windows use the
-        // Cocoa ScreenCaptureNotificationUI "Stop sharing" panel, which needs no Browser.
-        /*display_notification=*/!is_tab, app_title, request.captured_surface_control_active,
+        // Tabs get Chrome's TabSharingUI (its infobars are drawn by the shell, melon_tab_sharing.h); screens and
+        // windows its Cocoa "Stop sharing" panel.
+        /*display_notification=*/true, u"Melon", request.captured_surface_control_active,
         base::BindOnce(
             [](content::MediaResponseCallback cb, blink::mojom::StreamDevices devices,
                std::unique_ptr<content::MediaStreamUI> ui) {
@@ -8625,6 +8684,20 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     }
   }
   return d;
+}
+
+- (void)setDisplayPickerHandler:(void (^)(NSDictionary<NSString*, id>*, void (^)(NSInteger)))handler {
+  melon::g_melon_display_picker = [handler copy];
+  __weak __typeof__(self) weakSelf = self;
+  melon::g_melon_view_for_contents = ^NSView*(content::WebContents* contents) {
+    return [weakSelf viewForContents:contents];
+  };
+}
+- (void)stopTabShare:(NSView*)view {
+  if (content::WebContents* wc = [self contentsForView:view]) melon::StopTabShare(wc);
+}
+- (void)shareThisTabInstead:(NSView*)view {
+  if (content::WebContents* wc = [self contentsForView:view]) melon::ShareThisTabInstead(wc);
 }
 
 - (void)setAudioMuted:(BOOL)muted forView:(NSView*)view {

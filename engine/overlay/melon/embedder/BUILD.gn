@@ -28,6 +28,8 @@ source_set("melon_embedder") {
   sources = [
     "melon_blocklist.cc",
     "melon_blocklist.h",
+    "melon_tab_sharing.cc",
+    "melon_tab_sharing.h",
     "melon_tab_awake.cc",
     "melon_tab_awake.h",
     "melon_extension_updater.cc",

@@ -20,6 +20,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
     private var webUIView: NSView?
 
     var view: NSView { webUIView ?? contentsView }
+    func isEngineView(_ other: NSView) -> Bool { other === contentsView }
     var underlyingWebView: WKWebView? { nil }
 
     /// The profile this tab's WebContents belong to (chrome:// pages opened in this tab use the same one).
@@ -233,6 +234,12 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let c = s["capturingCamera"] as? Bool { info.capturingCamera = c }
         if let m = s["capturingMic"] as? Bool { info.capturingMic = m }
         if let d = s["capturingScreen"] as? Bool { info.capturingScreen = d }
+        if let d = s["tabShare"] as? [String: Any] {
+            let share = (d["text"] as? String).map {
+                TabShare(text: $0, stop: d["stop"] as? String ?? "Stop sharing", shareHere: d["shareHere"] as? String ?? "")
+            }
+            if share != info.tabShare { info.tabShare = share; showTabShare(share) }
+        }
         var gone = s["rendererGone"] as? String
         // A page Melon unloaded (Memory Saver, memory pressure) ends its renderer normally: that's not a crash, and the
         // tab reloads in place when opened, so it gets neither the reload screen nor an error report.
@@ -247,6 +254,28 @@ final class EngineWebTab: NSObject, WebTabHosting {
     }
 
     private var goneView: NSView?
+    private var shareBar: NSView?
+
+    /// Chrome's "Sharing … / Share this tab instead" infobar, floating at the top of the page. A native view over the
+    /// page isn't part of the tab's picture, so the people watching don't see it.
+    private func showTabShare(_ share: TabShare?) {
+        shareBar?.removeFromSuperview(); shareBar = nil
+        guard let share else { return }
+        let bar = NSHostingView(rootView: TabShareBar(
+            share: share,
+            stop: { [weak self] in guard let self else { return }; self.engine.stopTabShare?(self.contentsView) },
+            shareHere: { [weak self] in guard let self else { return }; self.engine.shareThisTabInstead?(self.contentsView) }))
+        // Pinned with constraints: a tab in the background may not have its size yet when the bar is made.
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: view.topAnchor, constant: 8),
+            bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bar.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -16),
+        ])
+        shareBar = bar
+    }
 
     /// A dead renderer leaves the page blank; say so and offer a reload, over the page, until it loads again.
     private func showRendererGone(_ reason: String?) {
