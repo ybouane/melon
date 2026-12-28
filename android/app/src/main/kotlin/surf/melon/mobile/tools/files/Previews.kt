@@ -1,5 +1,8 @@
 package surf.melon.mobile.tools.files
 
+import surf.melon.mobile.browser.WebPages
+import android.webkit.WebChromeClient
+import android.content.Context
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -337,6 +340,35 @@ private class RemoteDataSource(private val key: String, private val size: Long) 
     }
 }
 
+/**
+ * [player]'s picture over the whole app, in the overlay a web page's full-screen video uses (system bars hidden; Back or
+ * the button in the controls leaves). The video goes on playing in the file when it closes.
+ */
+private class FullScreenPlayer(context: Context, private val player: ExoPlayer) {
+    private val view = PlayerView(context).apply {
+        setShowNextButton(false)
+        setShowPreviousButton(false)
+        setBackgroundColor(android.graphics.Color.BLACK)
+        contentDescription = "Full-screen video"
+        setFullscreenButtonClickListener { full -> if (!full) close() }
+        setFullscreenButtonState(true)
+    }
+    val shown get() = WebPages.fullScreen?.first === view
+
+    fun open() {
+        if (shown || WebPages.fullScreen != null) return
+        view.setFullscreenButtonState(true)
+        view.player = player
+        WebPages.fullScreen = view to WebChromeClient.CustomViewCallback { view.player = null }
+    }
+
+    fun close() {
+        if (!shown) return
+        WebPages.fullScreen = null
+        view.player = null
+    }
+}
+
 /** The system's player, for the device's copy ([local]) or streamed from the computer ([key] and [size]). */
 @OptIn(UnstableApi::class)
 @SuppressLint("ClickableViewAccessibility")
@@ -361,12 +393,27 @@ fun MediaPreview(key: String, name: String, local: String?, size: Long, audio: B
             prepare()
         }
     }
+    // A video plays as it opens, and goes full screen each time it is started (sound alone stays in the file).
+    val fullScreen = remember(player) { FullScreenPlayer(context, player) }
+    if (!audio) {
+        DisposableEffect(player) {
+            val listener = object : Player.Listener {
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) fullScreen.open()
+                }
+            }
+            player.addListener(listener)
+            player.playWhenReady = true
+            onDispose { player.removeListener(listener) }
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(player, lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player.pause() }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            fullScreen.close()
             player.release()
         }
     }
@@ -376,11 +423,13 @@ fun MediaPreview(key: String, name: String, local: String?, size: Long, audio: B
                 setShowNextButton(false)
                 setShowPreviousButton(false)
                 if (audio) { controllerShowTimeoutMs = 0; controllerHideOnTouch = false; showController() }
+                else setFullscreenButtonClickListener { full -> if (full) { fullScreen.open(); setFullscreenButtonState(false) } }
                 contentDescription = if (audio) "Audio player" else "Video player"
             }
         },
         modifier = Modifier.fillMaxSize().background(Color.Black),
-        update = { it.player = player },
+        // One picture at a time: the player in the file lets go while the full-screen one has it.
+        update = { it.player = if (fullScreen.shown) null else player },
         onRelease = { it.player = null },
     )
 }
