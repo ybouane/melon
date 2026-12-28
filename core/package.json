@@ -27,7 +27,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@noble/ciphers": "^2.5.0",
     "@vscode/ripgrep": "^1.18.0",
-    "chokidar": "^3.6.0",
+    "chokidar": "^6.0.1",
     "qrcode": "^1.5.4",
     "selfsigned": "^5.5.0",
     "vscode-jsonrpc": "^9.0.0",
