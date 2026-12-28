@@ -1304,7 +1304,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func applyWindowLayout() {
         // The width the sidebar was left at (Arc's 240 the first time), within what it allows.
         let saved = AppDefaults.store.double(forKey: Self.sidebarWidthKey)
-        let width = saved > 0 ? min(max(saved, sidebarItem.minimumThickness), sidebarItem.maximumThickness) : 240
+        // The minimum depends on where the Space switcher is, so read the settings before asking for it.
+        _ = Prefs.shared
+        sidebarItem.minimumThickness = sidebarMinWidth
+        let width = min(max(saved > 0 ? saved : 240, sidebarItem.minimumThickness), sidebarItem.maximumThickness)
         splitVC.splitView.setPosition(width, ofDividerAt: 0)
         placeTrafficLights()
         rememberSidebarWidth()
@@ -3054,7 +3057,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The page margin or the switcher's place may have changed, and the sidebar's widths follow them.
         else if sidebarState == .rail { setSidebarState(.rail, persist: false, animated: false) }
         else if sidebarHidden { placeHiddenSidebarChrome() }
-        else if sidebarAnimation == nil { sidebarItem.minimumThickness = sidebarMinWidth }
+        else if sidebarAnimation == nil {
+            sidebarItem.minimumThickness = sidebarMinWidth
+            // Raising the minimum doesn't move the divider: widen a sidebar that is now too narrow for its content.
+            if sidebarItem.viewController.view.frame.width < sidebarMinWidth {
+                splitVC.splitView.setPosition(sidebarMinWidth, ofDividerAt: 0)
+            }
+        }
     }
 
     /// Apply the browser-wide appearance (noise vs glass) + per-mode intensity from Prefs to the chrome.
