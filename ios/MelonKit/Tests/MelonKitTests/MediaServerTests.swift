@@ -17,7 +17,7 @@ struct MediaServerTests {
 
     @Test func servesOnlyItsOwnAddressInPieces() async throws {
         let file = Data((0..<900_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
-        let server = try MediaServer(name: "clip.mp4", size: Int64(file.count), contentType: "video/mp4") { offset, length in
+        let server = try MediaServer(name: "clip.mp4", size: Int64(file.count), contentType: "video/mp4", loopbackOnly: true) { offset, length in
             // Shorter than asked, as at the end of a piece.
             file.subdata(in: Int(offset)..<min(file.count, Int(offset) + min(length, 100_000)))
         }

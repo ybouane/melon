@@ -17,14 +17,17 @@ public final class MediaServer: @unchecked Sendable {
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private static let chunk = 256 * 1024
 
-    public init(name: String, size: Int64, contentType: String, read: @escaping Read) throws {
+    /// `loopbackOnly` listens to this device alone (tests: a Mac's firewall asks about anything listening to the network).
+    public init(name: String, size: Int64, contentType: String, loopbackOnly: Bool = false, read: @escaping Read) throws {
         self.size = size
         self.contentType = contentType
         self.read = read
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let ext = (name as NSString).pathExtension.filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
         path = "/\(token)/media" + (ext.isEmpty ? "" : ".\(ext)")
-        listener = try NWListener(using: .tcp)
+        let parameters = NWParameters.tcp
+        if loopbackOnly { parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any) }
+        listener = try NWListener(using: parameters)
     }
 
     /// Starts listening and returns the file's address at `host` (this device's address on the network).
