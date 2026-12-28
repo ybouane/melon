@@ -139,6 +139,8 @@ data class FolderState(
     val noMatch: Boolean,
     val computer: String,
     val actions: ActionsState,
+    val inFiles: Boolean = false,
+    val grep: GrepState? = null,
 )
 
 /** What a "go there" answered: a file to open over the folder. */
@@ -179,14 +181,14 @@ fun FilesTool(app: AppState, tabId: String, tool: ToolState) {
         FileStack(app, tabId, tool, owner, canLeave = true)
         return
     }
-    FolderPage(app, tabId, tool, lists) { FileStacks.push(owner, it) }
+    FolderPage(app, tabId, tool, lists) { path, line -> FileStacks.push(owner, path, line = line) }
 }
 
 private enum class Ask { NEW_FOLDER, GO_TO }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: HashMap<String, LazyListState>, open: (String) -> Unit) {
+private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: HashMap<String, LazyListState>, open: (String, Int?) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = Melon.topic<FolderState?>("files", params("tabId" to tabId))
@@ -194,9 +196,10 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
     var renaming by remember { mutableStateOf<FileRowState?>(null) }
     var deleting by remember { mutableStateOf<FileRowState?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    var folders by remember { mutableStateOf(false) }
 
     fun go(name: String, args: kotlinx.serialization.json.JsonObject) {
-        scope.launch { runCatching { Melon.call<Opened>(name, args) }.getOrNull()?.file?.let(open) }
+        scope.launch { runCatching { Melon.call<Opened>(name, args) }.getOrNull()?.file?.let { open(it, null) } }
     }
     // Which way the next folder slides in: from the start side when going up.
     var goingUp by remember { mutableStateOf(false) }
@@ -249,6 +252,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
         // Above the keyboard: a search with no match says so in what is left of the screen.
         Column(Modifier.fillMaxSize().background(groupedBackground()).consumeWindowInsets(WindowInsets.navigationBars).imePadding()) {
             SearchField(s.query, "Search ${s.title}") { Melon.send("files.search", params("tabId" to tabId, "query" to it)) }
+            if (s.searching || s.inFiles) SearchScopes(s.inFiles) { Melon.send("files.inFiles", params("tabId" to tabId, "on" to it)) }
             PullToRefreshBox(
                 refreshing,
                 onRefresh = {
@@ -270,10 +274,10 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                               (slideOutHorizontally(tween(280)) { -it * side } + fadeOut(tween(280)))
                       }
                   },
-                  contentKey = { if (it.searching) "?" else it.dir }, label = "folder",
+                  contentKey = { if (!it.searching) it.dir else if (it.inFiles) "!" else "?" }, label = "folder",
               ) { s -> Box(Modifier.fillMaxSize()) {
                 val rows = if (s.searching) s.results else s.rows
-                val list = lists.getOrPut(if (s.searching) "?" + s.query else s.dir) { LazyListState() }
+                val list = lists.getOrPut(if (!s.searching) s.dir else (if (s.inFiles) "!" else "?") + s.query) { LazyListState() }
                 LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                     s.summary?.takeIf { s.searching }?.let {
                         item { Text(it, Modifier.padding(start = 32.dp, bottom = 6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -289,11 +293,16 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                             }
                         }
                     }
+                    s.grep?.let { grep ->
+                        contentSearch(tabId, grep, folders, { folders = !folders }, open) { label, text ->
+                            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+                        }
+                    }
                     itemsIndexed(rows, key = { _, r -> r.path }) { i, row ->
                         GroupRow(i, rows.size, dividerInset = 52) {
                             FileRow(
                                 row,
-                                onOpen = { if (row.isDirectory) show(row.path) else open(row.path) },
+                                onOpen = { if (row.isDirectory) show(row.path) else open(row.path, null) },
                                 perform = { Melon.send("files.perform", params("owner" to "folder:$tabId", "action" to it, "path" to row.path)) },
                                 copyPath = {
                                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Path", row.path))
@@ -305,6 +314,7 @@ private fun FolderPage(app: AppState, tabId: String, tool: ToolState, lists: Has
                     }
                 }
                 when {
+                    s.grep != null -> {}
                     s.searching -> when {
                         s.searchProgress != null -> Message(null, s.searchProgress, progress = true)
                         s.searchError != null -> Message(Icons.Outlined.SearchOff, "Couldn't Search", s.searchError)

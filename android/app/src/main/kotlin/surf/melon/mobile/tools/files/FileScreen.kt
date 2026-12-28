@@ -128,7 +128,8 @@ data class FileState(
     data class Suggestion(val path: String, val name: String, val folder: String, val symbol: String)
 }
 
-data class FileEntry(val key: String, val path: String, val fallbacks: List<String> = emptyList())
+/** [line]: the line to show first (a search result). */
+data class FileEntry(val key: String, val path: String, val fallbacks: List<String> = emptyList(), val line: Int? = null)
 
 /**
  * The files open over a tool, by owner (a tab). Kept here rather than in the screen so switching tabs and back finds the
@@ -139,8 +140,8 @@ object FileStacks {
 
     operator fun get(owner: String): List<FileEntry> = stacks[owner].orEmpty()
 
-    fun push(owner: String, path: String, fallbacks: List<String> = emptyList()) {
-        stacks[owner] = get(owner) + FileEntry(UUID.randomUUID().toString(), path, fallbacks)
+    fun push(owner: String, path: String, fallbacks: List<String> = emptyList(), line: Int? = null) {
+        stacks[owner] = get(owner) + FileEntry(UUID.randomUUID().toString(), path, fallbacks, line)
     }
 
     fun pop(owner: String) {
@@ -183,7 +184,13 @@ fun FileViewer(
     app: AppState, tabId: String, tool: ToolState, entry: FileEntry, onBack: (() -> Unit)?, onOpen: (String) -> Unit,
     done: (() -> Unit)? = null,
 ) {
-    val editor = remember(entry.key) { EditorStates[entry.key] }
+    val editor = remember(entry.key) {
+        EditorStates.peek(entry.key) ?: EditorStates[entry.key].also {
+            it.pendingLine = entry.line
+            // A Markdown result is a line of the source, not of the rendered document.
+            it.markdownSource = entry.line != null
+        }
+    }
     val owner = "file:${entry.key}"
     val scope = rememberCoroutineScope()
     /** Where to go once unsaved changes have been discarded. */

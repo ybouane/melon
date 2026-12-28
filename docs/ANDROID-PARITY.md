@@ -402,6 +402,7 @@ captures matches; a row is done when the behavior has been tried on Android.
 | FI-47 | Save to Photos errors: "Melon isn't allowed to add to your photo library. You can allow it in Settings ▸ Privacy ▸ Photos.", "Photos can't store this kind of file." | Tools/Files/FilePreviews.swift |  | Android: ok (code) |
 | FI-48 | Leaving the viewer cancels its download, pauses the player and stops the stream | Tools/Files/FileEditorView.swift |  | Android: ok (code) |
 | FI-49 | An editor tab opens its path directly in the viewer | Tools/ToolShell.swift | files/editor-tab | Android: ok |
+| FI-50 | Searching: "Names" / "In Files". In Files has Match case, Whole word, Regular expression, file types, folders to search or leave out, ignored files; matching lines grouped by file, a tap opens the file at that line | Tools/Files/ContentSearchView.swift, Tools/Files/ContentSearchModel.swift |  | Android: ok (demo files) |
 
 ## Tools: Git
 

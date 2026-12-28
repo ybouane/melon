@@ -72,11 +72,18 @@ final class FilesScreen {
     @ObservationIgnored private var searching: Task<Void, Never>?
     @ObservationIgnored private var searched = ""
     @ObservationIgnored private var changes = 0
+    /// Searching inside the files rather than their names (iOS's second search scope).
+    private(set) var inFiles = false
+    private(set) var contents: ContentSearchModel
+    @ObservationIgnored private var grepping: Task<Void, Never>?
+    @ObservationIgnored private var grepped: ContentSearchModel.Request?
 
     init(ctx: ToolContext) {
         self.ctx = ctx
         // The folder the desktop Files tab shows.
-        folder = FolderModel(ctx: ctx, dir: ctx.tab.toolParam("dir").map(FsPaths.folder) ?? "")
+        let dir = ctx.tab.toolParam("dir").map(FsPaths.folder) ?? ""
+        folder = FolderModel(ctx: ctx, dir: dir)
+        contents = ContentSearchModel(ctx: ctx, dir: dir)
         start()
     }
 
@@ -85,6 +92,8 @@ final class FilesScreen {
         stop()
         goingUp = up
         folder = FolderModel(ctx: ctx, dir: dir)
+        contents = ContentSearchModel(ctx: ctx, dir: dir)
+        inFiles = false
         start()
     }
 
@@ -92,10 +101,38 @@ final class FilesScreen {
         guard folder.query != q else { return }
         folder.query = q
         search()
+        grep()
+    }
+
+    func setInFiles(_ on: Bool) {
+        guard inFiles != on else { return }
+        inFiles = on
+        // Back to names, the query may have changed meanwhile.
+        searched = ""
+        search()
+        grep()
+    }
+
+    func setOptions(_ options: FsGrepOptions) {
+        guard contents.options != options else { return }
+        contents.options = options
+        grep()
+    }
+
+    /// Search inside the files while that is what is asked for; a new query or filter stops the search before.
+    private func grep() {
+        let request = inFiles ? ContentSearchModel.Request(query: folder.query, options: contents.options) : nil
+        guard request != grepped else { return }
+        grepped = request
+        grepping?.cancel()
+        guard let request else { return }
+        let contents = contents
+        grepping = Task { await contents.search(request.query) }
     }
 
     /// The search runs again when the query or the run changes (a rename or delete starts it over).
     private func search() {
+        guard !inFiles else { return }
         let key = "\(folder.searchRun) \(folder.query)"
         guard key != searched else { return }
         searched = key
@@ -123,6 +160,8 @@ final class FilesScreen {
     func stop() {
         listening?.cancel()
         searching?.cancel()
+        grepping?.cancel()
+        grepped = nil
         folder.stopSearch()
     }
 }
@@ -278,6 +317,38 @@ struct ActionsState: Encodable {
 
 func fileSize(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
+/// The search inside files: its filters and what has been found.
+struct GrepState: Encodable {
+    struct Match: Encodable { var line: Int; var column: Int; var text: String; var ranges: [[Int]] }
+    struct File: Encodable { var path: String; var name: String; var inside: String; var count: Int; var closed: Bool; var matches: [Match] }
+    struct FileType: Encodable { var ext: String; var count: Int; var on: Bool }
+
+    var summary: String
+    var files: [File]
+    var types: [FileType]
+    var caseSensitive: Bool
+    var word: Bool
+    var regex: Bool
+    var ignored: Bool
+    var include: String
+    var exclude: String
+
+    init(_ m: ContentSearchModel) {
+        summary = m.summary
+        files = m.files.map { f in
+            var inside = (f.path as NSString).deletingLastPathComponent
+            if inside == m.dir { inside = "" }
+            else if !m.dir.isEmpty, inside.hasPrefix(m.dir + "/") { inside = String(inside.dropFirst(m.dir.count + 1)) }
+            let closed = m.closed.contains(f.path)
+            return File(path: f.path, name: (f.path as NSString).lastPathComponent, inside: inside, count: f.matches.count, closed: closed,
+                        matches: closed ? [] : f.matches.map { Match(line: $0.line, column: $0.column, text: $0.text, ranges: $0.ranges) })
+        }
+        types = m.types.map { FileType(ext: $0.ext, count: $0.count, on: m.options.types.contains($0.ext)) }
+        let o = m.options
+        (caseSensitive, word, regex, ignored, include, exclude) = (o.caseSensitive, o.word, o.regex, o.ignored, o.include, o.exclude)
+    }
+}
+
 private struct FolderState: Encodable {
     var dir: String
     var title: String
@@ -300,6 +371,9 @@ private struct FolderState: Encodable {
     var noMatch: Bool
     var computer: String
     var actions: ActionsState
+    /// Searching inside files is picked; `grep` once there is something to look for.
+    var inFiles = false
+    var grep: GrepState?
 }
 
 private struct FileState: Encodable {
@@ -428,7 +502,12 @@ enum FilesFeature {
             empty: m.entries != nil && listed.isEmpty, canAdd: m.actions.transfer == nil && m.entries != nil,
             query: m.query, searching: m.searching, results: [], noMatch: false, computer: computer, actions: ActionsState(m.actions))
         out.keepsListing = m.keepsListing
+        out.inFiles = s.inFiles
         guard m.searching else { return out }
+        if s.inFiles {
+            out.grep = GrepState(s.contents)
+            return out
+        }
         if let found, !found.hits.isEmpty {
             out.summary = m.summary(found)
             out.results = found.hits.map { hit in
@@ -497,6 +576,13 @@ enum FilesFeature {
     private static func registerFolder() {
         struct Path: Decodable { var tabId: String; var path: String; var up: Bool? }
         struct Query: Decodable { var tabId: String; var query: String }
+        struct InFiles: Decodable { var tabId: String; var on: Bool }
+        struct Fold: Decodable { var tabId: String; var path: String }
+        struct Options: Decodable {
+            var tabId: String
+            var caseSensitive: Bool?, word: Bool?, regex: Bool?, ignored: Bool?
+            var include: String?, exclude: String?, type: String?
+        }
         struct Go: Decodable { var tabId: String; var typed: String }
         struct Name: Decodable { var tabId: String; var name: String; var path: String? }
         struct Upload: Decodable { var tabId: String; var paths: [String]; var error: String? }
@@ -524,6 +610,27 @@ enum FilesFeature {
             s.show(FsPaths.folder(p.path), up: p.up ?? false)
         }
         Bridge.action("files.search") { (p: Query) in tools[p.tabId]?.setQuery(p.query) }
+        Bridge.action("files.inFiles") { (p: InFiles) in tools[p.tabId]?.setInFiles(p.on) }
+        Bridge.action("files.grep.options") { (p: Options) in
+            guard let s = tools[p.tabId] else { return }
+            var o = s.contents.options
+            o.caseSensitive = p.caseSensitive ?? o.caseSensitive
+            o.word = p.word ?? o.word
+            o.regex = p.regex ?? o.regex
+            o.ignored = p.ignored ?? o.ignored
+            o.include = p.include ?? o.include
+            o.exclude = p.exclude ?? o.exclude
+            // One type in or out; an empty one clears them.
+            if let type = p.type {
+                if type.isEmpty { o.types = [] } else if o.types.contains(type) { o.types.remove(type) } else { o.types.insert(type) }
+            }
+            s.setOptions(o)
+        }
+        Bridge.action("files.grep.types") { (p: Tab) in await tools[p.tabId]?.contents.loadTypes() }
+        Bridge.action("files.grep.fold") { (p: Fold) in
+            guard let c = tools[p.tabId]?.contents else { return }
+            if c.closed.remove(p.path) == nil { c.closed.insert(p.path) }
+        }
         Bridge.query("files.up") { (p: Tab) -> Opened in
             guard let s = tools[p.tabId] else { return Opened() }
             return follow(s, await s.folder.up())

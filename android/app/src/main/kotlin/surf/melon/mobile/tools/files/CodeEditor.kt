@@ -57,6 +57,8 @@ class EditorState(val key: String) {
     /** The content the editor holds, as Swift numbers it; -1 before it has any. */
     var loaded by mutableStateOf(-1)
     var draft: CharSequence = ""
+    /** The line to scroll to once the file is in. */
+    var pendingLine: Int? = null
     var view: CodeEditText? = null
 
     val text: String get() = draft.toString()
@@ -166,6 +168,28 @@ class CodeEditText(context: Context, private val state: EditorState) : EditText(
         coveredTo = 0
         updateGutter()
         scheduleHighlight(0)
+        state.pendingLine?.let { line ->
+            state.pendingLine = null
+            Host.scope.launch { reveal(line) }
+        }
+    }
+
+    /** Scroll a line to the upper third of the screen and mark it for a moment. */
+    private suspend fun reveal(line: Int) {
+        // A file just opened may not be laid out yet.
+        repeat(40) { if (layout == null || height == 0) delay(50) }
+        val l = layout ?: return
+        val s = text ?: return
+        index()
+        val start = if (line <= 1) 0 else (newlines.getOrNull(line - 2)?.plus(1) ?: s.length)
+        val end = newlines.getOrNull(line - 1) ?: s.length
+        val mark = BackgroundColorSpan(0x4DFFCC00)
+        if (end > start) s.setSpan(mark, start, end, Editable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val top = l.getLineTop(l.getLineForOffset(start)) + totalPaddingTop - height / 3
+        val bottom = max(0, l.height + compoundPaddingTop + compoundPaddingBottom - height)
+        scrollTo(0, top.coerceIn(0, bottom))
+        delay(1600)
+        text.removeSpan(mark)
     }
 
     /** Back with a view made anew: Swift may still hold the text as the last one had it. */
