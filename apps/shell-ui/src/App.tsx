@@ -103,6 +103,8 @@ const anchorFor = (selector: string, width: number) => {
 const HEADER_HEIGHT = 34;
 // Between a lower pane's header and its page: the header row hugs the page, as on macOS.
 const HEADER_GAP = 0;
+/** The room the sharing bar takes above a page: the bar and the gap under it. */
+const SHARE_BAR = 40;
 // The window's own buttons at the title strip's right end, which a top pane's header stops before.
 /** Set to true to turn a maximized window flat (opaque) on Windows too, as it still is on Linux. */
 const FLAT_WHEN_MAXIMIZED_WINDOWS = false;
@@ -259,7 +261,7 @@ export function App({ host }: { host: Host }) {
   );
   useEffect(() => {
     const report = () => {
-      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .side-toolbar button, .side-toolbar .address, .shell.headless main, .sb-edge, .sb-window-edge")].map((el) => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .side-toolbar button, .side-toolbar .address, .shell.headless main, .sb-edge, .sb-window-edge, .share-bar button")].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
@@ -480,12 +482,19 @@ const PAGE_RADIUS = settings.pageCorners;
   const pageBackdrop = `#${pageBackdropColor(accentRGB(preview ? preview.accent : painted?.accent), background.tone === "light")
     .map((c) => Math.round(c * 255).toString(16).padStart(2, "0"))
     .join("")}`;
+  // While a tab is shared, each page makes room above itself for Chrome's sharing bar.
+  const shares = layout.panes.flatMap(({ tab, ...box }) => {
+    const share = pages[tab]?.tabShare;
+    if (!share?.text) return [];
+    const y = split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y;
+    return [{ page: tab, x: box.x, y, width: box.width, text: share.text, stop: share.stop, shareHere: share.shareHere }];
+  });
   const frames = JSON.stringify(
     layout.panes.map(({ tab, ...box }) => ({
       page: tab,
       ...box,
-      y: split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y,
-      height: split && box.y > area.y ? box.height - HEADER - HEADER_GAP : box.height,
+      y: (split && box.y > area.y ? box.y + HEADER + HEADER_GAP : box.y) + (pages[tab]?.tabShare?.text ? SHARE_BAR : 0),
+      height: (split && box.y > area.y ? box.height - HEADER - HEADER_GAP : box.height) - (pages[tab]?.tabShare?.text ? SHARE_BAR : 0),
       radius: flatTab ? 0 : PAGE_RADIUS,
       // What fills the page's place until it has painted (a restored tab still loading): the window's colour, never a hole.
       color: pageBackdrop,
@@ -1085,6 +1094,15 @@ const PAGE_RADIUS = settings.pageCorners;
           ) : null,
         )}
       </main>
+      {!dragTab &&
+        shares.map((s) => (
+          <div key={s.page} className="share-bar" role="status" style={{ left: s.x, top: s.y, width: s.width, height: SHARE_BAR - 6 }}>
+            <span className="dot" aria-hidden />
+            <span className="text" title={s.text}>{s.text}</span>
+            {s.shareHere && <button onClick={() => command({ type: "page.tabShare", page: s.page, action: "here" })}>{s.shareHere}</button>}
+            <button onClick={() => command({ type: "page.tabShare", page: s.page, action: "stop" })}>{s.stop}</button>
+          </div>
+        ))}
       {/* The page card's soft shadow and hairline, and in a split the focused pane's accent ring (TabHostView). */}
       {!dragTab &&
         (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>

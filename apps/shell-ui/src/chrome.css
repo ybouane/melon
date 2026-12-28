@@ -2109,3 +2109,43 @@
   height: 34px;
   object-fit: contain;
 }
+
+/* The sharing bar while a tab is shared (Chrome's infobar), in the room above the page. */
+.share-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--m-color-text);
+  background: color-mix(in srgb, var(--m-color-text) 8%, transparent);
+  font-size: 12px;
+}
+.share-bar .dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #e5484d;
+}
+.share-bar .text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.share-bar button {
+  flex: none;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: color-mix(in srgb, var(--m-color-text) 12%, transparent);
+  font: inherit;
+}
+.share-bar button:hover {
+  background: color-mix(in srgb, var(--m-color-text) 20%, transparent);
+}

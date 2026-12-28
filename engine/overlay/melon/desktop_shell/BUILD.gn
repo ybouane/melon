@@ -57,6 +57,8 @@ source_set("melon_desktop") {
   sources = [
     "../embedder/melon_blocklist.cc",
     "../embedder/melon_blocklist.h",
+    "../embedder/melon_tab_sharing.cc",
+    "../embedder/melon_tab_sharing.h",
     "../embedder/melon_tab_awake.cc",
     "../embedder/melon_tab_awake.h",
     "../embedder/melon_extension_updater.cc",

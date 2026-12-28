@@ -99,6 +99,8 @@ export type Command =
   /** The window's look, for what the native shell draws itself (Little Melon, Quick Ask). */
   | { type: "window.look"; light: boolean }
   | { type: "page.mute"; page: PageId; muted: boolean }
+  /** The sharing bar's buttons: stop the tab share, or switch it to this page. */
+  | { type: "page.tabShare"; page: PageId; action: "stop" | "here" }
   /** Hibernate Tab: unload a hidden page unless something keeps it (page.awake says what). `quiet` never answers. */
   | { type: "page.hibernate"; page: PageId; quiet?: boolean }
   /** Why Is This Tab Awake?: answered by page.awake. */
@@ -267,6 +269,9 @@ export interface PageState {
   muted?: boolean;
   /** The page is using the camera, the microphone or capturing the screen now (macOS's TabInfo.isCapturing). */
   capturing?: { camera?: boolean; microphone?: boolean; screen?: boolean };
+  /** A tab is being shared: the bar to show over this page (no `text` when nothing is). `shareHere` is empty on a
+      page that can't take the share over. */
+  tabShare?: { text?: string; stop?: string; shareHere?: string };
   /** The page is served over https. */
   secure?: boolean;
   /** Zoom in percent. */

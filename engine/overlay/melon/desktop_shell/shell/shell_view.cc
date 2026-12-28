@@ -120,6 +120,7 @@
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "melon/desktop_shell/shell/google_services.h"
 #include "melon/desktop_shell/shell/page_translate.h"
+#include "melon/embedder/melon_tab_sharing.h"
 #include "melon/desktop_shell/shell/webstore_hook.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
@@ -731,6 +732,7 @@ class Page : public content::WebContentsObserver,
     view_->SetWebContents(contents);
     KeepWorking();
     CaptureIndicator()->AddObserver(this);
+    share_watcher_ = TabShareWatcher::Create(contents, base::BindRepeating(&Page::SendState, base::Unretained(this)));
     // Chrome Web Store pages: "Add to Chrome" installs into this page's profile (the same install as Install from
     // ID / URL…), and reads "Remove extension" for one that is already there. The window showing the page asks first.
     webstore_ = std::make_unique<WebStoreHook>(
@@ -1126,6 +1128,14 @@ class Page : public content::WebContentsObserver,
                                .Set("screen", capture->IsBeingMirrored(contents()) ||
                                                   capture->IsCapturingWindow(contents()) ||
                                                   capture->IsCapturingDisplay(contents())));
+    // The sharing bar while a tab is shared (melon_tab_sharing.h); an empty dictionary takes it down.
+    base::DictValue share;
+    if (std::optional<TabShareBar> bar = GetTabShareBar(contents())) {
+      share.Set("text", bar->text);
+      share.Set("stop", bar->stop_label);
+      share.Set("shareHere", bar->share_here_label);
+    }
+    event.Set("tabShare", std::move(share));
     if (auto* zoom = zoom::ZoomController::FromWebContents(contents())) {
       event.Set("zoom", static_cast<int>(std::lround(zoom->GetZoomPercent())));
     }
@@ -1158,6 +1168,7 @@ class Page : public content::WebContentsObserver,
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
   std::unique_ptr<WebStoreHook> webstore_;
+  std::unique_ptr<TabShareWatcher> share_watcher_;
   base::TimeTicks reloaded_after_crash_;
   double progress_ = 1;
   base::WeakPtrFactory<Page> weak_factory_{this};
@@ -3043,6 +3054,13 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         }
       }
       page->SendStateNow();
+    } else if (type == "page.tabShare") {
+      const std::string* action = command.FindString("action");
+      if (action && *action == "stop") {
+        StopTabShare(page->contents());
+      } else if (action && *action == "here") {
+        ShareThisTabInstead(page->contents());
+      }
     } else if (type == "page.mute") {
       page->contents()->SetAudioMuted(command.FindBool("muted").value_or(false));
       page->SendStateNow();
