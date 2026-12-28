@@ -31,6 +31,15 @@ nonisolated final class StreamPieces: Sendable {
             return try await downloader.range(file, offset: offset, length: length)
         }
     }
+
+    /// Up to `length` bytes from `offset`, as far as the end of the piece they start in.
+    func bytes(_ offset: Int64, _ length: Int) async throws -> Data {
+        let index = offset / Self.pieceSize
+        let piece = try await piece(index)
+        let from = Int(offset - index * Self.pieceSize)
+        guard from < piece.count else { throw FileTransferError.changed }
+        return piece.subdata(in: from..<min(piece.count, from + length))
+    }
 }
 
 /// Recently read pieces, and the reads in flight so two requests for one piece share it.

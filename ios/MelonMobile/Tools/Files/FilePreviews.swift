@@ -156,6 +156,7 @@ struct SVGView: UIViewRepresentable {
 /// SwiftUI's VideoPlayer, not an AVPlayerViewController child: that one kept the navigation bar's Back from leaving.
 struct MediaPlayerView: View {
     let player: AVPlayer
+    @State private var fullScreen = FullScreenVideo()
 
     var body: some View {
         VideoPlayer(player: player)
@@ -163,14 +164,54 @@ struct MediaPlayerView: View {
             .accessibilityIdentifier("media-player")
             .onAppear {
                 try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+                fullScreen.follow(player)
                 player.play()
             }
-            .onDisappear { player.pause() }
+            .onDisappear {
+                fullScreen.stop()
+                player.pause()
+            }
     }
 
     /// Whether AVFoundation can play the file (WebM, MKV and some codecs it can't).
     static func isPlayable(_ asset: AVAsset) async -> Bool {
         (try? await asset.load(.isPlayable)) ?? false
+    }
+}
+
+/// Puts a video full screen each time it is started (sound alone stays where it is). Closing it goes back to the
+/// player in the file, which keeps playing.
+@MainActor
+private final class FullScreenVideo {
+    private var watch: NSKeyValueObservation?
+    private weak var shown: AVPlayerViewController?
+
+    func follow(_ player: AVPlayer) {
+        watch = player.observe(\.rate, options: [.old, .new]) { [weak self, weak player] _, change in
+            guard change.oldValue == 0, (change.newValue ?? 0) > 0 else { return }
+            Task { @MainActor in
+                guard let self, let player else { return }
+                await self.present(player)
+            }
+        }
+    }
+
+    func stop() { watch = nil }
+
+    private func present(_ player: AVPlayer) async {
+        guard shown?.presentingViewController == nil,
+              let tracks = try? await player.currentItem?.asset.loadTracks(withMediaType: .video), !tracks.isEmpty,
+              shown?.presentingViewController == nil, watch != nil else { return }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        guard var top = scene?.keyWindow?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let controller = AVPlayerViewController()
+        controller.player = player
+        // Over, not instead of: the file's view stays, so it doesn't stop its player as if it had been left.
+        controller.modalPresentationStyle = .overFullScreen
+        shown = controller
+        top.present(controller, animated: true)
     }
 }
 

@@ -245,6 +245,8 @@ final class FileEditorMedia: FilePresenter {
     private(set) var image: UIImage?
     private(set) var player: AVPlayer?
     @ObservationIgnored private var stream: RemoteMediaStream?
+    @ObservationIgnored private var airPlayWatch: [Any] = []
+    @ObservationIgnored private var servingAirPlay = false
 
     /// False when the file can't be played that way (an older Melon without ranged reads, or a format AVFoundation
     /// can't play): it is then copied over and shown as before.
@@ -253,7 +255,37 @@ final class FileEditorMedia: FilePresenter {
         guard await MediaPlayerView.isPlayable(s.asset) else { s.cancelAll(); return false }
         stream = s
         player = AVPlayer(playerItem: AVPlayerItem(asset: s.asset))
+        watchAirPlay()
         return true
+    }
+
+    /// A TV can't open the app's own stream: once AirPlay is chosen, the player moves to an address it can.
+    private func watchAirPlay() {
+        guard let player else { return }
+        airPlayWatch = [
+            NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.serveIfAirPlaying() }
+            },
+            player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
+                Task { @MainActor in self?.serveIfAirPlaying() }
+            },
+        ]
+        serveIfAirPlaying()
+    }
+
+    private func serveIfAirPlaying() {
+        guard !servingAirPlay, let player, let stream,
+              player.isExternalPlaybackActive || AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: { $0.portType == .airPlay })
+        else { return }
+        servingAirPlay = true
+        Task {
+            guard let url = await stream.serve(), self.stream === stream else { servingAirPlay = false; return }
+            let time = player.currentTime()
+            let playing = player.rate > 0 || player.currentItem?.status == .failed
+            player.replaceCurrentItem(with: AVPlayerItem(url: url))
+            await player.seek(to: time)
+            if playing { player.play() }
+        }
     }
 
     func prepare(_ url: URL, kind: FilePreviewKind) async -> (preview: Bool, kind: FilePreviewKind) {
@@ -277,6 +309,8 @@ final class FileEditorMedia: FilePresenter {
 
     func stop() {
         player?.pause()
+        airPlayWatch.forEach { ($0 as? NSObjectProtocol).map(NotificationCenter.default.removeObserver) }
+        airPlayWatch = []
         stream?.cancelAll()
     }
 }

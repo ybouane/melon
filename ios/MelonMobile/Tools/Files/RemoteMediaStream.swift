@@ -13,6 +13,7 @@ nonisolated final class RemoteMediaStream: NSObject, AVAssetResourceLoaderDelega
     let asset: AVURLAsset
     private let queue = DispatchQueue(label: "melon.media-stream")
     private let pieces: StreamPieces
+    private var server: MediaServer?
     /// The loading requests being answered, by object, so a cancel stops its reads.
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -29,8 +30,21 @@ nonisolated final class RemoteMediaStream: NSObject, AVAssetResourceLoaderDelega
         asset.resourceLoader.setDelegate(self, queue: queue)
     }
 
+    /// The same file at an address another device can open, for AirPlay; nil off a local network.
+    func serve() async -> URL? {
+        guard let host = MediaServer.localAddress() else { return nil }
+        let ext = (file.name as NSString).pathExtension
+        let type = UTType(filenameExtension: ext)?.preferredMIMEType ?? "video/mp4"
+        guard let server = try? MediaServer(name: file.name, size: file.size, contentType: type,
+                                            read: { [pieces] in try await pieces.bytes($0, $1) }) else { return nil }
+        queue.sync { self.server?.stop(); self.server = server }
+        return try? await server.start(host: host)
+    }
+
     func cancelAll() {
         queue.async { [self] in
+            server?.stop()
+            server = nil
             tasks.values.forEach { $0.cancel() }
             tasks.removeAll()
         }

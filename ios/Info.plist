@@ -47,6 +47,10 @@
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Melon uses Face ID before it shows or copies a saved password.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 </dict>
