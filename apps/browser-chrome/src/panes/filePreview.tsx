@@ -14,7 +14,7 @@ import { toolURL } from "../toolUrl.js";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
-import { assetPath, HTML_PREVIEW_SANDBOX, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
+import { HTML_PREVIEW_SANDBOX, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -287,18 +287,13 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
     const timer = setTimeout(() => {
       const assets: LocalAssets | undefined = spaceId
         ? {
-            dataUrl: (ref) => {
-              const at = assetPath(decodeRef(ref), path);
-              return at ? readLocalImage(client, spaceId, at.path, at.within) : Promise.resolve(null);
-            },
-            text: (ref) => {
-              const at = assetPath(decodeRef(ref), path);
-              if (!at) return Promise.resolve(null);
-              return client
+            from: path,
+            dataUrl: (at) => readLocalImage(client, spaceId, at.path, at.within),
+            text: (at) =>
+              client
                 .call("fs.read", { spaceId: spaceId as SpaceId, ...at })
                 .then((r) => r.content)
-                .catch(() => null);
-            },
+                .catch(() => null),
           }
         : undefined;
       void sandboxedHtml(text, assets).then((d) => {
@@ -339,13 +334,6 @@ function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; s
       title="preview"
     />
   );
-}
-function decodeRef(ref: string): string {
-  try {
-    return decodeURI(ref);
-  } catch {
-    return ref;
-  }
 }
 
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
