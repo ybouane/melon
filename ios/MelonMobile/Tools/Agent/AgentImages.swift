@@ -127,6 +127,8 @@ private struct ZoomableImage: View {
         Image(uiImage: image).resizable().scaledToFit()
             .scaleEffect(scale)
             .offset(offset)
+            // The picture follows the finger, whichever way the language reads.
+            .environment(\.layoutDirection, .leftToRight)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
             .gesture(MagnifyGesture()

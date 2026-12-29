@@ -252,6 +252,8 @@ struct MelonHeroLogo: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(L("Squishes the watermelon"))
         .accessibilityAction { tap() }
+        // It is dragged about: offsets stay as the finger moves in every language.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     /// The farther you pull, the harder it pulls back.

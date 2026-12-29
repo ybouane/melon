@@ -178,6 +178,9 @@ struct TabCarousel<Leading: View>: View {
 /// One tab: its favicon, title and address on top, then the page as it last looked; the current tab ringed in the
 /// Space's accent.
 private struct TabCard: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     var tab: LocalTab
     var isPrivate: Bool
     var height: CGFloat
@@ -223,7 +226,7 @@ private struct TabCard: View {
         .rotation3DEffect(.degrees(Double(dragX) / 16), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
         .rotationEffect(.degrees(Double(dragX) / 36), anchor: .bottom)
         .scaleEffect(1 - min(abs(dragX) / 3000, 0.08))
-        .offset(x: dragX)
+        .offset(x: dragX * mirrored)
         .opacity(1 - min(abs(dragX) / 460, 0.8))
         .allowsHitTesting(!closing)
         .onChange(of: collapsed) { _, now in

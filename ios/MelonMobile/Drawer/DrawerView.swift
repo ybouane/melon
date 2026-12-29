@@ -3,6 +3,9 @@ import MelonKit
 
 /// The Spaces drawer: the universal hub. One page per Space (swipe between them), a fixed Space selector at the bottom.
 struct DrawerView: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var systemScheme
@@ -29,7 +32,7 @@ struct DrawerView: View {
                     // Swipe sideways in the sidebar to move to the next or previous Space (as the phone's pages do).
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 40, coordinateSpace: .local).onEnded { v in
-                            let dx = v.translation.width, dy = v.translation.height
+                            let dx = v.translation.width * mirrored, dy = v.translation.height
                             guard abs(dx) > 70, abs(dx) > abs(dy) * 2 else { return }
                             let ids = model.spaceIds
                             guard let i = ids.firstIndex(of: model.selectedSpaceId) else { return }
@@ -883,6 +886,9 @@ private struct EverywhereToggle: View {
 /// a finger sideways anywhere on the row: every 44 pt of travel moves one Space (right: next, left: previous), wherever
 /// the slide started (`SpaceScrub`). Each switch ticks (the drawer's selection haptic).
 struct SpaceSelector: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
@@ -975,7 +981,7 @@ struct SpaceSelector: View {
     private var scrub: some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .local)
             .onChanged { v in
-                guard let id = gesture.changed(dx: v.translation.width, dy: v.translation.height,
+                guard let id = gesture.changed(dx: v.translation.width * mirrored, dy: v.translation.height,
                                                ids: model.spaceIds, selected: model.selectedSpaceId) else { return }
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.18)) { model.selectedSpaceId = id }
             }

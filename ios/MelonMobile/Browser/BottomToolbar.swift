@@ -6,6 +6,9 @@ import MelonKit
 /// (`MiniAddressBar`, `ToolbarGestures`); scrolling back up or tapping the mini bar brings it back.
 /// Swipe the address horizontally to step through the Space's tabs (back and forward are a swipe on the page: `PageSwipe`).
 struct BottomToolbar: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     var page: WebPage
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -140,7 +143,7 @@ struct BottomToolbar: View {
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 50)
             .contentShape(.capsule)
-            .offset(x: dragX)
+            .offset(x: dragX * mirrored)
             .opacity(1 - min(0.6, abs(dragX) / 240))
         }
         .buttonStyle(.plain)

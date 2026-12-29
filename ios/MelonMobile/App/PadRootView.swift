@@ -15,6 +15,9 @@ extension EnvironmentValues {
 /// card below it. In a window too narrow to share (portrait) the sidebar floats over the page instead.
 /// The sidebar toggles from the toolbar, ⌃⌘S, or a swipe in from the left edge; its edge drags to resize it.
 struct PadRootView: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -90,7 +93,7 @@ struct PadRootView: View {
                     .onChanged { v in
                         let start = widthAtDragStart ?? model.padSidebarWidth
                         widthAtDragStart = start
-                        model.padSidebarWidth = AppModel.padSidebarDragWidth(start + v.translation.width)
+                        model.padSidebarWidth = AppModel.padSidebarDragWidth(start + v.translation.width * mirrored)
                     }
                     .onEnded { _ in
                         let start = widthAtDragStart ?? AppModel.padSidebarDefaultWidth
@@ -116,7 +119,7 @@ struct PadRootView: View {
             .gesture(
                 DragGesture(minimumDistance: 12)
                     .onEnded { v in
-                        if v.translation.width > 40, abs(v.translation.height) < v.translation.width {
+                        if v.translation.width * mirrored > 40, abs(v.translation.height) < v.translation.width * mirrored {
                             Haptics.tap()
                             // A popover over the page: pin it from its own button if it should stay.
                             withAnimation { model.padPeek = true }
@@ -190,6 +193,9 @@ private struct PadSidebar: View {
 
 /// The toolbar and, under it, the page or tool as a rounded card.
 private struct PadContent: View {
+    /// SwiftUI mirrors offsets and edges right to left, but not where a finger went.
+    @Environment(\.layoutDirection) private var layoutDirection
+    private var mirrored: CGFloat { layoutDirection == .rightToLeft ? -1 : 1 }
     var theme: SpaceTheme
     var floating: Bool
     @Environment(AppModel.self) private var model
@@ -247,7 +253,7 @@ private struct PadContent: View {
                     .onChanged { v in
                         let start = fractionAtDragStart ?? fraction
                         fractionAtDragStart = start
-                        let dx = v.translation.width / usable * (model.padFocusIsLeft ? 1 : -1)
+                        let dx = v.translation.width * mirrored / usable * (model.padFocusIsLeft ? 1 : -1)
                         fraction = min(0.75, max(0.25, start + dx))
                     }
                     .onEnded { _ in fractionAtDragStart = nil }
