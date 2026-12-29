@@ -37,8 +37,8 @@ struct BrowserControlsButton: View {
         }
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
         .background(PanelAnchorReader(anchor: anchor))
-        .help("Controls & Extensions")
-        .accessibilityLabel("Controls and Extensions")
+        .help(t("Controls & Extensions"))
+        .accessibilityLabel(t("Controls and Extensions"))
         // A permission request for THIS (focused) tab pops the menu open so the user can decide right
         // where the address-bar tools live — the request UI is part of the same popover.
         .onChange(of: perms.pending?.id) { _, _ in presentIfPending() }
@@ -89,9 +89,9 @@ private struct BrowserControlsPopover: View {
             // reload stay one tap away.
             if compact {
                 HStack(spacing: 6) {
-                    navItem("chevron.backward", "Back", info?.canGoBack ?? false) { browser.back(tabId) }
-                    navItem("chevron.forward", "Forward", info?.canGoForward ?? false) { browser.forward(tabId) }
-                    navItem(info?.isLoading == true ? "xmark" : "arrow.clockwise", "Reload", true) {
+                    navItem("chevron.backward", t("Back"), info?.canGoBack ?? false) { browser.back(tabId) }
+                    navItem("chevron.forward", t("Forward"), info?.canGoForward ?? false) { browser.forward(tabId) }
+                    navItem(info?.isLoading == true ? "xmark" : "arrow.clockwise", t("Reload"), true) {
                         if info?.isLoading == true { browser.stop(tabId) } else { browser.reload(tabId) }
                     }
                 }
@@ -100,10 +100,10 @@ private struct BrowserControlsPopover: View {
 
             // Quick actions (Arc's top icon row).
             HStack(spacing: 8) {
-                action("square.and.arrow.up", "Share") { share() }
-                action("camera", "Screenshot") { screenshot() }
+                action("square.and.arrow.up", t("Share")) { share() }
+                action("camera", t("Screenshot")) { screenshot() }
                 recordAction
-                action("chevron.left.forwardslash.chevron.right", "Developer Tools") {
+                action("chevron.left.forwardslash.chevron.right", t("Developer Tools")) {
                     browser.hostView?.toggleDevTools(for: tabId)
                     dismiss()   // close the control center — DevTools opens behind it
                 }
@@ -115,8 +115,8 @@ private struct BrowserControlsPopover: View {
                 .padding(.horizontal, 12).padding(.bottom, 10)
 
             sectionDivider
-            sectionLabel("Page").padding(.top, 2)
-            settingRow("textformat.size", "Zoom") {
+            sectionLabel(t("Page")).padding(.top, 2)
+            settingRow("textformat.size", t("Zoom")) {
                 HStack(spacing: 8) {
                     miniBtn("minus") { browser.zoomOut() }
                     Text("\(browser.activeZoomPercent)%").font(.system(size: 11, weight: .medium))
@@ -125,15 +125,15 @@ private struct BrowserControlsPopover: View {
                     miniBtn("plus") { browser.zoomIn() }
                 }
             }
-            tapRow("chevron.left.slash.chevron.right", "View Source") {
+            tapRow("chevron.left.slash.chevron.right", t("View Source")) {
                 if let u = info?.url, !u.isEmpty, !u.hasPrefix("view-source:"), !u.hasPrefix("melon:") {
                     browser.newTab(url: URL(string: "view-source:\(u)"))
                 }
             }
-            tapRow("printer", "Print") { printPage() }
+            tapRow("printer", t("Print")) { printPage() }
             // Cast (media router) — opens Chrome's device picker for this tab; only when available.
             if browser.canCast(tabId) {
-                tapRow("airplayvideo", "Cast…") { browser.castTab(tabId) }
+                tapRow("airplayvideo", t("Cast…")) { browser.castTab(tabId) }
             }
 
             // Per-site permissions (camera/mic/location/notifications/clipboard) for the current page,
@@ -149,22 +149,22 @@ private struct BrowserControlsPopover: View {
                     HStack(spacing: 8) {
                         Image(systemName: secure ? "lock.fill" : (local ? "house" : "exclamationmark.triangle.fill"))
                             .font(.system(size: 11)).foregroundStyle(secure ? Theme.doneUnseen : (local ? Theme.textMuted : Theme.needsYou))
-                        Text(secure ? "Secure" : (local ? "Local page" : (hasPage ? "Not Secure" : "—")))
+                        Text(secure ? t("Secure") : (local ? t("Local page") : (hasPage ? t("Not Secure") : "—")))
                             .font(.system(size: 12)).foregroundStyle(Theme.text)
                         if hasPage { Image(systemName: "info.circle").font(.system(size: 10)).foregroundStyle(Theme.textFaint) }
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(secure ? "Connection secure" : (local ? "Local page" : (hasPage ? "Connection not secure" : "No page")))
-                .accessibilityHint("Shows certificate details")
+                .accessibilityLabel(secure ? t("Connection secure") : (local ? t("Local page") : (hasPage ? t("Connection not secure") : t("No page"))))
+                .accessibilityHint(t("Shows certificate details"))
                 Spacer()
                 Menu {
-                    Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
-                    Button("Load Unpacked Extension…") { loadFolder() }
-                    Button("Install from ID / URL…") { installPrompt() }
+                    Button(t("Open Web Store")) { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
+                    Button(t("Load Unpacked Extension…")) { loadFolder() }
+                    Button(t("Install from ID / URL…")) { installPrompt() }
                     Divider()
-                    Button("Show History") { browser.newTab(url: URL(string: "melon://history")) }
-                    Button("Clear Browsing History", role: .destructive) { browser.history?.clear() }
+                    Button(t("Show History")) { browser.newTab(url: URL(string: "melon://history")) }
+                    Button(t("Clear Browsing History"), role: .destructive) { browser.history?.clear() }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
                 }
@@ -186,7 +186,7 @@ private struct BrowserControlsPopover: View {
         if enabledExts.isEmpty && installingCount == 0 {
             HStack(spacing: 8) {
                 Image(systemName: "puzzlepiece.extension").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
-                Text("No extensions").font(.system(size: 12)).foregroundStyle(Theme.textMuted)
+                Text(t("No extensions")).font(.system(size: 12)).foregroundStyle(Theme.textMuted)
                 Spacer()
                 addTile
             }
@@ -195,7 +195,7 @@ private struct BrowserControlsPopover: View {
                 ForEach(enabledExts) { ext in ExtensionTile(item: ext, browser: browser, tabId: tabId) }
                 ForEach(0..<installingCount, id: \.self) { _ in
                     ProgressView().controlSize(.small).frame(width: 46, height: 46)
-                        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 11)).help("Installing…")
+                        .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 11)).help(t("Installing…"))
                 }
                 addTile
             }
@@ -204,9 +204,9 @@ private struct BrowserControlsPopover: View {
 
     private var addTile: some View {
         Menu {
-            Button("Open Web Store") { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
-            Button("Load Unpacked Extension…") { loadFolder() }
-            Button("Install from ID / URL…") { installPrompt() }
+            Button(t("Open Web Store")) { browser.newTab(url: URL(string: "https://chromewebstore.google.com")) }
+            Button(t("Load Unpacked Extension…")) { loadFolder() }
+            Button(t("Install from ID / URL…")) { installPrompt() }
         } label: {
             Image(systemName: "plus").font(.system(size: 14, weight: .medium))
                 .frame(width: 46, height: 46).foregroundStyle(Theme.textMuted)
@@ -232,10 +232,10 @@ private struct BrowserControlsPopover: View {
     private var extensionsHeader: some View {
         Button { browser.newTab(url: URL(string: "chrome://extensions")); dismiss() } label: {
             HStack(spacing: 5) {
-                Text("EXTENSIONS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                Text(t("EXTENSIONS")).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
                 if extHeaderHover {
                     Image(systemName: "arrow.up.forward").font(.system(size: 8, weight: .semibold))
-                    Text("Manage").font(.system(size: 9.5, weight: .medium))
+                    Text(t("Manage")).font(.system(size: 9.5, weight: .medium))
                 }
                 Spacer()
             }
@@ -245,7 +245,7 @@ private struct BrowserControlsPopover: View {
         }
         .buttonStyle(.plain)
         .onHover { extHeaderHover = $0 }
-        .help("Manage extensions — chrome://extensions")
+        .help(t("Manage extensions — chrome://extensions"))
     }
     private func action(_ icon: String, _ help: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
@@ -273,7 +273,7 @@ private struct BrowserControlsPopover: View {
         if #available(macOS 13.0, *) {
             RecordMenu(browser: browser, tabId: tabId)
         } else {
-            action("record.circle", "Record") {}.disabled(true)
+            action("record.circle", t("Record")) {}.disabled(true)
         }
     }
     private func settingRow<T: View>(_ icon: String, _ title: String, @ViewBuilder trailing: () -> T) -> some View {
@@ -293,7 +293,7 @@ private struct BrowserControlsPopover: View {
                 .foregroundStyle(Theme.text).background(Theme.elevated, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-        .accessibilityLabel(icon == "minus" ? "Zoom out" : icon == "plus" ? "Zoom in" : icon)
+        .accessibilityLabel(icon == "minus" ? t("Zoom out") : icon == "plus" ? t("Zoom in") : icon)
     }
 
     // MARK: - Actions
@@ -316,24 +316,24 @@ private struct BrowserControlsPopover: View {
               engine.printToPDF != nil, hasPage else { return }
         engine.printToPDF!(host.view) { data in
             guard let data, !data.isEmpty else { return }
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Melon Page.pdf")
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(t("Melon Page.pdf"))
             if Log.attempt("write page PDF", { try data.write(to: url) }) != nil { NSWorkspace.shared.open(url) }
         }
     }
     private func loadFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
-        panel.prompt = "Load Extension"
+        panel.prompt = t("Load Extension")
         if panel.runModal() == .OK, let url = panel.url { manager.installFromFolder(url) }
     }
     private func installPrompt() {
         let a = NSAlert()
-        a.messageText = "Install Extension"
-        a.informativeText = "Paste a Chrome Web Store URL or a 32-char extension ID."
+        a.messageText = t("Install Extension")
+        a.informativeText = t("Paste a Chrome Web Store URL or a 32-char extension ID.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 22))
-        field.placeholderString = "https://chromewebstore.google.com/detail/…  or  id"
+        field.placeholderString = t("https://chromewebstore.google.com/detail/…  or  id")
         a.accessoryView = field
-        a.addButton(withTitle: "Install"); a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: t("Install")); a.addButton(withTitle: t("Cancel"))
         if a.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty {
             manager.installFromWebStore(field.stringValue)
         }
@@ -366,10 +366,10 @@ private struct PermissionSettingsSection: View {
             Button { Motion.with(.easeOut(duration: 0.16)) { showAll.toggle() } } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "hand.raised").font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
-                    Text("Site permissions").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    Text(t("Site permissions")).font(.system(size: 12)).foregroundStyle(Theme.text)
                     Spacer()
                     if !showAll && decided.isEmpty {
-                        Text("Default").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        Text(t("Default")).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
                         .rotationEffect(.degrees(showAll ? 90 : 0))
@@ -377,7 +377,7 @@ private struct PermissionSettingsSection: View {
                 .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(showAll ? "expanded" : "collapsed")
+            .accessibilityValue(showAll ? t("expanded") : t("collapsed"))
             .onAppear { reload(view, url) }
             // The menu stays open across a decision made in its banner, and the page may navigate under it: read the
             // Space's settings again then, or a just-allowed permission kept showing "Ask".
@@ -409,9 +409,9 @@ private struct PermissionSettingsSection: View {
             Text(meta.noun).font(.system(size: 12)).foregroundStyle(Theme.text)
             Spacer()
             Menu {
-                Button("Allow") { set(key, "allow", view, url) }
-                Button("Block") { set(key, "block", view, url) }
-                Button("Ask (default)") { set(key, "ask", view, url) }
+                Button(t("Allow")) { set(key, "allow", view, url) }
+                Button(t("Block")) { set(key, "block", view, url) }
+                Button(t("Ask (default)")) { set(key, "ask", view, url) }
             } label: {
                 HStack(spacing: 3) {
                     Text(label(state)).font(.system(size: 11, weight: .medium)).foregroundStyle(color(state))
@@ -420,7 +420,7 @@ private struct PermissionSettingsSection: View {
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }.padding(.horizontal, 14).padding(.vertical, 5)
     }
-    private func label(_ s: String) -> String { s == "allow" ? "Allowed" : s == "block" ? "Blocked" : "Ask" }
+    private func label(_ s: String) -> String { s == "allow" ? t("Allowed") : s == "block" ? t("Blocked") : t("Ask") }
     private func color(_ s: String) -> Color { s == "allow" ? Theme.doneUnseen : s == "block" ? Theme.needsYou : Theme.textMuted }
 }
 
@@ -435,12 +435,12 @@ private struct ContentBlockingRow: View {
         if prefs.blockAds, let u = browser.info(tabId)?.url, u.hasPrefix("http"), let host = URL(string: u)?.host {
             HStack(spacing: 10) {
                 Image(systemName: "shield.lefthalf.filled").font(.system(size: 13)).foregroundStyle(Theme.textMuted).frame(width: 22)
-                Text("Block ads and trackers").font(.system(size: 12)).foregroundStyle(Theme.text)
+                Text(t("Block ads and trackers")).font(.system(size: 12)).foregroundStyle(Theme.text)
                 Spacer()
                 Toggle("", isOn: Binding(get: { blocker.isBlocking(on: host) },
                                          set: { blocker.setBlocking($0, for: host); browser.reload() }))
                     .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                    .accessibilityLabel("Block ads and trackers on \(ContentBlocker.site(host))")
+                    .accessibilityLabel(t("Block ads and trackers on {site}", ["site": ContentBlocker.site(host)]))
             }
             .padding(.horizontal, 14).padding(.vertical, 5)
         }
@@ -486,10 +486,10 @@ private struct ExtensionTile: View {
         .accessibilityValue(item.enabled ? "" : "disabled")
         .contextMenu {
             let m = WebExtensionsManager.shared
-            Button(m.isPinned(item.id) ? "Unpin from Toolbar" : "Pin to Toolbar") { m.togglePinned(item.id) }
-            Toggle("Enabled", isOn: Binding(get: { item.enabled }, set: { m.setEnabled(item, $0) }))
-            if item.hasOptions { Button("Options") { m.openOptions(item) } }
-            Button("Remove", role: .destructive) { m.remove(item) }
+            Button(m.isPinned(item.id) ? t("Unpin from Toolbar") : t("Pin to Toolbar")) { m.togglePinned(item.id) }
+            Toggle(t("Enabled"), isOn: Binding(get: { item.enabled }, set: { m.setEnabled(item, $0) }))
+            if item.hasOptions { Button(t("Options")) { m.openOptions(item) } }
+            Button(t("Remove"), role: .destructive) { m.remove(item) }
         }
         .overlay(alignment: .topTrailing) {
             if WebExtensionsManager.shared.isPinned(item.id) {
@@ -516,7 +516,7 @@ struct PinnedExtensionsStrip: View {
             // A spinner while a freshly-requested extension is still installing.
             if !manager.installing.isEmpty {
                 ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 26, height: 26)
-                    .help("Installing extension…")
+                    .help(t("Installing extension…"))
             }
         }
     }
@@ -550,9 +550,9 @@ struct ExtensionToolbarButton: View {
         .buttonStyle(.plain).help(item.name).accessibilityLabel(item.name)
         .contextMenu {
             let m = WebExtensionsManager.shared
-            Button("Unpin from Toolbar") { m.togglePinned(item.id) }
-            if item.hasOptions { Button("Options") { m.openOptions(item) } }
-            Button("Remove", role: .destructive) { m.remove(item) }
+            Button(t("Unpin from Toolbar")) { m.togglePinned(item.id) }
+            if item.hasOptions { Button(t("Options")) { m.openOptions(item) } }
+            Button(t("Remove"), role: .destructive) { m.remove(item) }
         }
     }
 }
@@ -601,15 +601,15 @@ private struct RecordMenu: View {
                         .frame(maxWidth: .infinity).frame(height: 38)
                         .background(Color.red, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Stop Recording").accessibilityLabel("Stop Recording")
+                }.buttonStyle(.plain).help(t("Stop Recording")).accessibilityLabel(t("Stop Recording"))
             } else {
                 Button { begin() } label: {
                     Image(systemName: "record.circle").font(.system(size: 14)).foregroundStyle(Theme.text)
                         .frame(maxWidth: .infinity).frame(height: 38)
                         .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Record").accessibilityLabel("Record")
-                    .accessibilityHint("Choose what to record")
+                }.buttonStyle(.plain).help(t("Record")).accessibilityLabel(t("Record"))
+                    .accessibilityHint(t("Choose what to record"))
             }
         }
     }
@@ -644,7 +644,7 @@ struct CertificatePopover: View {
                 Image(systemName: secure ? "lock.fill" : "lock.open.fill")
                     .font(.system(size: 13)).foregroundStyle(secure ? Theme.doneUnseen : Theme.needsYou)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(secure ? "Connection is secure" : "Connection is not secure")
+                    Text(secure ? t("Connection is secure") : t("Connection is not secure"))
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     Text(host.isEmpty ? scheme : host).font(.system(size: 11))
                         .foregroundStyle(Theme.textMuted).lineLimit(1).textSelection(.enabled)
@@ -656,7 +656,7 @@ struct CertificatePopover: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // Certificate problems, when present — the WHY behind a "not secure" verdict.
                     if !certErrors.isEmpty {
-                        section("Problems") {
+                        section(t("Problems")) {
                             ForEach(certErrors, id: \.self) { e in
                                 HStack(alignment: .top, spacing: 6) {
                                     Image(systemName: "exclamationmark.triangle.fill")
@@ -668,36 +668,36 @@ struct CertificatePopover: View {
                     }
 
                     if !hasCert && !secure {
-                        Text("This site does not use a secure (HTTPS) connection. Information you send can be read by others.")
+                        Text(t("This site does not use a secure (HTTPS) connection. Information you send can be read by others."))
                             .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
                             .fixedSize(horizontal: false, vertical: true).padding(12)
                     }
 
                     // Connection (TLS handshake) — present for any HTTPS page even without a full cert.
                     if hasConnectionDetails {
-                        section("Connection") {
-                            if !str("tlsVersion").isEmpty { row("Protocol", str("tlsVersion")) }
-                            if !str("cipher").isEmpty { row("Cipher", str("cipher")) }
-                            if !str("keyExchange").isEmpty { row("Key exchange", str("keyExchange")) }
+                        section(t("Connection")) {
+                            if !str("tlsVersion").isEmpty { row(t("Protocol"), str("tlsVersion")) }
+                            if !str("cipher").isEmpty { row(t("Cipher"), str("cipher")) }
+                            if !str("keyExchange").isEmpty { row(t("Key exchange"), str("keyExchange")) }
                             if !str("mac").isEmpty { row("MAC", str("mac")) }
                         }
                     }
 
                     // Certificate identity + validity + fingerprints.
                     if hasCert {
-                        section("Certificate") {
-                            row("Issued to", str("subject"))
-                            if !str("org").isEmpty { row("Organization", str("org")) }
-                            row("Issued by", str("issuer"))
-                            if !str("issuerOrg").isEmpty { row("Issuer org", str("issuerOrg")) }
-                            row("Valid from", date("validFrom"))
-                            row("Valid until", date("validTo"))
-                            if !str("serial").isEmpty { row("Serial number", str("serial"), mono: true, lines: 3) }
-                            if !str("sha256").isEmpty { row("SHA-256 fingerprint", str("sha256"), mono: true, lines: 6) }
-                            if !sans.isEmpty { row("Subject alt. names", sans.joined(separator: "\n"), lines: 6) }
+                        section(t("Certificate")) {
+                            row(t("Issued to"), str("subject"))
+                            if !str("org").isEmpty { row(t("Organization"), str("org")) }
+                            row(t("Issued by"), str("issuer"))
+                            if !str("issuerOrg").isEmpty { row(t("Issuer org"), str("issuerOrg")) }
+                            row(t("Valid from"), date("validFrom"))
+                            row(t("Valid until"), date("validTo"))
+                            if !str("serial").isEmpty { row(t("Serial number"), str("serial"), mono: true, lines: 3) }
+                            if !str("sha256").isEmpty { row(t("SHA-256 fingerprint"), str("sha256"), mono: true, lines: 6) }
+                            if !sans.isEmpty { row(t("Subject alt. names"), sans.joined(separator: "\n"), lines: 6) }
                         }
                     } else if secure {
-                        Text("Certificate details unavailable.")
+                        Text(t("Certificate details unavailable."))
                             .font(.system(size: 11)).foregroundStyle(Theme.textMuted).padding(12)
                     }
                 }
@@ -748,7 +748,7 @@ final class SecurityInfoWindow: NSObject, NSWindowDelegate {
         let h = min(620, max(180, host.fittingSize.height))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: h),
                             styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
-        panel.title = "Site Information"
+        panel.title = t("Site Information")
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.contentView = host
@@ -836,30 +836,30 @@ struct LegacyControlsMenu: View {
         let info = browser.info(tabId)
         Menu {
             if compact {
-                Button("Back") { browser.back(tabId) }.disabled(!(info?.canGoBack ?? false))
-                Button("Forward") { browser.forward(tabId) }.disabled(!(info?.canGoForward ?? false))
-                Button("Reload") { browser.reload(tabId) }
+                Button(t("Back")) { browser.back(tabId) }.disabled(!(info?.canGoBack ?? false))
+                Button(t("Forward")) { browser.forward(tabId) }.disabled(!(info?.canGoForward ?? false))
+                Button(t("Reload")) { browser.reload(tabId) }
                 Divider()
             }
-            Button("Screenshot…") {
+            Button(t("Screenshot…")) {
                 guard let window = browser.hostView?.window ?? NSApp.keyWindow else { return }
                 browser.focusPane(tabId)
                 ScreenshotCapture.shared.begin(browser: browser, over: window)
             }
-            Button("Share…") {
+            Button(t("Share…")) {
                 guard let u = info?.url, let url = URL(string: u), let cv = NSApp.keyWindow?.contentView else { return }
                 NSSharingServicePicker(items: [url]).show(relativeTo: .zero, of: cv, preferredEdge: .minY)
             }
             Divider()
-            Button("Zoom In") { browser.zoomIn() }
-            Button("Zoom Out") { browser.zoomOut() }
-            Button("Actual Size") { browser.zoomReset() }
+            Button(t("Zoom In")) { browser.zoomIn() }
+            Button(t("Zoom Out")) { browser.zoomOut() }
+            Button(t("Actual Size")) { browser.zoomReset() }
             Divider()
-            Button("Developer Tools") { browser.hostView?.toggleDevTools(for: tabId) }
+            Button(t("Developer Tools")) { browser.hostView?.toggleDevTools(for: tabId) }
         } label: {
             ChromeMenuLabel(icon: "slider.horizontal.3", accentHex: accentHex)
         }
         .chromeMenu(accentHex: accentHex)
-        .help("Controls")
+        .help(t("Controls"))
     }
 }

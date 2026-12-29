@@ -272,19 +272,18 @@ struct LocationMoveWarning: Equatable {
         case .ssh: newHost = nil
         }
         guard newHost != host else { return nil }
-        let hostName = host == me ? "this Mac" : (deviceName(host) ?? current.serverName ?? "the other device")
+        let hostName = host == me ? t("this Mac") : (deviceName(host) ?? current.serverName ?? t("the other device"))
         let destination: String
         switch choice {
-        case .thisMac(let path): destination = path == nil ? "no project folder" : "a folder on this Mac"
-        case .device(_, let name, _, _): destination = "a folder on \(name)"
-        case .ssh(let h, _): destination = "the remote server \(h)"
+        case .thisMac(let path): destination = path == nil ? t("no project folder") : t("a folder on this Mac")
+        case .device(_, let name, _, _): destination = t("a folder on {name}", ["name": name])
+        case .ssh(let h, _): destination = t("the remote server {h}", ["h": h])
         }
-        let what = host == me ? "This Mac stops hosting it" : "Every device disconnects from \(hostName)"
+        let what = host == me ? t("This Mac stops hosting it") : t("Every device disconnects from {hostName}", ["hostName": hostName])
         return LocationMoveWarning(
-            title: "Move this Space off \(hostName)?",
-            message: "It will run in \(destination) instead. \(what): terminals and agents open there end, and the Space's "
-                + "files on \(hostName) stay where they are but aren't part of this Space any more. All your devices follow the change.",
-            button: "Move Space")
+            title: t("Move this Space off {hostName}?", ["hostName": hostName]),
+            message: t("It will run in {destination} instead. {what}: terminals and agents open there end, and the Space's files on {hostName} stay where they are but aren't part of this Space any more. All your devices follow the change.", ["destination": destination, "what": what, "hostName": hostName]),
+            button: t("Move Space"))
     }
 }
 
@@ -317,7 +316,7 @@ struct AccountDevice: Identifiable, Equatable {
     init?(record d: [String: Any]?) {
         guard let d, let key = d["key"] as? String, key.hasPrefix(Self.keyPrefix), let id = d["deviceId"] as? String,
               key == Self.keyPrefix + id, let sid = d["serverId"] as? String, sid.hasPrefix("ms2_") else { return nil }
-        self.init(id: id, name: (d["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac", serverId: sid,
+        self.init(id: id, name: (d["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? t("Mac"), serverId: sid,
                   home: d["home"] as? String, platform: d["platform"] as? String)
     }
 

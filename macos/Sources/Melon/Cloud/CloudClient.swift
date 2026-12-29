@@ -62,8 +62,8 @@ struct CloudError: LocalizedError {
     var code: String
     var message: String
     var errorDescription: String? { message }
-    static let offline = CloudError(status: 0, code: "offline", message: "Melon Cloud can't be reached. Check your connection.")
-    static let notConfigured = CloudError(status: 0, code: "not_configured", message: "Melon Cloud isn't set up in this build.")
+    static let offline = CloudError(status: 0, code: "offline", message: t("Melon Cloud can't be reached. Check your connection."))
+    static let notConfigured = CloudError(status: 0, code: "not_configured", message: t("Melon Cloud isn't set up in this build."))
 
     /// The cloud refused this build (unknown version, bad signature, clock off), not the account: never a reason to
     /// sign out or refresh the token.
@@ -118,7 +118,7 @@ final class CloudClient {
         if payload != nil { req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if progress == nil { req.httpBody = payload }
         if auth {
-            guard let provider = tokenProvider else { throw CloudError(status: 401, code: "signed_out", message: "Sign in to Melon first.") }
+            guard let provider = tokenProvider else { throw CloudError(status: 401, code: "signed_out", message: t("Sign in to Melon first.")) }
             req.setValue("Bearer \(try await provider(refreshed))", forHTTPHeaderField: "Authorization")
         }
         let data: Data, resp: URLResponse

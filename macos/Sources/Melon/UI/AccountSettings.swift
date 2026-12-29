@@ -24,7 +24,7 @@ struct AccountSignInForm: View {
                     Button(action: send) {
                         HStack(spacing: 6) {
                             if account.phase == .sendingCode { ProgressView().controlSize(.small) }
-                            Text(account.phase == .sendingCode ? "Sending…" : "Email Me a Code")
+                            Text(account.phase == .sendingCode ? t("Sending…") : t("Email Me a Code"))
                         }
                     }
                     .buttonStyle(SoftButton(prominent: true))
@@ -33,7 +33,7 @@ struct AccountSignInForm: View {
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             case .awaitingCode(let e), .verifying(let e):
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Enter the 6-digit code sent to \(e).").font(.system(size: 12)).foregroundStyle(theme.secondary)
+                    Text(t("Enter the 6-digit code sent to {e}.", ["e": e])).font(.system(size: 12)).foregroundStyle(theme.secondary)
                     HStack(spacing: 8) {
                         field("123456", text: $code, icon: "number", content: .oneTimeCode, mono: true)
                             .frame(width: 170)
@@ -47,13 +47,13 @@ struct AccountSignInForm: View {
                         Button(action: verify) {
                             HStack(spacing: 6) {
                                 if account.phase == .verifying(email: e) { ProgressView().controlSize(.small) }
-                                Text("Sign In")
+                                Text(t("Sign In"))
                             }
                         }
                         .buttonStyle(SoftButton(prominent: true))
                         .disabled(code.count != 6 || account.phase == .verifying(email: e))
                         Spacer()
-                        Button("Use another email") { code = ""; account.cancelSignIn() }
+                        Button(t("Use another email")) { code = ""; account.cancelSignIn() }
                             .buttonStyle(.link).font(.system(size: 11.5))
                     }
                 }
@@ -108,20 +108,20 @@ struct AccountPane: View {
         VStack(alignment: .leading, spacing: 22) {
             if !account.available {
                 DialogCard {
-                    DialogRow(icon: "icloud.slash", title: "Melon Cloud isn't part of this build",
-                              detail: "Sync and accounts come with the official Melon from melon.surf.")
+                    DialogRow(icon: "icloud.slash", title: t("Melon Cloud isn't part of this build"),
+                              detail: t("Sync and accounts come with the official Melon from melon.surf."))
                 }
             } else if account.phase == .signedIn {
                 signedIn
             } else {
-                DialogSection(title: "Sync") {
+                DialogSection(title: t("Sync")) {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
                                 .font(.system(size: 22)).foregroundStyle(DialogTheme.accent)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Your Spaces on every device").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DialogTheme.text)
-                                Text("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back.")
+                                Text(t("Your Spaces on every device")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                                Text(t("Spaces, folders, pinned and open tabs follow you. Close a tab here and it closes everywhere. Works offline and catches up when you're back."))
                                     .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -138,7 +138,7 @@ struct AccountPane: View {
 
     private var signedIn: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: "Account") {
+            DialogSection(title: t("Account")) {
                 DialogCard {
                     HStack(spacing: 12) {
                         Text(String((account.email ?? "?").prefix(1)).uppercased())
@@ -149,20 +149,20 @@ struct AccountPane: View {
                             Text(statusText).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                         }
                         Spacer()
-                        Button("Sync Now") { sync.syncSoon() }.buttonStyle(SoftButton(prominent: false)).disabled(!sync.enabled)
+                        Button(t("Sync Now")) { sync.syncSoon() }.buttonStyle(SoftButton(prominent: false)).disabled(!sync.enabled)
                     }
                     .padding(14)
-                    DialogRow(icon: "arrow.triangle.2.circlepath", title: "Sync Spaces, tabs, history, extensions and passwords") {
+                    DialogRow(icon: "arrow.triangle.2.circlepath", title: t("Sync Spaces, tabs, history, extensions and passwords")) {
                         Toggle("", isOn: $sync.enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                     if sync.enabled { VaultAccountRows() }
                     if sync.enabled, sync.heldDeletes > 0 {
                         DialogRow(icon: "trash", iconTint: Color(hex: 0xFFB86B),
-                                  title: "Another device deleted \(sync.heldDeletes) synced items",
-                                  detail: "Nothing was removed on this Mac yet.") {
+                                  title: t("Another device deleted {heldDeletes} synced items", ["heldDeletes": sync.heldDeletes]),
+                                  detail: t("Nothing was removed on this Mac yet.")) {
                             HStack(spacing: 6) {
-                                Button("Delete Here Too") { sync.answerHeldDeletes(delete: true) }.buttonStyle(SoftButton(prominent: false, destructive: true))
-                                Button("Keep Them") { sync.answerHeldDeletes(delete: false) }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+                                Button(t("Delete Here Too")) { sync.answerHeldDeletes(delete: true) }.buttonStyle(SoftButton(prominent: false, destructive: true))
+                                Button(t("Keep Them")) { sync.answerHeldDeletes(delete: false) }.buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                             }
                         }
                     }
@@ -172,13 +172,13 @@ struct AccountPane: View {
                 SyncedSpacesSection(model: model, sync: sync)
             }
             if !account.devices.isEmpty {
-                DialogSection(title: "Devices") {
+                DialogSection(title: t("Devices")) {
                     DialogCard {
                         ForEach(account.devices) { d in
-                            DialogRow(icon: DeviceIcon.symbol(d.platform), title: d.name + (d.current ? " (this device)" : ""),
+                            DialogRow(icon: DeviceIcon.symbol(d.platform), title: d.name + (d.current ? t(" (this device)") : ""),
                                       detail: d.lastSeenText) {
                                 if !d.current {
-                                    Button("Sign Out") { account.signOutDevice(d.id) }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                                    Button(t("Sign Out")) { account.signOutDevice(d.id) }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                                 }
                             }
                         }
@@ -186,32 +186,32 @@ struct AccountPane: View {
                 }
             }
             HStack {
-                Button("Sign Out of Melon") { account.signOut() }.buttonStyle(SoftButton(prominent: false))
+                Button(t("Sign Out of Melon")) { account.signOut() }.buttonStyle(SoftButton(prominent: false))
                 Spacer()
-                Button("Delete Account…") { confirmDelete = true }.buttonStyle(SoftButton(prominent: false, destructive: true))
+                Button(t("Delete Account…")) { confirmDelete = true }.buttonStyle(SoftButton(prominent: false, destructive: true))
             }
-            .confirmationDialog("Delete your Melon account?", isPresented: $confirmDelete) {
-                Button("Delete Account and Synced Data", role: .destructive) { account.deleteAccount() }
+            .confirmationDialog(t("Delete your Melon account?"), isPresented: $confirmDelete) {
+                Button(t("Delete Account and Synced Data"), role: .destructive) { account.deleteAccount() }
             } message: {
-                Text("Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays.")
+                Text(t("Synced Spaces and tabs are removed from Melon Cloud and every device is signed out. What's open on this device stays."))
             }
         }
     }
 
     private var statusText: String {
         switch sync.status {
-        case .off: return sync.enabled ? "Sync is starting" : "Sync is off"
-        case .syncing: return "Syncing…"
-        case .synced(let d): return "Synced " + d.formatted(.relative(presentation: .named))
-        case .offline: return "Offline — changes are saved and will sync when you're back"
-        case .failed(let m): return "Couldn't sync: " + m
+        case .off: return sync.enabled ? t("Sync is starting") : t("Sync is off")
+        case .syncing: return t("Syncing…")
+        case .synced(let d): return L10n.t("Synced {when}", ["when": d.formatted(.relative(presentation: .named))])
+        case .offline: return t("Offline — changes are saved and will sync when you're back")
+        case .failed(let m): return t("Couldn't sync: ") + m
         case .locked:
             switch vault.phase {
-            case .setup: return "Sync starts once encryption is set up"
-            case .waiting, .declined: return "Waiting for one of your devices to approve this Mac"
-            case .failed: return "Sync is paused: this Mac doesn't have your sync key"
-            case .changed: return "Sync is paused: it was reset on another device"
-            default: return "Checking encryption…"
+            case .setup: return t("Sync starts once encryption is set up")
+            case .waiting, .declined: return t("Waiting for one of your devices to approve this Mac")
+            case .failed: return t("Sync is paused: this Mac doesn't have your sync key")
+            case .changed: return t("Sync is paused: it was reset on another device")
+            default: return t("Checking encryption…")
             }
         }
     }
@@ -227,7 +227,7 @@ private struct SyncedSpacesSection: View {
 
     var body: some View {
         let on = model.spaces.filter { sync.isSynced($0.id) }.count
-        DialogSection(title: "Spaces") {
+        DialogSection(title: t("Spaces")) {
             VStack(alignment: .leading, spacing: 8) {
                 DialogCard {
                     ForEach(model.spaces) { s in
@@ -236,9 +236,9 @@ private struct SyncedSpacesSection: View {
                         HStack(spacing: 11) {
                             SpaceIconView(icon: model.shownIcon(s), size: 15).frame(width: 26, height: 26)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(s.name.isEmpty ? "Space" : s.name).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                                Text(s.name.isEmpty ? t("Space") : s.name).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
                                 if copy {
-                                    Text(s.sync?.ownerDeviceId.flatMap { sync.deviceName($0) }.map { "Runs on \($0)" } ?? "Synced from another of your devices").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                                    Text(s.sync?.ownerDeviceId.flatMap { sync.deviceName($0) }.map { t("Runs on {value}", ["value": $0]) } ?? t("Synced from another of your devices")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                                 }
                             }
                             Spacer(minLength: 8)
@@ -246,16 +246,16 @@ private struct SyncedSpacesSection: View {
                                 if v { sync.enableSync(s.id) } else { sync.stopSync(s.id, mode: sync.stopsAsCopy(s) ? .detachHere : .keepCopies) }
                             }))
                             .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                            .accessibilityLabel("Sync \(s.name)")
+                            .accessibilityLabel(t("Sync {name}", ["name": s.name]))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
                     }
                 }
                 Text(on == model.spaces.count
-                     ? "Every Space syncs to your other devices, including Melon on your phone. Turn one off to keep it on this computer only."
+                     ? t("Every Space syncs to your other devices, including Melon on your phone. Turn one off to keep it on this computer only.")
                      : on == 0
-                     ? "No Space syncs: they all stay on this computer. Turn one on to see it, its tabs and its tools on your other devices."
-                     : "\(on) of \(model.spaces.count) Spaces sync to your other devices; the others stay on this computer. Turning one off keeps the copies they already have.")
+                     ? t("No Space syncs: they all stay on this computer. Turn one on to see it, its tabs and its tools on your other devices.")
+                     : t("{on} of {count} Spaces sync to your other devices; the others stay on this computer. Turning one off keeps the copies they already have.", ["on": on, "count": model.spaces.count]))
                     .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

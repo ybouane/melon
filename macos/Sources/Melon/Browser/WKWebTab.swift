@@ -89,7 +89,7 @@ final class WKWebTab: NSObject, WebTabHosting, WKNavigationDelegate, WKUIDelegat
 
     func loadStartPage() {
         webView.load(URLRequest(url: BrowserModel.startPage))
-        info.title = "New Tab"
+        info.title = L10n.t("New Tab")
         push()
     }
 

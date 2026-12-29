@@ -15,15 +15,15 @@ final class CloudAccount: ObservableObject {
 
         /// "Active today", "Last seen yesterday", "Last seen 3 days ago" (the day is UTC, as Melon Cloud keeps it).
         static func lastSeen(_ day: Date, now: Date = Date()) -> String {
-            if day.timeIntervalSince1970 <= 0 { return "Not seen yet" }
+            if day.timeIntervalSince1970 <= 0 { return L10n.t("Not seen yet") }
             let days = Int((now.timeIntervalSince1970 / 86_400).rounded(.down) - (day.timeIntervalSince1970 / 86_400).rounded(.down))
             switch days {
-            case ..<1: return "Active today"
-            case 1: return "Last seen yesterday"
-            default: return "Last seen \(days) days ago"
+            case ..<1: return L10n.t("Active today")
+            case 1: return L10n.t("Last seen yesterday")
+            default: return L10n.t("Last seen {days} days ago", ["days": days])
             }
         }
-        var lastSeenText: String { current ? "Active now" : Self.lastSeen(lastSeenAt) }
+        var lastSeenText: String { current ? L10n.t("Active now") : Self.lastSeen(lastSeenAt) }
     }
 
     @Published private(set) var phase: Phase = .signedOut
@@ -41,7 +41,7 @@ final class CloudAccount: ObservableObject {
         session = CloudConfig.enabled ? CloudSessionStore.load() : nil
         phase = session == nil ? .signedOut : .signedIn
         CloudClient.shared.tokenProvider = { [weak self] force in
-            guard let self else { throw CloudError(status: 401, code: "signed_out", message: "Signed out.") }
+            guard let self else { throw CloudError(status: 401, code: "signed_out", message: L10n.t("Signed out.")) }
             return try await self.accessToken(forceRefresh: force)
         }
     }
@@ -50,7 +50,7 @@ final class CloudAccount: ObservableObject {
 
     func sendCode(to email: String) {
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard email.contains("@"), email.contains(".") else { error = "Enter a valid email address."; return }
+        guard email.contains("@"), email.contains(".") else { error = L10n.t("Enter a valid email address."); return }
         error = nil
         phase = .sendingCode
         Task {
@@ -68,7 +68,7 @@ final class CloudAccount: ObservableObject {
     func verify(code: String) {
         guard case .awaitingCode(let email) = phase, let challengeId else { return }
         let digits = code.filter(\.isNumber)
-        guard digits.count == 6 else { error = "The code has 6 digits."; return }
+        guard digits.count == 6 else { error = L10n.t("The code has 6 digits."); return }
         error = nil
         phase = .verifying(email: email)
         Task {
@@ -119,7 +119,7 @@ final class CloudAccount: ObservableObject {
                 // Names come from each device's sealed profile (opened with the account key); a device still on an older
                 // build has a plaintext one; this Mac knows its own.
                 let p = CloudVault.shared.profile(of: id, in: d)
-                return Device(id: id, name: p?.name ?? (current ? CloudConfig.deviceName : "Device"),
+                return Device(id: id, name: p?.name ?? (current ? CloudConfig.deviceName : L10n.t("Device")),
                               platform: p.flatMap { $0.platform.isEmpty ? nil : $0.platform } ?? (current ? "mac" : ""),
                               lastSeenAt: Date(timeIntervalSince1970: (d["lastSeenAt"] as? Double ?? 0) / 1000),
                               current: current)
@@ -166,7 +166,7 @@ final class CloudAccount: ObservableObject {
     /// A valid access token, refreshing it (once, shared by concurrent callers) when it's about to expire or the server
     /// rejected it.
     func accessToken(forceRefresh: Bool) async throws -> String {
-        guard let s = session else { throw CloudError(status: 401, code: "signed_out", message: "Signed out.") }
+        guard let s = session else { throw CloudError(status: 401, code: "signed_out", message: L10n.t("Signed out.")) }
         if !forceRefresh, s.expiresAt.timeIntervalSinceNow > 60 { return s.accessToken }
         if let t = refreshing { return try await t.value }
         let t = Task<String, Error> {
@@ -188,7 +188,7 @@ final class CloudAccount: ObservableObject {
         guard let access = r["accessToken"] as? String, let refresh = r["refreshToken"] as? String,
               let account = r["account"] as? [String: Any], let accountId = account["id"] as? String,
               let deviceId = r["deviceId"] as? String else {
-            throw CloudError(status: 0, code: "bad_response", message: "Melon Cloud sent an unexpected answer.")
+            throw CloudError(status: 0, code: "bad_response", message: L10n.t("Melon Cloud sent an unexpected answer."))
         }
         let s = CloudSession(accessToken: access, refreshToken: refresh,
                              expiresAt: Date().addingTimeInterval(r["expiresIn"] as? Double ?? 3600),

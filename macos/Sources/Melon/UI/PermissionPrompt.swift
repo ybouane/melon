@@ -139,10 +139,10 @@ final class PermissionStore: ObservableObject {
                     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
                 case .denied:
                     let a = NSAlert()
-                    a.messageText = "Notifications are off for Melon"
-                    a.informativeText = "\(host(origin)) can send notifications now, but macOS won't show any from Melon until you turn them on in System Settings ▸ Notifications."
-                    a.addButton(withTitle: "Open System Settings")
-                    a.addButton(withTitle: "Not Now")
+                    a.messageText = t("Notifications are off for Melon")
+                    a.informativeText = t("{host} can send notifications now, but macOS won't show any from Melon until you turn them on in System Settings ▸ Notifications.", ["host": host(origin)])
+                    a.addButton(withTitle: t("Open System Settings"))
+                    a.addButton(withTitle: t("Not Now"))
                     if a.runModal() == .alertFirstButtonReturn,
                        let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") {
                         NSWorkspace.shared.open(url)
@@ -199,36 +199,36 @@ final class PermissionPromptController {
 enum PermissionMeta {
     static func info(_ key: String) -> (verb: String, noun: String, icon: String) {
         switch key {
-        case "camera", "camera_stream", "camera_pan_tilt_zoom": return ("use your camera", "Camera", "video")
-        case "microphone", "mic_stream": return ("use your microphone", "Microphone", "mic")
-        case "location", "geolocation": return ("know your location", "Location", "location")
-        case "notifications": return ("show notifications", "Notifications", "bell")
-        case "clipboard": return ("read your clipboard", "Clipboard", "doc.on.clipboard")
-        case "midi_sysex": return ("use your MIDI devices", "MIDI devices", "pianokeys")
-        case "local_fonts": return ("see the fonts on your device", "Fonts", "textformat")
-        case "idle_detection": return ("know when you're idle", "Idle detection", "moon.zzz")
-        case "file_system": return ("edit files on your device", "File editing", "folder")
+        case "camera", "camera_stream", "camera_pan_tilt_zoom": return (t("use your camera"), t("Camera"), "video")
+        case "microphone", "mic_stream": return (t("use your microphone"), t("Microphone"), "mic")
+        case "location", "geolocation": return (t("know your location"), t("Location"), "location")
+        case "notifications": return (t("show notifications"), t("Notifications"), "bell")
+        case "clipboard": return (t("read your clipboard"), t("Clipboard"), "doc.on.clipboard")
+        case "midi_sysex": return (t("use your MIDI devices"), t("MIDI devices"), "pianokeys")
+        case "local_fonts": return (t("see the fonts on your device"), t("Fonts"), "textformat")
+        case "idle_detection": return (t("know when you're idle"), t("Idle detection"), "moon.zzz")
+        case "file_system": return (t("edit files on your device"), t("File editing"), "folder")
         // File System Access requests (engine "fsa-" ids): reopening or editing files and folders you gave the site.
-        case "files-read": return ("view the files and folders you opened with it", "File access", "folder")
-        case "files-edit": return ("edit the files and folders you opened with it", "File editing", "folder")
-        case "hand_tracking": return ("track your hand movements", "Hand tracking", "hand.raised.fingers.spread")
-        case "window_management": return ("manage windows on your displays", "Window management", "macwindow")
-        case "sensors": return ("use your device's motion sensors", "Motion sensors", "gyroscope")
-        case "pointer_lock": return ("hide your pointer", "Pointer lock", "cursorarrow")
-        case "keyboard_lock": return ("capture keyboard shortcuts", "Keyboard lock", "keyboard")
-        case "local_network_access", "local_network", "loopback_network": return ("access devices on your local network", "Local network", "network")
-        case "captured_surface_control": return ("control the screen you're sharing", "Screen-share control", "rectangle.on.rectangle")
-        case "multiple_downloads": return ("download multiple files", "Automatic downloads", "arrow.down.circle")
-        case "midi": return ("use your MIDI devices", "MIDI devices", "pianokeys")
-        case "vr_session", "ar_session": return ("start an immersive session", "Immersive XR", "visionpro")
-        case "protected_media_identifier": return ("play protected content", "Protected content", "play.rectangle")
-        case "storage_access", "top_level_storage_access": return ("use storage across sites", "Cross-site storage", "externaldrive")
-        case "register_protocol_handler": return ("handle certain links", "Protocol handlers", "link")
-        case "nfc_device": return ("use NFC", "NFC", "wave.3.right")
-        case "disk_quota": return ("store data on your device", "Persistent storage", "internaldrive")
+        case "files-read": return (t("view the files and folders you opened with it"), t("File access"), "folder")
+        case "files-edit": return (t("edit the files and folders you opened with it"), t("File editing"), "folder")
+        case "hand_tracking": return (t("track your hand movements"), t("Hand tracking"), "hand.raised.fingers.spread")
+        case "window_management": return (t("manage windows on your displays"), t("Window management"), "macwindow")
+        case "sensors": return (t("use your device's motion sensors"), t("Motion sensors"), "gyroscope")
+        case "pointer_lock": return (t("hide your pointer"), t("Pointer lock"), "cursorarrow")
+        case "keyboard_lock": return (t("capture keyboard shortcuts"), t("Keyboard lock"), "keyboard")
+        case "local_network_access", "local_network", "loopback_network": return (t("access devices on your local network"), t("Local network"), "network")
+        case "captured_surface_control": return (t("control the screen you're sharing"), t("Screen-share control"), "rectangle.on.rectangle")
+        case "multiple_downloads": return (t("download multiple files"), t("Automatic downloads"), "arrow.down.circle")
+        case "midi": return (t("use your MIDI devices"), t("MIDI devices"), "pianokeys")
+        case "vr_session", "ar_session": return (t("start an immersive session"), t("Immersive XR"), "visionpro")
+        case "protected_media_identifier": return (t("play protected content"), t("Protected content"), "play.rectangle")
+        case "storage_access", "top_level_storage_access": return (t("use storage across sites"), t("Cross-site storage"), "externaldrive")
+        case "register_protocol_handler": return (t("handle certain links"), t("Protocol handlers"), "link")
+        case "nfc_device": return (t("use NFC"), "NFC", "wave.3.right")
+        case "disk_quota": return (t("store data on your device"), t("Persistent storage"), "internaldrive")
         case "identity_provider", "web_app_installation", "web_printing", "smart_card":
-            return ("use a device feature", "Site feature", "hand.raised")
-        default: return ("use a feature", "Permission", "hand.raised")
+            return (t("use a device feature"), t("Site feature"), "hand.raised")
+        default: return (t("use a feature"), t("Permission"), "hand.raised")
         }
     }
 }
@@ -247,23 +247,23 @@ struct PermissionRequestBanner: View {
                     Image(systemName: icon).font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Theme.text).frame(width: 30, height: 30)
                         .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
-                    (Text(PermissionStore.host(p.origin)).fontWeight(.semibold) + Text(" wants to \(label)"))
+                    (Text(PermissionStore.host(p.origin)).fontWeight(.semibold) + Text(t(" wants to {label}", ["label": label])))
                         .font(.system(size: 12.5)).foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
                     Button { store.respond(allow: false) } label: {
-                        Text("Block").frame(maxWidth: .infinity).padding(.vertical, 7)
+                        Text(t("Block")).frame(maxWidth: .infinity).padding(.vertical, 7)
                             .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain).foregroundStyle(Theme.text)
                     if p.canAllowOnce {
                         Button { store.respond(allow: true, once: true) } label: {
-                            Text("Allow once").frame(maxWidth: .infinity).padding(.vertical, 7)
+                            Text(t("Allow once")).frame(maxWidth: .infinity).padding(.vertical, 7)
                                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
                         }.buttonStyle(.plain).foregroundStyle(Theme.text)
                     }
                     Button { store.respond(allow: true) } label: {
-                        Text("Allow").frame(maxWidth: .infinity).padding(.vertical, 7)
+                        Text(t("Allow")).frame(maxWidth: .infinity).padding(.vertical, 7)
                             .background(Theme.accent(nil), in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain).foregroundStyle(.white)
                 }
@@ -271,8 +271,8 @@ struct PermissionRequestBanner: View {
             }
             .padding(12)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Permission request: \(PermissionStore.host(p.origin)) wants to \(label)")
-            .onAppear { A11y.announce("\(PermissionStore.host(p.origin)) wants to \(label). \(p.canAllowOnce ? "Allow, Allow once or Block." : "Allow or Block.")", urgent: true) }
+            .accessibilityLabel(t("Permission request: {host} wants to {label}", ["host": PermissionStore.host(p.origin), "label": label]))
+            .onAppear { A11y.announce(t("{host} wants to {label}. {canAllowOnce}", ["host": PermissionStore.host(p.origin), "label": label, "canAllowOnce": p.canAllowOnce ? t("Allow, Allow once or Block.") : t("Allow or Block.")]), urgent: true) }
             .background(Theme.accent(nil).opacity(0.12))
             .overlay(alignment: .bottom) { Divider().overlay(Theme.separator) }
         }
@@ -284,7 +284,7 @@ struct PermissionRequestBanner: View {
         // De-dup while keeping order; collapse the leading "use your/use/show/…" if identical.
         var seen = Set<String>(); let uniq = verbs.filter { seen.insert($0).inserted }
         switch uniq.count {
-        case 0: return "use a feature"
+        case 0: return t("use a feature")
         case 1: return uniq[0]
         case 2: return "\(uniq[0]) and \(uniq[1])"
         default: return uniq.dropLast().joined(separator: ", ") + " and " + uniq.last!

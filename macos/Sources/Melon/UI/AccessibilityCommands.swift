@@ -11,21 +11,21 @@ extension MainWindowController {
 enum AccessibilityMenu {
     /// Adds "Go to Tab ▸ 1…9", Move Tab Up/Down to the Window menu, and "Take Screenshot…" to View.
     @MainActor static func install(window: NSMenu, view: NSMenu, target wc: AnyObject) {
-        let goItem = NSMenuItem(title: "Go to Tab", action: nil, keyEquivalent: "")
-        let go = NSMenu(title: "Go to Tab"); goItem.submenu = go
+        let goItem = NSMenuItem(title: L10n.t("Go to Tab"), action: nil, keyEquivalent: "")
+        let go = NSMenu(title: L10n.t("Go to Tab")); goItem.submenu = go
         for n in 1...9 {
-            let it = NSMenuItem(title: n == 9 ? "Last Tab" : "Tab \(n)", action: #selector(MainWindowController.goToTabNumberCommand(_:)), keyEquivalent: "\(n)")
+            let it = NSMenuItem(title: n == 9 ? L10n.t("Last Tab") : L10n.t("Tab {n}", ["n": n]), action: #selector(MainWindowController.goToTabNumberCommand(_:)), keyEquivalent: "\(n)")
             it.keyEquivalentModifierMask = [.command]; it.tag = n; it.target = wc
             go.addItem(it)
         }
         window.addItem(goItem)
-        let up = NSMenuItem(title: "Move Tab Up", action: #selector(MainWindowController.moveTabUpCommand(_:)), keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!))
+        let up = NSMenuItem(title: L10n.t("Move Tab Up"), action: #selector(MainWindowController.moveTabUpCommand(_:)), keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!))
         up.keyEquivalentModifierMask = [.command, .control]; up.target = wc
-        let down = NSMenuItem(title: "Move Tab Down", action: #selector(MainWindowController.moveTabDownCommand(_:)), keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!))
+        let down = NSMenuItem(title: L10n.t("Move Tab Down"), action: #selector(MainWindowController.moveTabDownCommand(_:)), keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!))
         down.keyEquivalentModifierMask = [.command, .control]; down.target = wc
         window.addItem(up); window.addItem(down)
         view.addItem(.separator())
-        let shot = NSMenuItem(title: "Take Screenshot…", action: #selector(MainWindowController.screenshotCommand(_:)), keyEquivalent: "s")
+        let shot = NSMenuItem(title: L10n.t("Take Screenshot…"), action: #selector(MainWindowController.screenshotCommand(_:)), keyEquivalent: "s")
         shot.keyEquivalentModifierMask = [.command, .shift]; shot.target = wc
         view.addItem(shot)
     }

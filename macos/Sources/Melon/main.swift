@@ -12,6 +12,8 @@ MainActor.assumeIsolated {
 
     TestIsolation.apply()     // before anything reads the environment
     BundleIDMigration.run()   // before anything reads a setting
+    setenv("MELON_LANGUAGE", L10n.language, 1)   // the engine's own menus and dialogs (melon_l10n.h)
+    L10n.mirrorIfRightToLeft()   // before AppKit starts
 
     // Portless transport: choose a unix-socket path for the Core BEFORE anything starts, so all three
     // consumers agree — the engine's melon:// URLLoaderFactory (getenv in the browser process), the

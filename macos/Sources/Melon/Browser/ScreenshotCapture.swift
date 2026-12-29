@@ -136,7 +136,7 @@ final class ScreenshotCapture: NSObject {
 
     /// Everything on the display the Melon window is on (the same one a full-screen recording takes).
     private func captureScreen(window: NSWindow, browser: BrowserModel) {
-        guard Self.hasScreenAccess(for: "the screen"),
+        guard Self.hasScreenAccess(for: L10n.t("the screen")),
               let screen = window.screen ?? NSScreen.main,
               let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return }
         let scale = screen.backingScaleFactor
@@ -171,7 +171,7 @@ final class ScreenshotCapture: NSObject {
     /// Light up the window under the pointer on every screen; the click's window is captured. Melon's own window goes
     /// through the on-screen path above (glass, corners); any other window is captured alone, without its shadow.
     private func pickWindow(browser: BrowserModel, over window: NSWindow) {
-        guard Self.hasScreenAccess(for: "a window") else { return }
+        guard Self.hasScreenAccess(for: L10n.t("a window")) else { return }
         let mainID = CGWindowID(window.windowNumber)
         let picker = WindowPickOverlay(defaultWindowID: mainID)
         windowPicker = picker
@@ -188,10 +188,10 @@ final class ScreenshotCapture: NSObject {
         if CGPreflightScreenCaptureAccess() { return true }
         _ = CGRequestScreenCaptureAccess()
         let a = NSAlert()
-        a.messageText = "Screen Recording permission needed"
-        a.informativeText = "Allow Melon in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording to capture \(what), then try again."
-        a.addButton(withTitle: "Open Settings")
-        a.addButton(withTitle: "Cancel")
+        a.messageText = L10n.t("Screen Recording permission needed")
+        a.informativeText = L10n.t("Allow Melon in System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording to capture {what}, then try again.", ["what": what])
+        a.addButton(withTitle: L10n.t("Open Settings"))
+        a.addButton(withTitle: L10n.t("Cancel"))
         if a.runModal() == .alertFirstButtonReturn,
            let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(u) }
         return false

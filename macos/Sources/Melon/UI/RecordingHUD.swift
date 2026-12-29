@@ -59,7 +59,7 @@ private struct RecordingHUDView: View {
             } label: {
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2).fill(.white).frame(width: 9, height: 9)
-                    Text("Stop").font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                    Text(t("Stop")).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Color.white.opacity(0.18), in: Capsule())

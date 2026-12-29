@@ -6,28 +6,28 @@ import SwiftUI
 enum AddressPlacement: String, CaseIterable, Identifiable {
     case top, sidebar
     var id: String { rawValue }
-    var title: String { self == .top ? "Above page" : "In sidebar" }
+    var title: String { self == .top ? L10n.t("Above page") : L10n.t("In sidebar") }
 }
 
 /// How the active tab reads in the sidebar: a translucent pill, or a solid light pill with dark text (Arc).
 enum TabPillStyle: String, CaseIterable, Identifiable {
     case soft, solid
     var id: String { rawValue }
-    var title: String { self == .soft ? "Soft" : "Solid" }
+    var title: String { self == .soft ? L10n.t("Soft") : L10n.t("Solid") }
 }
 
 /// The bottom Space switcher: emoji tiles, or small orbs painted with each Space's own gradient.
 enum SpaceSwitcherStyle: String, CaseIterable, Identifiable {
     case tiles, orbs
     var id: String { rawValue }
-    var title: String { self == .tiles ? "Icons" : "Orbs" }
+    var title: String { self == .tiles ? L10n.t("Icons") : L10n.t("Orbs") }
 }
 
 /// Where the Space switcher sits: along the bottom of the sidebar, or as a column of icons down its left edge.
 enum SpaceSwitcherPosition: String, CaseIterable, Identifiable {
     case bottom, left
     var id: String { rawValue }
-    var title: String { self == .bottom ? "Bottom" : "Left" }
+    var title: String { self == .bottom ? L10n.t("Bottom") : L10n.t("Left") }
 }
 
 /// How tall sidebar tab rows are.
@@ -56,18 +56,18 @@ enum SplitTabStyle: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .hybrid: return "Hybrid"
+        case .hybrid: return L10n.t("Hybrid")
         case .map: return "Mini-map"
-        case .rows: return "Rows"
-        case .card: return "Grid card"
+        case .rows: return L10n.t("Rows")
+        case .card: return L10n.t("Grid card")
         }
     }
     var summary: String {
         switch self {
-        case .hybrid: return "Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix."
-        case .map: return "The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall."
-        case .rows: return "Like a folder: each pane is a full tab row with its title, marked with where it sits in the split."
-        case .card: return "One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names."
+        case .hybrid: return L10n.t("Chips with titles for two columns or two rows, and the grid card once there are three panes or a mix.")
+        case .map: return L10n.t("The split's real shape: every pane is a chip in its place, and a pane that spans two rows is drawn two rows tall.")
+        case .rows: return L10n.t("Like a folder: each pane is a full tab row with its title, marked with where it sits in the split.")
+        case .card: return L10n.t("One two-line row for any layout: the panes' icons in their positions, the focused pane's title, and the others' names.")
         }
     }
 }
@@ -76,7 +76,7 @@ enum SplitTabStyle: String, CaseIterable, Identifiable {
 enum ToolTheme: String, CaseIterable, Identifiable {
     case match, dark, light
     var id: String { rawValue }
-    var title: String { self == .match ? "Match" : rawValue.capitalized }
+    var title: String { self == .match ? L10n.t("Match") : rawValue.capitalized }
 }
 
 /// What fills the window frame. Flat is an opaque tone (or a two-color gradient when a second color is set) under film
@@ -84,7 +84,7 @@ enum ToolTheme: String, CaseIterable, Identifiable {
 enum BackgroundStyle: String, CaseIterable, Identifiable {
     case flat, glass
     var id: String { rawValue }
-    var title: String { self == .flat ? "Flat" : "Glass" }
+    var title: String { self == .flat ? L10n.t("Flat") : L10n.t("Glass") }
 }
 
 /// Dark keeps light text on a deep version of the color; Light is a pale version with dark text. Applies to both styles.

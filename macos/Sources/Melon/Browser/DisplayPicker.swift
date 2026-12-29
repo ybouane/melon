@@ -27,7 +27,7 @@ struct TabShareBar: View {
 struct DisplaySource: Identifiable {
     enum Kind: String, CaseIterable {
         case tab, window, screen
-        var title: String { self == .tab ? "Tab" : self == .window ? "Window" : "Entire Screen" }
+        var title: String { self == .tab ? t("Tab") : self == .window ? t("Window") : t("Entire Screen") }
     }
 
     /// Its index in the engine's list: what the answer names.
@@ -78,7 +78,7 @@ final class DisplayPicker {
             parent?.endSheet(sheet)
         }
         sheet = NSWindow(contentViewController: NSHostingController(rootView: view))
-        sheet.title = "Choose what to share"
+        sheet.title = t("Choose what to share")
         parent.makeKeyAndOrderFront(nil)
         parent.beginSheet(sheet) { [weak self] _ in
             self?.showing = false
@@ -138,20 +138,20 @@ struct DisplayPickerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(host.isEmpty ? "This page" : host) wants to share your screen").font(.system(size: 15, weight: .semibold))
-            Text("Choose what to share. The page can see it until sharing stops.")
+            Text(host.isEmpty ? t("This page wants to share your screen") : t("{host} wants to share your screen", ["host": host])).font(.system(size: 15, weight: .semibold))
+            Text(t("Choose what to share. The page can see it until sharing stops."))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
             HStack {
-                Picker("Kind", selection: $kind) {
+                Picker(t("Kind"), selection: $kind) {
                     ForEach(DisplaySource.Kind.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
-                TextField("Search", text: $query).textFieldStyle(.roundedBorder).frame(width: 180)
+                TextField(t("Search"), text: $query).textFieldStyle(.roundedBorder).frame(width: 180)
             }
             ScrollView {
                 if shown.isEmpty {
-                    Text(kind == .tab ? "No other tabs are open and loaded." : "Nothing to show.")
+                    Text(kind == .tab ? t("No other tabs are open and loaded.") : t("Nothing to show."))
                         .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 60)
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
@@ -161,13 +161,13 @@ struct DisplayPickerView: View {
             }
             .frame(height: 320)
             if kind != .tab && !CGPreflightScreenCaptureAccess() {
-                Text("Sharing a window or screen needs Screen Recording permission for Melon. Tabs work without it.")
+                Text(t("Sharing a window or screen needs Screen Recording permission for Melon. Tabs work without it."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             HStack {
                 Spacer()
-                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Share") { done(selected) }.keyboardShortcut(.defaultAction)
+                Button(t("Cancel")) { done(nil) }.keyboardShortcut(.cancelAction)
+                Button(t("Share")) { done(selected) }.keyboardShortcut(.defaultAction)
                     .disabled(!shown.contains { $0.id == selected })
             }
         }

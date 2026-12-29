@@ -74,7 +74,7 @@ enum EngineLoader {
                 NSLog("%@", "[Melon] dlopen engine OK: \(path) — MelonEngine resolved: \(loaded)")
                 if loaded { return }
             } else {
-                let err = dlerror().map { String(cString: $0) } ?? "unknown error"
+                let err = dlerror().map { String(cString: $0) } ?? t("unknown error")
                 NSLog("%@", "[Melon] dlopen engine failed (\(path)): \(err)")
             }
         }

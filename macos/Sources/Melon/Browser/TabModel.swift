@@ -28,7 +28,7 @@ struct TabInfo: Identifiable, Equatable {
     var toolKind: String?
     /// A user-set tab name (rename); when non-nil it overrides the page/tool title.
     var customTitle: String?
-    var title: String = "New Tab"
+    var title: String = L10n.t("New Tab")
     var url: String = ""
     var faviconURL: String?
     /// The page's own declared icons worth fetching at full size, best first (FaviconRanking); nil when it declares none.
@@ -164,9 +164,9 @@ struct TabInfo: Identifiable, Equatable {
         if let c = customTitle, !c.isEmpty { return c }
         // A mini app that hasn't named itself yet (or was saved before it did) goes by its own name, never its address.
         if kind == .tool, CloudSync.isToolAddress(title), let tool = URLComponents(string: title)?.host, !tool.isEmpty {
-            return ["agents": "Agent", "videostudio": "Recording"][tool] ?? tool.capitalized
+            return ["agents": L10n.t("Agent"), "videostudio": L10n.t("Recording")][tool] ?? tool.capitalized
         }
-        return title.isEmpty ? "New Tab" : title
+        return title.isEmpty ? L10n.t("New Tab") : title
     }
 }
 
@@ -795,7 +795,7 @@ final class BrowserModel: ObservableObject {
             navigate(host, to: url ?? Self.startPage)
         }
         extOpened(id)
-        if activate { select(id); A11y.announce("New tab opened") }
+        if activate { select(id); A11y.announce(L10n.t("New tab opened")) }
         persistSession()
         return id
     }
@@ -1044,7 +1044,7 @@ final class BrowserModel: ObservableObject {
         if prev != id {
             persistSession()                      // keep lastActiveAt current so a relaunch doesn't make a busy tab look stale
             extActivated(id, prev)
-            if prev != nil, let t = info(id) { A11y.announce("Switched to \(t.displayTitle.isEmpty ? "new tab" : t.displayTitle)") }
+            if prev != nil, let t = info(id) { A11y.announce(L10n.t("Switched to {displayTitle}", ["displayTitle": t.displayTitle.isEmpty ? L10n.t("new tab") : t.displayTitle])) }
         }
     }
 
@@ -1111,10 +1111,10 @@ final class BrowserModel: ObservableObject {
             guard let self else { return }
             if r == "true" {
                 let a = NSAlert()
-                a.messageText = "Discard unsaved changes?"
-                a.informativeText = "This file has changes that haven't been saved. Closing will lose them."
+                a.messageText = L10n.t("Discard unsaved changes?")
+                a.informativeText = L10n.t("This file has changes that haven't been saved. Closing will lose them.")
                 a.alertStyle = .warning
-                a.addButton(withTitle: "Discard"); a.addButton(withTitle: "Cancel")
+                a.addButton(withTitle: L10n.t("Discard")); a.addButton(withTitle: L10n.t("Cancel"))
                 if a.runModal() == .alertFirstButtonReturn { self.closeTab(id) }
             } else {
                 self.closeTab(id)
@@ -1190,7 +1190,7 @@ final class BrowserModel: ObservableObject {
             closed.append(ClosedTab(url: u, history: tabs[idx].kind == .web ? (hosts[id]?.historyEntries() ?? []) : []))
             if closed.count > 25 { closed.removeFirst(closed.count - 25) }
         }
-        A11y.announce("Closed tab \(tabs[idx].displayTitle)")
+        A11y.announce(L10n.t("Closed tab {displayTitle}", ["displayTitle": tabs[idx].displayTitle]))
         tabs.remove(at: idx)
         hosts[id] = nil
         recordedURL[id] = nil; waking.remove(id); navClassifier.closed(id)
@@ -1438,7 +1438,7 @@ final class BrowserModel: ObservableObject {
 
     /// Create a folder in the current Space and optionally move a tab into it. Returns the folder id.
     @discardableResult
-    func newFolder(named name: String = "New Folder", containing tabId: UUID? = nil, in parent: UUID? = nil, edit: Bool = true) -> UUID {
+    func newFolder(named name: String = L10n.t("New Folder"), containing tabId: UUID? = nil, in parent: UUID? = nil, edit: Bool = true) -> UUID {
         if let parent, let i = folders.firstIndex(where: { $0.id == parent }) { folders[i].collapsed = false }
         let f = TabFolder(id: UUID(), name: name, spaceId: currentSpaceId, parentId: parent)
         folders.append(f)
@@ -2428,9 +2428,9 @@ final class BrowserModel: ObservableObject {
         // Friendly display for internal pages (the engine reports the melon:// baseURL).
         if let u = URL(string: info.url), u.scheme == "melon" {
             switch u.host {
-            case "start":     info.url = ""; info.title = "New Tab"
-            case "history":   info.title = "History"
-            case "settings":  info.title = "Settings"
+            case "start":     info.url = ""; info.title = L10n.t("New Tab")
+            case "history":   info.title = L10n.t("History")
+            case "settings":  info.title = L10n.t("Settings")
             default: break
             }
         }
@@ -2517,7 +2517,7 @@ final class BrowserModel: ObservableObject {
             // (example.com → example.com/); drop that placeholder visit so History doesn't keep a stray "New Tab".
             if let prev = recordedURL[info.id], let sep = prev.firstIndex(of: "\u{1}") {
                 let prevURL = String(prev[..<sep]), prevTitle = String(prev[prev.index(after: sep)...])
-                if prevURL != info.url, prevTitle.isEmpty || prevTitle == "New Tab",
+                if prevURL != info.url, prevTitle.isEmpty || L10n.isNewTab(prevTitle),
                    let e = history?.items.first(where: { $0.url == prevURL && $0.profile == SpaceProfiles.historyProfile(info.spaceId) }),
                    now - e.date < 10 {
                     history?.remove(e, forgetIntent: false)
@@ -2558,8 +2558,8 @@ final class BrowserModel: ObservableObject {
                     guard !t.isLoading, let u = URL(string: t.url),
                           u.scheme == "http" || u.scheme == "https" || (t.kind == .tool && TabInfo.toolHasPage(t.url)) else { continue }
                     tabs[i].pinnedURL = t.url
-                    tabs[i].pinnedTitle = t.title.isEmpty || t.title == "New Tab" ? nil : t.title
-                } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, t.title != "New Tab",
+                    tabs[i].pinnedTitle = t.title.isEmpty || L10n.isNewTab(t.title) ? nil : t.title
+                } else if !t.isAwayFromPinned, !t.isLoading, !t.title.isEmpty, t.title != t.url, !L10n.isNewTab(t.title),
                           t.title != t.pinnedTitle {
                     // (Not the placeholder a page that hasn't named itself yet reports.)
                     tabs[i].pinnedTitle = t.title
@@ -2899,7 +2899,7 @@ final class BrowserModel: ObservableObject {
                 t.kind = .tool; t.toolKind = tk
                 t.url = Self.toolURL(tk, params: params).absoluteString
                 // A tool that never loaded was saved with the "New Tab" placeholder; name it after the tool instead.
-                let saved = s.title.flatMap { $0.isEmpty || $0 == "New Tab" ? nil : $0 }
+                let saved = s.title.flatMap { $0.isEmpty || L10n.isNewTab($0) ? nil : $0 }
                 t.title = saved ?? PaneHeader.toolName(for: t.url) ?? tk.capitalized
                 tabs.append(t)
                 id = savedId
@@ -3616,16 +3616,16 @@ enum SidebarCloseAction: Equatable {
     var symbol: String { self == .unload ? "minus" : "xmark" }
     var title: String {
         switch self {
-        case .close: return "Close Tab"
-        case .unload: return "Unload Tab"
-        case .remove: return "Remove from Sidebar"
+        case .close: return L10n.t("Close Tab")
+        case .unload: return L10n.t("Unload Tab")
+        case .remove: return L10n.t("Remove from Sidebar")
         }
     }
     var help: String {
         switch self {
-        case .close: return "Close Tab"
-        case .unload: return "Unload Tab (it stays in the sidebar)"
-        case .remove: return "Remove from Sidebar"
+        case .close: return L10n.t("Close Tab")
+        case .unload: return L10n.t("Unload Tab (it stays in the sidebar)")
+        case .remove: return L10n.t("Remove from Sidebar")
         }
     }
 }

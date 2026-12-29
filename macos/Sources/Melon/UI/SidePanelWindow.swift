@@ -30,7 +30,7 @@ final class SidePanelWindow: NSObject {
               let activeView = browser.activeTabId.flatMap({ browser.host(for: $0)?.view }),
               let v = EngineBridge.shared.engine?.makeExtensionSidePanelView?(forId: extId, inActiveView: activeView) ?? nil
         else { return }
-        var title = "Side Panel"
+        var title = t("Side Panel")
         if #available(macOS 15.4, *), let name = WebExtensionsManager.shared.items.first(where: { $0.id == extId })?.name { title = name }
         shared.present(v, extId: extId, title: title, over: window) { EngineBridge.shared.engine?.dismissExtensionSidePanel?() }
     }

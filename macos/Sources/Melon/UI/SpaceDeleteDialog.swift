@@ -31,18 +31,18 @@ enum SpaceDeleteDialog {
             let notes = lines(nodes)
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Delete “\(space.name)”?"
+            alert.messageText = t("Delete “{name}”?", ["name": space.name])
             alert.informativeText = notes.isEmpty
-                ? "This can't be undone."
-                : "Its notes are deleted with it. This can't be undone."
+                ? t("This can't be undone.")
+                : t("Its notes are deleted with it. This can't be undone.")
             alert.icon = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
             let synced = space.isSynced && CloudSessionStore.load() != nil
             let host = NSHostingView(rootView: Summary(space: space, tabCount: tabCount, notes: notes, synced: synced))
             host.frame.size = host.fittingSize
             alert.accessoryView = host
-            let delete = alert.addButton(withTitle: notes.isEmpty ? "Delete Space" : "Delete Space and Notes")
+            let delete = alert.addButton(withTitle: notes.isEmpty ? t("Delete Space") : t("Delete Space and Notes"))
             delete.hasDestructiveAction = true
-            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: t("Cancel")).keyEquivalent = "\u{1b}"
             // Return doesn't delete: the person picks the button.
             delete.keyEquivalent = ""
             let finish: (NSApplication.ModalResponse) -> Void = { r in
@@ -76,7 +76,7 @@ enum SpaceDeleteDialog {
         var seen = Set<String>()
         func walk(_ parent: String?, _ path: [String]) {
             for n in (kids[parent] ?? []).sorted(by: { ($0.order, $0.id) < ($1.order, $1.id) }) where seen.insert(n.id).inserted {
-                let title = n.title.isEmpty ? "Untitled" : n.title
+                let title = n.title.isEmpty ? t("Untitled") : n.title
                 if n.kind == "folder" { walk(n.id, path + [title]) }
                 else { out.append(NoteLine(id: n.id, title: title, icon: n.icon, path: path.joined(separator: " › "))) }
             }
@@ -94,14 +94,14 @@ enum SpaceDeleteDialog {
         var body: some View {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    fact("square.on.square", tabCount == 0 ? "No open tabs" : "\(tabCount) tab\(tabCount == 1 ? "" : "s") close")
+                    fact("square.on.square", tabCount == 0 ? t("No open tabs") : tn(tabCount, "{count} tab closes", "{count} tabs close"))
                     if !notes.isEmpty {
-                        fact("note.text", "\(notes.count) note\(notes.count == 1 ? "" : "s") deleted", strong: true)
+                        fact("note.text", tn(notes.count, "{count} note deleted", "{count} notes deleted"), strong: true)
                     }
                     if let path = space.folder?.path, space.folder?.ssh == nil, space.folder?.environmentId == nil {
-                        fact("folder", "Files in \((path as NSString).lastPathComponent) stay on this Mac")
+                        fact("folder", t("Files in {lastPathComponent} stay on this Mac", ["lastPathComponent": (path as NSString).lastPathComponent]))
                     }
-                    if synced { fact("arrow.triangle.2.circlepath", "Removed from your other devices too") }
+                    if synced { fact("arrow.triangle.2.circlepath", t("Removed from your other devices too")) }
                 }
                 if !notes.isEmpty { list }
             }
@@ -144,7 +144,7 @@ enum SpaceDeleteDialog {
             .frame(height: min(CGFloat(notes.count) * 34 + 4, 176))
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .accessibilityLabel("Notes that will be deleted")
+            .accessibilityLabel(t("Notes that will be deleted"))
         }
     }
 }

@@ -2152,11 +2152,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.onMoveRefused = { [weak self] ids, sid in
             guard let self, let window = self.window else { return }
             let names = ids.compactMap { self.browser.info($0)?.displayTitle }
-            let target = self.model.spaces.first { $0.id == sid }?.name ?? "that Space"
+            let target = self.model.spaces.first { $0.id == sid }?.name ?? L10n.t("that Space")
             let a = NSAlert()
-            a.messageText = names.count == 1 ? "“\(names[0])” can’t move to \(target)" : "\(names.count) tabs can’t move to \(target)"
-            a.informativeText = "Agents, terminals, files and the editor run on their Space’s computer, and \(target) is on a different one. Web pages can move anywhere."
-            a.addButton(withTitle: "OK")
+            a.messageText = names.count == 1 ? L10n.t("“{names}” can’t move to {target}", ["names": names[0], "target": target]) : L10n.tn(names.count, "{count} tab can’t move to {target}", "{count} tabs can’t move to {target}", ["target": target])
+            a.informativeText = L10n.t("Agents, terminals, files and the editor run on their Space’s computer, and {target} is on a different one. Web pages can move anywhere.", ["target": target])
+            a.addButton(withTitle: L10n.t("OK"))
             a.beginSheetModal(for: window)
         }
         browser.onRenameAgent = { [weak self] threadId, title, done in
@@ -2357,8 +2357,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if htmlFullscreenOwnsWindow { window?.toggleFullScreen(nil) }
         // The chrome is gone, so say who holds the screen and how to leave: a page can draw a browser of its own.
         let url = htmlFullscreenTab.flatMap { browser.info($0)?.url }
-        let site = url.flatMap { URLComponents(string: $0) }.flatMap(SiteName.host) ?? "This page"
-        let text = "\(site) is full screen · Press Esc to exit"
+        let site = url.flatMap { URLComponents(string: $0) }.flatMap(SiteName.host) ?? L10n.t("This page")
+        let text = L10n.t("{site} is full screen · Press Esc to exit", ["site": site])
         let notice = NoticeHUD(text, spoken: text)
         notice.present()
         notice.dismiss(after: 4)
@@ -2508,8 +2508,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// traffic lights, so it goes where the sidebar's own toggle sits, at the left edge.
     private var showSidebarButtonX: CGFloat {
         if chromeState.fullScreen { return SidebarView.fullScreenToggleX(rail: railAvailable) }
-        let zoomEnd = window?.standardWindowButton(.zoomButton)?.frame.maxX ?? 70
+        guard let zoom = window?.standardWindowButton(.zoomButton) else { return 80 }
+        let zoomEnd = L10n.isRightToLeft ? (zoom.superview?.bounds.width ?? 0) - zoom.frame.minX : zoom.frame.maxX
         return zoomEnd + 10
+    }
+
+    /// The window side the sidebar is on: a frame `inset` from that side (the right one in a right-to-left language).
+    private func fromSidebarEdge(_ inset: CGFloat, width: CGFloat, in container: CGFloat) -> CGFloat {
+        L10n.isRightToLeft ? container - inset - width : inset
     }
 
     /// Full screen hides the traffic lights: move the Show Sidebar button (and what clears it) to the left edge.
@@ -2525,8 +2531,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.chromeInset.sidebarHidden = sidebarHidden
         browser.chromeInset.toggleEnd = sidebarHidden ? x + ChromeMetrics.sidebarButton : 0
         if let btn = showSidebarBtn {
-            btn.setFrameOrigin(NSPoint(x: x, y: btn.frame.minY))
-            btn.rootView.label = sidebarState == .rail ? "Hide Spaces" : "Show Sidebar"
+            let across = window?.contentView?.bounds.width ?? 0
+            btn.setFrameOrigin(NSPoint(x: fromSidebarEdge(x, width: btn.frame.width, in: across), y: btn.frame.minY))
+            btn.rootView.label = sidebarState == .rail ? L10n.t("Hide Spaces") : L10n.t("Show Sidebar")
         }
         NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)
     }
@@ -2619,9 +2626,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard state != .shown else { return }
 
         // Reaching for the Spaces column, or for the window's edge when nothing is there, brings the sidebar out.
-        let edge = EdgeHoverView(frame: NSRect(x: 0, y: 0, width: state == .rail ? ChromeMetrics.railWidth : 6,
+        let edgeWidth = state == .rail ? ChromeMetrics.railWidth : 6
+        let edge = EdgeHoverView(frame: NSRect(x: fromSidebarEdge(0, width: edgeWidth, in: cv.bounds.width), y: 0, width: edgeWidth,
                                               height: cv.bounds.height - (state == .rail ? Theme.chromeCenterY * 2 : 0)))
-        edge.autoresizingMask = [.height]
+        edge.autoresizingMask = L10n.isRightToLeft ? [.height, .minXMargin] : [.height]
         edge.onEnter = { [weak self] in self?.revealFloatingSidebar() }
         cv.addSubview(edge)
         edgeReveal = edge
@@ -2629,8 +2637,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // The same control the sidebar shows, one gap past the zoom button, on the line the traffic lights sit on.
             let btn = NSHostingView(rootView: ShowSidebarButton(accentHex: lastAccentHex.flatMap { $0 }) { [weak self] in self?.toggleSidebar() })
             let side = ChromeMetrics.sidebarButton
-            btn.frame = NSRect(x: showSidebarButtonX, y: cv.bounds.height - Theme.chromeCenterY - side / 2, width: side, height: side)
-            btn.autoresizingMask = [.minYMargin]
+            btn.frame = NSRect(x: fromSidebarEdge(showSidebarButtonX, width: side, in: cv.bounds.width),
+                               y: cv.bounds.height - Theme.chromeCenterY - side / 2, width: side, height: side)
+            btn.autoresizingMask = L10n.isRightToLeft ? [.minYMargin, .minXMargin] : [.minYMargin]
             cv.addSubview(btn)
             showSidebarBtn = btn
         }
@@ -2704,10 +2713,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // With the Spaces column showing, the floating sidebar grows out of it: the column stays where it is and the
         // panel widens to uncover the tabs. With nothing showing it slides in from the window's edge.
         let grows = sidebarState == .rail
-        let container = FloatHoverView(frame: NSRect(x: grows ? 0 : -width, y: 0,
-                                                     width: grows ? ChromeMetrics.railWidth : width, height: cv.bounds.height))
+        let rtl = L10n.isRightToLeft
+        let startWidth = grows ? ChromeMetrics.railWidth : width
+        let container = FloatHoverView(frame: NSRect(x: fromSidebarEdge(grows ? 0 : -width, width: startWidth, in: cv.bounds.width), y: 0,
+                                                     width: startWidth, height: cv.bounds.height))
         container.assumesInside = grows
-        container.autoresizingMask = [.height]
+        container.autoresizingMask = rtl ? [.height, .minXMargin] : [.height]
         container.wantsLayer = true
         // The shadow lives on the container; the clip inside it shapes the surface. Only the right corners are
         // rounded: the left edge sits on the window's edge, whose own corners round it in a window and which is
@@ -2715,13 +2726,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let light = Theme.look.background.isLight
         container.layer?.shadowColor = NSColor.black.cgColor
         container.layer?.shadowOpacity = light ? 0.18 : 0.45; container.layer?.shadowRadius = 18
-        container.layer?.shadowOffset = NSSize(width: 6, height: 0)
+        container.layer?.shadowOffset = NSSize(width: rtl ? -6 : 6, height: 0)
         let clip = NSView(frame: container.bounds)
         clip.autoresizingMask = [.width, .height]
         clip.wantsLayer = true
         clip.layer?.cornerRadius = 12
         clip.layer?.cornerCurve = .continuous
-        clip.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        clip.layer?.maskedCorners = rtl ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
         clip.layer?.masksToBounds = true
         clip.layer?.borderWidth = 0.5
         clip.layer?.borderColor = (light ? NSColor.black.withAlphaComponent(0.08) : NSColor.white.withAlphaComponent(0.12)).cgColor
@@ -2731,6 +2742,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Grown from the column it is the window's own frame under it, gradient and grain lined up.
         let surface = ChromeBackgroundView(frame: grows ? cv.bounds : clip.bounds)
         surface.autoresizingMask = [.width, .height]
+        if grows && rtl {   // lined up with the window's frame, which the float is now at the right end of
+            surface.frame.origin.x = clip.bounds.width - surface.frame.width
+            surface.autoresizingMask = [.minXMargin, .height]
+        }
         surface.blurWithinWindow()
         surface.apply(hex: Theme.look.accentHex, hex2: Theme.look.accent2Hex, background: Theme.look.background, animated: false)
         clip.addSubview(surface)
@@ -2746,31 +2761,32 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if grows {
             floatAnimation = Self.animateWidth(from: ChromeMetrics.railWidth, to: width, duration: 0.18) { [weak container] w, _ in
                 guard let container else { return }
-                container.setFrameSize(NSSize(width: w, height: container.frame.height))
+                Self.setFloatWidth(container, w)
             }
         } else {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18; ctx.allowsImplicitAnimation = true
-                container.animator().setFrameOrigin(NSPoint(x: 0, y: 0))
+                container.animator().setFrameOrigin(NSPoint(x: fromSidebarEdge(0, width: width, in: cv.bounds.width), y: 0))
             }
         }
     }
     /// The floating sidebar's right edge drags its width, within the docked sidebar's limits; the width is the one the
     /// sidebar has when pinned again.
     private func addFloatResizeHandle(to container: FloatHoverView, above clip: NSView) {
-        let handle = DividerView(frame: NSRect(x: container.bounds.width - 6, y: 0, width: 6, height: container.bounds.height))
-        handle.autoresizingMask = [.minXMargin, .height]
+        let rtl = L10n.isRightToLeft
+        let handle = DividerView(frame: NSRect(x: rtl ? 0 : container.bounds.width - 6, y: 0, width: 6, height: container.bounds.height))
+        handle.autoresizingMask = rtl ? [.maxXMargin, .height] : [.minXMargin, .height]
         handle.axis = .horizontal
-        handle.label = "Resize sidebar"
+        handle.label = L10n.t("Resize sidebar")
         // The pointer's own position, which may run past the limits: the edge follows it again once it is back.
         var wanted: CGFloat?
         handle.onDrag = { [weak self, weak container] dx in
             guard let self, let container else { return }
             container.resizing = true
-            let raw = (wanted ?? container.frame.width) + dx
+            let raw = (wanted ?? container.frame.width) + (rtl ? -dx : dx)
             wanted = raw
             self.floatWidth = min(max(raw, self.sidebarMinWidth), max(Self.sidebarMaxWidth, self.sidebarMinWidth))
-            container.setFrameSize(NSSize(width: self.floatWidth, height: container.frame.height))
+            Self.setFloatWidth(container, self.floatWidth)
             if let host = self.floatHost { host.setFrameSize(NSSize(width: self.floatWidth, height: host.frame.height)) }
         }
         handle.onDragEnded = { [weak self, weak container] in
@@ -2797,15 +2813,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if sidebarState == .rail {
             // Back into the column it grew from. A float revealed meanwhile has its own timer.
             _ = Self.animateWidth(from: c.frame.width, to: ChromeMetrics.railWidth, duration: 0.15) { w, t in
-                c.setFrameSize(NSSize(width: w, height: c.frame.height))
+                Self.setFloatWidth(c, w)
                 if t >= 1 { c.removeFromSuperview() }
             }
         } else {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.15
-                c.animator().setFrameOrigin(NSPoint(x: -c.frame.width, y: 0))
+                c.animator().setFrameOrigin(NSPoint(x: L10n.isRightToLeft ? c.superview?.bounds.width ?? 0 : -c.frame.width, y: 0))
             }, completionHandler: { c.removeFromSuperview() })
         }
+    }
+
+    /// The floating sidebar at width `w`, staying against its side of the window.
+    private static func setFloatWidth(_ float: NSView, _ w: CGFloat) {
+        let right = float.frame.maxX
+        float.setFrameSize(NSSize(width: w, height: float.frame.height))
+        if L10n.isRightToLeft { float.setFrameOrigin(NSPoint(x: right - w, y: float.frame.minY)) }
     }
 
     private var lastAccentHex: String??   // double-optional: outer = "have we set it", inner = the value
@@ -2867,8 +2890,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         f.origin.y = w.frame.height - barHeight
         if bar.frame != f { bar.frame = f }
         let step = mini.frame.minX - close.frame.minX
+        // Right to left they sit over the sidebar at the right, close outermost. AppKit already orders them that way
+        // when the whole system is right to left.
         for (i, b) in [close, mini, zoom].enumerated() {
-            b.setFrameOrigin(NSPoint(x: Theme.chromeLeading + CGFloat(i) * step, y: (barHeight - b.frame.height) / 2))
+            let inset = Theme.chromeLeading + CGFloat(i) * abs(step)
+            let x = fromSidebarEdge(inset, width: b.frame.width, in: bar.bounds.width)
+            b.setFrameOrigin(NSPoint(x: x, y: (barHeight - b.frame.height) / 2))
         }
     }
     /// Dev (`--melon-test-spacekeys`): two more Spaces, then ⌥⌘→/⌥⌘←, ⌃1…⌃9 and ⌥⌘↓/⇧⌘] through the shortcut path,
@@ -3411,7 +3438,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // The tab's sharp icon when it has one (what its sidebar row shows), else the page's decoded one.
             cands.append(CommandCandidate(icon: "square.on.square", faviconURL: PageIconImages.shared.sharpURL(for: t) ?? t.faviconURL,
                 title: t.shownTitle.isEmpty ? t.url : t.shownTitle,
-                subtitle: crossSpace ? "Switch to tab in \(space?.name ?? "another space")" : "Switch to tab",
+                subtitle: crossSpace ? space.map { L10n.t("Switch to tab in {name}", ["name": $0.name]) } ?? L10n.t("Switch to tab in another space") : L10n.t("Switch to tab"),
                 spaceName: space?.name, spaceIcon: space?.icon,
                 kind: .tab, url: t.url, mruRank: mruRank[id], isActive: id == browser.activeTabId,
                 lastActive: t.lastActiveAt.timeIntervalSince1970, otherSpace: crossSpace,
@@ -3454,43 +3481,43 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // "private", "source", "print"). Only in ⌘T mode (not when editing the current URL).
         if mode == .newTab {
             func action(_ icon: String, _ title: String, _ keywords: [String] = [], _ run: @escaping () -> Void) {
-                cands.append(CommandCandidate(icon: icon, title: title, subtitle: "Command", kind: .command, keywords: keywords, run: run))
+                cands.append(CommandCandidate(icon: icon, title: title, subtitle: L10n.t("Command"), kind: .command, keywords: keywords, run: run))
             }
             // Quick-launch the workspace tools as native tabs — these are the omnibar's
             // "open a new terminal / agent / files" launchers. `openTool` honours ⌥⏎ (split) / ⌘⏎ (background),
             // so the modifier-Enter routing works for native web-app tabs too — not just web pages.
             // Tools and Spaces belong to a project, which a private window deliberately doesn't have.
             if !isPrivate {
-                action("terminal", "New Terminal", ["shell", "console", "zsh", "bash", "cli", "command line"]) { [weak self] in self?.openTool("terminal") }
-                action("sparkles", "New Agent", ["claude", "codex", "ai", "assistant", "chat", "llm"]) { [weak self] in self?.openTool("agents") }
-                action("arrow.triangle.branch", "Source Control (Git)", ["git", "commit", "diff", "branch", "changes", "repository", "vcs"]) { [weak self] in self?.openTool("git") }
-                action("folder.fill", "File Explorer", ["files", "finder", "folders", "browse files", "explorer", "directory"]) { [weak self] in self?.openTool("files") }
-                action("note.text", "Notes", ["note", "notebook", "write", "markdown", "docs"]) { [weak self] in self?.openTool("notes") }
-                action("checklist", "Tasks", ["todo", "to-do", "todos", "checklist"]) { [weak self] in self?.openTool("tasks") }
-                action("folder", "Find File…", ["open file", "go to file", "quick open"]) { [weak self] in
+                action("terminal", L10n.t("New Terminal"), ["shell", "console", "zsh", "bash", "cli", "command line"]) { [weak self] in self?.openTool("terminal") }
+                action("sparkles", L10n.t("New Agent"), ["claude", "codex", "ai", "assistant", "chat", "llm"]) { [weak self] in self?.openTool("agents") }
+                action("arrow.triangle.branch", L10n.t("Source Control (Git)"), ["git", "commit", "diff", "branch", "changes", "repository", "vcs"]) { [weak self] in self?.openTool("git") }
+                action("folder.fill", L10n.t("File Explorer"), ["files", "finder", "folders", L10n.t("browse files"), "explorer", "directory"]) { [weak self] in self?.openTool("files") }
+                action("note.text", L10n.t("Notes"), ["note", "notebook", "write", "markdown", "docs"]) { [weak self] in self?.openTool("notes") }
+                action("checklist", L10n.t("Tasks"), ["todo", "to-do", "todos", "checklist"]) { [weak self] in self?.openTool("tasks") }
+                action("folder", L10n.t("Find File…"), [L10n.t("open file"), "go to file", "quick open"]) { [weak self] in
                     guard let self, let window = self.window else { return }
                     FilePickerController.shared.present(model: self.model, browser: self.browser, over: window)
                 }
             }
-            action("camera.viewfinder", "Capture Screenshot", ["screenshot", "capture", "screen shot", "snap"]) { [weak self] in self?.captureScreenshotToEditor() }
-            action("rectangle.split.2x1", "New Split View", ["split", "side by side"]) { [weak self] in self?.browser.toggleSplit() }
+            action("camera.viewfinder", L10n.t("Capture Screenshot"), ["screenshot", "capture", "screen shot", "snap"]) { [weak self] in self?.captureScreenshotToEditor() }
+            action("rectangle.split.2x1", L10n.t("New Split View"), ["split", L10n.t("side by side")]) { [weak self] in self?.browser.toggleSplit() }
             if !isPrivate {
-                action("square.grid.2x2", "New Space") { [weak self] in self?.promptNewSpace() }
-                action("folder.badge.plus", "New Folder") { [weak self] in self?.browser.newFolder() }
+                action("square.grid.2x2", L10n.t("New Space")) { [weak self] in self?.promptNewSpace() }
+                action("folder.badge.plus", L10n.t("New Folder")) { [weak self] in self?.browser.newFolder() }
             }
-            action("macwindow", "New Window") { [weak self] in self?.newWindowCommand(nil) }
-            action("gauge.with.dots.needle.33percent", "Task Manager", ["activity", "memory", "cpu", "processes"]) { TaskManagerWindow.shared.show() }
-            action("eyeglasses", "New Private Window", ["incognito"]) { [weak self] in self?.newPrivateWindowCommand(nil) }
-            action("sidebar.left", "Toggle Sidebar") { [weak self] in self?.toggleSidebarCommand(nil) }
-            action("doc.on.doc", "Copy Current URL") { [weak self] in self?.copyURLCommand(nil) }
-            action("chevron.left.forwardslash.chevron.right", "View Source") { [weak self] in self?.viewSourceCommand(nil) }
-            action("printer", "Print Page") { [weak self] in self?.printCommand(nil) }
-            action("clock.arrow.circlepath", "Show History", ["history", "visited"]) { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
-            action("gearshape", "Open Settings", ["preferences", "settings", "options"]) { [weak self] in self?.showSettingsCommand(nil) }
-            action("magnifyingglass", "Manage Search Engines") { [weak self] in
+            action("macwindow", L10n.t("New Window")) { [weak self] in self?.newWindowCommand(nil) }
+            action("gauge.with.dots.needle.33percent", L10n.t("Task Manager"), ["activity", "memory", "cpu", "processes"]) { TaskManagerWindow.shared.show() }
+            action("eyeglasses", L10n.t("New Private Window"), ["incognito"]) { [weak self] in self?.newPrivateWindowCommand(nil) }
+            action("sidebar.left", L10n.t("Toggle Sidebar")) { [weak self] in self?.toggleSidebarCommand(nil) }
+            action("doc.on.doc", L10n.t("Copy Current URL")) { [weak self] in self?.copyURLCommand(nil) }
+            action("chevron.left.forwardslash.chevron.right", L10n.t("View Source")) { [weak self] in self?.viewSourceCommand(nil) }
+            action("printer", L10n.t("Print Page")) { [weak self] in self?.printCommand(nil) }
+            action("clock.arrow.circlepath", L10n.t("Show History"), ["history", "visited"]) { [weak self] in self?.browser.newTab(url: URL(string: "melon://history")) }
+            action("gearshape", L10n.t("Open Settings"), ["preferences", "settings", "options"]) { [weak self] in self?.showSettingsCommand(nil) }
+            action("magnifyingglass", L10n.t("Manage Search Engines")) { [weak self] in
                 self?.browser.newTab(url: URL(string: "chrome://settings/searchEngines"))
             }
-            action("arrow.clockwise", "Reload Page") { [weak self] in self?.browser.reload() }
+            action("arrow.clockwise", L10n.t("Reload Page")) { [weak self] in self?.browser.reload() }
         }
 
         // Live project-file search (multi-modal omnibar): type ≥2 chars → the Core's `search.files`
@@ -3842,7 +3869,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 self.spaceSwipe.travel += e.scrollingDeltaX
                 if abs(self.spaceSwipe.travel) > 70 {
                     self.spaceSwipe.fired = true
-                    self.stepSpace(self.spaceSwipe.travel > 0 ? -1 : 1)
+                    // Right to left the switcher runs the other way, and so does the swipe.
+                    self.stepSpace((self.spaceSwipe.travel > 0) != L10n.isRightToLeft ? -1 : 1)
                 }
             }
             if e.phase == .ended || e.phase == .cancelled { if e.momentumPhase == [] { self.spaceSwipe.active = false } }
@@ -3907,7 +3935,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if peekTakes(.print) { return }
         guard let id = browser.activeTabId, let host = browser.host(for: id),
               browser.activeURLString?.isEmpty == false else { return }
-        printPage(of: host, title: browser.info(id)?.title ?? "Page")
+        printPage(of: host, title: browser.info(id)?.title ?? L10n.t("Page"))
     }
 
     func printPage(of host: WebTabHosting, title: String) {
@@ -4021,9 +4049,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func clearHistoryCommand(_ sender: Any?) {
         let profile = historyProfile
-        let a = NSAlert(); a.messageText = "Clear this profile's browsing history?"
-        a.informativeText = "The pages visited in this Space's profile, and any from before history was kept per profile, are removed from History. This can't be undone."
-        a.addButton(withTitle: "Clear History"); a.addButton(withTitle: "Cancel")
+        let a = NSAlert(); a.messageText = L10n.t("Clear this profile's browsing history?")
+        a.informativeText = L10n.t("The pages visited in this Space's profile, and any from before history was kept per profile, are removed from History. This can't be undone.")
+        a.addButton(withTitle: L10n.t("Clear History")); a.addButton(withTitle: L10n.t("Cancel"))
         a.buttons.first?.hasDestructiveAction = true
         if let window { a.beginSheetModal(for: window) { [weak self] r in if r == .alertFirstButtonReturn { self?.history.clear(profile: profile) } } }
     }
@@ -4113,7 +4141,7 @@ final class SidebarSlideView: NSView {
     override func layout() { super.layout(); place() }
     private func place() {
         let width = held?.width ?? bounds.width
-        content.frame = NSRect(x: held?.trailing == true ? bounds.width - width : 0, y: 0, width: width, height: bounds.height)
+        content.frame = NSRect(x: (held?.trailing == true) != L10n.isRightToLeft ? bounds.width - width : 0, y: 0, width: width, height: bounds.height)
     }
 }
 
@@ -4146,7 +4174,7 @@ final class WindowChromeState: ObservableObject {
 struct ShowSidebarButton: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     var accentHex: String?
-    var label = "Show Sidebar"
+    var label = L10n.t("Show Sidebar")
     var action: () -> Void
     var body: some View {
         Button(action: action) {

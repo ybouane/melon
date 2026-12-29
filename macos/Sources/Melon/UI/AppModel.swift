@@ -223,7 +223,7 @@ final class AppModel: ObservableObject {
             }
             let runs = agents.map { a in
                 AgentRunInfo(id: (a["id"] as? String) ?? UUID().uuidString,
-                             title: (a["title"] as? String) ?? (a["adapterId"] as? String) ?? "Agent",
+                             title: (a["title"] as? String) ?? (a["adapterId"] as? String) ?? t("Agent"),
                              state: (a["state"] as? String) ?? "running",
                              spaceId: a["spaceId"] as? String)
             }
@@ -267,13 +267,13 @@ final class AppModel: ObservableObject {
                let id = run["id"] as? String,
                let state = run["state"] as? String, lastAgentState[id] != state {
                 lastAgentState[id] = state
-                let title = (run["title"] as? String) ?? "Agent"
+                let title = (run["title"] as? String) ?? t("Agent")
                 // A device where someone is working in the session has it in front of them: no ping anywhere else.
                 if run["attended"] as? Bool == true {
                 } else if state == "waiting" || state == "error" {
-                    Notifier.post(title: "Agent needs you", body: title)
+                    Notifier.post(title: t("Agent needs you"), body: title)
                 } else if state == "done" {
-                    Notifier.post(title: "Agent finished", body: title)
+                    Notifier.post(title: t("Agent finished"), body: title)
                 }
             }
         case "agent.event":
@@ -386,7 +386,7 @@ final class AppModel: ObservableObject {
     /// Connect to a host without prompting: its OS, or what went wrong and what to offer.
     func checkSsh(_ host: String) async -> SshCheckResult {
         (await client.tryCall("ssh.check", params: ["host": host], as: SshCheckResult.self))
-            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+            ?? SshCheckResult(ok: false, error: t("Melon's background service didn't answer."), kind: "ssh")
     }
     func resolveSsh(_ host: String) async -> SshResolved? {
         await client.tryCall("ssh.resolve", params: ["host": host], as: SshResolved?.self) ?? nil
@@ -397,17 +397,17 @@ final class AppModel: ObservableObject {
     /// Trust a host seen for the first time, after its fingerprint was shown.
     func trustSsh(_ host: String, fingerprints: [String]) async -> SshCheckResult {
         (await client.tryCall("ssh.trust", params: ["host": host, "fingerprints": fingerprints], as: SshCheckResult.self))
-            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+            ?? SshCheckResult(ok: false, error: t("Melon's background service didn't answer."), kind: "ssh")
     }
     /// Put this Mac's key on the host with the account password (used once, never kept).
     func setupSshKey(_ host: String, password: String) async -> SshCheckResult {
         (await client.tryCall("ssh.setupKey", params: ["host": host, "password": password], as: SshCheckResult.self))
-            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+            ?? SshCheckResult(ok: false, error: t("Melon's background service didn't answer."), kind: "ssh")
     }
     /// Sign in with the account password for this session: the Core keeps it in memory and uses it for every connection.
     func signInSsh(_ host: String, password: String) async -> SshCheckResult {
         (await client.tryCall("ssh.signIn", params: ["host": host, "password": password], as: SshCheckResult.self))
-            ?? SshCheckResult(ok: false, error: "Melon's background service didn't answer.", kind: "ssh")
+            ?? SshCheckResult(ok: false, error: t("Melon's background service didn't answer."), kind: "ssh")
     }
     func signOutSsh(_ host: String) async {
         _ = await client.tryCall("ssh.signOut", params: ["host": host], as: [String: Bool].self)
@@ -502,8 +502,8 @@ final class AppModel: ObservableObject {
 
     /// Arc-like accent palette for the Space color picker.
     static let accentPalette: [(name: String, hex: String)] = [
-        ("Green", "7AC74F"), ("Blue", "4F8FF7"), ("Purple", "9B6DF3"), ("Pink", "F36DAE"),
-        ("Orange", "F2994A"), ("Red", "EB5757"), ("Teal", "2FC4B2"), ("Gray", "8A8A92"),
+        (t("Green"), "7AC74F"), (t("Blue"), "4F8FF7"), (t("Purple"), "9B6DF3"), (t("Pink"), "F36DAE"),
+        (t("Orange"), "F2994A"), (t("Red"), "EB5757"), (t("Teal"), "2FC4B2"), (t("Gray"), "8A8A92"),
     ]
 }
 
@@ -547,12 +547,12 @@ struct AgentBadge: Equatable {
     var label: String {
         var parts: [String] = []
         switch attention {
-        case .needsYou: parts.append("an agent needs you")
-        case .failed: parts.append("an agent stopped with an error")
-        case .done: parts.append("agent has updates")
+        case .needsYou: parts.append(t("an agent needs you"))
+        case .failed: parts.append(t("an agent stopped with an error"))
+        case .done: parts.append(t("agent has updates"))
         case .none: break
         }
-        if running { parts.append("agent working") }
+        if running { parts.append(t("agent working")) }
         return parts.joined(separator: ", ")
     }
 }

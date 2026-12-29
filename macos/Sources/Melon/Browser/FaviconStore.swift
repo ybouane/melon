@@ -18,7 +18,7 @@ final class FaviconStore: ObservableObject {
     @Published private(set) var revision = 0
     private var natives: [String: Native?] = [:]
 
-    private let dir = AppPaths.support.appendingPathComponent("Favicons", isDirectory: true)
+    private let dir = AppPaths.support.appendingPathComponent(t("Favicons"), isDirectory: true)
     private var inFlight: Set<String> = []
     private let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral

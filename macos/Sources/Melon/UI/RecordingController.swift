@@ -36,7 +36,7 @@ final class RecordingController {
     func start(scope: ScreenRecorder.Scope, tabId: UUID, browser: BrowserModel) {
         Diagnostics.shared.trail("record", "start \(scope)")
         guard let view = browser.host(for: tabId)?.view, let window = view.window else {
-            present(error: "The page isn't ready to record yet.")
+            present(error: t("The page isn't ready to record yet."))
             return
         }
         self.browser = browser
@@ -64,7 +64,7 @@ final class RecordingController {
                 if withCamera { _ = await CameraRecorder.shared.stop(screenStart: nil); withCamera = false }
                 browser.hostView?.setCardCornersFlat(false)
                 flattenedCard = false
-                present(error: "Couldn't start recording. Grant Screen Recording permission in System Settings ▸ Privacy & Security, then try again.")
+                present(error: t("Couldn't start recording. Grant Screen Recording permission in System Settings ▸ Privacy & Security, then try again."))
             }
         }
     }
@@ -110,10 +110,10 @@ final class RecordingController {
         let camera = withCamera ? await CameraRecorder.shared.stop(screenStart: ScreenRecorder.shared.screenStart) : nil
         withCamera = false
         guard let url = screen else {
-            let why = ScreenRecorder.shared.lastError ?? "unknown error"
+            let why = ScreenRecorder.shared.lastError ?? t("unknown error")
             NSLog("%@", "[Melon] stopAndSave: recorder returned no file: \(why)")
             Diagnostics.shared.record(.exception, "Screen recording couldn't be saved: \(why)")
-            present(error: "The recording couldn't be saved (\(why)).")
+            present(error: t("The recording couldn't be saved ({why}).", ["why": why]))
             return
         }
         guard let browser = browser ?? (NSApp.mainWindow?.windowController as? MainWindowController)?.browser,
@@ -189,10 +189,10 @@ final class RecordingController {
 
     private func present(error message: String) {
         let a = NSAlert()
-        a.messageText = "Screen Recording"
+        a.messageText = t("Screen Recording")
         a.informativeText = message
         a.alertStyle = .warning
-        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: t("OK"))
         a.runModal()
     }
 }

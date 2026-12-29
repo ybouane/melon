@@ -11,7 +11,7 @@ final class ConnectionsWindowController: NSWindowController {
     convenience init() {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 640),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        win.title = "Connections"; win.center(); win.setFrameAutosaveName("MelonConnections")
+        win.title = L10n.t("Connections"); win.center(); win.setFrameAutosaveName("MelonConnections")
         win.contentView = NSHostingView(rootView: ConnectionsView())
         self.init(window: win)
     }
@@ -56,14 +56,14 @@ struct ConnectionsView: View {
         .sheet(item: $showLog) { env in DiagnosticsSheet(env: env, model: m) }
         .sheet(item: $addressFor) { env in UpdateAddressSheet(env: env, model: m) }
         .sheet(item: $renaming) { d in RenameDeviceSheet(device: d, model: m) }
-        .confirmationDialog("Revoke \(revoking?.name ?? "this device")?", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+        .confirmationDialog(L10n.t("Revoke {name}?", ["name": revoking?.name ?? L10n.t("this device")]), isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
                             presenting: revoking) { d in
-            Button("Revoke Access", role: .destructive) { Task { await m.revoke(d) } }
-            Button("Cancel", role: .cancel) {}
+            Button(L10n.t("Revoke Access"), role: .destructive) { Task { await m.revoke(d) } }
+            Button(L10n.t("Cancel"), role: .cancel) {}
         } message: { d in
             Text(d.basis == "account"
-                 ? "Its open terminals and agent sessions on this Mac close at once. It is also signed out of your Melon account, so it can't come back on its own."
-                 : "Its open terminals and agent sessions on this Mac close at once. Pairing it again needs a new invitation and your approval.")
+                 ? L10n.t("Its open terminals and agent sessions on this Mac close at once. It is also signed out of your Melon account, so it can't come back on its own.")
+                 : L10n.t("Its open terminals and agent sessions on this Mac close at once. Pairing it again needs a new invitation and your approval."))
         }
     }
 
@@ -72,17 +72,17 @@ struct ConnectionsView: View {
         let used = m.environments.filter(\.inUse)
         let unused = m.environments.filter { !$0.inUse }
         return Group {
-            header("Servers", "server.rack", "The computers your Spaces run on. Each keeps its own files, terminals and agents; Melon reaches it the fastest way it can.")
+            header(L10n.t("Servers"), "server.rack", L10n.t("The computers your Spaces run on. Each keeps its own files, terminals and agents; Melon reaches it the fastest way it can."))
             if m.environments.isEmpty {
-                Text("No servers yet. Add one over SSH below, or pair with a link from another device.").font(.callout).foregroundStyle(.secondary)
+                Text(L10n.t("No servers yet. Add one over SSH below, or pair with a link from another device.")).font(.callout).foregroundStyle(.secondary)
             }
             ForEach(used) { env in
                 EnvironmentCard(env: env, model: m, showLog: { showLog = env }, updateAddress: { addressFor = env })
             }
             if !unused.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Not used by any Space").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
-                    Text("Their Space was deleted or moved, or they were added for a Space that isn't here. Melon doesn't connect to them until something needs them; remove the ones you don't need.")
+                    Text(L10n.t("Not used by any Space")).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(L10n.t("Their Space was deleted or moved, or they were added for a Space that isn't here. Melon doesn't connect to them until something needs them; remove the ones you don't need."))
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 4)
                 ForEach(unused) { env in
@@ -95,15 +95,15 @@ struct ConnectionsView: View {
     private var pendingRevocationsSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {
-                Label("Revocations waiting for a server", systemImage: "clock.badge.exclamationmark").font(.system(size: 12, weight: .semibold))
-                Text("These servers were offline when access was revoked. Melon applies each revocation the next time it reaches the server.")
+                Label(L10n.t("Revocations waiting for a server"), systemImage: "clock.badge.exclamationmark").font(.system(size: 12, weight: .semibold))
+                Text(L10n.t("These servers were offline when access was revoked. Melon applies each revocation the next time it reaches the server."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 ForEach(m.pendingRevocations) { r in
                     HStack(spacing: 8) {
                         Image(systemName: "nosign").foregroundStyle(.orange)
                         Text(r.name).font(.system(size: 12, weight: .medium))
-                        Text(r.edPub == nil ? "every device given this Space" : "one device").font(.system(size: 11)).foregroundStyle(.secondary)
-                        Text("Space \(r.spaceId.prefix(8))…").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
+                        Text(r.edPub == nil ? L10n.t("every device given this Space") : L10n.t("one device")).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(L10n.t("Space {prefix}…", ["prefix": r.spaceId.prefix(8)])).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary)
                         Spacer()
                         Text(Date(timeIntervalSince1970: r.at / 1000).formatted(.relative(presentation: .named))).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     }
@@ -115,29 +115,29 @@ struct ConnectionsView: View {
     // MARK: Add
     private var addSection: some View {
         Group {
-            header("Add a server", "plus.circle", "SSH needs only inbound SSH on the host: Melon installs or reuses Melon Server there and tunnels to it.")
+            header(L10n.t("Add a server"), "plus.circle", L10n.t("SSH needs only inbound SSH on the host: Melon installs or reuses Melon Server there and tunnels to it."))
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Menu {
                             ForEach(m.sshHosts, id: \.self) { h in Button(h) { sshHost = h } }
-                        } label: { Label(sshHost.isEmpty ? "Choose from ~/.ssh/config" : sshHost, systemImage: "terminal") }
+                        } label: { Label(sshHost.isEmpty ? L10n.t("Choose from ~/.ssh/config") : sshHost, systemImage: "terminal") }
                             .menuStyle(.borderlessButton).fixedSize()
-                        TextField("alias or user@host", text: $sshHost).textFieldStyle(.roundedBorder)
+                        TextField(L10n.t("alias or user@host"), text: $sshHost).textFieldStyle(.roundedBorder)
                         Button { Task { await m.addSsh(host: sshHost, installService: installService); sshHost = "" } } label: {
-                            if m.busy.contains("addSsh") { ProgressView().controlSize(.small) } else { Text("Connect over SSH") }
+                            if m.busy.contains("addSsh") { ProgressView().controlSize(.small) } else { Text(L10n.t("Connect over SSH")) }
                         }.disabled(sshHost.isEmpty || m.busy.contains("addSsh"))
                     }
-                    Toggle("Install as a background service (keeps agents and terminals running when you disconnect)", isOn: $installService)
+                    Toggle(L10n.t("Install as a background service (keeps agents and terminals running when you disconnect)"), isOn: $installService)
                         .font(.system(size: 12))
                     Divider()
-                    Text("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run `melon-service pair` there.")
+                    Text(L10n.t("Pair with a link — for a server you set up yourself (no Melon account needed). Create the link on the server with “Pair a device”, or run `melon-service pair` there."))
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        TextField("melon://pair?v=2&…", text: $pairLink).textFieldStyle(.roundedBorder)
+                        TextField(L10n.t("melon://pair?v=2&…"), text: $pairLink).textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
                         Button { let l = pairLink; pairLink = ""; Task { await m.pair(link: l) } } label: {
-                            if m.busy.contains("pair") { ProgressView().controlSize(.small) } else { Text("Pair") }
+                            if m.busy.contains("pair") { ProgressView().controlSize(.small) } else { Text(L10n.t("Pair")) }
                         }.disabled(!pairLink.trimmingCharacters(in: .whitespaces).hasPrefix("melon://pair") || m.busy.contains("pair"))
                     }
                 }.padding(6)
@@ -148,28 +148,28 @@ struct ConnectionsView: View {
     // MARK: This computer
     private var thisComputerSection: some View {
         Group {
-            header("This computer", "laptopcomputer", "Let your other devices use this Mac as a Melon Server. Every connection is end-to-end encrypted and needs a device you approved; the route only carries it.")
+            header(L10n.t("This computer"), "laptopcomputer", L10n.t("Let your other devices use this Mac as a Melon Server. Every connection is end-to-end encrypted and needs a device you approved; the route only carries it."))
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     if let l = m.local, let fp = l.fingerprint {
                         HStack(spacing: 6) {
-                            Text("Server identity").font(.system(size: 11)).foregroundStyle(.secondary)
+                            Text(L10n.t("Server identity")).font(.system(size: 11)).foregroundStyle(.secondary)
                             Text(fp).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
                         }
                     }
-                    Toggle("Reachable through a Cloudflare tunnel", isOn: Binding(get: { m.access?.settings.tunnel ?? false }, set: { v in Task { await m.setTunnel(v) } }))
+                    Toggle(L10n.t("Reachable through a Cloudflare tunnel"), isOn: Binding(get: { m.access?.settings.tunnel ?? false }, set: { v in Task { await m.setTunnel(v) } }))
                         .disabled(m.busy.contains("access") || m.access == nil)
                     if let a = m.access, a.settings.tunnel { tunnelStatus(a.tunnel) }
-                    Toggle("Direct access (local network, Tailscale, IPv6)", isOn: Binding(get: { m.access?.settings.direct ?? false }, set: { v in Task { await m.setDirect(v) } }))
+                    Toggle(L10n.t("Direct access (local network, Tailscale, IPv6)"), isOn: Binding(get: { m.access?.settings.direct ?? false }, set: { v in Task { await m.setDirect(v) } }))
                         .disabled(m.busy.contains("access") || m.access == nil)
                     if m.access?.settings.directChoice == nil {
-                        Text("On whenever the tunnel is: your devices on the same network (or tailnet) connect straight to this Mac, and the tunnel is the fallback. Connections are end-to-end encrypted and only your devices are let in.")
+                        Text(L10n.t("On whenever the tunnel is: your devices on the same network (or tailnet) connect straight to this Mac, and the tunnel is the fallback. Connections are end-to-end encrypted and only your devices are let in."))
                             .font(.system(size: 10.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
                     }
                     if let a = m.access, a.settings.direct {
                         let urls = a.endpoint?.urls.filter { $0.kind == "direct" } ?? []
                         if urls.isEmpty {
-                            Text(a.listening ? "Listening; no local address found yet." : "Starting…").font(.system(size: 11)).foregroundStyle(.secondary)
+                            Text(a.listening ? L10n.t("Listening; no local address found yet.") : L10n.t("Starting…")).font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         ForEach(urls, id: \.url) { u in
                             HStack(spacing: 6) {
@@ -178,12 +178,12 @@ struct ConnectionsView: View {
                             }
                             .padding(.leading, 20)
                         }
-                        Toggle("Ask the router to forward a port (NAT-PMP / UPnP)", isOn: Binding(get: { m.access?.settings.portMapping ?? false }, set: { v in Task { await m.setPortMapping(v) } }))
+                        Toggle(L10n.t("Ask the router to forward a port (NAT-PMP / UPnP)"), isOn: Binding(get: { m.access?.settings.portMapping ?? false }, set: { v in Task { await m.setPortMapping(v) } }))
                             .disabled(m.busy.contains("access"))
                         portMappingStatus(a.portMapping)
                     }
                     if m.access == nil {
-                        Text("Melon Server isn't available in this Core.").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(L10n.t("Melon Server isn't available in this Core.")).font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Divider()
                     pairDevice
@@ -197,15 +197,15 @@ struct ConnectionsView: View {
         if let p, p.state != "off" {
             let text: String = {
                 switch p.state {
-                case "mapped": return p.mapping.map { "Forwarded from \($0.externalIp):\($0.externalPort) (\($0.protocol == "upnp" ? "UPnP" : "NAT-PMP"))" } ?? "Forwarded"
-                case "mapping": return "Asking the router…"
-                default: return "Not available: \(p.reason ?? "the router didn't answer")"
+                case "mapped": return p.mapping.map { L10n.t("Forwarded from {externalIp}:{externalPort} ({protocol})", ["externalIp": $0.externalIp, "externalPort": $0.externalPort, "protocol": $0.protocol == "upnp" ? "UPnP" : "NAT-PMP"]) } ?? L10n.t("Forwarded")
+                case "mapping": return L10n.t("Asking the router…")
+                default: return L10n.t("Not available: {reason}", ["reason": p.reason ?? L10n.t("the router didn't answer")])
                 }
             }()
             Text(text).font(.system(size: 10.5)).foregroundStyle(p.state == "failed" ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true).padding(.leading, 20)
         } else {
-            Text("Works on many home routers, not behind carrier NAT. Off unless you turn it on.").font(.system(size: 10.5)).foregroundStyle(.secondary).padding(.leading, 20)
+            Text(L10n.t("Works on many home routers, not behind carrier NAT. Off unless you turn it on.")).font(.system(size: 10.5)).foregroundStyle(.secondary).padding(.leading, 20)
         }
     }
 
@@ -214,13 +214,13 @@ struct ConnectionsView: View {
             Circle().fill(t.state == "running" ? Color.green : (t.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
             switch t.state {
             case "running": Text(t.url ?? "running").font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
-            case "error": Text(t.error ?? "The tunnel failed").font(.system(size: 11)).foregroundStyle(.red).lineLimit(2)
-            case "restarting": Text("Restarting the tunnel…\(t.restarts > 0 ? " (\(t.restarts) restarts)" : "")").font(.system(size: 11)).foregroundStyle(.secondary)
-            case "starting": Text("Starting the tunnel…").font(.system(size: 11)).foregroundStyle(.secondary)
-            default: Text("Stopped").font(.system(size: 11)).foregroundStyle(.secondary)
+            case "error": Text(t.error ?? L10n.t("The tunnel failed")).font(.system(size: 11)).foregroundStyle(.red).lineLimit(2)
+            case "restarting": Text(L10n.t("Restarting the tunnel…{restarts}", ["restarts": t.restarts > 0 ? " (" + L10n.tn(t.restarts, "{count} restart", "{count} restarts") + ")" : ""])).font(.system(size: 11)).foregroundStyle(.secondary)
+            case "starting": Text(L10n.t("Starting the tunnel…")).font(.system(size: 11)).foregroundStyle(.secondary)
+            default: Text(L10n.t("Stopped")).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if t.state == "running", let u = t.url {
-                Button { NSPasteboard.general.copyURL(u) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy the tunnel address")
+                Button { NSPasteboard.general.copyURL(u) } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help(L10n.t("Copy the tunnel address"))
             }
         }.padding(.leading, 20)
     }
@@ -228,8 +228,8 @@ struct ConnectionsView: View {
     private var pairDevice: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Button("Pair a device…") { Task { await m.createInvitation() } }.disabled(m.busy.contains("invite"))
-                Text("A one-time invitation, valid for 10 minutes. You approve the new device here before it gets access.")
+                Button(L10n.t("Pair a device…")) { Task { await m.createInvitation() } }.disabled(m.busy.contains("invite"))
+                Text(L10n.t("A one-time invitation, valid for 10 minutes. You approve the new device here before it gets access."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let inv = m.invitation {
@@ -238,18 +238,18 @@ struct ConnectionsView: View {
                         Image(nsImage: img).interpolation(.none).resizable().frame(width: 150, height: 150).background(.white).cornerRadius(6)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Scan this with Melon on the new device, or paste the link into its Connections window.")
+                        Text(L10n.t("Scan this with Melon on the new device, or paste the link into its Connections window."))
                             .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Text(inv.link).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled).lineLimit(5)
                         HStack {
-                            Button("Copy link") { NSPasteboard.general.copyURL(inv.link) }
-                            Text("expires \(Date(timeIntervalSince1970: inv.expiresAt / 1000).formatted(.relative(presentation: .named)))")
+                            Button(L10n.t("Copy link")) { NSPasteboard.general.copyURL(inv.link) }
+                            Text(L10n.t("expires {relative}", ["relative": Date(timeIntervalSince1970: inv.expiresAt / 1000).formatted(.relative(presentation: .named))]))
                                 .font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            Button("Done") { m.invitation = nil }.buttonStyle(.link)
+                            Button(L10n.t("Done")) { m.invitation = nil }.buttonStyle(.link)
                         }
                         if m.access.map({ !($0.settings.tunnel || $0.settings.direct) }) ?? true {
-                            Text("Turn on the tunnel or direct access so the new device can reach this Mac.").font(.caption).foregroundStyle(.orange)
+                            Text(L10n.t("Turn on the tunnel or direct access so the new device can reach this Mac.")).font(.caption).foregroundStyle(.orange)
                         }
                     }
                 }
@@ -267,11 +267,11 @@ struct ConnectionsView: View {
     // MARK: Devices
     private var devicesSection: some View {
         Group {
-            header("Authorized devices", "checkmark.shield", "Devices that can use this Mac as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this Mac, even if only some Spaces are shared with it.")
+            header(L10n.t("Authorized devices"), "checkmark.shield", L10n.t("Devices that can use this Mac as a server. Revoking cuts their connection immediately. A device with Terminal or Agents can reach everything on this Mac, even if only some Spaces are shared with it."))
             GroupBox {
                 VStack(alignment: .leading, spacing: 10) {
                     let list = m.devices.sorted { ($0.revokedAt == nil ? 0 : 1, -$0.lastSeenAt) < ($1.revokedAt == nil ? 0 : 1, -$1.lastSeenAt) }
-                    if list.isEmpty { Text("No devices have paired with this Mac.").font(.callout).foregroundStyle(.secondary) }
+                    if list.isEmpty { Text(L10n.t("No devices have paired with this Mac.")).font(.callout).foregroundStyle(.secondary) }
                     ForEach(list) { d in
                         DeviceRow(device: d, model: m, rename: { renaming = d }, revoke: { revoking = d })
                         if d.id != list.last?.id { Divider() }
@@ -284,19 +284,19 @@ struct ConnectionsView: View {
     // MARK: Service
     private var serviceSection: some View {
         Group {
-            header("Background service on this computer", "gearshape.arrow.triangle.2.circlepath", "Runs Melon Server outside the app so your devices can reach this Mac while Melon is closed.")
+            header(L10n.t("Background service on this computer"), "gearshape.arrow.triangle.2.circlepath", L10n.t("Runs Melon Server outside the app so your devices can reach this Mac while Melon is closed."))
             GroupBox {
                 HStack {
                     if let s = m.service {
                         Circle().fill(s.running ? Color.green : (s.installed ? Color.orange : Color.gray)).frame(width: 8, height: 8)
-                        Text("\(s.manager) · \(s.installed ? (s.running ? "running" : "installed, stopped") : "not installed")").font(.system(size: 12))
+                        Text("\(s.manager) · \(s.installed ? (s.running ? L10n.t("running") : L10n.t("installed, stopped")) : L10n.t("not installed"))").font(.system(size: 12))
                     } else { ProgressView().controlSize(.small) }
                     Spacer()
                     if m.service?.installed == true {
-                        Button("Restart") { Task { await m.service("restart") } }
-                        Button(m.service?.running == true ? "Stop" : "Start") { Task { await m.service(m.service?.running == true ? "stop" : "start") } }
-                        Button("Uninstall", role: .destructive) { Task { await m.service("uninstall") } }
-                    } else { Button("Install") { Task { await m.service("install") } } }
+                        Button(L10n.t("Restart")) { Task { await m.service("restart") } }
+                        Button(m.service?.running == true ? L10n.t("Stop") : L10n.t("Start")) { Task { await m.service(m.service?.running == true ? "stop" : "start") } }
+                        Button(L10n.t("Uninstall"), role: .destructive) { Task { await m.service("uninstall") } }
+                    } else { Button(L10n.t("Install")) { Task { await m.service("install") } } }
                 }.padding(6).disabled(m.busy.contains("service"))
                 if let d = m.service?.detail { Text(d).font(.system(size: 10.5)).foregroundStyle(.secondary).padding([.horizontal, .bottom], 6) }
             }
@@ -321,12 +321,12 @@ struct ConnectionsView: View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Waiting for approval on \(server)…").font(.system(size: 12.5, weight: .medium))
-                Text("Approve this Mac on a device that already uses that server. It can take up to 10 minutes.")
+                Text(L10n.t("Waiting for approval on {server}…", ["server": server])).font(.system(size: 12.5, weight: .medium))
+                Text(L10n.t("Approve this Mac on a device that already uses that server. It can take up to 10 minutes."))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                 if let w = m.myWords {
                     HStack(spacing: 6) {
-                        Text("The approving device should show").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(L10n.t("The approving device should show")).font(.system(size: 11)).foregroundStyle(.secondary)
                         Text(w).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                     }
                 }
@@ -348,18 +348,18 @@ private struct PendingRequestRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: DeviceIcon.symbol(request.platform)).foregroundStyle(.orange)
-                Text("\(request.name) wants to use this Mac").font(.system(size: 12.5, weight: .semibold))
+                Text(L10n.t("{name} wants to use this Mac", ["name": request.name])).font(.system(size: 12.5, weight: .semibold))
                 Text(DeviceIcon.platformName(request.platform)).font(.system(size: 11)).foregroundStyle(.secondary)
                 Spacer()
             }
             Text(request.words).font(.system(size: 13, weight: .medium, design: .monospaced)).textSelection(.enabled)
-            Text("Approve only if the new device shows these same words.").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(L10n.t("Approve only if the new device shows these same words.")).font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
-                if request.scopes.contains("pty") { Toggle("Terminal", isOn: $terminal).toggleStyle(.checkbox) }
-                if request.scopes.contains("agents") { Toggle("Agents", isOn: $agents).toggleStyle(.checkbox) }
+                if request.scopes.contains("pty") { Toggle(L10n.t("Terminal"), isOn: $terminal).toggleStyle(.checkbox) }
+                if request.scopes.contains("agents") { Toggle(L10n.t("Agents"), isOn: $agents).toggleStyle(.checkbox) }
                 Spacer()
-                Button("Decline") { Task { await model.deny(request) } }
-                Button("Approve") { Task { await model.approve(request, scopes: PairingScopes.narrow(request.scopes, terminal: terminal, agents: agents)) } }
+                Button(L10n.t("Decline")) { Task { await model.deny(request) } }
+                Button(L10n.t("Approve")) { Task { await model.approve(request, scopes: PairingScopes.narrow(request.scopes, terminal: terminal, agents: agents)) } }
                     .keyboardShortcut(.defaultAction)
             }.disabled(model.busy.contains("req:\(request.id)"))
         }
@@ -386,7 +386,7 @@ private struct DeviceRow: View {
                     Text(device.name).font(.system(size: 12.5, weight: .medium))
                     if let p = device.platform { Text(DeviceIcon.platformName(p)).font(.system(size: 10.5)).foregroundStyle(.secondary) }
                     if let n = device.online, n > 0, !revoked {
-                        Text(n == 1 ? "online" : "online · \(n) sessions").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green)
+                        Text(n == 1 ? L10n.t("online") : L10n.tn(n, "online · {count} session", "online · {count} sessions")).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green)
                     }
                 }
                 Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
@@ -404,30 +404,30 @@ private struct DeviceRow: View {
             }
             Spacer()
             if revoked {
-                Text("Revoked").font(.caption).foregroundStyle(.red)
+                Text(L10n.t("Revoked")).font(.caption).foregroundStyle(.red)
             } else {
-                Button("Rename…", action: rename).disabled(model.busy.contains("dev:\(device.id)"))
-                Button("Revoke…", role: .destructive, action: revoke).disabled(model.busy.contains("dev:\(device.id)"))
+                Button(L10n.t("Rename…"), action: rename).disabled(model.busy.contains("dev:\(device.id)"))
+                Button(L10n.t("Revoke…"), role: .destructive, action: revoke).disabled(model.busy.contains("dev:\(device.id)"))
             }
         }
     }
 
     private var detail: String {
         var parts: [String] = []
-        if device.lastSeenAt > 0 { parts.append("last seen \(Date(timeIntervalSince1970: device.lastSeenAt / 1000).formatted(.relative(presentation: .named)))") }
+        if device.lastSeenAt > 0 { parts.append(L10n.t("last seen {relative}", ["relative": Date(timeIntervalSince1970: device.lastSeenAt / 1000).formatted(.relative(presentation: .named))])) }
         if let by = device.approvedBy { parts.append("approved \(Self.approver(by, model.devices))") }
-        if let s = device.spaces { parts.append(s.count == 1 ? "1 Space only" : "\(s.count) Spaces only") }
+        if let s = device.spaces { parts.append(L10n.tn(s.count, "{count} Space only", "{count} Spaces only")) }
         return parts.joined(separator: " · ")
     }
 
     /// `approvedBy` is a device row id or a marker (`ssh-bootstrap`, `admin-cli`, `legacy`, `local`).
     static func approver(_ by: String, _ devices: [DeviceRecord]) -> String {
         switch by {
-        case "ssh-bootstrap": return "over SSH"
-        case "admin-cli": return "from the command line"
-        case "legacy": return "before approvals existed"
-        case "local": return "on this Mac"
-        default: return devices.first(where: { $0.deviceId == by }).map { "by \($0.name)" } ?? "by another device"
+        case "ssh-bootstrap": return L10n.t("over SSH")
+        case "admin-cli": return L10n.t("from the command line")
+        case "legacy": return L10n.t("before approvals existed")
+        case "local": return L10n.t("on this Mac")
+        default: return devices.first(where: { $0.deviceId == by }).map { "by \($0.name)" } ?? L10n.t("by another device")
         }
     }
 }
@@ -450,7 +450,7 @@ enum DeviceIcon {
         case "android": return "Android"
         case "linux": return "Linux"
         case "win32", "windows": return "Windows"
-        case nil, "": return "Unknown device"
+        case nil, "": return L10n.t("Unknown device")
         default: return platform!
         }
     }
@@ -488,20 +488,20 @@ private struct EnvironmentCard: View {
     /// The name to show: a server found through the account before its name was known says where it is instead.
     private var title: String {
         if env.name == "Melon Server", let h = env.active?.host ?? env.routes.compactMap({ $0.url.flatMap { URL(string: $0)?.host } }).first {
-            return "Melon Server at \(h.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))"
+            return L10n.t("Melon Server at {CharacterSet}", ["CharacterSet": h.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))])
         }
         return env.name
     }
 
     private var statusText: String {
-        if env.keyChanged != nil { return "Stopped: different identity" }
-        if env.idle == true { return "Not connected" }
+        if env.keyChanged != nil { return L10n.t("Stopped: different identity") }
+        if env.idle == true { return L10n.t("Not connected") }
         switch env.state {
-        case "connected": return env.active.map(RouteKindLabel.describe) ?? "Connected"
-        case "connecting": return "Connecting…"
-        case "reconnecting": return "Reconnecting…"
-        case "error": return "Can't reach it"
-        default: return "Not connected"
+        case "connected": return env.active.map(RouteKindLabel.describe) ?? L10n.t("Connected")
+        case "connecting": return L10n.t("Connecting…")
+        case "reconnecting": return L10n.t("Reconnecting…")
+        case "error": return L10n.t("Can't reach it")
+        default: return L10n.t("Not connected")
         }
     }
 
@@ -509,13 +509,13 @@ private struct EnvironmentCard: View {
     private var lifetime: (symbol: String, text: String, warn: Bool)? {
         switch env.managedBy {
         case "service":
-            return ("bolt.fill", "Always on: installed as a background service, it keeps running after restarts.", false)
+            return ("bolt.fill", L10n.t("Always on: installed as a background service, it keeps running after restarts."), false)
         case "ephemeral" where env.sshHost != nil:
-            return ("clock", "Runs while in use: this Mac starts it over SSH and it stops after an hour unused. Melon starts it again when needed.", false)
+            return ("clock", L10n.t("Runs while in use: this Mac starts it over SSH and it stops after an hour unused. Melon starts it again when needed."), false)
         case "ephemeral":
-            return ("exclamationmark.triangle.fill", "Started by another device: it stops after an hour unused, and this Mac can't start it again (no SSH access from here).", true)
+            return ("exclamationmark.triangle.fill", L10n.t("Started by another device: it stops after an hour unused, and this Mac can't start it again (no SSH access from here)."), true)
         case "foreground":
-            return ("macwindow", "Runs inside Melon on \(env.name): reachable while Melon is open there.", false)
+            return ("macwindow", L10n.t("Runs inside Melon on {name}: reachable while Melon is open there.", ["name": env.name]), false)
         default: return nil
         }
     }
@@ -538,15 +538,15 @@ private struct EnvironmentCard: View {
                     }
                     Spacer()
                     if env.state == "connected" || env.state == "connecting" || env.state == "reconnecting" {
-                        Button("Disconnect") { Task { await model.disconnectEnv(env.id) } }
+                        Button(L10n.t("Disconnect")) { Task { await model.disconnectEnv(env.id) } }
                     } else {
-                        Button("Connect") { Task { await model.connectEnv(env.id) } }.disabled(env.keyChanged != nil)
+                        Button(L10n.t("Connect")) { Task { await model.connectEnv(env.id) } }.disabled(env.keyChanged != nil)
                     }
                     Menu {
-                        Button("Connection Log…", action: showLog)
-                        Button("Update Server Address…", action: updateAddress).disabled(env.serverId == nil)
+                        Button(L10n.t("Connection Log…"), action: showLog)
+                        Button(L10n.t("Update Server Address…"), action: updateAddress).disabled(env.serverId == nil)
                         Divider()
-                        Button("Remove Server…", role: .destructive) { confirmRemove = true }
+                        Button(L10n.t("Remove Server…"), role: .destructive) { confirmRemove = true }
                     } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 }
                 usedBy
@@ -559,26 +559,26 @@ private struct EnvironmentCard: View {
                     Label { Text(e).lineLimit(3) } icon: { Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red) }.font(.system(size: 11))
                 }
                 if let n = env.pendingRevocations, n > 0 {
-                    Label(n == 1 ? "1 access removal waiting to reach this server" : "\(n) access removals waiting to reach this server", systemImage: "clock.badge.exclamationmark")
+                    Label(L10n.tn(n, "{count} access removal waiting to reach this server", "{count} access removals waiting to reach this server"), systemImage: "clock.badge.exclamationmark")
                         .font(.system(size: 11)).foregroundStyle(.orange)
                 }
                 if let u = env.serverUpdate { updateRow(u) }
                 DisclosureGroup(isExpanded: $details) { detailsBody.padding(.top, 6) } label: {
-                    Text("Details").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+                    Text(L10n.t("Details")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
                 }
             }.padding(8)
         }
-        .confirmationDialog("Remove \(title)?", isPresented: $confirmRemove) {
-            Button("Remove Server", role: .destructive) { Task { await model.removeEnv(env.id) } }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(L10n.t("Remove {title}?", ["title": title]), isPresented: $confirmRemove) {
+            Button(L10n.t("Remove Server"), role: .destructive) { Task { await model.removeEnv(env.id) } }
+            Button(L10n.t("Cancel"), role: .cancel) {}
         } message: {
-            Text(env.inUse ? "\((env.spaces ?? []).map(\.name).joined(separator: ", ")) won't reach it until you add it again. Nothing on the server is deleted." : "Melon forgets this server. Nothing on the server is deleted.")
+            Text(env.inUse ? L10n.t("{spaces} won't reach it until you add it again. Nothing on the server is deleted.", ["spaces": (env.spaces ?? []).map(\.name).joined(separator: ", ")]) : L10n.t("Melon forgets this server. Nothing on the server is deleted."))
         }
-        .confirmationDialog("Trust the new identity of \(env.name)?", isPresented: $confirmTrust) {
-            Button("Trust the New Identity", role: .destructive) { Task { await model.acceptIdentity(env) } }
-            Button("Cancel", role: .cancel) {}
+        .confirmationDialog(L10n.t("Trust the new identity of {name}?", ["name": env.name]), isPresented: $confirmTrust) {
+            Button(L10n.t("Trust the New Identity"), role: .destructive) { Task { await model.acceptIdentity(env) } }
+            Button(L10n.t("Cancel"), role: .cancel) {}
         } message: {
-            Text("Only continue if you checked, on the server itself, that its identity is now \(env.keyChanged?.presentedFingerprint ?? "the new one") (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.")
+            Text(L10n.t("Only continue if you checked, on the server itself, that its identity is now {presentedFingerprint} (for example after reinstalling it). If you didn't change anything, someone may be impersonating it.", ["presentedFingerprint": env.keyChanged?.presentedFingerprint ?? L10n.t("the new one")]))
         }
     }
 
@@ -587,15 +587,15 @@ private struct EnvironmentCard: View {
         let spaces = env.spaces ?? []
         if spaces.isEmpty {
             HStack(spacing: 6) {
-                Label("Not used by any Space", systemImage: "circle.dashed").font(.system(size: 11, weight: .medium))
+                Label(L10n.t("Not used by any Space"), systemImage: "circle.dashed").font(.system(size: 11, weight: .medium))
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                     .foregroundStyle(.secondary)
-                Button("Remove…") { confirmRemove = true }.buttonStyle(.link).font(.system(size: 11))
+                Button(L10n.t("Remove…")) { confirmRemove = true }.buttonStyle(.link).font(.system(size: 11))
             }
         } else {
             HStack(alignment: .top, spacing: 8) {
-                Text("Used by").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 4)
+                Text(L10n.t("Used by")).font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 4)
                 WrapChips(spacing: 6) {
                     ForEach(spaces) { sp in SpaceChip(space: sp) }
                 }
@@ -607,12 +607,12 @@ private struct EnvironmentCard: View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.down.circle").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 1) {
-                Text("An update is available: Melon Server \(u.from.map { "\($0) → " } ?? "")\(u.to)").font(.system(size: 11))
-                Text(u.reason ?? (u.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then."))
+                Text(L10n.t("An update is available: Melon Server {map}{to}", ["map": u.from.map { "\($0) → " } ?? "", "to": u.to])).font(.system(size: 11))
+                Text(u.reason ?? (u.needsSignIn ? L10n.t("Updating it signs in over SSH (Melon asks for the password).") : L10n.t("It keeps working until then.")))
                     .font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
-            Button("Update…") { Task { await model.updateEnv(env.id) } }.disabled(model.busy.contains("u:\(env.id)"))
+            Button(L10n.t("Update…")) { Task { await model.updateEnv(env.id) } }.disabled(model.busy.contains("u:\(env.id)"))
         }
     }
 
@@ -620,18 +620,18 @@ private struct EnvironmentCard: View {
     @ViewBuilder private var detailsBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                if let v = env.coreVersion { GridRow { Text("Version").foregroundStyle(.secondary); Text("Melon Server \(v)") } }
-                if let p = env.platform { GridRow { Text("System").foregroundStyle(.secondary); Text(DeviceIcon.platformName(p.components(separatedBy: "/").first)) } }
-                if let h = env.sshHost { GridRow { Text("SSH host").foregroundStyle(.secondary); Text(h).font(.system(size: 11, design: .monospaced)) } }
-                if let src = RouteKindLabel.source(env.addressSource) { GridRow { Text("Address").foregroundStyle(.secondary); Text("from \(src)") } }
+                if let v = env.coreVersion { GridRow { Text(L10n.t("Version")).foregroundStyle(.secondary); Text(L10n.t("Melon Server {v}", ["v": v])) } }
+                if let p = env.platform { GridRow { Text(L10n.t("System")).foregroundStyle(.secondary); Text(DeviceIcon.platformName(p.components(separatedBy: "/").first)) } }
+                if let h = env.sshHost { GridRow { Text(L10n.t("SSH host")).foregroundStyle(.secondary); Text(h).font(.system(size: 11, design: .monospaced)) } }
+                if let src = RouteKindLabel.source(env.addressSource) { GridRow { Text(L10n.t("Address")).foregroundStyle(.secondary); Text(L10n.t("from {src}", ["src": src])) } }
                 if !env.fingerprint.isEmpty {
                     GridRow {
-                        Text("Identity").foregroundStyle(.secondary)
+                        Text(L10n.t("Identity")).foregroundStyle(.secondary)
                         Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
                     }
                 }
             }.font(.system(size: 11))
-            Text("Ways to reach it — tried in this order; Melon goes back to a better one when it recovers")
+            Text(L10n.t("Ways to reach it — tried in this order; Melon goes back to a better one when it recovers"))
                 .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
             ForEach(Array(env.routes.enumerated()), id: \.element.id) { idx, r in
                 RouteRow(route: r, isActive: Self.isActive(r, env),
@@ -641,10 +641,10 @@ private struct EnvironmentCard: View {
             }
             if let host = env.sshHost {
                 HStack {
-                    Text("Background service on \(host)").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(L10n.t("Background service on {host}", ["host": host])).font(.system(size: 11)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Install") { Task { await model.service("install", environmentId: env.id) } }
-                    Button("Status") { Task { await model.service("status", environmentId: env.id) } }
+                    Button(L10n.t("Install")) { Task { await model.service("install", environmentId: env.id) } }
+                    Button(L10n.t("Status")) { Task { await model.service("status", environmentId: env.id) } }
                 }
             }
         }
@@ -663,24 +663,24 @@ private struct EnvironmentCard: View {
 
     private func keyChangedWarning(_ k: KeyChangeInfo) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("This server presented a different identity", systemImage: "exclamationmark.shield.fill")
+            Label(L10n.t("This server presented a different identity"), systemImage: "exclamationmark.shield.fill")
                 .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.red)
-            Text("Melon stopped connecting to \(env.name) because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or `melon-service auth identity`) before trusting it.")
+            Text(L10n.t("Melon stopped connecting to {name} because the key it answered with isn't the one you paired with. That happens when the server was reset or reinstalled — or when something is impersonating it. Check the identity on the server (Connections → This computer, or `melon-service auth identity`) before trusting it.", ["name": env.name]))
                 .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 3) {
                 GridRow {
-                    Text("Paired identity").foregroundStyle(.secondary)
+                    Text(L10n.t("Paired identity")).foregroundStyle(.secondary)
                     Text(env.fingerprint).font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
                 }
                 GridRow {
-                    Text("Presented now").foregroundStyle(.secondary)
+                    Text(L10n.t("Presented now")).foregroundStyle(.secondary)
                     Text(k.presentedFingerprint ?? "unknown").font(.system(size: 10.5, design: .monospaced)).textSelection(.enabled)
                 }
             }.font(.system(size: 11))
             HStack {
-                Text("Seen \(Date(timeIntervalSince1970: k.at / 1000).formatted(.relative(presentation: .named)))").font(.system(size: 10.5)).foregroundStyle(.secondary)
+                Text(L10n.t("Seen {relative}", ["relative": Date(timeIntervalSince1970: k.at / 1000).formatted(.relative(presentation: .named))])).font(.system(size: 10.5)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Trust the new identity…") { confirmTrust = true }
+                Button(L10n.t("Trust the new identity…")) { confirmTrust = true }
                     .disabled(k.presented == nil || model.busy.contains("key:\(env.id)"))
             }
         }
@@ -707,9 +707,9 @@ private struct RouteRow: View {
             Text(RouteKindLabel.name(route.kind, via: route.via)).font(.system(size: 12, weight: isActive ? .semibold : .regular))
             Text(route.url ?? route.sshHost ?? "").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             if let s = RouteKindLabel.source(route.source), route.kind != "ssh" { Text(s).font(.system(size: 9.5)).foregroundStyle(.secondary) }
-            if isActive { Text("in use").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green) }
-            if route.state == "denied" { Text("different server — refused").font(.system(size: 10)).foregroundStyle(.red) }
-            else if let ms = route.latencyMs, route.state == "healthy" { Text("\(ms) ms").font(.system(size: 10)).foregroundStyle(.secondary) }
+            if isActive { Text(L10n.t("in use")).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.green) }
+            if route.state == "denied" { Text(L10n.t("different server — refused")).font(.system(size: 10)).foregroundStyle(.red) }
+            else if let ms = route.latencyMs, route.state == "healthy" { Text(L10n.t("{ms} ms", ["ms": ms])).font(.system(size: 10)).foregroundStyle(.secondary) }
             else if let e = route.error, route.state == "unhealthy" { Text(e).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1) }
             Spacer()
             Button { move(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).disabled(!canUp)
@@ -733,19 +733,19 @@ private struct UpdateAddressSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Update the address of \(env.name)").font(.headline)
-            Text("Paste a Melon pairing link from the server, or its tunnel address (wss://….trycloudflare.com). Melon keeps the identity you paired with: an address for a different server is refused.")
+            Text(L10n.t("Update the address of {name}", ["name": env.name])).font(.headline)
+            Text(L10n.t("Paste a Melon pairing link from the server, or its tunnel address (wss://….trycloudflare.com). Melon keeps the identity you paired with: an address for a different server is refused."))
                 .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            TextField("melon://pair?… or wss://….trycloudflare.com", text: $link).textFieldStyle(.roundedBorder)
+            TextField(L10n.t("melon://pair?… or wss://….trycloudflare.com"), text: $link).textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
             if let e = model.error { Text(e).font(.system(size: 11)).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.t("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button {
                     Task { if await model.updateAddress(env, link: link) { dismiss() } }
                 } label: {
-                    if model.busy.contains("addr:\(env.id)") { ProgressView().controlSize(.small) } else { Text("Update") }
+                    if model.busy.contains("addr:\(env.id)") { ProgressView().controlSize(.small) } else { Text(L10n.t("Update")) }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!valid || model.busy.contains("addr:\(env.id)"))
@@ -763,12 +763,12 @@ private struct RenameDeviceSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Rename device").font(.headline)
-            TextField("Name", text: $name).textFieldStyle(.roundedBorder).onSubmit(save)
+            Text(L10n.t("Rename device")).font(.headline)
+            TextField(L10n.t("Name"), text: $name).textFieldStyle(.roundedBorder).onSubmit(save)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Rename", action: save).keyboardShortcut(.defaultAction)
+                Button(L10n.t("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.t("Rename"), action: save).keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
@@ -788,14 +788,14 @@ private struct DiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack { Text("\(env.name) — connection log").font(.headline); Spacer(); Button("Done") { dismiss() } }
+            HStack { Text(L10n.t("{name} — connection log", ["name": env.name])).font(.headline); Spacer(); Button(L10n.t("Done")) { dismiss() } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(model.diagnostics) { l in
                         Text("\(Date(timeIntervalSince1970: l.at / 1000).formatted(date: .omitted, time: .standard))  \(l.level.uppercased())  \(l.message)")
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(l.level == "warn" ? Color.orange : Color.primary).textSelection(.enabled)
                     }
-                    if model.diagnostics.isEmpty { Text("No events yet.").foregroundStyle(.secondary) }
+                    if model.diagnostics.isEmpty { Text(L10n.t("No events yet.")).foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -818,16 +818,16 @@ struct SpaceConnectionStatus: View {
             if let e = env {
                 if e.keyChanged != nil {
                     Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.red)
-                    Text("The server presented a different identity")
+                    Text(L10n.t("The server presented a different identity"))
                 } else {
                     Circle().fill(e.state == "connected" ? Color.green : (e.state == "error" ? Color.red : Color.orange)).frame(width: 7, height: 7)
-                    Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? "Connected via \(RouteKindLabel.name(e.activeRoute))") : e.state.capitalized)
-                    if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text("· runs while in use").foregroundStyle(.secondary) }
+                    Text(e.state == "connected" ? (e.active.map(RouteKindLabel.describe) ?? L10n.t("Connected via {name}", ["name": RouteKindLabel.name(e.activeRoute)])) : e.state.capitalized)
+                    if e.state == "connected", let m = e.managedBy, m == "ephemeral" { Text(L10n.t("· runs while in use")).foregroundStyle(.secondary) }
                 }
-                Button("Connections…") { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
+                Button(L10n.t("Connections…")) { ConnectionsWindowController.shared.present() }.buttonStyle(.link)
             } else {
                 Image(systemName: "bolt.horizontal.circle").foregroundStyle(.secondary)
-                Text("Melon will install Melon Server there on first use").foregroundStyle(.secondary)
+                Text(L10n.t("Melon will install Melon Server there on first use")).foregroundStyle(.secondary)
             }
         }
         .font(.system(size: 11))
@@ -881,6 +881,6 @@ private struct SpaceChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Open \(space.name)")
+        .help(L10n.t("Open {name}", ["name": space.name]))
     }
 }

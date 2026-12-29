@@ -140,7 +140,7 @@ enum SpaceEditor {
                         a.messageText = w.title
                         a.informativeText = w.message
                         a.addButton(withTitle: w.button)
-                        a.addButton(withTitle: "Cancel")
+                        a.addButton(withTitle: t("Cancel"))
                         guard a.runModal() == .alertFirstButtonReturn else { return }   // back to the editor, nothing saved
                     }
                     var patch: [String: Any] = ["name": name, "accent": accent, "icon": icon,
@@ -387,7 +387,7 @@ private struct SpaceEditorView: View {
                     .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
                     SpaceIconView(icon: icon, size: 34)
                 }
-                TextField("", text: $name, prompt: Text(space == nil ? "Name your space" : "Space name").foregroundColor(.white.opacity(0.3)))
+                TextField("", text: $name, prompt: Text(space == nil ? t("Name your space") : t("Space name")).foregroundColor(.white.opacity(0.3)))
                     .textFieldStyle(.plain).multilineTextAlignment(.center)
                     .font(.system(size: 19, weight: .semibold)).foregroundStyle(DialogTheme.text)
                     .focused($nameFocused)
@@ -398,18 +398,18 @@ private struct SpaceEditorView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    section("Style") { backgroundSection }
-                    section("Color") { colorSection }
+                    section(t("Style")) { backgroundSection }
+                    section(t("Color")) { colorSection }
                     if bg.style == .flat {
-                        section("Second color") { secondColorSection }
-                        section("Grain", reset: { bg.noise = SpaceBackground().noise }) { amountSlider($bg.noise, "Grain") }
+                        section(t("Second color")) { secondColorSection }
+                        section(t("Grain"), reset: { bg.noise = SpaceBackground().noise }) { amountSlider($bg.noise, t("Grain")) }
                     } else {
                         section("See-through", reset: { bg.seeThrough = SpaceBackground().seeThrough }) { amountSlider($bg.seeThrough, "See-through") }
                     }
-                    section("Icon") { iconPicker }
-                    section("Location") { locationCard }.id("folder")
-                    section("Profile") { profilePicker }
-                    if CloudConfig.enabled { section("Synchronization") { syncSection } }
+                    section(t("Icon")) { iconPicker }
+                    section(t("Location")) { locationCard }.id("folder")
+                    section(t("Profile")) { profilePicker }
+                    if CloudConfig.enabled { section(t("Synchronization")) { syncSection } }
                 }
                 .padding(.horizontal, 24).padding(.bottom, 18)
             }
@@ -428,11 +428,11 @@ private struct SpaceEditorView: View {
             // Footer
             HStack(spacing: 10) {
                 Spacer()
-                Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }
+                Button(action: onCancel) { Text(t("Cancel")).frame(minWidth: 64) }
                     .buttonStyle(SoftButton(prominent: false))
                 Button {
                     let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let nm = n.isEmpty ? "Untitled" : n
+                    let nm = n.isEmpty ? t("Untitled") : n
                     let f = folderArgs
                     // "" → shared Default profile (resolve so an existing space actually switches);
                     // "__own__" → isolated; else a named profile id.
@@ -443,7 +443,7 @@ private struct SpaceEditorView: View {
                     onSave(nm, icon, accentHex, hex2, bg.raw, f.folder, f.ssh, location == initialLocation ? nil : location,
                            pid, importExt && profileIsScoped, syncChange,
                            syncOn ? accountOverride : nil)
-                } label: { Text(space == nil ? "Create Space" : "Save").frame(minWidth: 96) }
+                } label: { Text(space == nil ? t("Create Space") : t("Save")).frame(minWidth: 96) }
                     .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 22).padding(.vertical, 16)
@@ -496,16 +496,16 @@ private struct SpaceEditorView: View {
 
     private var profilePicker: some View {
         let currentName: String = {
-            if profileId == "__own__" { return "Own profile" }
-            if profileId.isEmpty { return "Default" }
-            return model.profiles.first { $0.id == profileId }?.name ?? "Shared profile"
+            if profileId == "__own__" { return t("Own profile") }
+            if profileId.isEmpty { return t("Default") }
+            return model.profiles.first { $0.id == profileId }?.name ?? t("Shared profile")
         }()
         // Named profiles other than the Default (which is its own menu item).
         let namedOthers = model.profiles.filter { $0.id != defaultProfileId }
         return VStack(alignment: .leading, spacing: 6) {
             Menu {
                 Button { profileId = "" } label: {
-                    Label("Default", systemImage: profileId.isEmpty ? "checkmark" : "")
+                    Label(t("Default"), systemImage: profileId.isEmpty ? "checkmark" : "")
                 }
                 if !namedOthers.isEmpty { Divider() }
                 ForEach(namedOthers) { p in
@@ -515,9 +515,9 @@ private struct SpaceEditorView: View {
                 }
                 Divider()
                 Button { profileId = "__own__" } label: {
-                    Label("Own profile (isolated)", systemImage: profileId == "__own__" ? "checkmark" : "")
+                    Label(t("Own profile (isolated)"), systemImage: profileId == "__own__" ? "checkmark" : "")
                 }
-                Button("New Profile…") { promptNewProfile() }
+                Button(t("New Profile…")) { promptNewProfile() }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "person.crop.circle").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
@@ -528,11 +528,11 @@ private struct SpaceEditorView: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.card))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(DialogTheme.stroke))
             }.menuStyle(.borderlessButton)
-            Text("Spaces on the same profile share cookies, logins, history & extensions.")
+            Text(t("Spaces on the same profile share cookies, logins, history & extensions."))
                 .font(.system(size: 10.5)).foregroundStyle(DialogTheme.label)
             if profileIsScoped {
                 Toggle(isOn: $importExt) {
-                    Text("Import extensions from the Default profile")
+                    Text(t("Import extensions from the Default profile"))
                         .font(.system(size: 11.5)).foregroundStyle(DialogTheme.text)
                 }
                 .toggleStyle(.checkbox).padding(.top, 4)
@@ -542,11 +542,11 @@ private struct SpaceEditorView: View {
 
     private func promptNewProfile() {
         let a = NSAlert()
-        a.messageText = "New Profile"
-        a.informativeText = "Spaces assigned to this profile share cookies, logins, and extensions."
-        a.addButton(withTitle: "Create"); a.addButton(withTitle: "Cancel")
+        a.messageText = t("New Profile")
+        a.informativeText = t("Spaces assigned to this profile share cookies, logins, and extensions.")
+        a.addButton(withTitle: t("Create")); a.addButton(withTitle: t("Cancel"))
         let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        tf.placeholderString = "Profile name (e.g. Work)"
+        tf.placeholderString = t("Profile name (e.g. Work)")
         a.accessoryView = tf
         if a.runModal() == .alertFirstButtonReturn {
             let nm = tf.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -576,7 +576,7 @@ private struct SpaceEditorView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DialogTheme.secondary).frame(width: 18)
-                    Text("Don't sync this Space").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Text(t("Don't sync this Space")).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
                     Spacer()
                     Toggle("", isOn: Binding(get: { !syncOn }, set: { optOut in
                         let on = !optOut
@@ -587,7 +587,7 @@ private struct SpaceEditorView: View {
                         syncOn = on
                     }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .accessibilityLabel("Don't sync this Space")
+                    .accessibilityLabel(t("Don't sync this Space"))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
             }
@@ -622,9 +622,9 @@ private struct SpaceEditorView: View {
                 Image(systemName: "laptopcomputer.and.iphone").font(.system(size: 13, weight: .medium))
                     .foregroundStyle(DialogTheme.secondary).frame(width: 18).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Available on all my devices").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
-                    Text(sharedByHostOnly ? "Only \(hostName ?? "that computer") can share its folder: turn this on there, in this Space's settings."
-                                          : "Any device signed in to your Melon account can open its terminals, agents and files.")
+                    Text(t("Available on all my devices")).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
+                    Text(sharedByHostOnly ? t("Only {hostName} can share its folder: turn this on there, in this Space's settings.", ["hostName": hostName ?? t("that computer")])
+                                          : t("Any device signed in to your Melon account can open its terminals, agents and files."))
                         .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -632,49 +632,49 @@ private struct SpaceEditorView: View {
                 Toggle("", isOn: Binding(get: { accountOn }, set: { accountOverride = $0 }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
                     .disabled(sharedByHostOnly)
-                    .accessibilityLabel("Available on all my devices")
+                    .accessibilityLabel(t("Available on all my devices"))
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
         }
     }
 
     private func syncFootnote(signedIn: Bool) -> String {
-        if !syncOn && !(wasSynced && space != nil) { return "This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices." }
-        if !signedIn { return "Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only." }
+        if !syncOn && !(wasSynced && space != nil) { return t("This Space stays on this computer: its name, tabs, folder and tools are never sent to Melon Cloud or your other devices.") }
+        if !signedIn { return t("Spaces sync to your other devices once you sign in to Melon in Settings ▸ Account & Sync. Turn this on to keep this Space on this computer only.") }
         if case .device(_, let n, _, _) = location, syncOn {
-            return "Its terminals, agents and files run on \(n). Change its location to run it somewhere else — on any of your devices."
+            return t("Its terminals, agents and files run on {n}. Change its location to run it somewhere else — on any of your devices.", ["n": n])
         }
         if wasSynced && !syncOn {
             switch stopMode {
-            case .removeEverywhere?: return "When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked."
-            case .detachHere?: return "When you save, this copy stops syncing and stays on this computer as it is."
-            default: return "When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked."
+            case .removeEverywhere?: return t("When you save, this Space stops syncing and is removed from your other devices. Their access to its environment is revoked.")
+            case .detachHere?: return t("When you save, this copy stops syncing and stays on this computer as it is.")
+            default: return t("When you save, this Space stops syncing. Copies on other devices are kept, and access they were given isn't revoked.")
             }
         }
-        return "This Space, its tabs and its connected environment are available on your other Melon devices, like every Space. Turn this on to keep it on this computer only."
+        return t("This Space, its tabs and its connected environment are available on your other Melon devices, like every Space. Turn this on to keep it on this computer only.")
     }
 
     private var stopConfirmation: some View {
-        let spaceName = space?.name ?? "this Space"
+        let spaceName = space?.name ?? t("this Space")
         return ZStack {
             Color.black.opacity(0.45)
             VStack(spacing: 14) {
-                Text("Stop syncing \(spaceName)?").font(.system(size: 16, weight: .semibold)).foregroundStyle(DialogTheme.text)
-                Text("This Space will stop syncing from this computer.\nWhat should happen to copies already on other devices?")
+                Text(t("Stop syncing {spaceName}?", ["spaceName": spaceName])).font(.system(size: 16, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                Text(t("This Space will stop syncing from this computer.\nWhat should happen to copies already on other devices?"))
                     .font(.system(size: 12.5)).foregroundStyle(DialogTheme.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(spacing: 8) {
-                    stopChoice("Keep existing copies",
-                               "They become independent. Access already given to them isn't revoked.") {
+                    stopChoice(t("Keep existing copies"),
+                               t("They become independent. Access already given to them isn't revoked.")) {
                         stopMode = .keepCopies; syncOn = false; confirmingStop = false
                     }
-                    stopChoice("Remove from all devices",
-                               "Revokes their access to its environment now, and deletes the copies as each device connects. The Space stays here.",
+                    stopChoice(t("Remove from all devices"),
+                               t("Revokes their access to its environment now, and deletes the copies as each device connects. The Space stays here."),
                                destructive: true) {
                         stopMode = .removeEverywhere; syncOn = false; confirmingStop = false
                     }
                 }
-                Button("Cancel") { confirmingStop = false }
+                Button(t("Cancel")) { confirmingStop = false }
                     .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.secondary)
                     .keyboardShortcut(.cancelAction)
             }
@@ -729,10 +729,10 @@ private struct SpaceEditorView: View {
             HStack(spacing: 8) {
                 // Opens the macOS Character Palette — but routed at the hidden capture field below, so the
                 // chosen emoji becomes the ICON (not inserted into the focused Space-name field).
-                pillButton("face.smiling", "More Emoji") { emojiTrigger += 1 }
-                pillButton("photo", "Upload Image") { uploadImage() }
+                pillButton("face.smiling", t("More Emoji")) { emojiTrigger += 1 }
+                pillButton("photo", t("Upload Image")) { uploadImage() }
                 if SpaceIcons.image(for: icon) != nil {
-                    Text("custom image").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                    Text(t("custom image")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                 }
             }
         }
@@ -774,15 +774,15 @@ private struct SpaceEditorView: View {
                     }
                     Spacer(minLength: 6)
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = true } } label: {
-                        HStack(spacing: 3) { Text("Custom"); Image(systemName: "chevron.right").font(.system(size: 9)) }
+                        HStack(spacing: 3) { Text(t("Custom")); Image(systemName: "chevron.right").font(.system(size: 9)) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                             .lineLimit(1).fixedSize()
-                    }.buttonStyle(.plain).help("Pick any colour")
+                    }.buttonStyle(.plain).help(t("Pick any colour"))
                 }
             } else {
                 HStack {
                     Button { Motion.with(.easeInOut(duration: 0.18)) { showPicker = false } } label: {
-                        HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("Presets") }
+                        HStack(spacing: 4) { Image(systemName: "chevron.left"); Text(t("Presets")) }
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(DialogTheme.label)
                     }.buttonStyle(.plain)
                     Spacer()
@@ -817,7 +817,7 @@ private struct SpaceEditorView: View {
                 Image(systemName: "nosign").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                     .frame(width: 20, height: 20)
                     .overlay(Circle().stroke(.white.opacity(hex2 == nil ? 0.95 : 0.1), lineWidth: hex2 == nil ? 2.5 : 1))
-            }.buttonStyle(.plain).help("One color").accessibilityLabel("No second color")
+            }.buttonStyle(.plain).help(t("One color")).accessibilityLabel(t("No second color"))
             ForEach(pastelAccents, id: \.self) { hex in
                 Button { hex2 = hex } label: {
                     Circle().fill(Theme.accent(hex)).frame(width: 20, height: 20)
@@ -829,7 +829,7 @@ private struct SpaceEditorView: View {
             ColorPicker("", selection: Binding(
                 get: { Color(nsColor: NSColor(hex6: hex2 ?? accentHex)) },
                 set: { hex2 = NSColor($0).usingColorSpace(.sRGB)?.hex6 }), supportsOpacity: false)
-                .labelsHidden().help("Pick any color")
+                .labelsHidden().help(t("Pick any color"))
         }
     }
 
@@ -845,7 +845,7 @@ private struct SpaceEditorView: View {
                                             ringColor: .white.opacity(0.9), height: 88)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(style.title) style")
+                    .accessibilityLabel(t("{title} style", ["title": style.title]))
                     .accessibilityAddTraits(bg.style == style ? .isSelected : [])
                 }
             }
@@ -868,7 +868,7 @@ private struct SpaceEditorView: View {
     private func amountSlider(_ value: Binding<Double>, _ title: String) -> some View {
         HStack(spacing: 10) {
             Slider(value: value, in: 0...1).tint(accent).accessibilityLabel(title)
-                .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+                .accessibilityValue(t("{rounded} percent", ["rounded": Int((value.wrappedValue * 100).rounded())]))
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(DialogTheme.label).frame(width: 36, alignment: .trailing)
         }
@@ -887,7 +887,7 @@ private struct SpaceEditorView: View {
                     if let on = deviceOnline {
                         Circle().fill(on ? Color(red: 0.30, green: 0.80, blue: 0.45) : Color(red: 0.95, green: 0.38, blue: 0.35))
                             .frame(width: 8, height: 8).overlay(Circle().stroke(DialogTheme.card, lineWidth: 1.5)).offset(x: 2, y: 2)
-                            .help(on ? "Online" : "Offline")
+                            .help(on ? t("Online") : t("Offline"))
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
@@ -896,19 +896,19 @@ private struct SpaceEditorView: View {
             }
             Spacer(minLength: 6)
             Menu {
-                Button("Folder on This Mac…") { openLocalDialog() }
-                Button("Remote Server (SSH)…") { openRemoteDialog() }
+                Button(t("Folder on This Mac…")) { openLocalDialog() }
+                Button(t("Remote Server (SSH)…")) { openRemoteDialog() }
                 if hasLocation {
                     Divider()
-                    Button("Remove Location") { location = .thisMac(nil) }
+                    Button(t("Remove Location")) { location = .thisMac(nil) }
                 }
             } label: {
-                Text(hasLocation ? "Change…" : "Choose…").font(.system(size: 12))
+                Text(hasLocation ? t("Change…") : t("Choose…")).font(.system(size: 12))
             }
             .menuStyle(.borderlessButton).fixedSize()
             .padding(.horizontal, 10).frame(height: 24)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DialogTheme.cardHi))
-            .accessibilityLabel("Change location")
+            .accessibilityLabel(t("Change location"))
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DialogTheme.card))
@@ -931,29 +931,29 @@ private struct SpaceEditorView: View {
         return devices.first { $0.id == id || ($0.serverId == sid && sid != nil) }?.online
     }
     private func folderName(_ p: String, home: String?) -> String {
-        if p == "~" || p == home || p == NSHomeDirectory() && home == nil { return "Home" }
+        if p == "~" || p == home || p == NSHomeDirectory() && home == nil { return t("Home") }
         return (p as NSString).lastPathComponent
     }
     private var locationTitle: String {
         switch location {
-        case .thisMac(nil): return "No project folder"
-        case .thisMac(let p?): return "This Mac — " + folderName(p, home: NSHomeDirectory())
+        case .thisMac(nil): return t("No project folder")
+        case .thisMac(let p?): return t("This Mac — ") + folderName(p, home: NSHomeDirectory())
         case .device(let id, let name, _, let p):
             return "\(name) — " + folderName(p, home: devices.first { $0.id == id }?.home)
-        case .ssh(let h, _): return "Remote server — " + (h.hasPrefix("ssh://") ? String(h.dropFirst(6)) : h)
+        case .ssh(let h, _): return t("Remote server — ") + (h.hasPrefix("ssh://") ? String(h.dropFirst(6)) : h)
         }
     }
     private var locationDetail: String {
         switch location {
         // Device-neutral (docs/REMOTE-PROTOCOL.md §7.1): no device owns it, each runs its tools itself.
         case .thisMac(nil): return syncsToOtherDevices
-            ? "Tools open in your home folder on each device"
-            : "Tools open in your home folder. Optional: a folder on this Mac or a server"
+            ? t("Tools open in your home folder on each device")
+            : t("Tools open in your home folder. Optional: a folder on this Mac or a server")
         case .thisMac(let p?): return (p as NSString).abbreviatingWithTildeInPath
         case .device(_, let name, _, let p):
-            let state = deviceOnline.map { $0 ? " · online" : " · offline" } ?? ""
-            return "\(p) · runs on \(name)\(state)"
-        case .ssh(_, let p): return "SSH · " + (p.isEmpty ? "~" : p)
+            let state = deviceOnline.map { $0 ? t(" · online") : t(" · offline") } ?? ""
+            return t("{p} · runs on {name}{state}", ["p": p, "name": name, "state": state])
+        case .ssh(_, let p): return t("SSH · ") + (p.isEmpty ? "~" : p)
         }
     }
 

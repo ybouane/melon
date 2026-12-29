@@ -53,7 +53,7 @@ final class NoticeHUD {
     private let panel: NSPanel
     private let spoken: String
 
-    init(_ text: String = "Hold ⌘Q to Quit", spoken: String = "Hold Command Q to quit") {
+    init(_ text: String = t("Hold ⌘Q to Quit"), spoken: String = t("Hold Command Q to quit")) {
         self.spoken = spoken
         let label = NSTextField(labelWithString: text)
         label.font = .systemFont(ofSize: 20, weight: .semibold)

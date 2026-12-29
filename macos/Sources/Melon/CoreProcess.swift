@@ -98,8 +98,8 @@ final class CoreProcess {
             NSLog("[Melon] Core entry not found — build it with `pnpm build:core`. Shell will keep retrying to connect.")
             // A packaged app always carries its runtime, so a missing one means a damaged install, not a dev step.
             let packaged = Bundle.main.bundlePath.hasSuffix(".app") && !Bundle.main.bundlePath.contains("/dist/")
-            status = .failed(packaged ? "Melon's tools are missing — reinstall Melon to restore them"
-                                      : "Core not found — build it with `pnpm build:core`")
+            status = .failed(packaged ? t("Melon's tools are missing — reinstall Melon to restore them")
+                                      : t("Core not found — build it with `pnpm build:core`"))
             return
         }
         // Resolve the secret-store master key OFF the main thread, THEN launch the Core back on main. The
@@ -201,7 +201,7 @@ final class CoreProcess {
             NSLog("%@", "[Melon] Core launched: node \(entry)")
         } catch {
             NSLog("%@", "[Melon] Failed to launch Core: \(error.localizedDescription)")
-            status = .failed("Could not launch Core: \(error.localizedDescription)")
+            status = .failed(t("Could not launch Core: {error}", ["error": error.localizedDescription]))
         }
     }
 
@@ -224,7 +224,7 @@ final class CoreProcess {
                 stopping = true
                 process?.terminate()
                 process = nil
-                status = .failed("Core protocol mismatch (shell \(Self.protocolVersion), core \(proto)) — rebuild the Core")
+                status = .failed(t("Core protocol mismatch (shell {protocolVersion}, core {proto}) — rebuild the Core", ["protocolVersion": Self.protocolVersion, "proto": proto]))
                 return
             }
             readyFired = true
@@ -243,12 +243,12 @@ final class CoreProcess {
         rapidCrashes += 1
         NSLog("%@", "[Melon] Core exited unexpectedly (status \(p.terminationStatus), ran \(Int(lived))s, crash #\(rapidCrashes))")
         // Its last lines usually hold the uncaught error and its stack.
-        let message = "Core exited unexpectedly (status \(p.terminationStatus), after \(Int(lived))s)"
+        let message = t("Core exited unexpectedly (status {terminationStatus}, after {Int}s)", ["terminationStatus": p.terminationStatus, "Int": Int(lived)])
         let stack = recent.suffix(40).joined(separator: "\n")
         MainActor.assumeIsolated { Diagnostics.shared.record(.core, message, process: "melon-service", stack: stack) }
         recent = []
         guard rapidCrashes <= Self.maxRapidCrashes, let entry = entryPath else {
-            status = .failed("Core keeps crashing (\(rapidCrashes - 1) restarts failed)")
+            status = .failed(t("Core keeps crashing ({rapidCrashes} restarts failed)", ["rapidCrashes": rapidCrashes - 1]))
             return
         }
         let delay = min(15.0, 0.5 * pow(2.0, Double(rapidCrashes - 1)))

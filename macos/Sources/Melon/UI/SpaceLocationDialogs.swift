@@ -97,7 +97,7 @@ struct LocationDialogFrame<Body: View, Footer: View>: View {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(DialogTheme.label)
                         .frame(width: 22, height: 22).background(Circle().fill(DialogTheme.cardHi))
                 }
-                .buttonStyle(.plain).help("Cancel")
+                .buttonStyle(.plain).help(L10n.t("Cancel"))
             }
             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 14)
             content
@@ -166,8 +166,8 @@ struct FolderBrowser: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 1) {
-                placeGroup("Places", places)
-                if !recents.isEmpty { placeGroup("Recent", recents).padding(.top, 8) }
+                placeGroup(L10n.t("Places"), places)
+                if !recents.isEmpty { placeGroup(L10n.t("Recent"), recents).padding(.top, 8) }
             }
             .padding(6)
         }
@@ -207,7 +207,7 @@ struct FolderBrowser: View {
         var rest = p
         var base = ""
         if let home, rest == home || rest.hasPrefix(home.hasSuffix("/") ? home : home + "/") {
-            out.append(Crumb(title: "Home", path: home, home: true))
+            out.append(Crumb(title: L10n.t("Home"), path: home, home: true))
             rest = String(rest.dropFirst(home.count))
             base = home
         } else {
@@ -228,9 +228,9 @@ struct FolderBrowser: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(DialogTheme.secondary)
-            .disabled(listing == nil || listing?.path == "/").help("Enclosing folder")
+            .disabled(listing == nil || listing?.path == "/").help(L10n.t("Enclosing folder"))
             if typing {
-                TextField("Go to folder", text: $typed)
+                TextField(L10n.t("Go to folder"), text: $typed)
                     .textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).foregroundStyle(DialogTheme.text)
                     .focused($typedFocused)
                     .onSubmit { typing = false; load(typed.trimmingCharacters(in: .whitespaces)) }
@@ -258,13 +258,13 @@ struct FolderBrowser: View {
                 Image(systemName: typing ? "xmark.circle.fill" : "text.cursor").font(.system(size: 11)).frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(DialogTheme.secondary).help(typing ? "Cancel" : "Type a path")
+            .buttonStyle(.plain).foregroundStyle(DialogTheme.secondary).help(typing ? L10n.t("Cancel") : L10n.t("Type a path"))
             Button { showHidden.toggle() } label: {
                 Image(systemName: showHidden ? "eye" : "eye.slash").font(.system(size: 11)).frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(showHidden ? accent : DialogTheme.secondary)
-            .help(showHidden ? "Hide hidden folders" : "Show hidden folders")
+            .help(showHidden ? L10n.t("Hide hidden folders") : L10n.t("Show hidden folders"))
         }
         .padding(.horizontal, 8).frame(height: 36)
     }
@@ -292,7 +292,7 @@ struct FolderBrowser: View {
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 18)).foregroundStyle(.orange)
                 Text(e).font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).multilineTextAlignment(.center)
-                Button("Go Home") { load(home ?? "~") }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                Button(L10n.t("Go Home")) { load(home ?? "~") }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
             }
             .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let l = listing {
@@ -300,7 +300,7 @@ struct FolderBrowser: View {
             if dirs.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "folder").font(.system(size: 20)).foregroundStyle(DialogTheme.label)
-                    Text("No folders inside \(name(of: l.path))").font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
+                    Text(L10n.t("No folders inside {name}", ["name": name(of: l.path)])).font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -325,7 +325,7 @@ struct FolderBrowser: View {
                 .overlay(alignment: .top) { if loading { ProgressView().controlSize(.small).padding(6) } }
             }
         } else {
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading…").font(.system(size: 11.5)).foregroundStyle(DialogTheme.label) }
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(L10n.t("Reading…")).font(.system(size: 11.5)).foregroundStyle(DialogTheme.label) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -347,7 +347,7 @@ struct FolderBrowser: View {
             } else if let fallback, fallback != p {
                 load(fallback)
             } else {
-                error = "Couldn't open \(p)."
+                error = L10n.t("Couldn't open {p}.", ["p": p])
             }
         }
     }
@@ -384,14 +384,14 @@ enum LocalFolders {
 
     static var places: [FolderPlace] {
         let home = NSHomeDirectory()
-        var out = [FolderPlace(title: "Home", symbol: "house", path: home)]
-        for (name, symbol) in [("Developer", "hammer"), ("Projects", "shippingbox"), ("Code", "chevron.left.forwardslash.chevron.right"),
-                               ("GitHub", "arrow.triangle.branch"), ("Desktop", "menubar.dock.rectangle"), ("Documents", "doc"),
-                               ("Downloads", "arrow.down.circle")] {
+        var out = [FolderPlace(title: L10n.t("Home"), symbol: "house", path: home)]
+        for (name, symbol) in [(L10n.t("Developer"), "hammer"), (L10n.t("Projects"), "shippingbox"), (L10n.t("Code"), "chevron.left.forwardslash.chevron.right"),
+                               ("GitHub", "arrow.triangle.branch"), (L10n.t("Desktop"), "menubar.dock.rectangle"), (L10n.t("Documents"), "doc"),
+                               (L10n.t("Downloads"), "arrow.down.circle")] {
             let p = home + "/" + name
             if FileManager.default.fileExists(atPath: p) { out.append(FolderPlace(title: name, symbol: symbol, path: p)) }
         }
-        out.append(FolderPlace(title: "Computer", symbol: "internaldrive", path: "/"))
+        out.append(FolderPlace(title: L10n.t("Computer"), symbol: "internaldrive", path: "/"))
         if let vols = try? FileManager.default.contentsOfDirectory(atPath: "/Volumes") {
             for v in vols.sorted() where v != "Macintosh HD" && !v.hasPrefix(".") {
                 out.append(FolderPlace(title: v, symbol: "externaldrive", path: "/Volumes/" + v))
@@ -416,29 +416,29 @@ struct LocalFolderDialog: View {
     }
 
     var body: some View {
-        LocationDialogFrame(title: "Project Folder", subtitle: "Terminals, agents and files in this Space open in this folder on this Mac.",
+        LocationDialogFrame(title: L10n.t("Project Folder"), subtitle: L10n.t("Terminals, agents and files in this Space open in this folder on this Mac."),
                             symbol: "folder", onCancel: onCancel) {
             FolderBrowser(places: LocalFolders.places,
                           recents: recents.map { FolderPlace(title: ($0 as NSString).lastPathComponent, symbol: "clock", path: $0) },
                           path: $path, home: NSHomeDirectory(), list: { await LocalFolders.list($0) })
         } footer: {
-            Button("Choose in Finder…") { chooseInFinder() }.buttonStyle(SoftButton(prominent: false))
+            Button(L10n.t("Choose in Finder…")) { chooseInFinder() }.buttonStyle(SoftButton(prominent: false))
             Spacer()
-            Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }.buttonStyle(SoftButton(prominent: false))
-            Button { onDone(path) } label: { Text("Use “\(display(path))”").lineLimit(1).frame(minWidth: 96, maxWidth: 220) }
+            Button(action: onCancel) { Text(L10n.t("Cancel")).frame(minWidth: 64) }.buttonStyle(SoftButton(prominent: false))
+            Button { onDone(path) } label: { Text(L10n.t("Use “{display}”", ["display": display(path)])).lineLimit(1).frame(minWidth: 96, maxWidth: 220) }
                 .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
                 .disabled(path.isEmpty)
         }
         .frame(width: 600, height: 470)
     }
 
-    private func display(_ p: String) -> String { p == NSHomeDirectory() ? "Home" : (p as NSString).lastPathComponent }
+    private func display(_ p: String) -> String { p == NSHomeDirectory() ? L10n.t("Home") : (p as NSString).lastPathComponent }
 
     private func chooseInFinder() {
         let p = NSOpenPanel()
         p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false; p.canCreateDirectories = true
         p.directoryURL = URL(fileURLWithPath: path.isEmpty ? NSHomeDirectory() : path)
-        p.prompt = "Use Folder"
+        p.prompt = L10n.t("Use Folder")
         if p.runModal() == .OK, let url = p.url { onDone(url.path) }
     }
 }
@@ -459,15 +459,15 @@ struct RemoteServerDialog: View {
     }
 
     var body: some View {
-        LocationDialogFrame(title: "Remote Server", subtitle: "Terminals, agents and files in this Space run on the server, over SSH.",
+        LocationDialogFrame(title: L10n.t("Remote Server"), subtitle: L10n.t("Terminals, agents and files in this Space run on the server, over SSH."),
                             symbol: "server.rack", onCancel: onCancel) {
             RemoteHostSetup(model: model, host: $host, path: $path)
         } footer: {
-            Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false))
-                .help("Open ~/.ssh/config in your text editor. Hosts you add there show up in the list.")
+            Button(L10n.t("Edit SSH Config…")) { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false))
+                .help(L10n.t("Open ~/.ssh/config in your text editor. Hosts you add there show up in the list."))
             Spacer()
-            Button(action: onCancel) { Text("Cancel").frame(minWidth: 64) }.buttonStyle(SoftButton(prominent: false))
-            Button { onDone(host, path) } label: { Text("Use This Server").frame(minWidth: 96) }
+            Button(action: onCancel) { Text(L10n.t("Cancel")).frame(minWidth: 64) }.buttonStyle(SoftButton(prominent: false))
+            Button { onDone(host, path) } label: { Text(L10n.t("Use This Server")).frame(minWidth: 96) }
                 .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
                 .disabled(host.isEmpty)
         }

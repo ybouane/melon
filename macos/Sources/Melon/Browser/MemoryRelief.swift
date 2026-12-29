@@ -94,7 +94,7 @@ extension BrowserModel {
 
     /// Why this tab's page is loaded and would stay so, in words; empty when it can be hibernated.
     func awakeReasons(_ id: UUID) -> [String] {
-        if paneOrder.contains(id) || activeTabId == id { return ["It's on screen"] }
+        if paneOrder.contains(id) || activeTabId == id { return [L10n.t("It's on screen")] }
         guard let h = lifecycleHost(id), let engine = EngineBridge.shared.engine else { return [] }
         return engine.awakeReasons?(forView: h.view, trigger: UnloadTrigger.user.rawValue) ?? []
     }
@@ -108,7 +108,7 @@ extension BrowserModel {
     func hibernatePage(_ id: UUID) {
         let reasons = awakeReasons(id)
         if reasons.isEmpty, unloadPage(id, .user) { return }
-        showAwake(id, reasons.isEmpty ? ["Melon couldn't unload it"] : reasons, title: "This tab is staying awake")
+        showAwake(id, reasons.isEmpty ? [L10n.t("Melon couldn't unload it")] : reasons, title: L10n.t("This tab is staying awake"))
     }
 
     /// Hibernate Other Tabs: every other web page of the Space that nothing keeps awake.
@@ -119,17 +119,17 @@ extension BrowserModel {
     }
 
     func explainAwake(_ id: UUID) {
-        if isHibernated(id) { return showAwake(id, ["It reloads when you open it"], title: "This tab is hibernated") }
+        if isHibernated(id) { return showAwake(id, [L10n.t("It reloads when you open it")], title: L10n.t("This tab is hibernated")) }
         let reasons = awakeReasons(id)
-        showAwake(id, reasons.isEmpty ? ["Nothing is keeping it: Melon may unload it when it needs memory"] : reasons,
-                  title: reasons.isEmpty ? "This tab can be hibernated" : "Why this tab is awake")
+        showAwake(id, reasons.isEmpty ? [L10n.t("Nothing is keeping it: Melon may unload it when it needs memory")] : reasons,
+                  title: reasons.isEmpty ? L10n.t("This tab can be hibernated") : L10n.t("Why this tab is awake"))
     }
 
     private func showAwake(_ id: UUID, _ reasons: [String], title: String) {
         let a = NSAlert()
         a.messageText = title
         a.informativeText = reasons.map { "• " + $0 }.joined(separator: "\n")
-        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: L10n.t("OK"))
         a.runModal()
     }
 }

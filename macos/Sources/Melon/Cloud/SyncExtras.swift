@@ -238,8 +238,8 @@ final class SyncExtras: ObservableObject {
         let panel = "sync-ext:\(key)"
         let name = extensionNames[ext] ?? ext
         ApprovalPanels.show(id: panel, ApprovalCard(
-            icon: "puzzlepiece.extension", title: "Add “\(name)” from another of your devices?",
-            subtitle: "Extensions can read and change what you do on websites.", approveTitle: "Add",
+            icon: "puzzlepiece.extension", title: t("Add “{name}” from another of your devices?", ["name": name]),
+            subtitle: t("Extensions can read and change what you do on websites."), approveTitle: t("Add"),
             approve: {
                 EngineBridge.shared.engine?.installExtension(fromWebStoreId: ext)
                 ApprovalPanels.dismiss(id: panel)
@@ -249,7 +249,7 @@ final class SyncExtras: ObservableObject {
                 ApprovalPanels.dismiss(id: panel)
             },
             close: { ApprovalPanels.dismiss(id: panel, byUser: true) }, approveOnReturn: false) {
-                Text("Extension ID: \(ext)").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DialogTheme.label)
+                Text(t("Extension ID: {ext}", ["ext": ext])).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(DialogTheme.label)
             })
     }
 

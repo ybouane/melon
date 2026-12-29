@@ -53,8 +53,8 @@ struct CloudNoticeCard: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hoverClose = $0 }
-                    .help("Dismiss")
-                    .accessibilityLabel("Dismiss")
+                    .help(L10n.t("Dismiss"))
+                    .accessibilityLabel(L10n.t("Dismiss"))
                 }
             }
             if let cta = m.cta, let u = URL(string: cta.url), ["https", "melon"].contains(u.scheme ?? "") {
@@ -84,6 +84,6 @@ struct CloudNoticeCard: View {
         )
         .padding(.horizontal, 8).padding(.bottom, 4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Announcement: \(m.title ?? "")")
+        .accessibilityLabel(L10n.t("Announcement: {title}", ["title": m.title ?? ""]))
     }
 }

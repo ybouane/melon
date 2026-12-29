@@ -182,7 +182,7 @@ private final class PickView: NSView {
     }
 
     private func drawHint() {
-        let hint = "Click a window to capture it   ·   Return: this Melon window   ·   Esc: cancel"
+        let hint = t("Click a window to capture it   ·   Return: this Melon window   ·   Esc: cancel")
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]
         let sz = (hint as NSString).size(withAttributes: attrs)
         let box = NSRect(x: bounds.midX - sz.width / 2 - 14, y: bounds.maxY - 90, width: sz.width + 28, height: 32)

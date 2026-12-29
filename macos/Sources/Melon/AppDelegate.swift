@@ -218,141 +218,141 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // App
         let appMenu = sub(main, "Melon")
-        add(appMenu, "About Melon", #selector(AppDelegate.showAboutPanel(_:)), target: self)
+        add(appMenu, t("About Melon"), #selector(AppDelegate.showAboutPanel(_:)), target: self)
         if Updater.isAvailable {
-            add(appMenu, "Check for Updates…", #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
+            add(appMenu, t("Check for Updates…"), #selector(AppDelegate.checkForUpdatesCommand(_:)), target: self)
         }
         appMenu.addItem(.separator())
-        add(appMenu, "Settings…", #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
-        add(appMenu, "Passwords…", #selector(MainWindowController.showPasswordsCommand(_:)), target: wc)
+        add(appMenu, t("Settings…"), #selector(MainWindowController.showSettingsCommand(_:)), ",", target: wc)
+        add(appMenu, t("Passwords…"), #selector(MainWindowController.showPasswordsCommand(_:)), target: wc)
         appMenu.addItem(.separator())
-        add(appMenu, "Hide Melon", #selector(NSApplication.hide(_:)), "h")
-        add(appMenu, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
-        add(appMenu, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
+        add(appMenu, t("Hide Melon"), #selector(NSApplication.hide(_:)), "h")
+        add(appMenu, t("Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+        add(appMenu, t("Show All"), #selector(NSApplication.unhideAllApplications(_:)))
         appMenu.addItem(.separator())
-        let warn = add(appMenu, "Warn Before Quitting (⌘Q)", #selector(AppDelegate.toggleWarnBeforeQuittingCommand(_:)), target: self)
+        let warn = add(appMenu, t("Warn Before Quitting (⌘Q)"), #selector(AppDelegate.toggleWarnBeforeQuittingCommand(_:)), target: self)
         warn.state = QuitConfirm.enabled ? .on : .off
-        add(appMenu, "Quit Melon", #selector(AppDelegate.quitCommand(_:)), "q", target: self)
+        add(appMenu, t("Quit Melon"), #selector(AppDelegate.quitCommand(_:)), "q", target: self)
 
         // File
-        let file = sub(main, "File")
-        add(file, "New Tab", #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
-        add(file, "New Window", #selector(MainWindowController.newWindowCommand(_:)), "n", target: wc)
-        add(file, "New Private Window", #selector(MainWindowController.newPrivateWindowCommand(_:)), "p", [.command, .shift], target: wc)
-        add(file, "New Space", #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
+        let file = sub(main, t("File"))
+        add(file, t("New Tab"), #selector(MainWindowController.newTabCommand(_:)), "t", target: wc)
+        add(file, t("New Window"), #selector(MainWindowController.newWindowCommand(_:)), "n", target: wc)
+        add(file, t("New Private Window"), #selector(MainWindowController.newPrivateWindowCommand(_:)), "p", [.command, .shift], target: wc)
+        add(file, t("New Space"), #selector(MainWindowController.newSpaceCommand(_:)), "n", [.command, .shift], target: wc)
         file.addItem(.separator())
-        add(file, "Open Location…", #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
-        add(file, "Open File…", #selector(MainWindowController.openFileCommand(_:)), "o", target: wc)
+        add(file, t("Open Location…"), #selector(MainWindowController.focusAddressCommand(_:)), "l", target: wc)
+        add(file, t("Open File…"), #selector(MainWindowController.openFileCommand(_:)), "o", target: wc)
         file.addItem(.separator())
-        add(file, "Save", #selector(MainWindowController.saveCommand(_:)), "s", target: wc)
+        add(file, t("Save"), #selector(MainWindowController.saveCommand(_:)), "s", target: wc)
         file.addItem(.separator())
-        add(file, "Import From Browser…", #selector(MainWindowController.importFromBrowserCommand(_:)), "", target: wc)
+        add(file, t("Import From Browser…"), #selector(MainWindowController.importFromBrowserCommand(_:)), "", target: wc)
         file.addItem(.separator())
-        add(file, "Install Page as App…", #selector(MainWindowController.installAppCommand(_:)), "", target: wc)
-        let appsItem = NSMenuItem(title: "Web Apps", action: nil, keyEquivalent: "")
-        let appsMenu = NSMenu(title: "Web Apps"); appsMenu.delegate = WebAppsController.shared
+        add(file, t("Install Page as App…"), #selector(MainWindowController.installAppCommand(_:)), "", target: wc)
+        let appsItem = NSMenuItem(title: t("Web Apps"), action: nil, keyEquivalent: "")
+        let appsMenu = NSMenu(title: t("Web Apps")); appsMenu.delegate = WebAppsController.shared
         appsItem.submenu = appsMenu; file.addItem(appsItem)
         file.addItem(.separator())
-        add(file, "Print…", #selector(MainWindowController.printCommand(_:)), "p", target: wc)
+        add(file, t("Print…"), #selector(MainWindowController.printCommand(_:)), "p", target: wc)
         file.addItem(.separator())
-        add(file, "Reopen Closed Tab", #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
-        add(file, "Pin or Unpin Tab", #selector(MainWindowController.togglePinCommand(_:)), "d", target: wc)
-        add(file, "Close Tab", #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
-        add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
+        add(file, t("Reopen Closed Tab"), #selector(MainWindowController.reopenClosedTabCommand(_:)), "t", [.command, .shift], target: wc)
+        add(file, t("Pin or Unpin Tab"), #selector(MainWindowController.togglePinCommand(_:)), "d", target: wc)
+        add(file, t("Close Tab"), #selector(MainWindowController.closeTabCommand(_:)), "w", target: wc)
+        add(file, t("Close Window"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift])
 
         // Edit — a custom menu that lets ⌘A/⌘Z/⌘X/⌘C/⌘V flow to the focused WEB view (so web apps like
         // Monaco / xterm / textareas handle them as keydowns) instead of being swallowed as menu actions.
         let editItem = NSMenuItem(); main.addItem(editItem)
-        let edit = WebAwareEditMenu(title: "Edit"); editItem.submenu = edit
-        add(edit, "Undo", Selector(("undo:")), "z")
-        add(edit, "Redo", Selector(("redo:")), "z", [.command, .shift])
+        let edit = WebAwareEditMenu(title: t("Edit")); editItem.submenu = edit
+        add(edit, t("Undo"), Selector(("undo:")), "z")
+        add(edit, t("Redo"), Selector(("redo:")), "z", [.command, .shift])
         edit.addItem(.separator())
-        add(edit, "Cut", #selector(NSText.cut(_:)), "x")
-        add(edit, "Copy", #selector(NSText.copy(_:)), "c")
-        add(edit, "Paste", #selector(NSText.paste(_:)), "v")
+        add(edit, t("Cut"), #selector(NSText.cut(_:)), "x")
+        add(edit, t("Copy"), #selector(NSText.copy(_:)), "c")
+        add(edit, t("Paste"), #selector(NSText.paste(_:)), "v")
         // ⇧⌘V as in Arc (Chrome's ⌥⇧⌘V works too): paste without the copied text's formatting.
-        add(edit, "Paste and Match Style", Selector(("pasteAndMatchStyle:")), "v", [.command, .shift])
-        add(edit, "Select All", #selector(NSText.selectAll(_:)), "a")
+        add(edit, t("Paste and Match Style"), Selector(("pasteAndMatchStyle:")), "v", [.command, .shift])
+        add(edit, t("Select All"), #selector(NSText.selectAll(_:)), "a")
         edit.addItem(.separator())
-        let find = NSMenu(title: "Find")
-        let findItem = NSMenuItem(title: "Find", action: nil, keyEquivalent: ""); findItem.submenu = find
+        let find = NSMenu(title: t("Find"))
+        let findItem = NSMenuItem(title: t("Find"), action: nil, keyEquivalent: ""); findItem.submenu = find
         edit.addItem(findItem)
-        add(find, "Find…", #selector(MainWindowController.findCommand(_:)), "f", target: wc)
-        add(find, "Find Next", #selector(MainWindowController.findNextCommand(_:)), "g", target: wc)
-        add(find, "Find Previous", #selector(MainWindowController.findPrevCommand(_:)), "g", [.command, .shift], target: wc)
+        add(find, t("Find…"), #selector(MainWindowController.findCommand(_:)), "f", target: wc)
+        add(find, t("Find Next"), #selector(MainWindowController.findNextCommand(_:)), "g", target: wc)
+        add(find, t("Find Previous"), #selector(MainWindowController.findPrevCommand(_:)), "g", [.command, .shift], target: wc)
 
         // View
-        let view = sub(main, "View")
-        add(view, "Reload Page", #selector(MainWindowController.reloadCommand(_:)), "r", target: wc)
-        add(view, "Force Reload", #selector(MainWindowController.forceReloadCommand(_:)), "r", [.command, .shift], target: wc)
-        add(view, "Stop", #selector(MainWindowController.stopLoadingCommand(_:)), ".", target: wc)
+        let view = sub(main, t("View"))
+        add(view, t("Reload Page"), #selector(MainWindowController.reloadCommand(_:)), "r", target: wc)
+        add(view, t("Force Reload"), #selector(MainWindowController.forceReloadCommand(_:)), "r", [.command, .shift], target: wc)
+        add(view, t("Stop"), #selector(MainWindowController.stopLoadingCommand(_:)), ".", target: wc)
         view.addItem(.separator())
-        add(view, "Actual Size", #selector(MainWindowController.zoomResetCommand(_:)), "0", target: wc)
-        add(view, "Zoom In", #selector(MainWindowController.zoomInCommand(_:)), "+", target: wc)
-        add(view, "Zoom Out", #selector(MainWindowController.zoomOutCommand(_:)), "-", target: wc)
+        add(view, t("Actual Size"), #selector(MainWindowController.zoomResetCommand(_:)), "0", target: wc)
+        add(view, t("Zoom In"), #selector(MainWindowController.zoomInCommand(_:)), "+", target: wc)
+        add(view, t("Zoom Out"), #selector(MainWindowController.zoomOutCommand(_:)), "-", target: wc)
         view.addItem(.separator())
-        add(view, "Reader Mode", #selector(MainWindowController.readerModeCommand(_:)), "r", [.command, .option], target: wc)
-        add(view, "Translate Page", #selector(MainWindowController.translatePageCommand(_:)), "t", [.command, .option], target: wc)
-        add(view, "Toggle Sidebar", #selector(MainWindowController.toggleSidebarCommand(_:)), "/", target: wc)
-        add(view, "Toggle Split View", #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
-        add(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
+        add(view, t("Reader Mode"), #selector(MainWindowController.readerModeCommand(_:)), "r", [.command, .option], target: wc)
+        add(view, t("Translate Page"), #selector(MainWindowController.translatePageCommand(_:)), "t", [.command, .option], target: wc)
+        add(view, t("Toggle Sidebar"), #selector(MainWindowController.toggleSidebarCommand(_:)), "/", target: wc)
+        add(view, t("Toggle Split View"), #selector(MainWindowController.toggleSplitCommand(_:)), "\\", target: wc)
+        add(view, t("Enter Full Screen"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])
 
         // Develop
-        let develop = sub(main, "Develop")
-        add(develop, "Toggle Developer Tools", #selector(MainWindowController.toggleDevToolsCommand(_:)), "i", [.command, .option], target: wc)
-        add(develop, "View Source", #selector(MainWindowController.viewSourceCommand(_:)), "u", [.command, .option], target: wc)
+        let develop = sub(main, t("Develop"))
+        add(develop, t("Toggle Developer Tools"), #selector(MainWindowController.toggleDevToolsCommand(_:)), "i", [.command, .option], target: wc)
+        add(develop, t("View Source"), #selector(MainWindowController.viewSourceCommand(_:)), "u", [.command, .option], target: wc)
         develop.addItem(.separator())
-        add(develop, "Experimental Features (chrome://flags)", #selector(MainWindowController.showChromeFlagsCommand(_:)), target: wc)
+        add(develop, t("Experimental Features (chrome://flags)"), #selector(MainWindowController.showChromeFlagsCommand(_:)), target: wc)
         develop.addItem(.separator())
-        let inspectNote = NSMenuItem(title: "Inspect Element — right-click any page (opens DevTools)", action: nil, keyEquivalent: "")
+        let inspectNote = NSMenuItem(title: t("Inspect Element — right-click any page (opens DevTools)"), action: nil, keyEquivalent: "")
         inspectNote.isEnabled = false
         develop.addItem(inspectNote)
 
         // History (dynamic tail)
-        let history = sub(main, "History")
+        let history = sub(main, t("History"))
         history.delegate = self
-        add(history, "Back", #selector(MainWindowController.goBackCommand(_:)), "[", target: wc)
-        add(history, "Forward", #selector(MainWindowController.goForwardCommand(_:)), "]", target: wc)
-        add(history, "Home", #selector(MainWindowController.homeCommand(_:)), "H", [.command, .shift], target: wc)
+        add(history, t("Back"), #selector(MainWindowController.goBackCommand(_:)), "[", target: wc)
+        add(history, t("Forward"), #selector(MainWindowController.goForwardCommand(_:)), "]", target: wc)
+        add(history, t("Home"), #selector(MainWindowController.homeCommand(_:)), "H", [.command, .shift], target: wc)
         history.addItem(.separator())
-        add(history, "Show All History", #selector(MainWindowController.showAllHistoryCommand(_:)), "y", target: wc)
-        add(history, "Archived Tabs…", #selector(MainWindowController.showArchiveCommand(_:)), target: wc)
-        add(history, "Clear History…", #selector(MainWindowController.clearHistoryCommand(_:)), target: wc)
+        add(history, t("Show All History"), #selector(MainWindowController.showAllHistoryCommand(_:)), "y", target: wc)
+        add(history, t("Archived Tabs…"), #selector(MainWindowController.showArchiveCommand(_:)), target: wc)
+        add(history, t("Clear History…"), #selector(MainWindowController.clearHistoryCommand(_:)), target: wc)
         history.addItem(.separator())  // dynamic items appended below this
 
         // Window
-        let window = sub(main, "Window")
-        add(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
-        add(window, "Zoom", #selector(NSWindow.performZoom(_:)))
+        let window = sub(main, t("Window"))
+        add(window, t("Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m")
+        add(window, t("Zoom"), #selector(NSWindow.performZoom(_:)))
         window.addItem(.separator())
-        add(window, "Show Next Tab", #selector(MainWindowController.selectNextTabCommand(_:)), "\t", [.control], target: wc)
-        add(window, "Show Previous Tab", #selector(MainWindowController.selectPrevTabCommand(_:)), "\t", [.control, .shift], target: wc)
+        add(window, t("Show Next Tab"), #selector(MainWindowController.selectNextTabCommand(_:)), "\t", [.control], target: wc)
+        add(window, t("Show Previous Tab"), #selector(MainWindowController.selectPrevTabCommand(_:)), "\t", [.control, .shift], target: wc)
         window.addItem(.separator())
-        add(window, "Next Space", #selector(MainWindowController.nextSpaceCommand(_:)), target: wc)
-        add(window, "Previous Space", #selector(MainWindowController.previousSpaceCommand(_:)), target: wc)
-        let spaceGo = NSMenu(title: "Go to Space")
+        add(window, t("Next Space"), #selector(MainWindowController.nextSpaceCommand(_:)), target: wc)
+        add(window, t("Previous Space"), #selector(MainWindowController.previousSpaceCommand(_:)), target: wc)
+        let spaceGo = NSMenu(title: t("Go to Space"))
         for n in 1...9 {
-            let it = NSMenuItem(title: n == 9 ? "Last Space" : "Space \(n)", action: #selector(MainWindowController.goToSpaceNumberCommand(_:)), keyEquivalent: "")
+            let it = NSMenuItem(title: n == 9 ? t("Last Space") : t("Space {n}", ["n": n]), action: #selector(MainWindowController.goToSpaceNumberCommand(_:)), keyEquivalent: "")
             it.tag = n; it.target = wc; spaceGo.addItem(it)
         }
-        let spaceGoItem = NSMenuItem(title: "Go to Space", action: nil, keyEquivalent: ""); spaceGoItem.submenu = spaceGo
+        let spaceGoItem = NSMenuItem(title: t("Go to Space"), action: nil, keyEquivalent: ""); spaceGoItem.submenu = spaceGo
         window.addItem(spaceGoItem)
         window.addItem(.separator())
-        add(window, "Task Manager", #selector(MainWindowController.taskManagerCommand(_:)), target: wc)
+        add(window, t("Task Manager"), #selector(MainWindowController.taskManagerCommand(_:)), target: wc)
         window.addItem(.separator())
-        add(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
+        add(window, t("Bring All to Front"), #selector(NSApplication.arrangeInFront(_:)))
         AccessibilityMenu.install(window: window, view: view, target: wc)   // ⌘1…9, ⌃⌘↑/↓, ⌘⇧S discoverable
         NSApp.windowsMenu = window
 
         // Help
-        let help = sub(main, "Help")
-        add(help, "Keyboard Shortcuts", #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
+        let help = sub(main, t("Help"))
+        add(help, t("Keyboard Shortcuts"), #selector(MainWindowController.helpCommand(_:)), "?", target: wc)
         help.addItem(.separator())
         if Diagnostics.shared.canSend {
-            add(help, "Report a Problem…", #selector(AppDelegate.reportProblemCommand(_:)), target: self)
-            add(help, "Request a Feature…", #selector(AppDelegate.requestFeatureCommand(_:)), target: self)
+            add(help, t("Report a Problem…"), #selector(AppDelegate.reportProblemCommand(_:)), target: self)
+            add(help, t("Request a Feature…"), #selector(AppDelegate.requestFeatureCommand(_:)), target: self)
         }
-        add(help, "Show Logs in Finder", #selector(AppDelegate.showLogsCommand(_:)), target: self)
+        add(help, t("Show Logs in Finder"), #selector(AppDelegate.showLogsCommand(_:)), target: self)
         NSApp.helpMenu = help
 
         NSApp.mainMenu = main
@@ -368,7 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         default: return
         }
         if rows.isEmpty {
-            let none = NSMenuItem(title: "No history yet", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: t("No history yet"), action: nil, keyEquivalent: "")
             none.isEnabled = false; none.tag = dynamicTag; menu.addItem(none)
             return
         }

@@ -20,19 +20,19 @@ enum SshPasswordPrompt {
             let dest = await model.resolveSsh(host).map { $0.user.isEmpty ? $0.hostName : "\($0.user)@\($0.hostName)" } ?? name
 
             let alert = NSAlert()
-            alert.messageText = attempt > 1 ? "That password wasn't accepted" : "Sign in to \(name)"
+            alert.messageText = attempt > 1 ? t("That password wasn't accepted") : t("Sign in to {name}", ["name": name])
             let why = reason.map { $0 + "\n\n" } ?? ""
-            alert.informativeText = why + (attempt > 1 ? "Try the password for \(dest) again." : "Enter the password or verification code for \(dest).")
-                + " Unless you remember it, Melon keeps it only until you quit."
+            alert.informativeText = why + (attempt > 1 ? t("Try the password for {dest} again.", ["dest": dest]) : t("Enter the password or verification code for {dest}.", ["dest": dest]))
+                + t(" Unless you remember it, Melon keeps it only until you quit.")
             alert.icon = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-            field.placeholderString = "Password"
+            field.placeholderString = t("Password")
             alert.accessoryView = field
-            alert.addButton(withTitle: "Sign In")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: t("Sign In"))
+            alert.addButton(withTitle: t("Cancel"))
             alert.window.initialFirstResponder = field
             alert.showsSuppressionButton = true
-            alert.suppressionButton?.title = "Remember in my Keychain"
+            alert.suppressionButton?.title = t("Remember in my Keychain")
             alert.suppressionButton?.state = SshPasswordStore.has(host) ? .on : .off
 
             // Answered elsewhere while the host was being resolved: nothing to ask.

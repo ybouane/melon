@@ -10,9 +10,9 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .bug: return "Problem"
-            case .feature: return "Feature Request"
-            case .feedback: return "Feedback"
+            case .bug: return L10n.t("Problem")
+            case .feature: return L10n.t("Feature Request")
+            case .feedback: return L10n.t("Feedback")
             }
         }
     }
@@ -31,7 +31,7 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
         WindowCapture.png(of: browser) { [weak model] data in model?.screenshot = data }
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: FeedbackView.size.width, height: FeedbackView.size.height),
                            styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        win.title = "Send to Melon"
+        win.title = L10n.t("Send to Melon")
         // Melon's dark dialog look, edge to edge: the title bar keeps only its close button.
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -54,7 +54,7 @@ final class FeedbackWindowController: NSWindowController, NSWindowDelegate {
     static func presentForScreenshot(state: String) {
         present(kind: .bug)
         guard let m = current?.model else { return }
-        m.comment = "I switched to another Space and back, and typing went to the other pane."
+        m.comment = L10n.t("I switched to another Space and back, and typing went to the other pane.")
         if state == "sending" { m.sending = true; m.progress = 0.42 }
         if state == "sent" { m.sentId = "R-0001" }
         if state == "send" {
@@ -138,11 +138,11 @@ private struct FeedbackView: View {
             header.padding(.top, 34).padding(.bottom, 18)
             kindPicker.padding(.bottom, 18)
             VStack(alignment: .leading, spacing: 14) {
-                field(model.kind == .bug ? "What happened?" : "Tell us more",
-                      hint: model.kind == .bug ? "What you did, what you expected, and what Melon did instead." : nil) {
+                field(model.kind == .bug ? L10n.t("What happened?") : L10n.t("Tell us more"),
+                      hint: model.kind == .bug ? L10n.t("What you did, what you expected, and what Melon did instead.") : nil) {
                     ZStack(alignment: .topLeading) {
                         if model.comment.isEmpty {
-                            Text(model.kind == .bug ? "Steps, what you saw…" : "Your idea or thoughts…")
+                            Text(model.kind == .bug ? L10n.t("Steps, what you saw…") : L10n.t("Your idea or thoughts…"))
                                 .font(.system(size: 13)).foregroundStyle(DialogTheme.label)
                                 .padding(.horizontal, 12).padding(.vertical, 10).allowsHitTesting(false)
                         }
@@ -152,8 +152,8 @@ private struct FeedbackView: View {
                     }
                     .frame(height: model.kind == .bug ? 116 : 190)
                 }
-                field("Email", hint: "Optional, so we can follow up.") {
-                    TextField("", text: $model.email, prompt: Text("you@example.com").foregroundColor(DialogTheme.label))
+                field(L10n.t("Email"), hint: L10n.t("Optional, so we can follow up.")) {
+                    TextField("", text: $model.email, prompt: Text(L10n.t("you@example.com")).foregroundColor(DialogTheme.label))
                         .textFieldStyle(.plain).font(.system(size: 13)).focused($focus, equals: .email)
                         .padding(.horizontal, 12).frame(height: 36)
                 }
@@ -177,7 +177,7 @@ private struct FeedbackView: View {
             .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text(headline).font(.system(size: 17, weight: .semibold))
-                Text("It goes straight to the people who make Melon.").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
+                Text(L10n.t("It goes straight to the people who make Melon.")).font(.system(size: 12)).foregroundStyle(DialogTheme.secondary)
             }
         }
     }
@@ -214,7 +214,7 @@ private struct FeedbackView: View {
                 .frame(width: 54, height: 34).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(DialogTheme.stroke))
                 .opacity(model.attachScreenshot ? 1 : 0.35)
-                attachmentText("Picture of the browser window", model.screenshot == nil ? "Not available" : "As it looked when you opened this")
+                attachmentText(L10n.t("Picture of the browser window"), model.screenshot == nil ? L10n.t("Not available") : L10n.t("As it looked when you opened this"))
                 Spacer(minLength: 8)
                 Toggle("", isOn: $model.attachScreenshot).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     .tint(DialogTheme.accent).disabled(model.screenshot == nil)
@@ -223,7 +223,7 @@ private struct FeedbackView: View {
             HStack(spacing: 12) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 15)).foregroundStyle(DialogTheme.secondary)
                     .frame(width: 54, height: 34)
-                attachmentText("Recent log and last crash report", "Web addresses, emails and your name are removed")
+                attachmentText(L10n.t("Recent log and last crash report"), L10n.t("Web addresses, emails and your name are removed"))
                 Spacer(minLength: 8)
                 Toggle("", isOn: $model.attachLog).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(DialogTheme.accent)
             }
@@ -248,9 +248,9 @@ private struct FeedbackView: View {
             }
             HStack(spacing: 10) {
                 Spacer()
-                Button("Cancel", action: close).buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
+                Button(L10n.t("Cancel"), action: close).buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
                 Button { model.send() } label: {
-                    Text(model.sending ? "Sending…" : model.error != nil ? "Try Again" : "Send").frame(minWidth: 64)
+                    Text(model.sending ? L10n.t("Sending…") : model.error != nil ? L10n.t("Try Again") : L10n.t("Send")).frame(minWidth: 64)
                 }
                 .buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                 .keyboardShortcut(.defaultAction).disabled(!model.canSend)
@@ -280,9 +280,9 @@ private struct FeedbackView: View {
                 Circle().fill(DialogTheme.accent.opacity(0.22)).frame(width: 60, height: 60)
                 Image(systemName: "checkmark").font(.system(size: 26, weight: .bold)).foregroundStyle(DialogTheme.accent)
             }
-            Text("Thanks, it's in.").font(.system(size: 19, weight: .semibold)).padding(.top, 4)
-            Text(model.kind == .bug ? "We'll look into it. If you left an email, we'll write back." :
-                    "We read every one. If you left an email, we'll write back.")
+            Text(L10n.t("Thanks, it's in.")).font(.system(size: 19, weight: .semibold)).padding(.top, 4)
+            Text(model.kind == .bug ? L10n.t("We'll look into it. If you left an email, we'll write back.") :
+                    L10n.t("We read every one. If you left an email, we'll write back."))
                 .font(.system(size: 12.5)).foregroundStyle(DialogTheme.secondary).multilineTextAlignment(.center)
             if !id.isEmpty {
                 Button {
@@ -299,10 +299,10 @@ private struct FeedbackView: View {
                     .overlay(Capsule().stroke(DialogTheme.stroke))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain).help("Copy the report's number").padding(.top, 2)
+                .buttonStyle(.plain).help(L10n.t("Copy the report's number")).padding(.top, 2)
             }
             Spacer()
-            Button("Done", action: close).buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+            Button(L10n.t("Done"), action: close).buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 40).padding(.bottom, 26)
@@ -319,9 +319,9 @@ private struct FeedbackView: View {
     }
     private var headline: String {
         switch model.kind {
-        case .bug: return "Report a Problem"
-        case .feature: return "Request a Feature"
-        case .feedback: return "Send Feedback"
+        case .bug: return L10n.t("Report a Problem")
+        case .feature: return L10n.t("Request a Feature")
+        case .feedback: return L10n.t("Send Feedback")
         }
     }
 }
@@ -360,8 +360,8 @@ private struct UploadBar: View {
     }
 
     private var stage: String {
-        guard let p = progress else { return "Putting the report together…" }
-        return p < 1 ? "Uploading…" : "Filing the report…"
+        guard let p = progress else { return L10n.t("Putting the report together…") }
+        return p < 1 ? L10n.t("Uploading…") : L10n.t("Filing the report…")
     }
 }
 

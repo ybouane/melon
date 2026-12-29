@@ -79,7 +79,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
     /// The page's context: its tab's Space and the theme (see MelonEngineProtocol.setPageContext). Read by the engine at
     /// each request, so a change applies from the page's next load.
     func setPageSpace(_ spaceId: String?) {
-        var o: [String: String] = ["theme": Prefs.shared.resolvedToolTheme]
+        var o: [String: String] = ["theme": Prefs.shared.resolvedToolTheme, "language": L10n.language]
         if let spaceId { o["spaceId"] = spaceId }
         let json = (try? JSONSerialization.data(withJSONObject: o)).flatMap { String(data: $0, encoding: .utf8) }
         engine.setPageContext?(json, forView: contentsView)
@@ -145,7 +145,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
 
     /// A friendly tab title for a chrome:// page until the page's own title arrives ("settings" → "Settings").
     private static func chromeTitle(for url: URL) -> String {
-        let host = url.host ?? "Settings"
+        let host = url.host ?? L10n.t("Settings")
         return host.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
@@ -236,7 +236,7 @@ final class EngineWebTab: NSObject, WebTabHosting {
         if let d = s["capturingScreen"] as? Bool { info.capturingScreen = d }
         if let d = s["tabShare"] as? [String: Any] {
             let share = (d["text"] as? String).map {
-                TabShare(text: $0, stop: d["stop"] as? String ?? "Stop sharing", shareHere: d["shareHere"] as? String ?? "")
+                TabShare(text: $0, stop: d["stop"] as? String ?? L10n.t("Stop sharing"), shareHere: d["shareHere"] as? String ?? "")
             }
             if share != info.tabShare { info.tabShare = share; showTabShare(share) }
         }
@@ -295,11 +295,11 @@ private struct RendererGoneView: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle").font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
-            Text(reason == "oom" ? "This page ran out of memory" : "This page stopped working")
+            Text(reason == "oom" ? L10n.t("This page ran out of memory") : L10n.t("This page stopped working"))
                 .font(.system(size: 15, weight: .semibold))
-            Text(reason == "oom" ? "It used more memory than it was allowed. Reload to try again." : "Reload to try again.")
+            Text(reason == "oom" ? L10n.t("It used more memory than it was allowed. Reload to try again.") : L10n.t("Reload to try again."))
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-            Button("Reload", action: reload).controlSize(.large).keyboardShortcut("r", modifiers: .command)
+            Button(L10n.t("Reload"), action: reload).controlSize(.large).keyboardShortcut("r", modifiers: .command)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))

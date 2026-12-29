@@ -28,19 +28,19 @@ final class WebAppsController: NSObject, NSMenuDelegate {
             DispatchQueue.main.async {
                 guard let host else { decide(false); return }
                 self?.card?.dismissCard()
-                let c = PromptCard(promptId: "webapp", symbol: "square.and.arrow.down.fill", title: "Install \(name)?",
+                let c = PromptCard(promptId: "webapp", symbol: "square.and.arrow.down.fill", title: t("Install {name}?", ["name": name]),
                                    lines: [URL(string: url)?.host ?? url,
-                                           "It will be added to Web Apps in this Space and open in its own tab."],
-                                   icon: png.flatMap { NSImage(data: $0) }, primary: "Install", secondary: "Cancel") { action, _ in
+                                           t("It will be added to Web Apps in this Space and open in its own tab.")],
+                                   icon: png.flatMap { NSImage(data: $0) }, primary: t("Install"), secondary: t("Cancel")) { action, _ in
                     decide(action == "accept")
                 }
                 host.showCard(c); self?.card = c
             }
         }, completion: { appId, error in
             DispatchQueue.main.async {
-                if appId != nil { A11y.announce("App installed") }
+                if appId != nil { A11y.announce(t("App installed")) }
                 else if let error, error != "cancelled" {
-                    let a = NSAlert(); a.messageText = "Couldn't install app"; a.informativeText = error; a.runModal()
+                    let a = NSAlert(); a.messageText = t("Couldn't install app"); a.informativeText = error; a.runModal()
                 }
             }
         })
@@ -53,16 +53,16 @@ final class WebAppsController: NSObject, NSMenuDelegate {
         let pid = profileId(m, spaceId: activeSpace?())
         let apps = engine.webApps?(forProfileId: pid) ?? []
         if apps.isEmpty {
-            let e = NSMenuItem(title: "No apps installed in this Space", action: nil, keyEquivalent: ""); e.isEnabled = false
+            let e = NSMenuItem(title: t("No apps installed in this Space"), action: nil, keyEquivalent: ""); e.isEnabled = false
             menu.addItem(e)
         }
         for app in apps {
             guard let name = app["name"] as? String, let appId = app["id"] as? String else { continue }
             let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             let sub = NSMenu(title: name)
-            let open = NSMenuItem(title: "Open", action: #selector(openApp(_:)), keyEquivalent: ""); open.target = self
+            let open = NSMenuItem(title: t("Open"), action: #selector(openApp(_:)), keyEquivalent: ""); open.target = self
             open.representedObject = app["startURL"]
-            let rm = NSMenuItem(title: "Uninstall", action: #selector(uninstallApp(_:)), keyEquivalent: ""); rm.target = self
+            let rm = NSMenuItem(title: t("Uninstall"), action: #selector(uninstallApp(_:)), keyEquivalent: ""); rm.target = self
             rm.representedObject = [appId, pid]
             sub.addItem(open); sub.addItem(rm); item.submenu = sub
             menu.addItem(item)

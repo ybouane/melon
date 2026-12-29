@@ -280,7 +280,7 @@ private struct DownloadToastCard: View {
         .onTapGesture(perform: onOpen)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Shows all downloads")
+        .accessibilityHint(L10n.t("Shows all downloads"))
     }
 }
 

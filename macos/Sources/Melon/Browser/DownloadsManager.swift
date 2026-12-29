@@ -100,14 +100,14 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
             }
             if !arrivedIds.contains(d.id), d.localURL != nil, d.state != .failed {
                 arrivedIds.insert(d.id)
-                A11y.announce("Download started: \(d.filename)")
+                A11y.announce(L10n.t("Download started: {filename}", ["filename": d.filename]))
                 lastArrivalId = d.id
                 arrivals &+= 1
                 lastArrival = Date()
             }
             guard let prev = before[d.id] else { continue }
-            if prev == .active, d.state == .done { A11y.announce("Download complete: \(d.filename)"); finished = true }
-            else if prev == .active, d.state == .failed { A11y.announce("Download failed: \(d.filename)", urgent: true) }
+            if prev == .active, d.state == .done { A11y.announce(L10n.t("Download complete: {filename}", ["filename": d.filename])); finished = true }
+            else if prev == .active, d.state == .failed { A11y.announce(L10n.t("Download failed: {filename}", ["filename": d.filename]), urgent: true) }
         }
         if finished, !hasActive { finishes &+= 1 }
     }
@@ -159,11 +159,11 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
             items[i].progress = max(0, progress)
             items[i].state = st
             items[i].localURL = url ?? items[i].localURL
-            items[i].error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
+            items[i].error = st == .failed ? (error.isEmpty ? L10n.t("Download failed") : error) : nil
         } else {
-            var item = DownloadItem(filename: name.isEmpty ? "Download" : name, progress: max(0, progress),
+            var item = DownloadItem(filename: name.isEmpty ? L10n.t("Download") : name, progress: max(0, progress),
                                     state: st, localURL: url, guid: guid)
-            item.error = st == .failed ? (error.isEmpty ? "Download failed" : error) : nil
+            item.error = st == .failed ? (error.isEmpty ? L10n.t("Download failed") : error) : nil
             items.insert(item, at: 0)
             engineItems[guid] = item.id
         }
@@ -304,7 +304,7 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         paused.receivedBytes = 1_073_741_824; paused.totalBytes = 5_905_580_032
         paused.url = URL(string: "https://releases.ubuntu.com/24.04/ubuntu-24.04-desktop-arm64.iso")
         var failed = DownloadItem(filename: "quarterly-report.xlsx", progress: 0.6, state: .failed, localURL: nil, guid: "test-failed")
-        failed.error = "Network error"; failed.url = URL(string: "https://example.com/quarterly-report.xlsx")
+        failed.error = L10n.t("Network error"); failed.url = URL(string: "https://example.com/quarterly-report.xlsx")
         items = [active, paused] + seeded + [failed]
     }
 

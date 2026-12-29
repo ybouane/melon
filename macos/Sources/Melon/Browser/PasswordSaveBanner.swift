@@ -27,26 +27,26 @@ final class PasswordSaveBanner: NSView {
         setAccessibilityIdentifier("melon.passwordSaveBanner")
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel((isUpdate ? "Update password" : "Save password") + (username.isEmpty ? " for " : " for \(username) on ") + host)
-        setAccessibilityHelp("Press Escape to dismiss")
-        promptSummary = (isUpdate ? "Update password?" : "Save password?") + " " + (username.isEmpty ? host : "\(username), \(host)")
+        setAccessibilityLabel((isUpdate ? t("Update password") : t("Save password")) + (username.isEmpty ? " for " : t(" for {username} on ", ["username": username])) + host)
+        setAccessibilityHelp(t("Press Escape to dismiss"))
+        promptSummary = (isUpdate ? t("Update password?") : t("Save password?")) + " " + (username.isEmpty ? host : "\(username), \(host)")
 
         let key = NSImageView(image: NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage())
         key.contentTintColor = GlassBackdrop.symbolTint
         key.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
 
-        let title = label(isUpdate ? "Update password?" : "Save password?", size: 13, weight: .semibold, color: .labelColor)
+        let title = label(isUpdate ? t("Update password?") : t("Save password?"), size: 13, weight: .semibold, color: .labelColor)
         let titleRow = NSStackView(views: [key, title]); titleRow.spacing = 8; titleRow.alignment = .centerY
 
         let sub = label(username.isEmpty ? host : "\(username) · \(host)", size: 12, weight: .regular,
                         color: .secondaryLabelColor)
         sub.lineBreakMode = .byTruncatingTail
 
-        let save = button(isUpdate ? "Update" : "Save", primary: true, action: #selector(save))
-        let notNowBtn = button("Not now", primary: false, action: #selector(notNow))
-        let never = button("Never", primary: false, action: #selector(never))
+        let save = button(isUpdate ? t("Update") : t("Save"), primary: true, action: #selector(save))
+        let notNowBtn = button(t("Not now"), primary: false, action: #selector(notNow))
+        let never = button(t("Never"), primary: false, action: #selector(never))
         let dismiss = button("✕", primary: false, action: #selector(notNow))
-        dismiss.setAccessibilityLabel("Dismiss"); dismiss.toolTip = "Dismiss"
+        dismiss.setAccessibilityLabel(t("Dismiss")); dismiss.toolTip = t("Dismiss")
         dismiss.isBordered = false; dismiss.contentTintColor = .secondaryLabelColor
         let actions = NSStackView(views: isUpdate ? [save, notNowBtn] : [save, notNowBtn, never]); actions.spacing = 8
 

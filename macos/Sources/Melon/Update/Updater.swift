@@ -151,12 +151,12 @@ final class Updater: ObservableObject {
     static var isAvailable: Bool { feedURL != nil && releaseKey != nil }
 
     static var disabledReason: String? {
-        if !isAvailable { return "Updates aren't available in this build." }
+        if !isAvailable { return L10n.t("Updates aren't available in this build.") }
         if Bundle.main.bundlePath.contains("/AppTranslocation/") {
-            return "Move Melon to your Applications folder to get updates."
+            return L10n.t("Move Melon to your Applications folder to get updates.")
         }
         guard MelonVersion(CloudConfig.appVersion) != nil else {
-            return "This build's version (\(CloudConfig.appVersion)) isn't a release version."
+            return L10n.t("This build's version ({appVersion}) isn't a release version.", ["appVersion": CloudConfig.appVersion])
         }
         return nil
     }
@@ -277,8 +277,8 @@ final class Updater: ObservableObject {
         var req = URLRequest(url: c.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue("Melon/\(currentVersion) (macOS)", forHTTPHeaderField: "User-Agent")
         let (data, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse else { throw UpdateError("Melon Cloud gave no answer.") }
-        guard http.statusCode == 200 else { throw UpdateError("The update check failed (HTTP \(http.statusCode)).") }
+        guard let http = resp as? HTTPURLResponse else { throw UpdateError(L10n.t("Melon Cloud gave no answer.")) }
+        guard http.statusCode == 200 else { throw UpdateError(L10n.t("The update check failed (HTTP {statusCode}).", ["statusCode": http.statusCode])) }
         struct Body: Decodable { var update: Release? }
         guard let r = try JSONDecoder().decode(Body.self, from: data).update else { return nil }
         guard let v = MelonVersion(r.version), let cur = MelonVersion(currentVersion), v > cur else { return nil }
@@ -288,18 +288,18 @@ final class Updater: ObservableObject {
     private func download(_ r: Release) async throws {
         guard let url = URL(string: r.url),
               url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "localhost"].contains(url.host ?? ""))
-        else { throw UpdateError("The update link isn't secure.") }
+        else { throw UpdateError(L10n.t("The update link isn't secure.")) }
         guard let key = Self.releaseKey,
               let sig = Data(base64URL: r.sig),
               key.isValidSignature(sig, for: Data("melon|\(r.version)|darwin|\(Self.arch)|\(r.sha256.lowercased())".utf8))
-        else { throw UpdateError("Melon \(r.version) isn't signed with Melon's release key, so it wasn't downloaded.") }
+        else { throw UpdateError(L10n.t("Melon {version} isn't signed with Melon's release key, so it wasn't downloaded.", ["version": r.version])) }
 
         // Unpack beside the running app: the final swap is then a rename on one volume, and a folder Melon can't write
         // to is found before anything is downloaded.
         let parent = Bundle.main.bundleURL.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: parent.path),
               FileManager.default.isWritableFile(atPath: Bundle.main.bundlePath) else {
-            throw UpdateError("Melon can't replace itself in \(parent.path). Move it to a folder you own, like Applications in your home folder.")
+            throw UpdateError(L10n.t("Melon can't replace itself in {path}. Move it to a folder you own, like Applications in your home folder.", ["path": parent.path]))
         }
 
         staged = nil
@@ -322,7 +322,7 @@ final class Updater: ObservableObject {
         // Background priority (CPU and disk): checking and unpacking a few hundred MB must never slow the Mac down.
         let app = try await Task.detached(priority: .background) { () throws -> URL in
             guard try Self.sha256(of: zip) == r.sha256.lowercased() else {
-                throw UpdateError("The download of Melon \(r.version) was damaged. It will be fetched again.")
+                throw UpdateError(L10n.t("The download of Melon {version} was damaged. It will be fetched again.", ["version": r.version]))
             }
             try? FileManager.default.removeItem(at: stage)
             try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
@@ -331,13 +331,13 @@ final class Updater: ObservableObject {
             ditto.arguments = ["-x", "-k", zip.path, stage.path]
             ditto.qualityOfService = .background
             try ditto.run(); ditto.waitUntilExit()
-            guard ditto.terminationStatus == 0 else { throw UpdateError("Melon \(r.version) couldn't be unpacked.") }
+            guard ditto.terminationStatus == 0 else { throw UpdateError(L10n.t("Melon {version} couldn't be unpacked.", ["version": r.version])) }
             guard let app = try FileManager.default.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil)
                 .first(where: { $0.pathExtension == "app" }),
                   let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
                   info["CFBundleIdentifier"] as? String == bundleID,
                   info["CFBundleShortVersionString"] as? String == r.version
-            else { throw UpdateError("The download isn't Melon \(r.version).") }
+            else { throw UpdateError(L10n.t("The download isn't Melon {version}.", ["version": r.version])) }
             try Self.checkSignature(app, requirement: selfReq)
             if let x = try? Process.run(URL(fileURLWithPath: "/usr/bin/xattr"), arguments: ["-dr", "com.apple.quarantine", app.path]) {
                 x.waitUntilExit()
@@ -382,16 +382,16 @@ final class Updater: ObservableObject {
     nonisolated static func checkSignature(_ app: URL, requirement: String?) throws {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else {
-            throw UpdateError("The update has no code signature.")
+            throw UpdateError(L10n.t("The update has no code signature."))
         }
         var req: SecRequirement?
         if let requirement, SecRequirementCreateWithString(requirement as CFString, [], &req) != errSecSuccess {
-            throw UpdateError("This Melon's code requirement couldn't be read, so the update wasn't checked.")
+            throw UpdateError(L10n.t("This Melon's code requirement couldn't be read, so the update wasn't checked."))
         }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
         let status = SecStaticCodeCheckValidity(code, flags, req)
         guard status == errSecSuccess else {
-            throw UpdateError("The update's code signature doesn't match this Melon (\(status)).")
+            throw UpdateError(L10n.t("The update's code signature doesn't match this Melon ({status}).", ["status": status]))
         }
     }
 
@@ -452,10 +452,10 @@ private final class Downloader: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { return finish(.failure(UpdateError("The update download failed (HTTP \(status))."))) }
+        guard status == 200 else { return finish(.failure(UpdateError(L10n.t("The update download failed (HTTP {status}).", ["status": status])))) }
         let size = (try? location.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? -1
         guard expectedSize <= 0 || size == expectedSize else {
-            return finish(.failure(UpdateError("The update download was incomplete.")))
+            return finish(.failure(UpdateError(L10n.t("The update download was incomplete."))))
         }
         let keep = FileManager.default.temporaryDirectory.appendingPathComponent("melon-update-\(UUID().uuidString).zip")
         do {

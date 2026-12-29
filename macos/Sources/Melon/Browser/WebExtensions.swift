@@ -46,13 +46,13 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
                     guard let self else { return }
                     let id = note.userInfo?["id"] as? String
                     if let id { self.installing.remove(id) }
-                    let msg = (note.userInfo?["message"] as? String) ?? "The extension couldn't be installed."
+                    let msg = (note.userInfo?["message"] as? String) ?? L10n.t("The extension couldn't be installed.")
                     self.lastInstallError = msg
                     let a = NSAlert()
-                    a.messageText = "Couldn't install extension"
+                    a.messageText = L10n.t("Couldn't install extension")
                     a.informativeText = msg
                     a.alertStyle = .warning
-                    a.addButton(withTitle: "OK")
+                    a.addButton(withTitle: L10n.t("OK"))
                     a.runModal()
                 }
             }
@@ -267,7 +267,7 @@ final class WebExtensionsManager: NSObject, ObservableObject, WKWebExtensionCont
         }
         items = contexts.map { (path, ctx) in
             ExtItem(id: path,
-                    name: ctx.webExtension.displayName ?? "Extension",
+                    name: ctx.webExtension.displayName ?? L10n.t("Extension"),
                     version: ctx.webExtension.displayVersion ?? "",
                     enabled: ctx.isLoaded,
                     icon: ctx.webExtension.icon(for: CGSize(width: 32, height: 32)),
@@ -390,23 +390,23 @@ final class ExtensionPrompts {
     }
 
     private func confirm(_ info: [String: Any]) -> Bool {
-        let name = (info["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "this extension"
+        let name = (info["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? L10n.t("this extension")
         let removing = info["kind"] as? String == "remove"
         let widening = info["kind"] as? String == "permissions"
         let a = NSAlert()
         if removing {
-            a.messageText = "Remove “\(name)”?"
-            a.informativeText = "The extension and its data are removed from this profile."
+            a.messageText = L10n.t("Remove “{name}”?", ["name": name])
+            a.informativeText = L10n.t("The extension and its data are removed from this profile.")
         } else {
             let warnings = info["warnings"] as? [String] ?? []
-            a.messageText = widening ? "“\(name)” was updated and needs new permissions" : "Add “\(name)” to Melon?"
+            a.messageText = widening ? L10n.t("“{name}” was updated and needs new permissions", ["name": name]) : L10n.t("Add “{name}” to Melon?", ["name": name])
             a.informativeText = warnings.isEmpty
-                ? "It doesn't ask for any special permissions."
-                : "It can:\n\n• " + warnings.joined(separator: "\n• ")
+                ? L10n.t("It doesn't ask for any special permissions.")
+                : L10n.t("It can:\n\n• ") + warnings.joined(separator: "\n• ")
             if let png = info["icon"] as? Data, let icon = NSImage(data: png) { a.icon = icon }
         }
-        a.addButton(withTitle: removing ? "Remove" : widening ? "Allow and turn on" : "Add extension").keyEquivalent = ""   // Return must not accept
-        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: removing ? L10n.t("Remove") : widening ? L10n.t("Allow and turn on") : L10n.t("Add extension")).keyEquivalent = ""   // Return must not accept
+        a.addButton(withTitle: L10n.t("Cancel"))
         return a.runModal() == .alertFirstButtonReturn
     }
 }

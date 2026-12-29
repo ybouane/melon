@@ -132,19 +132,19 @@ extension ProfileImport {
         var p = ImportPayload(requested: kinds)
         let places = profileDir.appendingPathComponent("places.sqlite")
         if kinds.contains(.bookmarks) {
-            progress("Reading Firefox bookmarks…")
-            do { p.bookmarks = try withSnapshot(of: places, what: "Firefox bookmarks") { try parseFirefoxBookmarks(db: $0) } }
+            progress(L10n.t("Reading Firefox bookmarks…"))
+            do { p.bookmarks = try withSnapshot(of: places, what: L10n.t("Firefox bookmarks")) { try parseFirefoxBookmarks(db: $0) } }
             catch let e as ImportError { p.errors[.bookmarks] = e }
             catch { p.errors[.bookmarks] = .unreadable(error.localizedDescription) }
         }
         if kinds.contains(.history) {
-            progress("Reading Firefox history…")
-            do { p.history = try withSnapshot(of: places, what: "Firefox history") { try parseFirefoxHistory(db: $0) } }
+            progress(L10n.t("Reading Firefox history…"))
+            do { p.history = try withSnapshot(of: places, what: L10n.t("Firefox history")) { try parseFirefoxHistory(db: $0) } }
             catch let e as ImportError { p.errors[.history] = e }
             catch { p.errors[.history] = .unreadable(error.localizedDescription) }
         }
         if kinds.contains(.passwords) {
-            p.errors[.passwords] = .unreadable("Firefox encrypts passwords with its own key store. Export them from Firefox (Passwords ▸ Export) instead.")
+            p.errors[.passwords] = .unreadable(L10n.t("Firefox encrypts passwords with its own key store. Export them from Firefox (Passwords ▸ Export) instead."))
         }
         return p
     }
@@ -171,7 +171,7 @@ extension ProfileImport {
             while let c = cur, let n = nodes[c] {
                 if let root = roots[n.guid] { return [root] + parts.reversed() }
                 if n.guid == "root________" { return nil }
-                parts.append(n.title.isEmpty ? "Folder" : n.title)
+                parts.append(n.title.isEmpty ? L10n.t("Folder") : n.title)
                 cur = n.parent
             }
             return nil
@@ -258,7 +258,7 @@ extension ProfileImport {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let containers = (json["sidebar"] as? [String: Any])?["containers"] as? [Any],
               let main = containers.compactMap({ $0 as? [String: Any] }).first(where: { $0["spaces"] != nil }) else {
-            throw ImportError.unreadable("Arc's sidebar file has an unexpected format.")
+            throw ImportError.unreadable(L10n.t("Arc's sidebar file has an unexpected format."))
         }
         var items: [String: [String: Any]] = [:]
         for case let it as [String: Any] in (main["items"] as? [Any]) ?? [] {
@@ -280,7 +280,7 @@ extension ProfileImport {
             guard let id = it["id"] as? String else { return [] }
             let inner = children(id).flatMap(convert)
             if (it["data"] as? [String: Any])?["list"] != nil {
-                return [.folder(.init(id: id, name: nonEmpty(it["title"]) ?? "Folder", items: inner))]
+                return [.folder(.init(id: id, name: nonEmpty(it["title"]) ?? L10n.t("Folder"), items: inner))]
             }
             return inner
         }
@@ -292,7 +292,7 @@ extension ProfileImport {
         var out = ArcSidebar()
         for case let s as [String: Any] in (main["spaces"] as? [Any]) ?? [] {
             guard let id = s["id"] as? String else { continue }
-            var space = ArcSidebar.Space(id: id, title: nonEmpty(s["title"]) ?? "Space")
+            var space = ArcSidebar.Space(id: id, title: nonEmpty(s["title"]) ?? L10n.t("Space"))
             space.profile = profileKey(s["profile"])
             let info = s["customInfo"] as? [String: Any]
             let icon = info?["iconType"] as? [String: Any]

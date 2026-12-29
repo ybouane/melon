@@ -191,8 +191,8 @@ final class WebAutoFill: NSObject {
             Task { @MainActor in
                 guard let self else { return }
                 guard let me = Self.meCard(store) else {
-                    self.notice("No contact card to fill with",
-                                "Choose your card in Contacts (Card ▸ Make This My Card), then try again.")
+                    self.notice(L10n.t("No contact card to fill with"),
+                                L10n.t("Choose your card in Contacts (Card ▸ Make This My Card), then try again."))
                     return
                 }
                 self.fill(host, kind: .contact, values: Self.contactValues(me), doc: doc)
@@ -209,8 +209,8 @@ final class WebAutoFill: NSObject {
     }
 
     private func contactsDenied() {
-        notice("Melon can't read your contact card",
-               "Allow Melon in System Settings ▸ Privacy & Security ▸ Contacts to fill forms with your details.")
+        notice(L10n.t("Melon can't read your contact card"),
+               L10n.t("Allow Melon in System Settings ▸ Privacy & Security ▸ Contacts to fill forms with your details."))
     }
 
     private static func meCard(_ store: CNContactStore) -> CNContact? {
@@ -482,18 +482,18 @@ private final class AutoFillPicker: NSViewController, NSTextFieldDelegate {
         let hint: String
         switch kind {
         case .password:
-            title = "Fill a Password"
-            hint = "Pick a saved password from macOS."
-            fields = [("username", field("Email or username", .username)), ("current-password", field("Password", .password, secure: true))]
+            title = L10n.t("Fill a Password")
+            hint = L10n.t("Pick a saved password from macOS.")
+            fields = [("username", field(L10n.t("Email or username"), .username)), ("current-password", field(L10n.t("Password"), .password, secure: true))]
         case .code:
-            title = automatic ? "Fill the Verification Code?" : "Fill a Verification Code"
-            hint = "Codes from Messages, Mail and Passwords appear as you click the field."
-            fields = [("one-time-code", field("Verification code", .oneTimeCode))]
+            title = automatic ? L10n.t("Fill the Verification Code?") : L10n.t("Fill a Verification Code")
+            hint = L10n.t("Codes from Messages, Mail and Passwords appear as you click the field.")
+            fields = [("one-time-code", field(L10n.t("Verification code"), .oneTimeCode))]
         case .card:
-            title = "Fill a Credit Card"
-            hint = "Pick a saved card from macOS, or type it."
-            fields = [("cc-number", field("Card number", Self.card(\.number))), ("cc-name", field("Name on card", Self.card(\.name))),
-                      ("cc-exp", field("Expiry (MM/YY)", Self.card(\.expiration))), ("cc-csc", field("Security code", Self.card(\.code)))]
+            title = L10n.t("Fill a Credit Card")
+            hint = L10n.t("Pick a saved card from macOS, or type it.")
+            fields = [("cc-number", field(L10n.t("Card number"), Self.card(\.number))), ("cc-name", field(L10n.t("Name on card"), Self.card(\.name))),
+                      ("cc-exp", field(L10n.t("Expiry (MM/YY)"), Self.card(\.expiration))), ("cc-csc", field(L10n.t("Security code"), Self.card(\.code)))]
         case .contact:
             title = ""; hint = ""
         }
@@ -502,9 +502,9 @@ private final class AutoFillPicker: NSViewController, NSTextFieldDelegate {
         let sub = NSTextField(wrappingLabelWithString: hint)
         sub.font = .systemFont(ofSize: 11)
         sub.textColor = .secondaryLabelColor
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelPressed))
+        let cancel = NSButton(title: L10n.t("Cancel"), target: self, action: #selector(cancelPressed))
         cancel.keyEquivalent = "\u{1b}"
-        let fill = NSButton(title: "Fill", target: self, action: #selector(fillPressed))
+        let fill = NSButton(title: L10n.t("Fill"), target: self, action: #selector(fillPressed))
         fill.keyEquivalent = "\r"
         fill.bezelColor = .controlAccentColor
         let buttons = NSStackView(views: [NSView(), cancel, fill])

@@ -69,12 +69,12 @@ struct SplitTabStylePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Split tabs")
+            Text(t("Split tabs"))
             HStack(spacing: 10) {
                 ForEach(SplitTabStyle.allCases) { s in
                     SplitTabStyleCard(style: s, hex: hex, background: background, selected: style == s)
                         .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { style = s } }
-                        .a11yButton("\(s.title) split tabs", value: style == s ? "Selected" : nil, hint: s.summary,
+                        .a11yButton(t("{title} split tabs", ["title": s.title]), value: style == s ? t("Selected") : nil, hint: s.summary,
                                     selected: style == s, activate: { style = s })
                         .a11yKeyboard(cornerRadius: 10, activate: { style = s })
                 }
@@ -112,7 +112,7 @@ private struct SplitTabStyleCard: View {
             HStack(spacing: 4) {
                 Text(style.title).font(.system(size: 12, weight: selected ? .semibold : .regular))
                 if style == .hybrid {
-                    Text("Default").font(.system(size: 9.5, weight: .medium)).foregroundStyle(.secondary)
+                    Text(t("Default")).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.secondary)
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(Capsule().fill(Color.primary.opacity(0.07)))
                 }

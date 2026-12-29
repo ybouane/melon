@@ -69,7 +69,7 @@ enum BookmarksMigration {
         }
         let root = ProfileImport.stableUUID("bm-folder", "melon|\(sid)")
         browser.performBatch {
-            browser.upsertSyncedFolder(id: root, name: "Bookmarks", spaceId: sid, collapsed: true)
+            browser.upsertSyncedFolder(id: root, name: t("Bookmarks"), spaceId: sid, collapsed: true)
             var made: [[String]: UUID] = [[]: root]
             @MainActor func folder(_ path: [String]) -> UUID {
                 if let f = made[path] { return f }

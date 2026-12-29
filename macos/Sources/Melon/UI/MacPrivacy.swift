@@ -39,33 +39,33 @@ enum MacPermission: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .fullDisk: return "Full Disk Access"
-        case .desktop: return "Desktop"
-        case .documents: return "Documents"
-        case .downloads: return "Downloads"
+        case .fullDisk: return t("Full Disk Access")
+        case .desktop: return t("Desktop")
+        case .documents: return t("Documents")
+        case .downloads: return t("Downloads")
         case .iCloudDrive: return "iCloud Drive"
-        case .removableVolumes: return "External drives"
-        case .networkVolumes: return "Network drives"
-        case .automation: return "Control other apps"
-        case .localNetwork: return "Local network"
-        case .screenRecording: return "Screen recording"
-        case .accessibility: return "Accessibility"
+        case .removableVolumes: return t("External drives")
+        case .networkVolumes: return t("Network drives")
+        case .automation: return t("Control other apps")
+        case .localNetwork: return t("Local network")
+        case .screenRecording: return t("Screen recording")
+        case .accessibility: return t("Accessibility")
         }
     }
 
     var detail: String {
         switch self {
-        case .fullDisk: return "Every folder on this Mac, with no prompt: Desktop, Documents, Downloads, iCloud Drive, drives, and other apps' data such as Mail or Safari."
-        case .desktop: return "Files on the Desktop."
-        case .documents: return "The Documents folder."
-        case .downloads: return "The Downloads folder."
-        case .iCloudDrive: return "Files in iCloud Drive."
-        case .removableVolumes: return "USB and Thunderbolt drives, SD cards and disk images."
-        case .networkVolumes: return "Shared folders mounted from other computers."
-        case .automation: return "Scripts and agents that use AppleScript (osascript) to drive System Events. Other apps are asked for one by one."
-        case .localNetwork: return "Commands that reach other devices on your network, such as a dev server or a printer."
-        case .screenRecording: return "Agents and commands that take screenshots (screencapture). Takes effect when Melon restarts."
-        case .accessibility: return "Tools that click and type for you (UI automation)."
+        case .fullDisk: return t("Every folder on this Mac, with no prompt: Desktop, Documents, Downloads, iCloud Drive, drives, and other apps' data such as Mail or Safari.")
+        case .desktop: return t("Files on the Desktop.")
+        case .documents: return t("The Documents folder.")
+        case .downloads: return t("The Downloads folder.")
+        case .iCloudDrive: return t("Files in iCloud Drive.")
+        case .removableVolumes: return t("USB and Thunderbolt drives, SD cards and disk images.")
+        case .networkVolumes: return t("Shared folders mounted from other computers.")
+        case .automation: return t("Scripts and agents that use AppleScript (osascript) to drive System Events. Other apps are asked for one by one.")
+        case .localNetwork: return t("Commands that reach other devices on your network, such as a dev server or a printer.")
+        case .screenRecording: return t("Agents and commands that take screenshots (screencapture). Takes effect when Melon restarts.")
+        case .accessibility: return t("Tools that click and type for you (UI automation).")
         }
     }
 
@@ -136,11 +136,11 @@ enum MacPermissionStatus: Equatable {
 
     var label: String {
         switch self {
-        case .granted: return "Allowed"
-        case .coveredByFullDisk: return "Allowed by Full Disk Access"
-        case .notYet: return "Not asked yet"
-        case .asked: return "Asked"
-        case .denied: return "Not allowed"
+        case .granted: return t("Allowed")
+        case .coveredByFullDisk: return t("Allowed by Full Disk Access")
+        case .notYet: return t("Not asked yet")
+        case .asked: return t("Asked")
+        case .denied: return t("Not allowed")
         case .notApplicable(let why): return why
         }
     }
@@ -243,16 +243,16 @@ struct MacPrivacyEvaluator {
         case .desktop, .documents, .downloads, .iCloudDrive, .removableVolumes, .networkVolumes:
             guard let path = folderPath(p) else {
                 switch p {
-                case .removableVolumes: return .notApplicable("No drive connected")
-                case .networkVolumes: return .notApplicable("No network drive mounted")
-                default: return .notApplicable("Not on this Mac")
+                case .removableVolumes: return .notApplicable(t("No drive connected"))
+                case .networkVolumes: return .notApplicable(t("No network drive mounted"))
+                default: return .notApplicable(t("Not on this Mac"))
                 }
             }
             // Only the entry itself, in an unguarded parent (iCloud Drive's folder sits inside a guarded one).
             let entry = p == .iCloudDrive ? "\(probe.home)/Library/Mobile Documents" : path
             let mounted = p == .removableVolumes || p == .networkVolumes   // listed by the system: there
             guard mounted || probe.exists(entry) else {
-                return .notApplicable(p == .iCloudDrive ? "iCloud Drive is off" : "Not on this Mac")
+                return .notApplicable(p == .iCloudDrive ? t("iCloud Drive is off") : t("Not on this Mac"))
             }
             if (fullDisk ?? fullDiskAccess()) == .granted { return .coveredByFullDisk }
             // Never asked: reading it would BE the prompt. Ask with "Grant".
@@ -261,7 +261,7 @@ struct MacPrivacyEvaluator {
             case .readable: return .granted
             case .refused: return .denied
             case .missing:
-                return p == .iCloudDrive ? .notApplicable("iCloud Drive is off") : .notApplicable("Not on this Mac")
+                return p == .iCloudDrive ? .notApplicable(t("iCloud Drive is off")) : .notApplicable(t("Not on this Mac"))
             }
         case .automation:
             switch probe.automation(Self.systemEvents, ask: false) {
@@ -564,10 +564,10 @@ enum RemoteAccessPrep {
 
         var subtitle: String {
             switch self {
-            case .accountAccess: return "This Space's terminals, agents and files can now be used from your other devices."
-            case .deviceApproved: return "That device can now use this Mac's terminals, agents and files."
-            case .accountDevice: return "Your new device can use the Spaces this Mac shares with your account."
-            case .reachable: return "Your devices can now reach this Mac from anywhere."
+            case .accountAccess: return t("This Space's terminals, agents and files can now be used from your other devices.")
+            case .deviceApproved: return t("That device can now use this Mac's terminals, agents and files.")
+            case .accountDevice: return t("Your new device can use the Spaces this Mac shares with your account.")
+            case .reachable: return t("Your devices can now reach this Mac from anywhere.")
             }
         }
     }
@@ -629,7 +629,7 @@ enum RemoteAccessPrep {
     static func refused(_ obj: [String: Any], model: MacPrivacyModel? = nil) {
         let model = model ?? .shared
         guard let location = obj["location"] as? String, let label = obj["label"] as? String else { return }
-        let device = (obj["device"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "A device"
+        let device = (obj["device"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? t("A device")
         let service = (obj["app"] as? String) == "service"
         model.noteRefusal(location: location, label: label, device: device, path: obj["path"] as? String, service: service)
         let n = refusalNotice(label: label, device: device, fullDisk: location == "fullDisk", service: service)
@@ -638,11 +638,11 @@ enum RemoteAccessPrep {
 
     /// The notification's words (unit-tested).
     static func refusalNotice(label: String, device: String, fullDisk: Bool, service: Bool) -> (title: String, body: String) {
-        let who = service ? "Melon Server (the background service)" : "Melon"
-        let title = "\(device) couldn't open \(label)"
+        let who = service ? t("Melon Server (the background service)") : "Melon"
+        let title = t("{device} couldn't open {label}", ["device": device, "label": label])
         let body = fullDisk
-            ? "macOS lets \(who) open it only with Full Disk Access. Turn it on in Melon ▸ Settings ▸ Remote Access."
-            : "macOS wants your OK for \(who) to open it. Allow it here, or in Melon ▸ Settings ▸ Remote Access, so your devices aren't stuck waiting."
+            ? t("macOS lets {who} open it only with Full Disk Access. Turn it on in Melon ▸ Settings ▸ Remote Access.", ["who": who])
+            : t("macOS wants your OK for {who} to open it. Allow it here, or in Melon ▸ Settings ▸ Remote Access, so your devices aren't stuck waiting.", ["who": who])
         return (title, body)
     }
 }
@@ -655,11 +655,11 @@ private struct RemoteAccessPrepCard: View {
     let close: () -> Void
 
     var body: some View {
-        ApprovalCard(icon: "lock.shield", title: "Prepare this Mac for remote access",
-                     subtitle: reason.subtitle, approveTitle: "Review…",
+        ApprovalCard(icon: "lock.shield", title: t("Prepare this Mac for remote access"),
+                     subtitle: reason.subtitle, approveTitle: t("Review…"),
                      approve: { review() }, decline: { notNow() }, close: close,
-                     declineTitle: "Not now", declineDestructive: false) {
-            Text("Grant access now so other devices aren't stuck waiting on this Mac's permission prompts — macOS asks here, the first time a device opens Downloads, Documents or a drive.")
+                     declineTitle: t("Not now"), declineDestructive: false) {
+            Text(t("Grant access now so other devices aren't stuck waiting on this Mac's permission prompts — macOS asks here, the first time a device opens Downloads, Documents or a drive."))
                 .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -43,11 +43,11 @@ enum PageCloser {
             if NSApp.modalWindow != nil { watch(page, answered: answered, close: close); return }
             let a = NSAlert()
             a.alertStyle = .warning
-            a.messageText = "“\(page.title)” isn’t responding"
-            a.informativeText = "Melon is waiting for this page before it can close. You can close it anyway; changes on the page may be lost."
-            a.addButton(withTitle: "Close Anyway")
-            a.addButton(withTitle: "Wait")
-            a.addButton(withTitle: "Cancel")
+            a.messageText = t("“{title}” isn’t responding", ["title": page.title])
+            a.informativeText = t("Melon is waiting for this page before it can close. You can close it anyway; changes on the page may be lost.")
+            a.addButton(withTitle: t("Close Anyway"))
+            a.addButton(withTitle: t("Wait"))
+            a.addButton(withTitle: t("Cancel"))
             switch a.runModal() {
             case .alertFirstButtonReturn: close(true)
             case .alertSecondButtonReturn: watch(page, answered: answered, close: close)
@@ -74,10 +74,10 @@ final class HungPageController {
         let title = (window.windowController as? MainWindowController)?.browser.loadedPages.first { $0.view === view }?.title
         let a = NSAlert()
         a.alertStyle = .warning
-        a.messageText = title.map { "“\($0)” isn’t responding" } ?? "This page isn’t responding"
-        a.informativeText = "You can wait for it, or exit the page. Exiting loses anything unsaved on it."
-        a.addButton(withTitle: "Exit Page")
-        a.addButton(withTitle: "Wait")
+        a.messageText = title.map { t("“{value}” isn’t responding", ["value": $0]) } ?? t("This page isn’t responding")
+        a.informativeText = t("You can wait for it, or exit the page. Exiting loses anything unsaved on it.")
+        a.addButton(withTitle: t("Exit Page"))
+        a.addButton(withTitle: t("Wait"))
         alerts[key] = a
         A11y.announce(a.messageText)
         a.beginSheetModal(for: window) { [weak self, weak view] r in

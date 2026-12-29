@@ -64,10 +64,10 @@ final class ICloudPasswordsGuard {
         }
         asking = true
         let a = NSAlert()
-        a.messageText = "Turn Off iCloud Passwords?"
-        a.informativeText = "iCloud Passwords can't connect to Melon: Apple only lets it work in browsers it has approved. While it's on, it stops Return from submitting sign-in forms and turns off Melon's own password saving.\n\nYou can turn it back on in Extensions."
-        a.addButton(withTitle: "Turn Off")
-        a.addButton(withTitle: "Keep It On")
+        a.messageText = t("Turn Off iCloud Passwords?")
+        a.informativeText = t("iCloud Passwords can't connect to Melon: Apple only lets it work in browsers it has approved. While it's on, it stops Return from submitting sign-in forms and turns off Melon's own password saving.\n\nYou can turn it back on in Extensions.")
+        a.addButton(withTitle: t("Turn Off"))
+        a.addButton(withTitle: t("Keep It On"))
         a.beginSheetModal(for: window) { response in
             Task { @MainActor in
                 self.asking = false

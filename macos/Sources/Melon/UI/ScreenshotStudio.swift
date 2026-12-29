@@ -19,7 +19,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
     func present(shotId: String, kind: String = "viewport", radius: Int = 0, spaceId: String?, over parent: NSWindow) {
         var params = ["shot": shotId, "kind": kind]
         if radius > 0 { params["radius"] = String(radius) }
-        present(tool: "screenshot", params: params, title: "Screenshot", spaceId: spaceId, over: parent)
+        present(tool: "screenshot", params: params, title: t("Screenshot"), spaceId: spaceId, over: parent)
     }
     /// Present the video studio for a stashed recording `clipId`. `fps` is the recording's frame rate. A Glass window
     /// recorded with transparency passes `alphaStacked` (each frame W×2H: the color, premultiplied, on top and the
@@ -38,7 +38,7 @@ final class ScreenshotStudio: NSObject, NSWindowDelegate {
             if let camPlace { params["camAt"] = camPlace }
             if let camCutoutId { params["camCutout"] = camCutoutId }
         }
-        present(tool: "videostudio", params: params, title: "Recording", spaceId: spaceId, over: parent)
+        present(tool: "videostudio", params: params, title: t("Recording"), spaceId: spaceId, over: parent)
     }
 
     /// Generic: host a studio tool (`?tool=…`) in the modal over `parent`.

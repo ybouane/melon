@@ -86,7 +86,7 @@ private struct FindBarView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-            TextField("Find on page", text: $text)
+            TextField(L10n.t("Find on page"), text: $text)
                 .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
                 .focused($focused)
                 .onChange(of: text) { onChange($0) }
@@ -111,7 +111,7 @@ private struct FindBarView: View {
                 .foregroundStyle(Theme.textMuted).frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-        .accessibilityLabel(icon == "chevron.up" ? "Previous match"
-                            : icon == "chevron.down" ? "Next match" : icon == "xmark" ? "Close find bar" : icon)
+        .accessibilityLabel(icon == "chevron.up" ? L10n.t("Previous match")
+                            : icon == "chevron.down" ? L10n.t("Next match") : icon == "xmark" ? L10n.t("Close find bar") : icon)
     }
 }

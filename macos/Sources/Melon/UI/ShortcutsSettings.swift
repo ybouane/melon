@@ -14,17 +14,17 @@ struct ShortcutsPane: View {
             HStack(spacing: 10) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
-                    TextField("Search by name or keys (⌘N, cmd shift t)", text: $query)
+                    TextField(L10n.t("Search by name or keys (⌘N, cmd shift t)"), text: $query)
                         .textFieldStyle(.plain).font(.system(size: 12.5)).foregroundStyle(DialogTheme.text)
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(DialogTheme.label) }
-                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                            .buttonStyle(.plain).accessibilityLabel(L10n.t("Clear search"))
                     }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 7)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.black.opacity(0.25)))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(DialogTheme.stroke))
-                Button("Reset All") { shortcuts.resetAll() }.buttonStyle(SoftButton(prominent: false))
+                Button(L10n.t("Reset All")) { shortcuts.resetAll() }.buttonStyle(SoftButton(prominent: false))
             }
             ForEach(sections, id: \.title) { section in
                 DialogSection(title: section.title, footer: section.footer) {
@@ -34,7 +34,7 @@ struct ShortcutsPane: View {
                 }
             }
             if sections.isEmpty {
-                Text("No shortcut matches “\(query)”.").font(.system(size: 12)).foregroundStyle(DialogTheme.label)
+                Text(L10n.t("No shortcut matches “{query}”.", ["query": query])).font(.system(size: 12)).foregroundStyle(DialogTheme.label)
             }
         }
         .onDisappear { recorder.stop() }
@@ -46,7 +46,7 @@ struct ShortcutsPane: View {
         let matching = shortcuts.commands.filter(matches)
         var out: [Section] = []
         let custom = matching.filter { shortcuts.isCustomized($0.id) }
-        if !custom.isEmpty { out.append(Section(title: "Customized", footer: nil, commands: custom)) }
+        if !custom.isEmpty { out.append(Section(title: L10n.t("Customized"), footer: nil, commands: custom)) }
         var groups: [String] = []
         for c in matching where !groups.contains(c.group) { groups.append(c.group) }
         for g in groups {
@@ -55,7 +55,7 @@ struct ShortcutsPane: View {
         }
         if let last = out.indices.last {
             out[last] = Section(title: out[last].title,
-                                footer: "When a page uses the same keys: Prefer Melon always runs Melon's shortcut, Prefer Websites lets the page have the keys (Melon's runs only if the page ignores them), and Use Both gives the page one press and Melon a quick second press. Copy, paste, undo and select all always go to what you're typing in.",
+                                footer: L10n.t("When a page uses the same keys: Prefer Melon always runs Melon's shortcut, Prefer Websites lets the page have the keys (Melon's runs only if the page ignores them), and Use Both gives the page one press and Melon a quick second press. Copy, paste, undo and select all always go to what you're typing in."),
                                 commands: out[last].commands)
         }
         return out
@@ -96,8 +96,8 @@ struct ShortcutsPane: View {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color(hex: 0xFF6B6B))
                 }
                 .buttonStyle(.plain)
-                .help("Also used by “\(other.title)”. Click to see both.")
-                .accessibilityLabel("Conflicts with \(other.title)")
+                .help(L10n.t("Also used by “{title}”. Click to see both.", ["title": other.title]))
+                .accessibilityLabel(L10n.t("Conflicts with {title}", ["title": other.title]))
             }
             recordButton(c, combo)
             DialogMenu(title: shortcuts.priority(for: c.id).title) {
@@ -111,15 +111,15 @@ struct ShortcutsPane: View {
             .frame(width: 150, alignment: .trailing)
             .disabled(combo == nil)
             .opacity(combo == nil ? 0.4 : 1)
-            .accessibilityLabel("When a website uses these keys")
+            .accessibilityLabel(L10n.t("When a website uses these keys"))
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("Reset Shortcut to Default") { shortcuts.reset(c.id) }.disabled(!shortcuts.isCustomized(c.id))
-            Button("Remove Shortcut") { shortcuts.remove(c.id) }.disabled(combo == nil)
+            Button(L10n.t("Reset Shortcut to Default")) { shortcuts.reset(c.id) }.disabled(!shortcuts.isCustomized(c.id))
+            Button(L10n.t("Remove Shortcut")) { shortcuts.remove(c.id) }.disabled(combo == nil)
             if !conflicts.isEmpty {
-                Button("Remove Conflicting Shortcut") { for o in conflicts { shortcuts.remove(o.id) } }
+                Button(L10n.t("Remove Conflicting Shortcut")) { for o in conflicts { shortcuts.remove(o.id) } }
             }
         }
     }
@@ -129,7 +129,7 @@ struct ShortcutsPane: View {
         return Button {
             if recording { recorder.stop() } else { recorder.start(c.id) }
         } label: {
-            Text(recording ? "Type shortcut…" : (combo?.display ?? "– – –"))
+            Text(recording ? L10n.t("Type shortcut…") : (combo?.display ?? "– – –"))
                 .font(.system(size: 12, weight: .medium, design: recording ? .default : .rounded))
                 .foregroundStyle(recording ? Color.black.opacity(0.85) : (combo == nil ? DialogTheme.label : DialogTheme.text))
                 .frame(minWidth: 96).padding(.horizontal, 8).padding(.vertical, 5)
@@ -137,9 +137,9 @@ struct ShortcutsPane: View {
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(DialogTheme.stroke))
         }
         .buttonStyle(.plain)
-        .help(recording ? "Press the new keys. Esc cancels, Delete removes the shortcut." : "Click to record a new shortcut")
-        .accessibilityLabel("\(c.title) shortcut: \(combo?.display ?? "none")")
-        .accessibilityHint("Activate, then press the new keys")
+        .help(recording ? L10n.t("Press the new keys. Esc cancels, Delete removes the shortcut.") : L10n.t("Click to record a new shortcut"))
+        .accessibilityLabel(L10n.t("{title} shortcut: {display}", ["title": c.title, "display": combo?.display ?? L10n.t("none")]))
+        .accessibilityHint(L10n.t("Activate, then press the new keys"))
     }
 }
 
@@ -163,7 +163,7 @@ final class ShortcutRecorder: ObservableObject {
             }
             guard let combo = KeyCombo(event: e), combo.isAssignable else { NSSound.beep(); return nil }
             Shortcuts.shared.setCombo(combo, for: id)
-            A11y.announce("Shortcut set to \(combo.display)")
+            A11y.announce(L10n.t("Shortcut set to {display}", ["display": combo.display]))
             self.stop()
             return nil
         }

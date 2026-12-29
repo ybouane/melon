@@ -26,21 +26,21 @@ struct ArchivePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Archive").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(L10n.t("Archive")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 if !shown.isEmpty {
-                    Button("Clear") { store.clear(spaceId: spaceId) }
+                    Button(L10n.t("Clear")) { store.clear(spaceId: spaceId) }
                         .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(Theme.textMuted)
                 }
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
-            TextField("Search archived tabs", text: $query)
+            TextField(L10n.t("Search archived tabs"), text: $query)
                 .textFieldStyle(.roundedBorder).font(.system(size: 12))
                 .padding(.horizontal, 10).padding(.bottom, 8)
-                .accessibilityLabel("Search archived tabs")
+                .accessibilityLabel(L10n.t("Search archived tabs"))
             Divider().overlay(Theme.separator)
             if shown.isEmpty {
-                Text(query.isEmpty ? "Nothing archived yet.\nTabs you leave alone are archived automatically." : "No matches")
+                Text(query.isEmpty ? L10n.t("Nothing archived yet.\nTabs you leave alone are archived automatically.") : L10n.t("No matches"))
                     .font(.system(size: 12)).foregroundStyle(Theme.textMuted).multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity).padding(.vertical, 26).padding(.horizontal, 12)
             } else {
@@ -52,7 +52,7 @@ struct ArchivePopover: View {
         .frame(width: 320)
         .background(Theme.sidebarTop)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Archive")
+        .accessibilityLabel(L10n.t("Archive"))
     }
 
     private func row(_ t: ArchivedTab) -> some View {
@@ -69,12 +69,12 @@ struct ArchivePopover: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Reopen \(t.title.isEmpty ? t.url : t.title)")
+            .accessibilityLabel(L10n.t("Reopen {title}", ["title": t.title.isEmpty ? t.url : t.title]))
             Button { store.remove(t.id) } label: {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.textFaint)
                     .frame(width: 20, height: 20).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Remove from archive").accessibilityLabel("Remove from archive")
+            .buttonStyle(.plain).help(L10n.t("Remove from archive")).accessibilityLabel(L10n.t("Remove from archive"))
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
     }

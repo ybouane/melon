@@ -453,7 +453,7 @@ private struct CommandBarView: View {
                    let engine = self.tabEngine(t.wrappedValue, sel: s.wrappedValue) {
                     em.wrappedValue = engine
                     t.wrappedValue = ""
-                    A11y.announce("Search \(engine.name)")
+                    A11y.announce(L10n.t("Search {name}", ["name": engine.name]))
                     return nil
                 }
                 // → at the end of the text, or Tab, takes the inline completion (Chrome).
@@ -550,24 +550,24 @@ private struct CommandBarView: View {
                 }
                 // The prompt in the muted text color: the system placeholder color is too faint on glass over bright pages.
                 TextField("", text: $text,
-                          prompt: Text(engineMode == nil ? "Search or enter address…" : "Search…").foregroundColor(Theme.textMuted))
+                          prompt: Text(engineMode == nil ? L10n.t("Search or enter address…") : L10n.t("Search…")).foregroundColor(Theme.textMuted))
                     .textFieldStyle(.plain).font(.system(size: 20)).foregroundStyle(Theme.text)
                     .focused($focused).onSubmit(runSelected)
                     .overlay(alignment: .leading) { completionGhost }
-                    .accessibilityLabel(engineMode.map { "Search \($0.name)" } ?? (mode == .newTab ? "Search or enter address" : "Edit address"))
+                    .accessibilityLabel(engineMode.map { L10n.t("Search {name}", ["name": $0.name]) } ?? (mode == .newTab ? L10n.t("Search or enter address") : L10n.t("Edit address")))
                     .accessibilityHint(engineMode == nil
-                        ? "Type, then use Up and Down to choose a suggestion and Return to open it. Tab searches a site you name. Escape closes."
-                        : "Type, then Return to search. Delete on an empty field goes back.")
+                        ? L10n.t("Type, then use Up and Down to choose a suggestion and Return to open it. Tab searches a site you name. Escape closes.")
+                        : L10n.t("Type, then Return to search. Delete on an empty field goes back."))
                 if engineMode == nil, let engine = tabEngine(text, rows: rows, sel: selKey) {
                     HStack(spacing: 8) {
-                        Text("Search \(engine.name)").font(.system(size: 14)).foregroundStyle(Theme.textFaint).lineLimit(1)
-                        Text("Tab").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
+                        Text(L10n.t("Search {name}", ["name": engine.name])).font(.system(size: 14)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(L10n.t("Tab")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textMuted)
                             .padding(.horizontal, 7).padding(.vertical, 3)
                             .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .fixedSize()
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Press Tab to search \(engine.name)")
+                    .accessibilityLabel(L10n.t("Press Tab to search {name}", ["name": engine.name]))
                 }
             }
             .animation(.snappy(duration: 0.18), value: engineMode)
@@ -623,7 +623,7 @@ private struct CommandBarView: View {
         var last: BarRow.Role?
         for (i, r) in rows.enumerated() {
             if empty, r.role != last {
-                out.append(Entry(id: "h:\(i)", header: r.role == .tab ? "Recent Tabs" : r.role == .history ? "Go To" : "Commands", index: nil))
+                out.append(Entry(id: "h:\(i)", header: r.role == .tab ? L10n.t("Recent Tabs") : r.role == .history ? L10n.t("Go To") : L10n.t("Commands"), index: nil))
             }
             last = r.role
             out.append(Entry(id: r.key, header: nil, index: i))
@@ -644,12 +644,12 @@ private struct CommandBarView: View {
 
     private func keyHints(_ rows: [BarRow], sel: Int) -> some View {
         HStack(spacing: 14) {
-            hint("return", rows.isEmpty ? "Open" : rows[sel].hint)
-            hint("option", "Split"); hint("command", "New Tab"); hint("shift", "Little Melon")
+            hint("return", rows.isEmpty ? L10n.t("Open") : rows[sel].hint)
+            hint("option", L10n.t("Split")); hint("command", L10n.t("New Tab")); hint("shift", L10n.t("Little Melon"))
             Spacer()
-            Text("esc").font(.system(size: 10, weight: .medium)).padding(.horizontal, 4).padding(.vertical, 1)
+            Text(L10n.t("esc")).font(.system(size: 10, weight: .medium)).padding(.horizontal, 4).padding(.vertical, 1)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 4))
-            Text("Close")
+            Text(L10n.t("Close"))
         }
         .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
         .padding(.horizontal, 16).frame(height: 32)
@@ -703,7 +703,7 @@ private struct CommandBarView: View {
             return [BarRow(key: "engine:\(engine.keyword)", role: .search,
                            candidate: CommandCandidate(icon: "magnifyingglass", faviconURL: engine.faviconURL, title: q, subtitle: "",
                                                        url: url.absoluteString, run: { onRun(url) }),
-                           hint: "Search \(engine.name)")]
+                           hint: L10n.t("Search {name}", ["name": engine.name]))]
         }
         let canAsk = onAsk != nil && Prefs.shared.askURL("q") != nil
         let ranked = OmniRanking.rank(.init(query: query, tabs: tabs, history: history, commands: commands,
@@ -718,27 +718,27 @@ private struct CommandBarView: View {
                 // A page the ranking made up (a home page, a learned destination) opens its address.
                 if c.synthetic, let u = c.url.flatMap(URL.init(string:)) { c.run = { onRun(u) } }
                 switch c.kind {
-                case .tab: return BarRow(key: r.key, role: .tab, candidate: c, hint: "Switch to Tab")
-                case .history: return BarRow(key: r.key, role: .history, candidate: c, hint: "Open")
-                case .command: return BarRow(key: r.key, role: .command, candidate: c, hint: "Run")
-                case .file, .other: return BarRow(key: r.key, role: .file, candidate: c, hint: "Open")
+                case .tab: return BarRow(key: r.key, role: .tab, candidate: c, hint: L10n.t("Switch to Tab"))
+                case .history: return BarRow(key: r.key, role: .history, candidate: c, hint: L10n.t("Open"))
+                case .command: return BarRow(key: r.key, role: .command, candidate: c, hint: L10n.t("Run"))
+                case .file, .other: return BarRow(key: r.key, role: .file, candidate: c, hint: L10n.t("Open"))
                 }
             case .go(let q):
                 let url = BrowserModel.resolve(q)
                 return BarRow(key: r.key, role: .go, candidate: CommandCandidate(icon: "globe", title: q, subtitle: "",
-                              url: url.absoluteString, run: { onRun(url) }), hint: "Open")
+                              url: url.absoluteString, run: { onRun(url) }), hint: L10n.t("Open"))
             case .peek(let q):
                 let url = BrowserModel.resolve(q)
                 return BarRow(key: r.key, role: .peek, candidate: CommandCandidate(icon: "macwindow.on.rectangle",
-                              title: "Peek \(q)", subtitle: "", run: { onPeek(url) }), hint: "Little Melon")
+                              title: L10n.t("Peek {q}", ["q": q]), subtitle: "", run: { onPeek(url) }), hint: L10n.t("Little Melon"))
             case .search(let q, let suggested):
                 return BarRow(key: r.key, role: suggested ? .suggestion : .search,
                               candidate: CommandCandidate(icon: "magnifyingglass", title: q, subtitle: "",
                                                           run: { onRun(Prefs.shared.searchURL(q)) }),
-                              hint: "Search \(engine)")
+                              hint: L10n.t("Search {name}", ["name": engine]))
             case .ask(let q):
                 return BarRow(key: r.key, role: .ask, candidate: CommandCandidate(icon: "sparkles", title: q, subtitle: "",
-                              run: { onAsk?(q) }), hint: "Ask \(Prefs.shared.askProvider)")
+                              run: { onAsk?(q) }), hint: L10n.t("Ask {name}", ["name": Prefs.shared.askProvider]))
             }
         }
     }
@@ -796,7 +796,7 @@ private struct EngineChip: View {
         .background(Theme.elevated, in: Capsule())
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Searching \(engine.name)")
+        .accessibilityLabel(L10n.t("Searching {name}", ["name": engine.name]))
     }
 }
 

@@ -153,15 +153,15 @@ private struct SwitcherRoot: View {
                     .contentShape(RoundedRectangle(cornerRadius: 12))
                     .background(GeometryReader { g in Color.clear.preference(key: CardFrames.self, value: [i: g.frame(in: .named("switcher"))]) })
                     .onTapGesture { pick(i) }
-                    .a11yButton(elsewhere[tab.id].map { "\(tab.displayTitle), in \($0.name)" } ?? tab.displayTitle, hint: "Switch to this tab", selected: i == sel.index,
+                    .a11yButton(elsewhere[tab.id].map { t("{displayTitle}, in {name}", ["displayTitle": tab.displayTitle, "name": $0.name]) } ?? tab.displayTitle, hint: t("Switch to this tab"), selected: i == sel.index,
                                 activate: { pick(i) })
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tab switcher, \(items.count) recent tabs")
+        .accessibilityLabel(t("Tab switcher, {count} recent tabs", ["count": items.count]))
         // VoiceOver: speak the highlighted tab as ⌃Tab steps through them.
         .onChange(of: sel.index) { i in
-            if items.indices.contains(i) { A11y.announce("\(items[i].displayTitle), \(i + 1) of \(items.count)") }
+            if items.indices.contains(i) { A11y.announce(t("{displayTitle}, {i} of {count}", ["displayTitle": items[i].displayTitle, "i": i + 1, "count": items.count])) }
         }
         .padding(16)
         .switcherGlass()

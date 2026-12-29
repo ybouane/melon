@@ -105,7 +105,7 @@ struct TaskManagerView: View {
     var body: some View {
         VStack(spacing: 0) {
             Table(rows, selection: $selection, sortOrder: Binding(get: { order }, set: { order = $0; sorted = true })) {
-                TableColumn("Task") { (r: TaskManagerModel.Row) in
+                TableColumn(L10n.t("Task")) { (r: TaskManagerModel.Row) in
                     HStack(spacing: 6) {
                         Image(systemName: Self.symbol(r.kind)).foregroundStyle(.secondary).frame(width: 16)
                         Text(r.title).lineLimit(1)
@@ -113,7 +113,7 @@ struct TaskManagerView: View {
                     }
                 }
                 .width(min: 220, ideal: 340)
-                TableColumn("Memory", value: \.memoryKey) { (r: TaskManagerModel.Row) in
+                TableColumn(L10n.t("Memory"), value: \.memoryKey) { (r: TaskManagerModel.Row) in
                     Text(r.leadsProcess ? r.memory.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) } ?? "–" : "")
                         .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -123,30 +123,30 @@ struct TaskManagerView: View {
                         .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .width(min: 44, ideal: 56)
-                TableColumn("Network", value: \.network) { (r: TaskManagerModel.Row) in
+                TableColumn(L10n.t("Network"), value: \.network) { (r: TaskManagerModel.Row) in
                     Text(r.leadsProcess ? (r.network > 0 ? ByteCountFormatter.string(fromByteCount: Int64(r.network), countStyle: .file) + "/s" : "0") : "")
                         .monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .width(min: 60, ideal: 80)
-                TableColumn("Process ID") { (r: TaskManagerModel.Row) in
+                TableColumn(L10n.t("Process ID")) { (r: TaskManagerModel.Row) in
                     Text(r.leadsProcess && r.pid > 0 ? String(r.pid) : "").monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .width(min: 60, ideal: 76)
             }
             .contextMenu(forSelectionType: Int64.self) { ids in
                 if let id = ids.first, let r = model.rows.first(where: { $0.id == id }), r.tab != nil {
-                    Button("Show Tab") { model.reveal(r) }
+                    Button(L10n.t("Show Tab")) { model.reveal(r) }
                 }
-                Button("End Process") { model.end(ids) }.disabled(!model.canEnd(ids))
+                Button(L10n.t("End Process")) { model.end(ids) }.disabled(!model.canEnd(ids))
             } primaryAction: { ids in
                 if let id = ids.first, let r = model.rows.first(where: { $0.id == id }) { model.reveal(r) }
             }
             Divider()
             HStack {
-                TextField("Search", text: $model.filter).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+                TextField(L10n.t("Search"), text: $model.filter).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
                 Spacer()
                 Text(summary).font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                Button("End Process") { model.end(selection); selection.removeAll() }
+                Button(L10n.t("End Process")) { model.end(selection); selection.removeAll() }
                     .disabled(!model.canEnd(selection))
                     .keyboardShortcut(.delete, modifiers: [])
             }
@@ -162,7 +162,7 @@ struct TaskManagerView: View {
         let mem = model.rows.filter(\.leadsProcess).compactMap(\.memory).reduce(0, +)
         let cpu = model.rows.filter(\.leadsProcess).compactMap(\.cpu).reduce(0, +)
         let procs = Set(model.rows.map(\.pid)).count
-        return "\(procs) processes · \(ByteCountFormatter.string(fromByteCount: Int64(mem), countStyle: .memory)) · \(String(format: "%.0f", cpu))% CPU"
+        return L10n.tn(procs, "{count} process · {memory} · {cpu}% CPU", "{count} processes · {memory} · {cpu}% CPU", ["memory": ByteCountFormatter.string(fromByteCount: Int64(mem), countStyle: .memory), "cpu": String(format: "%.0f", cpu)])
     }
 
     private static func symbol(_ kind: String) -> String {
@@ -192,7 +192,7 @@ final class TaskManagerWindow: NSObject, NSWindowDelegate {
         }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 440),
                          styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = "Task Manager"
+        w.title = L10n.t("Task Manager")
         w.isReleasedWhenClosed = false
         w.contentViewController = NSHostingController(rootView: TaskManagerView(model: model))
         // The hosting controller sizes the window to the view's minimum: open wide enough for every column.

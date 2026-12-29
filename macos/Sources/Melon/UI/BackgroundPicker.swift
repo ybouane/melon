@@ -183,21 +183,21 @@ struct BackgroundControls: View {
                 ForEach(BackgroundStyle.allCases) { style in
                     BackgroundStyleCard(title: style.title, background: with(style), hex: hex, selected: background.style == style)
                         .onTapGesture { Motion.with(.easeOut(duration: 0.15)) { background.style = style } }
-                        .a11yButton("\(style.title) style", value: background.style == style ? "Selected" : nil,
+                        .a11yButton(t("{style} style", ["style": style.title]), value: background.style == style ? t("Selected") : nil,
                                     hint: style == .glass && A11y.reduceTransparency
-                                        ? "Reduce Transparency is on, so this is shown as opaque" : nil,
+                                        ? t("Reduce Transparency is on, so this is shown as opaque") : nil,
                                     selected: background.style == style,
                                     activate: { background.style = style })
                         .a11yKeyboard(cornerRadius: 10, activate: { background.style = style })
                 }
             }
             .padding(.vertical, 4)
-            Picker("Tone", selection: $background.tone) {
+            Picker(t("Tone"), selection: $background.tone) {
                 ForEach(BackgroundTone.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             if background.style == .flat {
-                amountRow("Grain", "circle.grid.cross", $background.noise, default: SpaceBackground().noise)
+                amountRow(t("Grain"), "circle.grid.cross", $background.noise, default: SpaceBackground().noise)
             } else {
                 amountRow("See-through", "drop.halffull", $background.seeThrough, default: SpaceBackground().seeThrough)
             }
@@ -215,7 +215,7 @@ struct BackgroundControls: View {
             Label(title, systemImage: icon).frame(width: 110, alignment: .leading)
                 .resetsOnDoubleClick(value, to: def)
             Slider(value: value, in: 0...1).accessibilityLabel(title)
-                .accessibilityValue("\(Int((value.wrappedValue * 100).rounded())) percent")
+                .accessibilityValue(t("{rounded} percent", ["rounded": Int((value.wrappedValue * 100).rounded())]))
             Text("\(Int((value.wrappedValue * 100).rounded()))%")
                 .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
         }

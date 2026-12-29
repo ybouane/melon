@@ -277,8 +277,8 @@ final class ImportViewModel: ObservableObject {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a bookmarks file: an HTML export from any browser, or Chrome's “Bookmarks” file."
-        panel.prompt = "Import"
+        panel.message = L10n.t("Choose a bookmarks file: an HTML export from any browser, or Chrome's “Bookmarks” file.")
+        panel.prompt = L10n.t("Import")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importBookmarksFile(url)
     }
@@ -289,7 +289,7 @@ final class ImportViewModel: ObservableObject {
         fileName = url.lastPathComponent
         imported = [:]
         steps = [.bookmarks: .working]
-        status = "Reading \(url.lastPathComponent)…"
+        status = L10n.t("Reading {lastPathComponent}…", ["lastPathComponent": url.lastPathComponent])
         Task.detached(priority: .userInitiated) {
             let read = Result { try BookmarksFile.read(url) }
             await self.apply(bookmarksFile: read)
@@ -315,12 +315,12 @@ final class ImportViewModel: ObservableObject {
             // No page titles are fetched for these (unlike a browser's untitled ones): a file never makes Melon go online.
             if let sid = targetSpace, let r = importBookmarks(list, name: "Imported Bookmarks", key: "file|\(sid)", space: sid, barAt: nil) {
                 imported[.bookmarks] = r.added
-                var text = r.added == 0 ? "Already here" : "\(r.added.formatted()) in “Imported Bookmarks”"
-                if file.truncated { text += ". Only the first \(BookmarksFile.maxItems.formatted()) were read" }
-                if file.skipped > 0 { text += file.skipped == 1 ? ". Left out 1 that isn't a web page" : ". Left out \(file.skipped.formatted()) that aren't web pages" }
+                var text = r.added == 0 ? L10n.t("Already here") : L10n.t("{formatted} in “Imported Bookmarks”", ["formatted": r.added.formatted()])
+                if file.truncated { text += L10n.t(". Only the first {formatted} were read", ["formatted": BookmarksFile.maxItems.formatted()]) }
+                if file.skipped > 0 { text += L10n.tn(file.skipped, ". Left out {count} that isn't a web page", ". Left out {count} that aren't web pages") }
                 steps[.bookmarks] = .done(text)
             } else {
-                steps[.bookmarks] = .failed("Melon isn't ready yet.")
+                steps[.bookmarks] = .failed(L10n.t("Melon isn't ready yet."))
             }
         }
         phase = .done
@@ -335,36 +335,35 @@ final class ImportViewModel: ObservableObject {
         guard let n = preview?.counts[k] else { return nil }
         let f = n.formatted()
         switch k {
-        case .tabs: return n == 1 ? "1 tab" : "\(f) tabs"
-        case .bookmarks: return n == 1 ? "1 bookmark" : "\(f) bookmarks"
-        case .history: return n == 1 ? "1 page" : "\(f) pages"
-        case .passwords: return n == 1 ? "1 password" : "\(f) passwords"
-        case .cookies: return n == 1 ? "1 cookie" : "\(f) cookies"
-        case .extensions: return n == 1 ? "1 extension" : "\(f) extensions"
-        case .spaces: return n == 1 ? "1 Space" : "\(f) Spaces"
+        case .tabs: return L10n.tn(n, "{count} tab", "{count} tabs", ["count": f])
+        case .bookmarks: return L10n.tn(n, "{count} bookmark", "{count} bookmarks", ["count": f])
+        case .history: return L10n.tn(n, "{count} page", "{count} pages", ["count": f])
+        case .passwords: return L10n.tn(n, "{count} password", "{count} passwords", ["count": f])
+        case .cookies: return L10n.tn(n, "{count} cookie", "{count} cookies", ["count": f])
+        case .extensions: return L10n.tn(n, "{count} extension", "{count} extensions", ["count": f])
+        case .spaces: return L10n.tn(n, "{count} Space", "{count} Spaces", ["count": f])
         }
     }
 
     func detail(_ k: ImportKind) -> String {
-        let name = source?.title ?? "the browser"
+        let name = source?.title ?? L10n.t("the browser")
         switch k {
-        case .tabs: return "Pinned tabs stay pinned and the rest open as tabs, in the same order."
-        case .bookmarks: return "Into a pinned “\(name) Bookmarks” folder, with all of their folders."
-        case .history: return "So the address bar suggests the sites you visit."
+        case .tabs: return L10n.t("Pinned tabs stay pinned and the rest open as tabs, in the same order.")
+        case .bookmarks: return L10n.t("Into a pinned “{name} Bookmarks” folder, with all of their folders.", ["name": name])
+        case .history: return L10n.t("So the address bar suggests the sites you visit.")
         case .passwords:
-            return "macOS asks once to unlock \(name)'s passwords. Only you can approve it."
-                + (arcSpacesChosen ? " Each profile's go to the Spaces that use it." : "")
+            return L10n.t("macOS asks once to unlock {name}'s passwords. Only you can approve it.", ["name": name])
+                + (arcSpacesChosen ? L10n.t(" Each profile's go to the Spaces that use it.") : "")
         case .cookies:
-            return "Stay signed in to your sites. Uses the same approval as passwords."
-                + (arcSpacesChosen ? " Each profile's go to the Spaces that use it." : "")
+            return L10n.t("Stay signed in to your sites. Uses the same approval as passwords.")
+                + (arcSpacesChosen ? L10n.t(" Each profile's go to the Spaces that use it.") : "")
         case .extensions:
             let names = preview?.extensionNames ?? []
-            if names.isEmpty { return "Installed again from the Chrome Web Store." }
+            if names.isEmpty { return L10n.t("Installed again from the Chrome Web Store.") }
             let shown = names.prefix(3).joined(separator: ", ")
-            return names.count > 3 ? "\(shown) and \(names.count - 3) more, from the Chrome Web Store." : "\(shown), from the Chrome Web Store."
+            return names.count > 3 ? L10n.t("{shown} and {count} more, from the Chrome Web Store.", ["shown": shown, "count": names.count - 3]) : L10n.t("{shown}, from the Chrome Web Store.", ["shown": shown])
         case .spaces:
-            return "Each Arc Space with its icon, colors and background: its Favorites, pinned tabs and folders as they are, and Today's tabs. "
-                + "Spaces of the same Arc profile share a Melon profile."
+            return L10n.t("Each Arc Space with its icon, colors and background: its Favorites, pinned tabs and folders as they are, and Today's tabs. Spaces of the same Arc profile share a Melon profile.")
         }
     }
 
@@ -377,7 +376,7 @@ final class ImportViewModel: ObservableObject {
         fileName = nil
         imported = [:]
         steps = Dictionary(uniqueKeysWithValues: orderedKinds.filter(kinds.contains).map { ($0, Step.waiting) })
-        status = "Reading \(source.title)…"
+        status = L10n.t("Reading {title}…", ["title": source.title])
         Task.detached(priority: .userInitiated) {
             let payload = ProfileImport.collect(source: source, profiles: chosen, kinds: kinds) { msg in
                 Task { @MainActor in self.status = msg }
@@ -410,7 +409,7 @@ final class ImportViewModel: ObservableObject {
             steps[k] = .working
             try? await Task.sleep(nanoseconds: 140_000_000)
             if let err = p.errors[k] {
-                steps[k] = .failed(err.errorDescription ?? "Couldn't be read.")
+                steps[k] = .failed(err.errorDescription ?? L10n.t("Couldn't be read."))
                 if err.isPermissionDenied { needsFullDiskAccess = true }
                 continue
             }
@@ -419,14 +418,14 @@ final class ImportViewModel: ObservableObject {
             }
             switch k {
             case .tabs:
-                guard let r = importTabs(p.tabs, source: source) else { steps[k] = .failed("Melon isn't ready yet."); continue }
+                guard let r = importTabs(p.tabs, source: source) else { steps[k] = .failed(L10n.t("Melon isn't ready yet.")); continue }
                 imported[k] = r.pinned + r.open
-                steps[k] = .done(r.pinned + r.open == 0 ? "None open" : r.pinned > 0
-                                 ? "\(r.pinned.formatted()) pinned, \(r.open.formatted()) open" : "\(r.open.formatted()) open")
+                steps[k] = .done(r.pinned + r.open == 0 ? L10n.t("None open") : r.pinned > 0
+                                 ? L10n.t("{formatted} pinned, {formatted2} open", ["formatted": r.pinned.formatted(), "formatted2": r.open.formatted()]) : "\(r.open.formatted()) open")
             case .bookmarks:
                 guard let sid = targetSpace,
                       let r = importBookmarks(p.bookmarks, name: "\(source.title) Bookmarks", key: "\(source.rawValue)|\(sid)",
-                                              space: sid, barAt: chosenProfiles.count > 1 ? 1 : 0) else { steps[k] = .failed("Melon isn't ready yet."); continue }
+                                              space: sid, barAt: chosenProfiles.count > 1 ? 1 : 0) else { steps[k] = .failed(L10n.t("Melon isn't ready yet.")); continue }
                 imported[k] = r.added
                 if !r.untitled.isEmpty, let browser = c.browser {
                     Task { @MainActor in
@@ -435,9 +434,9 @@ final class ImportViewModel: ObservableObject {
                         }
                     }
                 }
-                steps[k] = .done(r.added == 0 ? "Already here" : "\(r.added.formatted()) in “\(r.folder)”")
+                steps[k] = .done(r.added == 0 ? L10n.t("Already here") : L10n.t("{formatted} in “{folder}”", ["formatted": r.added.formatted(), "folder": r.folder]))
             case .history:
-                guard let store = c.history else { steps[k] = .failed("Melon isn't ready yet."); continue }
+                guard let store = c.history else { steps[k] = .failed(L10n.t("Melon isn't ready yet.")); continue }
                 // Each source profile's pages go into its Melon profile's history (no Space to tell: every profile's).
                 let dests: [(String?, [ImportedHistory])] = destinations(p)?.map { ($0.profileId, $0.data.history) } ?? []
                 let parts = dests.contains { !$0.1.isEmpty } ? dests : [(dests.first?.0, p.history)]
@@ -446,7 +445,7 @@ final class ImportViewModel: ObservableObject {
                 })
                 imported[k] = r.added + r.updated
                 // Melon keeps a capped history, so a long one comes over as its most recent pages.
-                steps[k] = .done(r.trimmed > 0 ? "Your \(store.items.count.formatted()) most recent pages" : "\((r.added + r.updated).formatted()) pages")
+                steps[k] = .done(r.trimmed > 0 ? L10n.t("Your {formatted} most recent pages", ["formatted": store.items.count.formatted()]) : "\((r.added + r.updated).formatted()) pages")
             case .passwords:
                 steps[k] = importPasswords(p)
             case .cookies:
@@ -454,7 +453,7 @@ final class ImportViewModel: ObservableObject {
             case .extensions:
                 steps[k] = importExtensions(p)
             case .spaces:
-                guard let arc = p.arc else { steps[k] = .failed("Arc's sidebar wasn't found."); continue }
+                guard let arc = p.arc else { steps[k] = .failed(L10n.t("Arc's sidebar wasn't found.")); continue }
                 let r = await importArc(arc, profiles: chosen)
                 // Bookmarks and the rest go into these Spaces next: wait for the Core to have them.
                 _ = await waitForSpaces(importedSpaces)
@@ -465,8 +464,8 @@ final class ImportViewModel: ObservableObject {
                     model.reorderSpaces(line)
                 }
                 imported[k] = r.spaces
-                steps[k] = .done("\(r.spaces) \(r.spaces == 1 ? "Space" : "Spaces")" + (r.updated > 0 ? ", \(r.updated) refreshed" : "")
-                                 + ", \(r.tabs.formatted()) tabs" + (r.moved > 0 ? ", \(r.moved.formatted()) moved out of Favorites" : ""))
+                steps[k] = .done(L10n.tn(r.spaces, "{count} Space", "{count} Spaces") + (r.updated > 0 ? L10n.t(", {updated} refreshed", ["updated": r.updated]) : "")
+                                 + L10n.t(", {formatted} tabs", ["formatted": r.tabs.formatted()]) + (r.moved > 0 ? L10n.t(", {formatted} moved out of Favorites", ["formatted": r.moved.formatted()]) : ""))
             }
         }
         if replacesStarter { await dropStarter(spacesOK: steps[.spaces].map { if case .done = $0 { return true }; return false } ?? false) }
@@ -502,17 +501,17 @@ final class ImportViewModel: ObservableObject {
     /// " in Work", or " in 2 profiles", when there's more than one place it could have gone.
     private func whereText(_ dests: [(profileId: String, data: ImportPayload.ProfileData)]) -> String {
         guard let model, model.spaces.count > 1 else { return "" }
-        if dests.count > 1 { return " in \(dests.count) profiles" }
+        if dests.count > 1 { return L10n.t(" in {count} profiles", ["count": dests.count]) }
         guard let pid = dests.first?.profileId else { return "" }
         let users = model.spaces.filter { (SpaceProfiles.map[$0.id] ?? $0.profileId) == pid }
-        return users.count == 1 ? " in \(users[0].name)" : ""
+        return users.count == 1 ? L10n.t(" in {name}", ["name": users[0].name]) : ""
     }
 
     private func importPasswords(_ p: ImportPayload) -> Step {
         guard let engine = EngineBridge.shared.engine, engine.importPasswords != nil else {
-            return .failed("Passwords need the Chromium engine.")
+            return .failed(L10n.t("Passwords need the Chromium engine."))
         }
-        guard let dests = destinations(p) else { return .failed("Melon is still starting. Try again in a moment.") }
+        guard let dests = destinations(p) else { return .failed(L10n.t("Melon is still starting. Try again in a moment.")) }
         var n = 0
         for d in dests where !d.data.logins.isEmpty {
             n += engine.importPasswords?(d.data.logins.map(\.engineEntry), intoProfileId: d.profileId) ?? 0
@@ -524,9 +523,9 @@ final class ImportViewModel: ObservableObject {
     /// Each profile's cookies into its Melon profile's cookie store, waiting for the store to take them.
     private func importCookies(_ p: ImportPayload) async -> Step {
         guard let engine = EngineBridge.shared.engine, engine.importCookies != nil else {
-            return .failed("Sign-ins need a newer Melon engine.")
+            return .failed(L10n.t("Sign-ins need a newer Melon engine."))
         }
-        guard let dests = destinations(p) else { return .failed("Melon is still starting. Try again in a moment.") }
+        guard let dests = destinations(p) else { return .failed(L10n.t("Melon is still starting. Try again in a moment.")) }
         var n = 0
         for d in dests where !d.data.cookies.isEmpty {
             n += await withCheckedContinuation { (done: CheckedContinuation<Int, Never>) in
@@ -535,15 +534,15 @@ final class ImportViewModel: ObservableObject {
         }
         imported[.cookies] = n
         let total = dests.reduce(0) { $0 + $1.data.cookies.count }
-        if total == 0 { return .done("None to bring over") }
-        return .done("\(n.formatted()) \(n == 1 ? "cookie" : "cookies")" + whereText(dests))
+        if total == 0 { return .done(L10n.t("None to bring over")) }
+        return .done(L10n.tn(n, "{count} cookie", "{count} cookies", ["count": n.formatted()]) + whereText(dests))
     }
 
     /// Web Store extensions, installed again into each destination profile (the engine installs into the profile it
     /// points at, so it's pointed at each in turn, then back at the current Space's).
     private func importExtensions(_ p: ImportPayload) -> Step {
-        guard let engine = EngineBridge.shared.engine else { return .failed("Extensions need the Chromium engine.") }
-        guard let dests = destinations(p) else { return .failed("Melon is still starting. Try again in a moment.") }
+        guard let engine = EngineBridge.shared.engine else { return .failed(L10n.t("Extensions need the Chromium engine.")) }
+        guard let dests = destinations(p) else { return .failed(L10n.t("Melon is still starting. Try again in a moment.")) }
         // Approved in the other browser already: install without prompting again.
         ExtensionPrompts.shared.preApprove(dests.flatMap { $0.data.extensions.map(\.id) })
         let active = model?.activeSpaceId
@@ -556,7 +555,7 @@ final class ImportViewModel: ObservableObject {
         }
         engine.setActiveExtensionProfileId?(restore)
         imported[.extensions] = n
-        return .done(n == 0 ? "None to install" : "\(n) installing" + whereText(dests))
+        return .done(n == 0 ? L10n.t("None to install") : "\(n) installing" + whereText(dests))
     }
 
     /// The Space that open tabs and bookmarks go into: the one chosen, else the current one.
@@ -601,7 +600,7 @@ final class ImportViewModel: ObservableObject {
                 let parent = folder(Array(path.dropLast()))
                 let id = ProfileImport.stableUUID("bm-folder", key + "|" + path.joined(separator: "\u{1F}"))
                 if !browser.folders.contains(where: { $0.id == id }) {
-                    browser.upsertSyncedFolder(id: id, name: path.last ?? "Folder", spaceId: sid, collapsed: true, parentId: parent)
+                    browser.upsertSyncedFolder(id: id, name: path.last ?? L10n.t("Folder"), spaceId: sid, collapsed: true, parentId: parent)
                 }
                 made[path] = id
                 return id
@@ -846,13 +845,13 @@ struct ImportPanel: View {
         Group {
             switch vm.phase {
             case .loading:
-                VStack(spacing: 10) { ProgressView().controlSize(.small); Text("Looking for browsers…").font(.system(size: 12)).foregroundStyle(theme.secondary) }
+                VStack(spacing: 10) { ProgressView().controlSize(.small); Text(L10n.t("Looking for browsers…")).font(.system(size: 12)).foregroundStyle(theme.secondary) }
                     .frame(maxWidth: .infinity, minHeight: 200)
             case .choosing:
                 if vm.browsers.isEmpty {
                     VStack(spacing: 14) {
                         Image(systemName: "safari").font(.system(size: 30, weight: .light)).foregroundStyle(theme.label)
-                        Text("No other browsers were found.").font(.system(size: 13)).foregroundStyle(theme.secondary)
+                        Text(L10n.t("No other browsers were found.")).font(.system(size: 13)).foregroundStyle(theme.secondary)
                         fileRow
                     }
                     .frame(maxWidth: .infinity, minHeight: 200)
@@ -885,10 +884,10 @@ struct ImportPanel: View {
                 }
                 if b.profiles.count > 1 {
                     HStack(spacing: 8) {
-                        Text("Profile").font(.system(size: 12)).foregroundStyle(theme.secondary)
-                        DialogMenu(title: vm.allProfiles ? "All \(b.profiles.count) Profiles" : vm.profile?.name ?? "Choose",
+                        Text(L10n.t("Profile")).font(.system(size: 12)).foregroundStyle(theme.secondary)
+                        DialogMenu(title: vm.allProfiles ? L10n.t("All {count} Profiles", ["count": b.profiles.count]) : vm.profile?.name ?? L10n.t("Choose"),
                                    icon: vm.allProfiles ? "person.2.crop.square.stack" : "person.crop.circle") {
-                            Button("All \(b.profiles.count) Profiles") { vm.allProfiles = true }
+                            Button(L10n.t("All {count} Profiles", ["count": b.profiles.count])) { vm.allProfiles = true }
                             Divider()
                             ForEach(b.profiles) { p in Button(p.name) { vm.allProfiles = false; vm.profile = p } }
                         }
@@ -911,18 +910,18 @@ struct ImportPanel: View {
                 .frame(width: 26, height: 26)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.chip))
             VStack(alignment: .leading, spacing: 2) {
-                Text("Bookmarks file").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text)
-                Text("An HTML export from any browser, or Chrome's Bookmarks file.")
+                Text(L10n.t("Bookmarks file")).font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text)
+                Text(L10n.t("An HTML export from any browser, or Chrome's Bookmarks file."))
                     .font(.system(size: 11)).foregroundStyle(theme.label).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             // With a browser chosen, its list above has the Space menu.
             if vm.browsers.isEmpty || vm.kinds.isDisjoint(with: vm.targetKinds), let spaces = vm.model?.spaces, spaces.count > 1 {
-                DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? "Space") {
+                DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? L10n.t("Space")) {
                     ForEach(spaces) { s in Button(s.name) { vm.spaceId = s.id } }
                 }
             }
-            Button("Choose File…") { vm.chooseBookmarksFile() }.buttonStyle(SoftButton(prominent: false))
+            Button(L10n.t("Choose File…")) { vm.chooseBookmarksFile() }.buttonStyle(SoftButton(prominent: false))
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardFill))
@@ -934,10 +933,10 @@ struct ImportPanel: View {
             Image(systemName: "lock.shield").font(.system(size: 15)).foregroundStyle(theme.accent)
             VStack(alignment: .leading, spacing: 6) {
                 Text(b.source == .safari
-                     ? "macOS protects Safari's data. Give Melon Full Disk Access to bring over its bookmarks and history; Safari passwords can be exported from the Passwords app."
-                     : "macOS kept Melon out of \(b.source.title)'s data. Allow Melon in Privacy & Security, then come back.")
+                     ? L10n.t("macOS protects Safari's data. Give Melon Full Disk Access to bring over its bookmarks and history; Safari passwords can be exported from the Passwords app.")
+                     : L10n.t("macOS kept Melon out of {title}'s data. Allow Melon in Privacy & Security, then come back.", ["title": b.source.title]))
                     .font(.system(size: 11.5)).foregroundStyle(theme.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Open Privacy & Security") {
+                Button(L10n.t("Open Privacy & Security")) {
                     if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(u) }
                 }
                 .buttonStyle(.link).font(.system(size: 11.5, weight: .medium))
@@ -968,7 +967,7 @@ struct ImportPanel: View {
                                     ProgressView().controlSize(.mini)
                                 }
                             }
-                            Text(empty ? "Nothing to bring over." : vm.detail(k)).font(.system(size: 11)).foregroundStyle(theme.label)
+                            Text(empty ? L10n.t("Nothing to bring over.") : vm.detail(k)).font(.system(size: 11)).foregroundStyle(theme.label)
                                 .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                         }
                         Spacer(minLength: 8)
@@ -988,11 +987,11 @@ struct ImportPanel: View {
             if !vm.kinds.isDisjoint(with: vm.targetKinds), let spaces = vm.model?.spaces, spaces.count > 1 {
                 Rectangle().fill(theme.stroke).frame(height: 1)
                 HStack {
-                    Text(vm.arcSpacesChosen ? "Bookmarks go into"
-                         : vm.kinds.isDisjoint(with: [.tabs, .bookmarks]) ? "Save passwords and sign-ins in" : "Bring them into")
+                    Text(vm.arcSpacesChosen ? L10n.t("Bookmarks go into")
+                         : vm.kinds.isDisjoint(with: [.tabs, .bookmarks]) ? L10n.t("Save passwords and sign-ins in") : L10n.t("Bring them into"))
                         .font(.system(size: 12)).foregroundStyle(theme.secondary)
                     Spacer()
-                    DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? "Space") {
+                    DialogMenu(title: spaces.first { $0.id == vm.spaceId }?.name ?? L10n.t("Space")) {
                         ForEach(spaces) { s in Button(s.name) { vm.spaceId = s.id } }
                     }
                 }
@@ -1016,11 +1015,11 @@ struct ImportPanel: View {
                     Image(nsImage: icon).resizable().frame(width: 34, height: 34)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.phase == .done ? "Brought over from \(vm.fileName ?? vm.source?.title ?? "")" : "Importing from \(vm.fileName ?? vm.source?.title ?? "")…")
+                    Text(vm.phase == .done ? L10n.t("Brought over from {fileName}", ["fileName": vm.fileName ?? vm.source?.title ?? ""]) : L10n.t("Importing from {fileName}…", ["fileName": vm.fileName ?? vm.source?.title ?? ""]))
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.text)
                     Text(vm.phase == .done ? (vm.steps.values.contains { if case .failed = $0 { return true }; return false }
-                                                ? "Some of it didn't come over." : "Everything below is in Melon now.")
-                         : (vm.status.isEmpty ? "Working…" : vm.status))
+                                                ? L10n.t("Some of it didn't come over.") : L10n.t("Everything below is in Melon now."))
+                         : (vm.status.isEmpty ? L10n.t("Working…") : vm.status))
                         .font(.system(size: 11.5)).foregroundStyle(theme.label).lineLimit(1)
                 }
             }
@@ -1035,13 +1034,13 @@ struct ImportPanel: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(cardFill))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.stroke))
             if vm.needsFullDiskAccess {
-                Button("Open Full Disk Access Settings…") {
+                Button(L10n.t("Open Full Disk Access Settings…")) {
                     if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(u) }
                 }
                 .buttonStyle(SoftButton(prominent: false))
             }
             if vm.phase == .done {
-                Button { vm.startOver() } label: { Label("Import from another browser", systemImage: "arrow.uturn.backward") }
+                Button { vm.startOver() } label: { Label(L10n.t("Import from another browser"), systemImage: "arrow.uturn.backward") }
                     .buttonStyle(.link).font(.system(size: 12, weight: .medium))
             }
         }
@@ -1103,7 +1102,7 @@ private struct BrowserTile: View {
                     .scaleEffect(hover || selected ? 1.06 : 1)
                 }
                 Text(browser.source.title).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.text).lineLimit(1)
-                Text(browser.isDefault ? "Default browser" : (browser.needsAccess ? "Needs access" : "\(browser.profiles.count) profile\(browser.profiles.count == 1 ? "" : "s")"))
+                Text(browser.isDefault ? L10n.t("Default browser") : (browser.needsAccess ? L10n.t("Needs access") : L10n.tn(browser.profiles.count, "{count} profile", "{count} profiles")))
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(browser.isDefault ? theme.accent : theme.label)
             }
@@ -1123,7 +1122,7 @@ private struct BrowserTile: View {
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .animation(Motion.anim(.spring(response: 0.3, dampingFraction: 0.75)), value: hover)
-        .accessibilityLabel(browser.source.title + (browser.isDefault ? ", default browser" : ""))
+        .accessibilityLabel(browser.source.title + (browser.isDefault ? L10n.t(", default browser") : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -1141,8 +1140,8 @@ private struct ImportDialogView: View {
                     .frame(width: 38, height: 38)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.accent.opacity(0.14)))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Import from Another Browser").font(.system(size: 16, weight: .semibold)).foregroundStyle(DialogTheme.text)
-                    Text("Bring your bookmarks, history, passwords and more into Melon.").font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
+                    Text(L10n.t("Import from Another Browser")).font(.system(size: 16, weight: .semibold)).foregroundStyle(DialogTheme.text)
+                    Text(L10n.t("Bring your bookmarks, history, passwords and more into Melon.")).font(.system(size: 11.5)).foregroundStyle(DialogTheme.label)
                 }
                 Spacer()
             }
@@ -1151,11 +1150,11 @@ private struct ImportDialogView: View {
             HStack(spacing: 10) {
                 Spacer()
                 if vm.phase == .done {
-                    Button("Done", action: close).buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
+                    Button(L10n.t("Done"), action: close).buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Cancel", action: close).buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
+                    Button(L10n.t("Cancel"), action: close).buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
                         .disabled(vm.phase == .running)
-                    Button { vm.run() } label: { Text(vm.phase == .running ? "Importing…" : "Import").frame(minWidth: 80) }
+                    Button { vm.run() } label: { Text(vm.phase == .running ? L10n.t("Importing…") : L10n.t("Import")).frame(minWidth: 80) }
                         .buttonStyle(SoftButton(prominent: true)).keyboardShortcut(.defaultAction)
                         .disabled(!vm.canImport)
                 }

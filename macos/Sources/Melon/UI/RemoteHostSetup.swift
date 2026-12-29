@@ -38,14 +38,14 @@ struct RemoteHostSetup: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            step("Server") { hostField }
+            step(L10n.t("Server")) { hostField }
             if !host.isEmpty {
-                step("Connection") { statusCard }
+                step(L10n.t("Connection")) { statusCard }
                     .transition(.opacity)
-                step("Project folder") { folderField }
+                step(L10n.t("Project folder")) { folderField }
                     .transition(.opacity)
             } else {
-                Text("Melon uses your ~/.ssh/config, keys and ssh-agent, like Terminal. A password stays in memory unless you keep it in your Keychain.")
+                Text(L10n.t("Melon uses your ~/.ssh/config, keys and ssh-agent, like Terminal. A password stays in memory unless you keep it in your Keychain."))
                     .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -96,7 +96,7 @@ struct RemoteHostSetup: View {
                 HStack(spacing: 10) {
                     Image(systemName: "server.rack").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).frame(width: 16)
                     if host.isEmpty {
-                        Text("Choose a server…").font(.system(size: 13)).foregroundStyle(DialogTheme.label)
+                        Text(L10n.t("Choose a server…")).font(.system(size: 13)).foregroundStyle(DialogTheme.label)
                     } else {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(displayHost).font(.system(size: 13, weight: .medium)).foregroundStyle(DialogTheme.text).lineLimit(1)
@@ -126,7 +126,7 @@ struct RemoteHostSetup: View {
         return VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
-                TextField("Search hosts, or type user@host:port", text: $query)
+                TextField(L10n.t("Search hosts, or type user@host:port"), text: $query)
                     .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(DialogTheme.text)
                     .focused($searchFocused)
                     .onSubmit { choose(at: highlighted, list: list, extra: extra) }
@@ -138,9 +138,9 @@ struct RemoteHostSetup: View {
             Rectangle().fill(DialogTheme.stroke).frame(height: 1)
             if count == 0 {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config.")
+                    Text(L10n.t("No hosts in ~/.ssh/config or known_hosts yet. Type user@host, or add one to your SSH config."))
                         .font(.system(size: 11.5)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
-                    Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                    Button(L10n.t("Edit SSH Config…")) { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -148,17 +148,17 @@ struct RemoteHostSetup: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 1) {
                             if let extra {
-                                hostRow(index: 0, symbol: "arrow.right.circle", title: "Connect to “\(extra)”",
-                                        detail: "A host that isn't in your SSH config", selected: false) { commitTyped(extra) }
+                                hostRow(index: 0, symbol: "arrow.right.circle", title: L10n.t("Connect to “{extra}”", ["extra": extra]),
+                                        detail: L10n.t("A host that isn't in your SSH config"), selected: false) { commitTyped(extra) }
                             }
                             let configs = list.filter { $0.source != "known-hosts" }
                             let known = list.filter { $0.source == "known-hosts" }
-                            if !configs.isEmpty { header("SSH Config") }
+                            if !configs.isEmpty { header(L10n.t("SSH Config")) }
                             ForEach(configs) { h in
                                 let i = (extra == nil ? 0 : 1) + (list.firstIndex(of: h) ?? 0)
                                 hostRow(index: i, symbol: "doc.text", title: h.host, detail: detail(h), selected: h.host == host) { pick(h.host) }
                             }
-                            if !known.isEmpty { header("Connected Before") }
+                            if !known.isEmpty { header(L10n.t("Connected Before")) }
                             ForEach(known) { h in
                                 let i = (extra == nil ? 0 : 1) + (list.firstIndex(of: h) ?? 0)
                                 hostRow(index: i, symbol: "clock.arrow.circlepath", title: h.hostName ?? h.host, detail: detail(h),
@@ -214,7 +214,7 @@ struct RemoteHostSetup: View {
     }
 
     private func detail(_ h: SshHost) -> String {
-        if h.source == "known-hosts" { return "Connected before" + (h.port.map { " · port \($0)" } ?? "") }
+        if h.source == "known-hosts" { return L10n.t("Connected before") + (h.port.map { L10n.t(" · port {value}", ["value": $0]) } ?? "") }
         var d = "~/.ssh/config"
         if let hn = h.hostName { d += " · " + (h.user.map { "\($0)@" } ?? "") + hn }
         return d
@@ -222,9 +222,9 @@ struct RemoteHostSetup: View {
 
     private func resolvedSummary(_ r: SshResolved) -> String {
         var s = "\(r.user.isEmpty ? "" : r.user + "@")\(r.hostName)"
-        if r.port != 22 { s += " · port \(r.port)" }
-        if let j = r.proxyJump { s += " · via \(j)" }
-        if let k = r.identityFiles.first, r.identityFiles.count == 1 { s += " · key \((k as NSString).lastPathComponent)" }
+        if r.port != 22 { s += L10n.t(" · port {port}", ["port": r.port]) }
+        if let j = r.proxyJump { s += L10n.t(" · via {j}", ["j": j]) }
+        if let k = r.identityFiles.first, r.identityFiles.count == 1 { s += L10n.t(" · key {lastPathComponent}", ["lastPathComponent": (k as NSString).lastPathComponent]) }
         return s
     }
 
@@ -279,17 +279,17 @@ struct RemoteHostSetup: View {
     @ViewBuilder private var statusCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             if checking {
-                statusLine("Connecting to \(displayHost)…", icon: nil, tint: DialogTheme.secondary)
+                statusLine(L10n.t("Connecting to {displayHost}…", ["displayHost": displayHost]), icon: nil, tint: DialogTheme.secondary)
             } else if let c = check {
                 if c.ok {
-                    statusLine("Connected" + (c.platform.map { " · \($0)" } ?? ""), icon: "checkmark.circle.fill", tint: .green)
+                    statusLine(L10n.t("Connected") + (c.platform.map { " · \($0)" } ?? ""), icon: "checkmark.circle.fill", tint: .green)
                     if c.signedIn == true && c.createdKey == nil {
                         HStack(spacing: 6) {
-                            Text(SshPasswordStore.has(host) ? "Signed in with the password saved in your Keychain."
-                                                            : "Signed in with a password. Melon will ask again after you quit.")
+                            Text(SshPasswordStore.has(host) ? L10n.t("Signed in with the password saved in your Keychain.")
+                                                            : L10n.t("Signed in with a password. Melon will ask again after you quit."))
                                 .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
-                            Button("Forget Password") {
+                            Button(L10n.t("Forget Password")) {
                                 let h = host
                                 SshPasswordStore.delete(h)
                                 Task { await model.signOutSsh(h); connect() }
@@ -297,19 +297,19 @@ struct RemoteHostSetup: View {
                         }
                     }
                     if let k = c.createdKey {
-                        Text("Melon made a key for this Mac at \((k as NSString).abbreviatingWithTildeInPath) and added it to \(displayHost).")
+                        Text(L10n.t("Melon made a key for this Mac at {abbreviatingWithTildeInPath} and added it to {displayHost}.", ["abbreviatingWithTildeInPath": (k as NSString).abbreviatingWithTildeInPath, "displayHost": displayHost]))
                             .font(.system(size: 11)).foregroundStyle(DialogTheme.label).fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     switch c.kind {
                     case "host-key-unknown": unknownHostKey
                     case "host-key-changed":
-                        statusLine("The host's key has changed", icon: "exclamationmark.octagon.fill", tint: .red)
-                        message("Melon won't connect: this can mean someone is intercepting the connection. If the server was reinstalled, remove its old entry with `ssh-keygen -R \(resolved?.hostName ?? displayHost)` in Terminal, then try again.")
+                        statusLine(L10n.t("The host's key has changed"), icon: "exclamationmark.octagon.fill", tint: .red)
+                        message(L10n.t("Melon won't connect: this can mean someone is intercepting the connection. If the server was reinstalled, remove its old entry with `ssh-keygen -R {hostName}` in Terminal, then try again.", ["hostName": resolved?.hostName ?? displayHost]))
                         retryButton
                     case "ssh-auth": keySetup(c)
                     default:
-                        statusLine("Couldn't connect", icon: "exclamationmark.triangle.fill", tint: .orange)
+                        statusLine(L10n.t("Couldn't connect"), icon: "exclamationmark.triangle.fill", tint: .orange)
                         if let e = c.error { message(e) }
                         retryButton
                     }
@@ -335,7 +335,7 @@ struct RemoteHostSetup: View {
             Text(text).foregroundStyle(DialogTheme.text)
             Spacer(minLength: 0)
             if icon != nil && check?.ok == true {
-                Button("Check Again") { connect() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                Button(L10n.t("Check Again")) { connect() }.buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
             }
         }
         .font(.system(size: 12, weight: .medium))
@@ -347,14 +347,14 @@ struct RemoteHostSetup: View {
     }
 
     private var retryButton: some View {
-        Button("Try Again") { connect() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+        Button(L10n.t("Try Again")) { connect() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
     }
 
     @ViewBuilder private var unknownHostKey: some View {
-        statusLine("First time connecting to \(displayHost)", icon: "questionmark.circle.fill", tint: .yellow)
-        message("Check that this matches the server's key (ask whoever runs it, or run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it) before trusting it.")
+        statusLine(L10n.t("First time connecting to {displayHost}", ["displayHost": displayHost]), icon: "questionmark.circle.fill", tint: .yellow)
+        message(L10n.t("Check that this matches the server's key (ask whoever runs it, or run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on it) before trusting it."))
         if keys.isEmpty {
-            message("Fetching the key's fingerprint…")
+            message(L10n.t("Fetching the key's fingerprint…"))
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(keys.sorted { $0.type == "ED25519" && $1.type != "ED25519" }, id: \.self) { k in
@@ -368,7 +368,7 @@ struct RemoteHostSetup: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.2)))
         }
         HStack(spacing: 8) {
-            Button("Trust and Connect") { connect(trust: true) }.buttonStyle(SoftButton(prominent: true)).controlSize(.small).disabled(keys.isEmpty)
+            Button(L10n.t("Trust and Connect")) { connect(trust: true) }.buttonStyle(SoftButton(prominent: true)).controlSize(.small).disabled(keys.isEmpty)
             retryButton
         }
     }
@@ -381,40 +381,40 @@ struct RemoteHostSetup: View {
         if c.passwordAllowed == true {
             // T3 Code's way: the password, in the app, for this session. Adding this Mac's key is the optional extra
             // that stops it being asked for again after a restart.
-            statusLine("\(displayHost) needs a password", icon: "lock.fill", tint: .orange)
-            message("None of this Mac's SSH keys are accepted there. Sign in with the account password, as you would in Terminal. Melon keeps it until you quit, or in your Keychain if you remember it.")
+            statusLine(L10n.t("{displayHost} needs a password", ["displayHost": displayHost]), icon: "lock.fill", tint: .orange)
+            message(L10n.t("None of this Mac's SSH keys are accepted there. Sign in with the account password, as you would in Terminal. Melon keeps it until you quit, or in your Keychain if you remember it."))
             HStack(spacing: 8) {
-                SecureField("Password for \(account)", text: $password)
+                SecureField(L10n.t("Password for {account}", ["account": account]), text: $password)
                     .textFieldStyle(.roundedBorder).onSubmit(signIn)
-                Button(addKey ? "Add Key" : "Sign In", action: signIn).buttonStyle(SoftButton(prominent: true)).controlSize(.small)
+                Button(addKey ? L10n.t("Add Key") : L10n.t("Sign In"), action: signIn).buttonStyle(SoftButton(prominent: true)).controlSize(.small)
                     .disabled(password.isEmpty || checking)
             }
             Toggle(isOn: $remember) {
-                Text("Remember in my Keychain").font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
+                Text(L10n.t("Remember in my Keychain")).font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
             }
             .toggleStyle(.checkbox).controlSize(.small).disabled(addKey)
-            .help("Saved for \(displayHost) in the macOS Keychain, so Melon signs in on its own after a restart.")
+            .help(L10n.t("Saved for {displayHost} in the macOS Keychain, so Melon signs in on its own after a restart.", ["displayHost": displayHost]))
             Toggle(isOn: $addKey) {
-                Text("Also add this Mac's key to \(displayHost), so it won't ask again")
+                Text(L10n.t("Also add this Mac's key to {displayHost}, so it won't ask again", ["displayHost": displayHost]))
                     .font(.system(size: 11)).foregroundStyle(DialogTheme.secondary)
             }
             .toggleStyle(.checkbox).controlSize(.small)
-            .help("Runs ssh-copy-id with this password, making a key at ~/.ssh/id_ed25519 first if this Mac has none.")
+            .help(L10n.t("Runs ssh-copy-id with this password, making a key at ~/.ssh/id_ed25519 first if this Mac has none."))
             if let e = setupError {
                 Text(e).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         } else {
-            statusLine("\(displayHost) doesn't accept this Mac's key", icon: "key.fill", tint: .orange)
-            message("The host only takes SSH keys. Add this Mac's public key to ~/.ssh/authorized_keys on the host, or point its entry in your SSH config at the right key with IdentityFile.")
+            statusLine(L10n.t("{displayHost} doesn't accept this Mac's key", ["displayHost": displayHost]), icon: "key.fill", tint: .orange)
+            message(L10n.t("The host only takes SSH keys. Add this Mac's public key to ~/.ssh/authorized_keys on the host, or point its entry in your SSH config at the right key with IdentityFile."))
             HStack(spacing: 8) {
                 if let key = SshConfigFile.publicKey {
-                    Button(copiedKey ? "Copied" : "Copy This Mac's Public Key") {
+                    Button(copiedKey ? L10n.t("Copied") : L10n.t("Copy This Mac's Public Key")) {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(key + "\n", forType: .string)
                         copiedKey = true
                     }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                 }
-                Button("Edit SSH Config…") { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
+                Button(L10n.t("Edit SSH Config…")) { SshConfigFile.open() }.buttonStyle(SoftButton(prominent: false)).controlSize(.small)
                 retryButton
             }
         }
@@ -441,8 +441,8 @@ struct RemoteHostSetup: View {
 
     @ViewBuilder private var folderField: some View {
         if check?.ok == true {
-            FolderBrowser(places: [FolderPlace(title: "Home", symbol: "house", path: "~"),
-                                   FolderPlace(title: "Root", symbol: "internaldrive", path: "/")],
+            FolderBrowser(places: [FolderPlace(title: L10n.t("Home"), symbol: "house", path: "~"),
+                                   FolderPlace(title: L10n.t("Root"), symbol: "internaldrive", path: "/")],
                           recents: recentRemoteFolders,
                           path: $path, home: remoteHome, list: { p in
                               let h = host
@@ -458,9 +458,9 @@ struct RemoteHostSetup: View {
                 }
         } else {
             HStack(spacing: 8) {
-                TextField("~ (your home folder on the server)", text: $path)
+                TextField(L10n.t("~ (your home folder on the server)"), text: $path)
                     .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                Text("Connect to browse").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                Text(L10n.t("Connect to browse")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
             }
         }
     }

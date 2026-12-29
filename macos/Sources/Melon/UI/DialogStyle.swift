@@ -186,8 +186,8 @@ private struct ResetOnDoubleClick: ViewModifier {
                         withAnimation(Motion.anim(.easeOut(duration: 0.45))) { flash = false }
                     }
                 }
-                .help("Double-click to reset to the default")
-                .accessibilityAction(named: "Reset to Default", reset)
+                .help(t("Double-click to reset to the default"))
+                .accessibilityAction(named: t("Reset to Default"), reset)
         } else {
             content
         }

@@ -18,7 +18,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private let titleLabel = NSTextField(labelWithString: "")
     /// Shown when the peeked content is a DIRTY editor (window.__melonDirty) — a quick-view edit can be
     /// saved without promoting it to a full tab. Polled while the peek is open.
-    private let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    private let saveButton = NSButton(title: L10n.t("Save"), target: nil, action: nil)
     private var dirtyTimer: Timer?
     /// The peeked tool says it is in the middle of long work (window.__melonBusy: an export, captions).
     private var busy = false
@@ -275,8 +275,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// ⌘⇧O: a menu of the Spaces, under the peek's title; the chosen one gets the page as a tab.
     private func chooseSpace() {
         guard let panel, let spaces = spaceChoices?(), !spaces.isEmpty, let content = panel.contentView else { return }
-        let menu = NSMenu(title: "Open in Space")
-        let header = NSMenuItem(title: "Open in Space", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: L10n.t("Open in Space"))
+        let header = NSMenuItem(title: L10n.t("Open in Space"), action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
         final class Pick: NSObject { let run: () -> Void; init(_ r: @escaping () -> Void) { run = r }; @objc func go() { run() } }
@@ -401,11 +401,11 @@ private struct PeekRail: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            PeekRailButton(icon: "xmark", label: "Close (Esc)", action: close)
-            PeekRailButton(icon: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", action: promote)
-            if canSplit { PeekRailButton(icon: "rectangle.split.2x1", label: "Open in Split View", action: split) }
+            PeekRailButton(icon: "xmark", label: L10n.t("Close (Esc)"), action: close)
+            PeekRailButton(icon: "arrow.up.left.and.arrow.down.right", label: L10n.t("Open as Tab"), action: promote)
+            if canSplit { PeekRailButton(icon: "rectangle.split.2x1", label: L10n.t("Open in Split View"), action: split) }
             if state.canCopy {
-                PeekRailButton(icon: copied ? "checkmark" : "link", label: "Copy Link") {
+                PeekRailButton(icon: copied ? "checkmark" : "link", label: L10n.t("Copy Link")) {
                     copy()
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }

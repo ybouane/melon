@@ -31,16 +31,16 @@ final class AutofillPromptController {
         let reply: (String, [String: Any]) -> Void = { action, values in
             EngineBridge.shared.engine?.respondToAutofillPrompt?(id, action: action, values: values.isEmpty ? nil : values)
         }
-        let primary = str(d, "ok").isEmpty ? "Save" : str(d, "ok")
-        let secondary = str(d, "cancel").isEmpty ? "No thanks" : str(d, "cancel")
+        let primary = str(d, "ok").isEmpty ? t("Save") : str(d, "ok")
+        let secondary = str(d, "cancel").isEmpty ? t("No thanks") : str(d, "cancel")
         let c: PromptCard
         switch kind {
         case "card-save":
             var fields: [PromptCard.Field] = []
-            if (d["requestName"] as? Bool) == true { fields.append(.init(id: "name", placeholder: "Name on card", value: str(d, "holder"))) }
+            if (d["requestName"] as? Bool) == true { fields.append(.init(id: "name", placeholder: t("Name on card"), value: str(d, "holder"))) }
             if (d["requestExpiry"] as? Bool) == true {
-                fields.append(.init(id: "month", placeholder: "Expiry month (MM)", value: ""))
-                fields.append(.init(id: "year", placeholder: "Expiry year (YYYY)", value: ""))
+                fields.append(.init(id: "month", placeholder: t("Expiry month (MM)"), value: ""))
+                fields.append(.init(id: "year", placeholder: t("Expiry year (YYYY)"), value: ""))
             }
             c = PromptCard(promptId: id, symbol: "creditcard.fill", title: str(d, "title"),
                            lines: [str(d, "summary") + (str(d, "expiry").isEmpty ? "" : " · " + str(d, "expiry")), str(d, "body")],
@@ -48,7 +48,7 @@ final class AutofillPromptController {
         case "iban-save":
             c = PromptCard(promptId: id, symbol: "banknote.fill", title: str(d, "title"),
                            lines: [str(d, "summary"), str(d, "body")],
-                           fields: [.init(id: "nickname", placeholder: "Nickname (optional)", value: "")],
+                           fields: [.init(id: "nickname", placeholder: t("Nickname (optional)"), value: "")],
                            primary: primary, secondary: secondary, onChoice: reply)
         case "address-update":
             c = PromptCard(promptId: id, symbol: "location.fill", title: str(d, "title"),

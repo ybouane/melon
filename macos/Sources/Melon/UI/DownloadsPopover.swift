@@ -56,7 +56,7 @@ struct DownloadsPopover: View {
                 .padding(.horizontal, 6).padding(.bottom, model.items.count > model.recent.count ? 2 : 6)
                 // Older downloads aren't listed: they're in the Downloads folder.
                 if model.items.count > model.recent.count {
-                    Button("Show All in Finder") {
+                    Button(L10n.t("Show All in Finder")) {
                         if let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
                             NSWorkspace.shared.open(dir)
                         }
@@ -67,7 +67,7 @@ struct DownloadsPopover: View {
         }
         .background(DownloadsKeyCatcher(handle: handleKey))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Downloads")
+        .accessibilityLabel(L10n.t("Downloads"))
     }
 
     // MARK: Header
@@ -75,7 +75,7 @@ struct DownloadsPopover: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Downloads").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(L10n.t("Downloads")).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
                 if let s = summary {
                     Text(s).font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.textMuted).lineLimit(1)
                 }
@@ -84,16 +84,16 @@ struct DownloadsPopover: View {
             GlassGroup {
                 HStack(spacing: 6) {
                     if model.items.contains(where: { !$0.isInProgress }) {
-                        Button("Clear") { Motion.with(.easeOut(duration: 0.18)) { model.clearFinished() } }
+                        Button(L10n.t("Clear")) { Motion.with(.easeOut(duration: 0.18)) { model.clearFinished() } }
                             .buttonStyle(GlassPillStyle())
-                            .help("Remove finished downloads from the list")
+                            .help(L10n.t("Remove finished downloads from the list"))
                     }
                     Button { model.revealDownloadsFolder() } label: {
                         Image(systemName: "folder").font(.system(size: 11.5, weight: .medium))
                     }
                     .buttonStyle(GlassPillStyle(round: true))
-                    .help("Show the Downloads folder in Finder")
-                    .accessibilityLabel("Show the Downloads folder in Finder")
+                    .help(L10n.t("Show the Downloads folder in Finder"))
+                    .accessibilityLabel(L10n.t("Show the Downloads folder in Finder"))
                 }
             }
         }
@@ -104,18 +104,18 @@ struct DownloadsPopover: View {
         let active = model.items.filter { $0.state == .active }
         if !active.isEmpty {
             let speed = active.reduce(Int64(0)) { $0 + $1.speed }
-            let n = active.count == 1 ? "1 download" : "\(active.count) downloads"
-            return speed > 0 ? "\(n) · \(DownloadFormat.bytes(speed))/s" : "\(n) in progress"
+            let n = L10n.tn(active.count, "{count} download", "{count} downloads")
+            return speed > 0 ? "\(n) · \(DownloadFormat.bytes(speed))/s" : L10n.t("{n} in progress", ["n": n])
         }
         let n = model.recent.count
-        return n == 0 ? nil : (n == 1 ? "1 item" : "\(n) items")
+        return n == 0 ? nil : L10n.tn(n, "{count} item", "{count} items")
     }
 
     private var emptyState: some View {
         VStack(spacing: 6) {
             Image(systemName: "arrow.down.circle").font(.system(size: 26, weight: .light)).foregroundStyle(Theme.textFaint)
-            Text("No downloads yet").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textMuted)
-            Text("Files you download appear here.").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            Text(L10n.t("No downloads yet")).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.textMuted)
+            Text(L10n.t("Files you download appear here.")).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
         }
         .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 26)
     }
@@ -174,55 +174,55 @@ struct DownloadsPopover: View {
         let file = d.fileExists ? d.localURL : nil
 
         if let file {
-            add("Open", "arrow.up.forward.app") { model.open(d); InWindowPanel.dismiss() }
+            add(L10n.t("Open"), "arrow.up.forward.app") { model.open(d); InWindowPanel.dismiss() }
             m.addItem(openWithItem(file, d, model))
-            add("Show in Finder", "folder") { model.reveal(d) }
-            add("Quick Look", "eye", key: " ") { DownloadsQuickLook.shared.show(d, in: model.recent) }
+            add(L10n.t("Show in Finder"), "folder") { model.reveal(d) }
+            add(L10n.t("Quick Look"), "eye", key: " ") { DownloadsQuickLook.shared.show(d, in: model.recent) }
             m.addItem(.separator())
             m.addItem(shareItem(file, d))
             m.addItem(.separator())
-            add("Copy", "doc.on.doc", key: "c", mods: .command) { model.copyFile(d) }
+            add(L10n.t("Copy"), "doc.on.doc", key: "c", mods: .command) { model.copyFile(d) }
         } else if d.isInProgress, d.dangerous {
-            add("Keep", "checkmark") { model.control(d, "keep") }
-            add("Discard", "trash") { model.control(d, "remove") }
+            add(L10n.t("Keep"), "checkmark") { model.control(d, "keep") }
+            add(L10n.t("Discard"), "trash") { model.control(d, "remove") }
             m.addItem(.separator())
         } else if d.isInProgress {
-            if d.state == .paused { add("Resume", "play.fill") { model.control(d, "resume") } }
-            else { add("Pause", "pause.fill") { model.control(d, "pause") } }
-            add("Cancel", "xmark.circle") { model.control(d, "cancel") }
+            if d.state == .paused { add(L10n.t("Resume"), "play.fill") { model.control(d, "resume") } }
+            else { add(L10n.t("Pause"), "pause.fill") { model.control(d, "pause") } }
+            add(L10n.t("Cancel"), "xmark.circle") { model.control(d, "cancel") }
             m.addItem(.separator())
         } else if d.state == .failed {
-            add("Retry", "arrow.clockwise", enabled: d.guid != nil && (d.url != nil || d.canResume)) { model.retry(d) }
+            add(L10n.t("Retry"), "arrow.clockwise", enabled: d.guid != nil && (d.url != nil || d.canResume)) { model.retry(d) }
             m.addItem(.separator())
         } else if d.state == .done, let dir = d.localURL?.deletingLastPathComponent() {
             // The file was moved or deleted: its folder is the best we can show.
-            add("Show Folder in Finder", "folder") { NSWorkspace.shared.open(dir) }
+            add(L10n.t("Show Folder in Finder"), "folder") { NSWorkspace.shared.open(dir) }
             m.addItem(.separator())
         }
-        add("Copy Download Link", "link", enabled: d.url != nil) { model.copyLink(d) }
-        if file != nil { add("Copy Path", "text.cursor") { model.copyPath(d) } }
+        add(L10n.t("Copy Download Link"), "link", enabled: d.url != nil) { model.copyLink(d) }
+        if file != nil { add(L10n.t("Copy Path"), "text.cursor") { model.copyPath(d) } }
         let source = d.sourceURL.flatMap { ["http", "https"].contains($0.scheme ?? "") ? $0 : nil }
-        add("Open Source Page", "safari", enabled: source != nil && browser != nil) {
+        add(L10n.t("Open Source Page"), "safari", enabled: source != nil && browser != nil) {
             if let source { _ = browser?.newTab(url: source); InWindowPanel.dismiss() }
         }
         m.addItem(.separator())
-        if file != nil { add("Move to Trash", "trash", key: "\u{8}", mods: .command) { model.trash(d) } }
-        if !d.isInProgress { add("Remove from List", "minus.circle", key: "\u{8}") { model.control(d, "remove") } }
+        if file != nil { add(L10n.t("Move to Trash"), "trash", key: "\u{8}", mods: .command) { model.trash(d) } }
+        if !d.isInProgress { add(L10n.t("Remove from List"), "minus.circle", key: "\u{8}") { model.control(d, "remove") } }
         return m
     }
 
     /// Share ▸ AirDrop, Mail, Messages… (the services that take this file), then More… for the system share sheet.
     private static func shareItem(_ file: URL, _ d: DownloadItem) -> NSMenuItem {
-        let item = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: L10n.t("Share"), action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
-        let sub = NSMenu(title: "Share")
+        let sub = NSMenu(title: L10n.t("Share"))
         for service in sharingServices(for: file) {
             let it = ClosureMenuItem(service.menuItemTitle) { service.perform(withItems: [file]) }
             it.image = service.image
             sub.addItem(it)
         }
         if !sub.items.isEmpty { sub.addItem(.separator()) }
-        sub.addItem(ClosureMenuItem("More…") {
+        sub.addItem(ClosureMenuItem(L10n.t("More…")) {
             guard let row = DownloadRowHitView.registry.object(forKey: d.id as NSUUID) else { return }
             NSSharingServicePicker(items: [file]).show(relativeTo: row.bounds, of: row, preferredEdge: .minX)
         })
@@ -239,9 +239,9 @@ struct DownloadsPopover: View {
 
     /// Open With ▸ the apps that can open the file, its default app first, then Other… to pick one.
     private static func openWithItem(_ file: URL, _ d: DownloadItem, _ model: DownloadsManager) -> NSMenuItem {
-        let item = NSMenuItem(title: "Open With", action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: L10n.t("Open With"), action: nil, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
-        let sub = NSMenu(title: "Open With")
+        let sub = NSMenu(title: L10n.t("Open With"))
         let ws = NSWorkspace.shared
         let def = ws.urlForApplication(toOpen: file)
         func appItem(_ app: URL, isDefault: Bool) -> NSMenuItem {
@@ -262,12 +262,12 @@ struct DownloadsPopover: View {
             for app in others.prefix(30) { sub.addItem(appItem(app, isDefault: false)) }
         }
         sub.addItem(.separator())
-        sub.addItem(ClosureMenuItem("Other…") {
+        sub.addItem(ClosureMenuItem(L10n.t("Other…")) {
             let panel = NSOpenPanel()
             panel.directoryURL = URL(fileURLWithPath: "/Applications")
             panel.allowedContentTypes = [.application]
-            panel.prompt = "Open"
-            panel.message = "Choose an app to open “\(d.filename)”"
+            panel.prompt = L10n.t("Open")
+            panel.message = L10n.t("Choose an app to open “{filename}”", ["filename": d.filename])
             if panel.runModal() == .OK, let app = panel.url { model.open(d, with: app); InWindowPanel.dismiss() }
         })
         item.submenu = sub
@@ -367,8 +367,8 @@ private struct DownloadRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.filename)
         .accessibilityValue(DownloadFormat.status(item, exists: exists))
-        .accessibilityHint(exists ? "Opens the file" : "")
-        .accessibilityAction(named: exists ? "Open" : "Show in Finder") { click() }
+        .accessibilityHint(exists ? L10n.t("Opens the file") : "")
+        .accessibilityAction(named: exists ? L10n.t("Open") : L10n.t("Show in Finder")) { click() }
     }
 
     private func click() {
@@ -385,20 +385,20 @@ private struct DownloadRow: View {
         GlassGroup {
             HStack(spacing: 5) {
                 if item.isInProgress, item.guid != nil, item.dangerous {
-                    action("checkmark", "Keep") { model.control(item, "keep") }
-                    action("trash", "Discard") { model.control(item, "remove") }
+                    action("checkmark", L10n.t("Keep")) { model.control(item, "keep") }
+                    action("trash", L10n.t("Discard")) { model.control(item, "remove") }
                 } else if item.isInProgress, item.guid != nil {
                     action(item.state == .paused ? "play.fill" : "pause.fill",
-                           item.state == .paused ? "Resume" : "Pause") { model.control(item, item.state == .paused ? "resume" : "pause") }
-                    action("xmark", "Cancel") { model.control(item, "cancel") }
+                           item.state == .paused ? L10n.t("Resume") : L10n.t("Pause")) { model.control(item, item.state == .paused ? "resume" : "pause") }
+                    action("xmark", L10n.t("Cancel")) { model.control(item, "cancel") }
                 } else if item.state == .failed {
                     if item.guid != nil, item.url != nil || item.canResume {
-                        action("arrow.clockwise", "Retry") { model.retry(item) }
+                        action("arrow.clockwise", L10n.t("Retry")) { model.retry(item) }
                     }
-                    action("xmark", "Remove from List") { model.control(item, "remove") }
+                    action("xmark", L10n.t("Remove from List")) { model.control(item, "remove") }
                 } else if hovered || selected {
-                    if item.fileExists { action("magnifyingglass", "Show in Finder") { model.reveal(item) } }
-                    action("xmark", "Remove from List") { model.control(item, "remove") }
+                    if item.fileExists { action("magnifyingglass", L10n.t("Show in Finder")) { model.reveal(item) } }
+                    action("xmark", L10n.t("Remove from List")) { model.control(item, "remove") }
                 }
             }
         }
@@ -537,7 +537,7 @@ enum DownloadFormat {
 
     /// "192 MB of 457 MB · 8.7 MB/s · 32 sec left", "Paused · 1.1 GB of 5.9 GB", "4.2 MB · example.com", "Failed · Network error".
     static func status(_ d: DownloadItem, exists: Bool) -> String {
-        if d.isInProgress, d.dangerous { return "This file may harm your computer" }
+        if d.isInProgress, d.dangerous { return L10n.t("This file may harm your computer") }
         let sizes: String? = {
             if d.receivedBytes >= 0, d.totalBytes > 0 { return "\(bytes(d.receivedBytes)) of \(bytes(d.totalBytes))" }
             if d.receivedBytes > 0 { return bytes(d.receivedBytes) }
@@ -545,22 +545,22 @@ enum DownloadFormat {
         }()
         switch d.state {
         case .active:
-            var parts = [sizes ?? "Starting…"]
+            var parts = [sizes ?? L10n.t("Starting…")]
             if d.speed > 0 { parts.append("\(bytes(d.speed))/s") }
             if d.timeRemaining >= 0, let t = timeFormatter.string(from: max(1, d.timeRemaining)) { parts.append("\(t) left") }
             return parts.joined(separator: " · ")
         case .paused:
-            return ["Paused", sizes].compactMap { $0 }.joined(separator: " · ")
+            return [L10n.t("Paused"), sizes].compactMap { $0 }.joined(separator: " · ")
         case .done:
-            guard exists else { return "Moved or deleted" }
+            guard exists else { return L10n.t("Moved or deleted") }
             let size = d.totalBytes > 0 ? d.totalBytes
                 : Int64((try? d.localURL?.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             let host = (d.sourceURL ?? d.url).flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
                 .flatMap(SiteName.host).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
             return [size > 0 ? bytes(size) : nil, host].compactMap { $0 }.joined(separator: " · ")
         case .failed:
-            if d.error == "Cancelled" { return "Cancelled" }
-            return "Failed" + (d.error.map { " · \(readable($0))" } ?? "")
+            if d.error == "Cancelled" { return L10n.t("Cancelled") }
+            return L10n.t("Failed") + (d.error.map { " · \(readable($0))" } ?? "")
         }
     }
 
@@ -568,10 +568,10 @@ enum DownloadFormat {
     private static func readable(_ reason: String) -> String {
         guard reason == reason.uppercased(), reason.contains("_") else { return reason }
         let words = reason.split(separator: "_").map { $0.lowercased() }
-        let known = ["NETWORK_FAILED": "Network error", "NETWORK_TIMEOUT": "Timed out", "NETWORK_DISCONNECTED": "Offline",
-                     "FILE_NO_SPACE": "Disk full", "FILE_ACCESS_DENIED": "Can't save here", "SERVER_FORBIDDEN": "Forbidden",
-                     "SERVER_BAD_CONTENT": "File not found", "FILE_BLOCKED": "Blocked", "FILE_VIRUS_INFECTED": "Virus detected",
-                     "USER_SHUTDOWN": "Melon quit", "CRASH": "Interrupted"]
+        let known = ["NETWORK_FAILED": L10n.t("Network error"), "NETWORK_TIMEOUT": L10n.t("Timed out"), "NETWORK_DISCONNECTED": L10n.t("Offline"),
+                     "FILE_NO_SPACE": L10n.t("Disk full"), "FILE_ACCESS_DENIED": L10n.t("Can't save here"), "SERVER_FORBIDDEN": L10n.t("Forbidden"),
+                     "SERVER_BAD_CONTENT": L10n.t("File not found"), "FILE_BLOCKED": L10n.t("Blocked"), "FILE_VIRUS_INFECTED": L10n.t("Virus detected"),
+                     "USER_SHUTDOWN": L10n.t("Melon quit"), "CRASH": L10n.t("Interrupted")]
         return known[reason] ?? words.joined(separator: " ").capitalized(with: nil).replacingOccurrences(of: "Network ", with: "")
     }
 }

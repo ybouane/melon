@@ -193,9 +193,9 @@ final class CloudMessages: ObservableObject {
         let link = m.cta.flatMap { c in URL(string: c.url).flatMap { ["https", "melon"].contains($0.scheme ?? "") ? (c.label, $0) : nil } }
         if let link {
             alert.addButton(withTitle: link.0)
-            alert.addButton(withTitle: "Not Now")
+            alert.addButton(withTitle: t("Not Now"))
         } else {
-            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: t("OK"))
         }
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {

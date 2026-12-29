@@ -113,8 +113,8 @@ enum ImportKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .tabs: return "Open Tabs"
-        case .spaces: return "Spaces & Tabs"
+        case .tabs: return t("Open Tabs")
+        case .spaces: return t("Spaces & Tabs")
         case .cookies: return "Sign-ins"
         default: return rawValue.capitalized
         }
@@ -213,10 +213,10 @@ enum ImportError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .notFound(let w): return "\(w) wasn't found."
-        case .permissionDenied: return "macOS blocked access. Grant Melon Full Disk Access in System Settings > Privacy & Security > Full Disk Access, then try again."
-        case .keychainDenied: return "Keychain access was declined, so passwords couldn't be decrypted. Run the import again and choose Allow when macOS asks."
-        case .keychainMissing(let s): return "No \"\(s)\" item was found in your Keychain."
+        case .notFound(let w): return t("{w} wasn't found.", ["w": w])
+        case .permissionDenied: return t("macOS blocked access. Grant Melon Full Disk Access in System Settings > Privacy & Security > Full Disk Access, then try again.")
+        case .keychainDenied: return t("Keychain access was declined, so passwords couldn't be decrypted. Run the import again and choose Allow when macOS asks.")
+        case .keychainMissing(let s): return t("No \"{s}\" item was found in your Keychain.", ["s": s])
         case .unreadable(let m): return m
         }
     }
@@ -304,7 +304,7 @@ enum ProfileImport {
 
     static func parseChromiumBookmarks(_ data: Data) throws -> [ImportedBookmark] {
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let roots = json["roots"] as? [String: Any] else { throw ImportError.unreadable("Bookmarks file has an unexpected format.") }
+              let roots = json["roots"] as? [String: Any] else { throw ImportError.unreadable(t("Bookmarks file has an unexpected format.")) }
         let rootNames: [(key: String, title: String)] = [
             ("bookmark_bar", "Bookmarks Bar"), ("other", "Other Bookmarks"), ("synced", "Mobile Bookmarks"),
         ]
@@ -317,7 +317,7 @@ enum ProfileImport {
                 out.append(ImportedBookmark(url: url, title: (node["name"] as? String) ?? url, path: path, dateAdded: added))
             case "folder":
                 for c in (node["children"] as? [[String: Any]]) ?? [] {
-                    let childPath = (c["type"] as? String) == "folder" ? path + [(c["name"] as? String) ?? "Folder"] : path
+                    let childPath = (c["type"] as? String) == "folder" ? path + [(c["name"] as? String) ?? t("Folder")] : path
                     walk(c, path: childPath)
                 }
             default: break
@@ -480,7 +480,7 @@ enum ProfileImport {
 
     static func parseSafariBookmarks(_ data: Data) throws -> [ImportedBookmark] {
         guard let root = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
-            throw ImportError.unreadable("Bookmarks.plist has an unexpected format.")
+            throw ImportError.unreadable(t("Bookmarks.plist has an unexpected format."))
         }
         var out: [ImportedBookmark] = []
         func walk(_ node: [String: Any], path: [String]) {
@@ -551,7 +551,7 @@ enum ProfileImport {
             // Arc's Spaces belong to the app, not a profile: read them once.
             let wanted = i == 0 ? kinds : kinds.subtracting([.spaces])
             let p = collect(source: source, profile: profile, kinds: wanted, home: home, keyCache: cache) { msg in
-                progress("\(profile.name) (\(i + 1) of \(profiles.count)): \(msg)")
+                progress(t("{name} ({i} of {count}): {msg}", ["name": profile.name, "i": i + 1, "count": profiles.count, "msg": msg]))
             }
             out.bookmarks += p.bookmarks.map { var b = $0; b.path = [profile.name] + b.path; return b }
             out.tabs += p.tabs
@@ -585,18 +585,18 @@ enum ProfileImport {
         if source == .safari {
             let dir = home.appendingPathComponent("Library/Safari", isDirectory: true)
             if kinds.contains(.bookmarks) {
-                progress("Reading Safari bookmarks…")
-                do { p.bookmarks = try parseSafariBookmarks(readFile(dir.appendingPathComponent("Bookmarks.plist"), what: "Safari bookmarks")) }
+                progress(t("Reading Safari bookmarks…"))
+                do { p.bookmarks = try parseSafariBookmarks(readFile(dir.appendingPathComponent("Bookmarks.plist"), what: t("Safari bookmarks"))) }
                 catch let e as ImportError { p.errors[.bookmarks] = e }
                 catch { p.errors[.bookmarks] = .unreadable(error.localizedDescription) }
             }
             if kinds.contains(.history) {
-                progress("Reading Safari history…")
-                do { p.history = try withSnapshot(of: dir.appendingPathComponent("History.db"), what: "Safari history") { try parseSafariHistory(db: $0) } }
+                progress(t("Reading Safari history…"))
+                do { p.history = try withSnapshot(of: dir.appendingPathComponent("History.db"), what: t("Safari history")) { try parseSafariHistory(db: $0) } }
                 catch let e as ImportError { p.errors[.history] = e }
                 catch { p.errors[.history] = .unreadable(error.localizedDescription) }
             }
-            if kinds.contains(.passwords) { p.errors[.passwords] = .unreadable("Safari passwords live in iCloud Keychain and can't be imported directly. Export them from the Passwords app as CSV instead.") }
+            if kinds.contains(.passwords) { p.errors[.passwords] = .unreadable(t("Safari passwords live in iCloud Keychain and can't be imported directly. Export them from the Passwords app as CSV instead.")) }
             return p
         }
 
@@ -604,22 +604,22 @@ enum ProfileImport {
         if source == .firefox { return collectFirefox(profileDir: userData.appendingPathComponent(profile.id, isDirectory: true), kinds: kinds, progress: progress) }
         let base = profile.id.isEmpty ? userData : userData.appendingPathComponent(profile.id, isDirectory: true)
         if kinds.contains(.bookmarks) {
-            progress("Reading bookmarks…")
-            do { p.bookmarks = try parseChromiumBookmarks(readFile(base.appendingPathComponent("Bookmarks"), what: "Bookmarks")) }
+            progress(t("Reading bookmarks…"))
+            do { p.bookmarks = try parseChromiumBookmarks(readFile(base.appendingPathComponent("Bookmarks"), what: t("Bookmarks"))) }
             catch let e as ImportError { p.errors[.bookmarks] = e }
             catch { p.errors[.bookmarks] = .unreadable(error.localizedDescription) }
         }
         if kinds.contains(.tabs) {
-            progress("Reading open tabs…")
+            progress(t("Reading open tabs…"))
             if let f = ChromeSessions.latestSessionFile(profileDir: base) {
-                do { p.tabs = try ChromeSessions.parse(readFile(f, what: "Open tabs")) }
+                do { p.tabs = try ChromeSessions.parse(readFile(f, what: t("Open tabs"))) }
                 catch let e as ImportError { p.errors[.tabs] = e }
                 catch { p.errors[.tabs] = .unreadable(error.localizedDescription) }
             }
         }
         if kinds.contains(.history) {
-            progress("Reading history…")
-            do { p.history = try withSnapshot(of: base.appendingPathComponent("History"), what: "History") { try parseChromiumHistory(db: $0) } }
+            progress(t("Reading history…"))
+            do { p.history = try withSnapshot(of: base.appendingPathComponent("History"), what: t("History")) { try parseChromiumHistory(db: $0) } }
             catch let e as ImportError { p.errors[.history] = e }
             catch { p.errors[.history] = .unreadable(error.localizedDescription) }
         }
@@ -627,10 +627,10 @@ enum ProfileImport {
         func key(_ ss: (service: String, account: String)) throws -> Data {
             if let k = keyCache.key { return k }
             if let e = keyCache.error { throw e }
-            progress("Waiting for Keychain access to \"\(ss.service)\"…")
+            progress(t("Waiting for Keychain access to \"{service}\"…", ["service": ss.service]))
             do {
                 let secret = try safeStorageSecret(ss)
-                guard let k = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable("Couldn't derive the decryption key.") }
+                guard let k = chromiumKey(fromSafeStoragePassword: secret) else { throw ImportError.unreadable(t("Couldn't derive the decryption key.")) }
                 keyCache.key = k
                 return k
             } catch let e as ImportError {
@@ -641,7 +641,7 @@ enum ProfileImport {
         if kinds.contains(.passwords), let ss = source.safeStorage {
             do {
                 let key = try key(ss)
-                progress("Decrypting passwords…")
+                progress(t("Decrypting passwords…"))
                 var bad = 0
                 var seen = Set<String>()
                 for name in ["Login Data", "Login Data For Account"] {
@@ -651,7 +651,7 @@ enum ProfileImport {
                     bad += r.undecryptable
                     for l in r.logins where seen.insert("\(l.origin)\u{0}\(l.username)\u{0}\(l.blocked)").inserted { p.logins.append(l) }
                 }
-                if bad > 0 && p.logins.isEmpty { p.errors[.passwords] = .unreadable("\(bad) saved password(s) couldn't be decrypted.") }
+                if bad > 0 && p.logins.isEmpty { p.errors[.passwords] = .unreadable(t("{bad} saved password(s) couldn't be decrypted.", ["bad": bad])) }
             } catch let e as ImportError { p.errors[.passwords] = e }
             catch { p.errors[.passwords] = .unreadable(error.localizedDescription) }
         }
@@ -661,23 +661,23 @@ enum ProfileImport {
                 guard let file = ["Cookies", "Network/Cookies"].map({ base.appendingPathComponent($0) })
                     .first(where: { fm.fileExists(atPath: $0.path) }) else { throw ImportError.notFound("Cookies") }
                 let key = try key(ss)
-                progress("Decrypting cookies…")
-                let r = try withSnapshot(of: file, what: "Cookies") { try parseChromiumCookies(db: $0, key: key) }
+                progress(t("Decrypting cookies…"))
+                let r = try withSnapshot(of: file, what: t("Cookies")) { try parseChromiumCookies(db: $0, key: key) }
                 p.cookies = r.cookies
                 NSLog("%@", "[Melon] import: \(r.cookies.count) cookie(s) read from \(source.rawValue) profile \(profile.id), \(r.undecryptable) undecryptable")
-                if r.undecryptable > 0 && r.cookies.isEmpty { p.errors[.cookies] = .unreadable("\(r.undecryptable) cookie(s) couldn't be decrypted.") }
+                if r.undecryptable > 0 && r.cookies.isEmpty { p.errors[.cookies] = .unreadable(t("{undecryptable} cookie(s) couldn't be decrypted.", ["undecryptable": r.undecryptable])) }
             } catch let e as ImportError { p.errors[.cookies] = e }
             catch { p.errors[.cookies] = .unreadable(error.localizedDescription) }
         }
         if kinds.contains(.extensions) {
-            progress("Reading extensions…")
+            progress(t("Reading extensions…"))
             p.extensions = chromiumExtensions(profileDir: base)
         }
         p.perProfile[profile.id] = ImportPayload.ProfileData(logins: p.logins, cookies: p.cookies, extensions: p.extensions,
                                                                  history: p.history)
         if kinds.contains(.spaces), source == .arc {
-            progress("Reading Arc Spaces…")
-            do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: "Arc's sidebar"), dark: systemIsDark) }
+            progress(t("Reading Arc Spaces…"))
+            do { p.arc = try parseArcSidebar(readFile(userData.deletingLastPathComponent().appendingPathComponent("StorableSidebar.json"), what: t("Arc's sidebar")), dark: systemIsDark) }
             catch let e as ImportError { p.errors[.spaces] = e }
             catch { p.errors[.spaces] = .unreadable(error.localizedDescription) }
         }
@@ -702,7 +702,7 @@ enum ProfileImport {
         if posix == EPERM || posix == EACCES || (ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError) {
             return .permissionDenied(url.path)
         }
-        return .unreadable("\(what) couldn't be read: \(error.localizedDescription)")
+        return .unreadable(t("{what} couldn't be read: {error}", ["what": what, "error": error.localizedDescription]))
     }
 
     /// Copy a SQLite file (+ -wal/-shm) into a temp dir so we can read a database the source browser has locked.
@@ -718,7 +718,7 @@ enum ProfileImport {
             if fm.fileExists(atPath: side.path) { try? fm.copyItem(at: side, to: URL(fileURLWithPath: dst.path + ext)) }
         }
         do { return try body(dst) } catch let e as ImportError { throw e }
-        catch { throw ImportError.unreadable("\(what) couldn't be read: \(error.localizedDescription)") }
+        catch { throw ImportError.unreadable(t("{what} couldn't be read: {error}", ["what": what, "error": error.localizedDescription])) }
     }
 }
 
@@ -742,7 +742,7 @@ enum SQLiteReader {
     static func query(_ db: URL, _ sql: String, row: (SQLiteRow) -> Void) throws {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(db.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let h = handle else {
-            let m = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+            let m = handle.map { String(cString: sqlite3_errmsg($0)) } ?? t("open failed")
             sqlite3_close(handle)
             throw Failure(message: m)
         }

@@ -234,8 +234,8 @@ final class CloudSync: ObservableObject {
             try await syncShares()
             if let refused = state.refused, !refused.isEmpty {
                 status = .failed(refused.values.contains { $0.error == "quota_exceeded" }
-                    ? "your Melon Cloud storage is full, so some changes aren't synced."
-                    : "some changes aren't synced. Check this Mac's date and time.")
+                    ? L10n.t("your Melon Cloud storage is full, so some changes aren't synced.")
+                    : L10n.t("some changes aren't synced. Check this Mac's date and time."))
             } else {
                 status = .synced(Date())
             }
@@ -328,8 +328,8 @@ final class CloudSync: ObservableObject {
         state.holding = true
         save()
         publishHeld()
-        Notifier.post(title: "Another device deleted \(held) synced items",
-                      body: "Nothing was removed here. Open Settings ▸ Account to delete them on this Mac too, or keep them.")
+        Notifier.post(title: L10n.t("Another device deleted {held} synced items", ["held": held]),
+                      body: L10n.t("Nothing was removed here. Open Settings ▸ Account to delete them on this Mac too, or keep them."))
     }
 
     private func applyHeld() {
@@ -910,7 +910,7 @@ final class CloudSync: ObservableObject {
     /// while its page loads), or the page's address, which Chromium reports until the page has set a title at all.
     static func isToolName(_ title: String) -> Bool {
         title.isEmpty || title.hasPrefix("Agent · ") || isToolAddress(title)
-            || ["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"].contains(title)
+            || ["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"].contains { title == $0 || title == L10n.t($0) }
     }
 
     nonisolated static func isToolAddress(_ title: String) -> Bool { title.lowercased().hasPrefix("melon://") }
@@ -1231,7 +1231,7 @@ final class CloudSync: ObservableObject {
                     syncOverride[c.id] = true
                     creating[c.id] = Date()
                     let binding = loc.kind == .device && mine ? nil : loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
-                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: nil, icon: d["icon"] as? String,
+                    model.createSpace(id: c.id, name: d["name"] as? String ?? L10n.t("Space"), folder: nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
                                       folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
@@ -1254,7 +1254,7 @@ final class CloudSync: ObservableObject {
                     // otherwise an SSH Space connects over the same SSH host (this Mac's own SSH config and keys).
                     let binding = mine ? nil : Self.accountBinding(c.id, record: d)
                     creating[c.id] = Date()
-                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? remoteSSH?.path : nil, icon: d["icon"] as? String,
+                    model.createSpace(id: c.id, name: d["name"] as? String ?? L10n.t("Space"), folder: binding == nil ? remoteSSH?.path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil,
                                       profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
@@ -1339,7 +1339,7 @@ final class CloudSync: ObservableObject {
         for c in changed where c.col == "folders" {
             guard let fid = UUID(uuidString: c.id) else { continue }
             if let d = c.data {
-                browser.upsertSyncedFolder(id: fid, name: d["name"] as? String ?? "Folder", spaceId: d["spaceId"] as? String,
+                browser.upsertSyncedFolder(id: fid, name: d["name"] as? String ?? L10n.t("Folder"), spaceId: d["spaceId"] as? String,
                                            collapsed: d["collapsed"] as? Bool ?? false,
                                            parentId: (d["parentId"] as? String).flatMap(UUID.init(uuidString:)))
             } else { browser.deleteFolder(fid, keepContents: true) }
@@ -1762,7 +1762,7 @@ final class CloudSync: ObservableObject {
                 let id = s.id
                 Task { _ = try? await MelonClient().callRaw("remote.revokeSpaceAccess", params: ["spaceId": id]) }
             }
-            let place = loc.kind == .none ? "with no folder, on each device itself" : loc.owner == me ? "here" : "on \(loc.serverName ?? "another device")"
+            let place = loc.kind == .none ? L10n.t("with no folder, on each device itself") : loc.owner == me ? "here" : "on \(loc.serverName ?? "another device")"
             NSLog("%@", "[Melon] Space \(s.id) runs \(place) now (location v\(loc.v))")
             model.updateSpace(s.id, patch)
         }
@@ -1841,7 +1841,7 @@ final class CloudSync: ObservableObject {
             case .device:
                 let host = loc.deviceId ?? loc.setBy
                 if host == me { return .thisMac(loc.folderPath ?? s.folder?.path) }
-                return .device(id: host, name: loc.serverName ?? deviceName(host) ?? "Another device", serverId: loc.serverId,
+                return .device(id: host, name: loc.serverName ?? deviceName(host) ?? L10n.t("Another device"), serverId: loc.serverId,
                                path: loc.folderPath ?? "~")
             }
         }
@@ -1853,7 +1853,7 @@ final class CloudSync: ObservableObject {
         }
         if s.sync?.isOwnedHere == false, let owner = s.sync?.ownerDeviceId ?? d?["ownerDeviceId"] as? String, owner != me,
            (d?["environment"] as? [String: Any])?["kind"] as? String == "local" {
-            return .device(id: owner, name: deviceName(owner) ?? (d?["serverName"] as? String) ?? "Another device",
+            return .device(id: owner, name: deviceName(owner) ?? (d?["serverName"] as? String) ?? L10n.t("Another device"),
                            serverId: d?["environmentId"] as? String, path: d?["folderPath"] as? String ?? "~")
         }
         if s.folder?.environmentId != nil, s.folder?.ssh == nil, let n = d?["serverName"] as? String {
@@ -2165,7 +2165,7 @@ final class CloudSync: ObservableObject {
                 continue
             }
             let req = SpaceGrantRequest(grantId: gid, spaceId: sid,
-                                        spaceName: model?.spaces.first(where: { $0.id == sid })?.name ?? "a Space",
+                                        spaceName: model?.spaces.first(where: { $0.id == sid })?.name ?? L10n.t("a Space"),
                                         deviceName: profile?.name ?? g["deviceName"] as? String ?? "Melon device",
                                         platform: profile.flatMap { $0.platform.isEmpty ? nil : $0.platform })
             var request: [String: Any] = ["edPub": edPub, "encPub": encPub, "name": req.deviceName]
@@ -2206,8 +2206,8 @@ final class CloudSync: ObservableObject {
         do {
             let data = try await client.callRaw("remote.revokeGrant", params: ["spaceId": spaceId], timeout: 60)
             if let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any], res["pending"] as? Bool == true {
-                Notifier.post(title: "Access will be revoked when the server is back",
-                              body: "The server running \(spaceName.map { "“\($0)”" } ?? "this Space") is offline. Melon revokes the other devices' access as soon as it can reach it.")
+                Notifier.post(title: L10n.t("Access will be revoked when the server is back"),
+                              body: L10n.t("The server running {map} is offline. Melon revokes the other devices' access as soon as it can reach it.", ["map": spaceName.map { "“\($0)”" } ?? L10n.t("this Space")]))
             }
         } catch RPCError.server(code: "not_found", _) {
             // A Space already deleted here: its grants were on this Mac's own server.

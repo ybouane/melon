@@ -28,7 +28,7 @@ final class CopyLinkFeedback: ObservableObject {
         generation += 1
         let g = generation
         copiedTab = tab
-        if NSApp != nil { A11y.announce("Link copied") }   // no app object in unit tests
+        if NSApp != nil { A11y.announce(t("Link copied")) }   // no app object in unit tests
         let wait = UInt64(max(0, duration) * 1_000_000_000)
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: wait)
@@ -70,7 +70,7 @@ struct CopyLinkButton: View {
         .allowsHitTesting(visible || copied)
         .overlay(alignment: .leading) {
             if copied {
-                Text("Copied")
+                Text(t("Copied"))
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Theme.frame(accentHex))
                     .padding(.horizontal, 6).padding(.vertical, 2)
@@ -84,8 +84,8 @@ struct CopyLinkButton: View {
         }
         .zIndex(1)   // the tag draws over the address that follows
         .animation(Motion.anim(.easeOut(duration: 0.16)), value: copied)
-        .help("Copy Link")
-        .accessibilityLabel(copied ? "Link copied" : "Copy Link")
+        .help(t("Copy Link"))
+        .accessibilityLabel(copied ? t("Link copied") : t("Copy Link"))
     }
 }
 

@@ -10,7 +10,7 @@ struct CaptureChooserView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Take Screenshot").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(t("Take Screenshot")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 Button(action: onCancel) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
@@ -19,12 +19,12 @@ struct CaptureChooserView: View {
                 }.buttonStyle(.plain)
             }
             HStack(spacing: 10) {
-                card("rectangle.inset.filled", "Visible", "Current view", .viewport)
-                card("macwindow", "Window", "Pick a window", .pickWindow)
-                card("display", "Full Screen", "The whole display", .screen)
-                card("doc.plaintext", "Full Page", "Top → bottom", .fullPage)
-                card("crop", "Region", "Drag to select", .region)
-                card("square.dashed.inset.filled", "Element", "Pick on page", .element)
+                card("rectangle.inset.filled", t("Visible"), t("Current view"), .viewport)
+                card("macwindow", t("Window"), t("Pick a window"), .pickWindow)
+                card("display", t("Full Screen"), t("The whole display"), .screen)
+                card("doc.plaintext", t("Full Page"), t("Top → bottom"), .fullPage)
+                card("crop", t("Region"), t("Drag to select"), .region)
+                card("square.dashed.inset.filled", t("Element"), t("Pick on page"), .element)
             }
         }
         .padding(16)
@@ -82,7 +82,7 @@ struct RecordChooserView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Record Screen").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(t("Record Screen")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 Button(action: onCancel) {
                     Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
@@ -91,16 +91,16 @@ struct RecordChooserView: View {
                 }.buttonStyle(.plain)
             }
             HStack(spacing: 10) {
-                CaptureCard(icon: "rectangle.inset.filled", title: "Tab", sub: "Follows the active tab") { onPick(.tab) }
-                CaptureCard(icon: "macwindow", title: "Window", sub: "The Melon window") { onPick(.window) }
-                CaptureCard(icon: "display", title: "Full Screen", sub: "The whole display") { onPick(.display) }
+                CaptureCard(icon: "rectangle.inset.filled", title: t("Tab"), sub: t("Follows the active tab")) { onPick(.tab) }
+                CaptureCard(icon: "macwindow", title: t("Window"), sub: t("The Melon window")) { onPick(.window) }
+                CaptureCard(icon: "display", title: t("Full Screen"), sub: t("The whole display")) { onPick(.display) }
             }
             HStack {
                 // The sound the computer plays, recorded in the file (muted or turned down afterwards in the editor).
                 Toggle(isOn: $systemAudio) {
                     HStack(spacing: 6) {
                         Image(systemName: "speaker.wave.2").font(.system(size: 11))
-                        Text("Record system audio").font(.system(size: 12))
+                        Text(t("Record system audio")).font(.system(size: 12))
                     }.foregroundStyle(Theme.text)
                 }
                 .toggleStyle(.switch).controlSize(.mini)
@@ -110,9 +110,9 @@ struct RecordChooserView: View {
             // The voice in the file, with the camera or without it (the editor mixes it in, or mutes it).
             HStack(spacing: 6) {
                 Image(systemName: "mic").font(.system(size: 11)).foregroundStyle(Theme.textMuted).frame(width: 16)
-                Text("Microphone").font(.system(size: 12)).foregroundStyle(Theme.text)
-                Picker("Microphone", selection: $micId) {
-                    ForEach([(CameraRecorder.noMic, "Off")] + microphones.map { ($0.uniqueID, $0.localizedName) }, id: \.0) { Text($0.1).tag($0.0) }
+                Text(t("Microphone")).font(.system(size: 12)).foregroundStyle(Theme.text)
+                Picker(t("Microphone"), selection: $micId) {
+                    ForEach([(CameraRecorder.noMic, t("Off"))] + microphones.map { ($0.uniqueID, $0.localizedName) }, id: \.0) { Text($0.1).tag($0.0) }
                 }
                 .labelsHidden().pickerStyle(.menu).controlSize(.small)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -122,21 +122,21 @@ struct RecordChooserView: View {
                 // Proof the microphone works: the bar moves with the voice; silence for a few seconds says so.
                 HStack(spacing: 8) {
                     MicLevelBar(level: meter.level).frame(height: 5)
-                    Text(meter.denied ? "Microphone access is off" : meter.silent ? "No sound detected" : "")
+                    Text(meter.denied ? t("Microphone access is off") : meter.silent ? t("No sound detected") : "")
                         .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
                         .fixedSize()
                 }
                 .padding(.leading, 22)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(meter.denied ? "Microphone access is off" : meter.silent ? "No sound detected" : "Microphone level")
-                .accessibilityValue("\(Int(meter.level * 100)) percent")
+                .accessibilityLabel(meter.denied ? t("Microphone access is off") : meter.silent ? t("No sound detected") : t("Microphone level"))
+                .accessibilityValue(t("{value} percent", ["value": Int(meter.level * 100)]))
             }
             HStack {
                 // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
                 Toggle(isOn: $camera) {
                     HStack(spacing: 6) {
                         Image(systemName: "web.camera").font(.system(size: 11))
-                        Text("Include camera").font(.system(size: 12))
+                        Text(t("Include camera")).font(.system(size: 12))
                     }.foregroundStyle(Theme.text)
                 }
                 .toggleStyle(.switch).controlSize(.mini)
@@ -158,9 +158,9 @@ struct RecordChooserView: View {
                                 Image(systemName: "video.slash").font(.system(size: 14)).foregroundStyle(Theme.textMuted)
                             }
                         }
-                        .accessibilityLabel("Camera preview")
+                        .accessibilityLabel(t("Camera preview"))
                     VStack(alignment: .leading, spacing: 6) {
-                        devicePicker(icon: "web.camera", label: "Camera", selection: $cameraId,
+                        devicePicker(icon: "web.camera", label: t("Camera"), selection: $cameraId,
                                      items: cameras.map { ($0.uniqueID, $0.localizedName) })
                     }
                 }
@@ -306,7 +306,7 @@ private final class RegionView: NSView {
     }
 
     private func drawHint() {
-        let hint = "Drag to select a region   ·   Esc to cancel"
+        let hint = t("Drag to select a region   ·   Esc to cancel")
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white]
         let sz = (hint as NSString).size(withAttributes: attrs)

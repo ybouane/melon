@@ -67,7 +67,7 @@ final class PageTranslator: ObservableObject {
         detect(id, browser) { [weak self] lang in
             guard let self else { return }
             guard let lang else {
-                A11y.announce("This page is already in \(self.name(self.target))")
+                A11y.announce(L10n.t("This page is already in {name}", ["name": self.name(self.target)]))
                 NSSound.beep(); return
             }
             self.start(id, browser, lang)
@@ -79,16 +79,16 @@ final class PageTranslator: ObservableObject {
     func showOriginal(_ tabId: UUID, _ browser: BrowserModel) {
         translated[tabId] = nil
         browser.host(for: tabId)?.evaluateJS(Self.restoreJS) { _ in }
-        A11y.announce("Showing the original page")
+        A11y.announce(L10n.t("Showing the original page"))
     }
 
     /// The first Translate Page while Google Translate is off: say where the text goes before sending any.
     private func askToTurnOn() -> Bool {
         let a = NSAlert()
-        a.messageText = "Translate pages with Google Translate?"
-        a.informativeText = "To translate a page, Melon sends its text to Google Translate. Nothing is sent until you translate a page. You can turn this off in Settings ▸ General."
-        a.addButton(withTitle: "Turn On and Translate")
-        a.addButton(withTitle: "Cancel")
+        a.messageText = L10n.t("Translate pages with Google Translate?")
+        a.informativeText = L10n.t("To translate a page, Melon sends its text to Google Translate. Nothing is sent until you translate a page. You can turn this off in Settings ▸ General.")
+        a.addButton(withTitle: L10n.t("Turn On and Translate"))
+        a.addButton(withTitle: L10n.t("Cancel"))
         guard a.runModal() == .alertFirstButtonReturn else { return false }
         Prefs.shared.googleTranslate = true
         return true
@@ -114,9 +114,9 @@ final class PageTranslator: ObservableObject {
     private func offer(_ tabId: UUID, _ browser: BrowserModel, _ source: String) {
         guard let hostView = browser.hostView else { return }
         card?.dismissCard()
-        let c = PromptCard(promptId: "translate", symbol: "character.bubble", title: "Translate this page?",
-                           lines: ["This page is in \(name(source)). Translate it to \(name(target)) with Google Translate."],
-                           primary: "Translate", secondary: "Not Now", timeout: 20) { [weak self] action, _ in
+        let c = PromptCard(promptId: "translate", symbol: "character.bubble", title: L10n.t("Translate this page?"),
+                           lines: [L10n.t("This page is in {name}. Translate it to {name2} with Google Translate.", ["name": name(source), "name2": name(target)])],
+                           primary: L10n.t("Translate"), secondary: L10n.t("Not Now"), timeout: 20) { [weak self] action, _ in
             if action == "accept" { self?.start(tabId, browser, source) }
         }
         hostView.showCard(c)
@@ -124,7 +124,7 @@ final class PageTranslator: ObservableObject {
     }
 
     private func name(_ code: String) -> String {
-        Locale.current.localizedString(forLanguageCode: String(code.prefix(while: { $0 != "-" }))) ?? "another language"
+        Locale.current.localizedString(forLanguageCode: String(code.prefix(while: { $0 != "-" }))) ?? L10n.t("another language")
     }
 
     // MARK: Translating
@@ -161,7 +161,7 @@ final class PageTranslator: ObservableObject {
                 if failures == batches, let browser {
                     // Nothing came back (offline, or Google refused): put the page back as it was.
                     self.showOriginal(tabId, browser)
-                    A11y.announce("Google Translate couldn't be reached")
+                    A11y.announce(L10n.t("Google Translate couldn't be reached"))
                     NSSound.beep()
                 }
             }

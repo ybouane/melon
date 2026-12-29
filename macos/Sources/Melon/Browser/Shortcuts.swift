@@ -14,16 +14,16 @@ enum WebPriority: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .melon: return "Prefer Melon"
-        case .website: return "Prefer Websites"
-        case .both: return "Use Both"
+        case .melon: return t("Prefer Melon")
+        case .website: return t("Prefer Websites")
+        case .both: return t("Use Both")
         }
     }
     var detail: String {
         switch self {
-        case .melon: return "Melon always handles this shortcut."
-        case .website: return "The page gets the key first; Melon handles it only if the page doesn't."
-        case .both: return "Press once for the page, twice quickly for Melon."
+        case .melon: return t("Melon always handles this shortcut.")
+        case .website: return t("The page gets the key first; Melon handles it only if the page doesn't.")
+        case .both: return t("Press once for the page, twice quickly for Melon.")
         }
     }
 }
@@ -79,7 +79,7 @@ struct KeyCombo: Codable, Hashable {
         case "→": return String(UnicodeScalar(NSRightArrowFunctionKey)!)
         case "⇥": return "\t"
         case "↩": return "\r"
-        case "Space": return " "
+        case Self.spaceKey: return " "
         default: return key.count == 1 ? Self.shown(key, flags) : ""
         }
     }
@@ -89,8 +89,10 @@ struct KeyCombo: Codable, Hashable {
         key == "=" && !flags.contains(.shift) ? "+" : key
     }
 
+    private static let spaceKey = t("Space")
+
     private static let specialKeys: [UInt16: String] = [
-        126: "↑", 125: "↓", 123: "←", 124: "→", 48: "⇥", 36: "↩", 76: "↩", 53: "⎋", 51: "⌫", 117: "⌦", 49: "Space",
+        126: "↑", 125: "↓", 123: "←", 124: "→", 48: "⇥", 36: "↩", 76: "↩", 53: "⎋", 51: "⌫", 117: "⌦", 49: Self.spaceKey,
         122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10",
         103: "F11", 111: "F12",
     ]
@@ -135,63 +137,63 @@ final class Shortcuts: ObservableObject {
             ShortcutCommand(id: id, title: title, group: group, combo: key.map { KeyCombo($0, mods) }, priority: p, selector: sel)
         }
         var list: [ShortcutCommand] = [
-            c("newTab", "New Tab", "Tabs", "t", cmd, .melon, #selector(W.newTabCommand(_:))),
-            c("reopenTab", "Reopen Closed Tab", "Tabs", "t", cs, .melon, #selector(W.reopenClosedTabCommand(_:))),
-            c("closeTab", "Close Tab", "Tabs", "w", cmd, .melon, #selector(W.closeTabCommand(_:))),
-            c("pinTab", "Pin or Unpin Tab", "Tabs", "d", cmd, .website, #selector(W.togglePinCommand(_:))),
-            c("nextTab", "Next Tab", "Tabs", "↓", co, .melon, #selector(W.selectNextTabCommand(_:))),
-            c("previousTab", "Previous Tab", "Tabs", "↑", co, .melon, #selector(W.selectPrevTabCommand(_:))),
-            c("nextTabAlt", "Next Tab (Alternate)", "Tabs", "]", cs),
-            c("previousTabAlt", "Previous Tab (Alternate)", "Tabs", "[", cs),
-            c("moveTabUp", "Move Tab Up", "Tabs", "↑", cc),
-            c("moveTabDown", "Move Tab Down", "Tabs", "↓", cc),
-            c("openLocation", "Open Location", "Tabs", "l", cmd, .melon, #selector(W.focusAddressCommand(_:))),
-            c("openClipboard", "Open Clipboard URL or Search", "Tabs", "v", co),
-            c("copyURL", "Copy URL", "Tabs", "c", cs, .melon, #selector(W.copyURLCommand(_:))),
-            c("newWindow", "New Window", "Windows", "n", cmd, .melon, #selector(W.newWindowCommand(_:))),
-            c("newPrivateWindow", "New Private Window", "Windows", "n", cs, .melon, #selector(W.newPrivateWindowCommand(_:))),
-            c("blankWindow", "New Blank Window", "Windows", "n", cc),
-            c("taskManager", "Task Manager", "Windows", nil, cmd, .melon, #selector(W.taskManagerCommand(_:))),
-            c("closeWindow", "Close Window", "Windows", "w", cs, .melon, #selector(NSWindow.performClose(_:))),
-            c("minimize", "Minimize", "Windows", "m", cmd, .melon, #selector(NSWindow.performMiniaturize(_:))),
-            c("fullScreen", "Enter Full Screen", "Windows", "f", cc, .melon, #selector(NSWindow.toggleFullScreen(_:))),
-            c("newSpace", "New Space", "Spaces", "n", [.control, .shift], .melon, #selector(W.newSpaceCommand(_:))),
-            c("nextSpace", "Next Space", "Spaces", "→", co, .melon, #selector(W.nextSpaceCommand(_:))),
-            c("previousSpace", "Previous Space", "Spaces", "←", co, .melon, #selector(W.previousSpaceCommand(_:))),
-            c("back", "Back", "Page", "[", cmd, .website, #selector(W.goBackCommand(_:))),
-            c("forward", "Forward", "Page", "]", cmd, .website, #selector(W.goForwardCommand(_:))),
-            c("backAlt", "Back (Alternate)", "Page", "←", cmd, .website),
-            c("forwardAlt", "Forward (Alternate)", "Page", "→", cmd, .website),
-            c("reload", "Reload Page", "Page", "r", cmd, .melon, #selector(W.reloadCommand(_:))),
-            c("forceReload", "Force Reload", "Page", "r", cs, .melon, #selector(W.forceReloadCommand(_:))),
-            c("stop", "Stop", "Page", ".", cmd, .website, #selector(W.stopLoadingCommand(_:))),
-            c("find", "Find…", "Page", "f", cmd, .website, #selector(W.findCommand(_:))),
-            c("findNext", "Find Next", "Page", "g", cmd, .website, #selector(W.findNextCommand(_:))),
-            c("findPrevious", "Find Previous", "Page", "g", cs, .website, #selector(W.findPrevCommand(_:))),
-            c("print", "Print…", "Page", "p", cmd, .website, #selector(W.printCommand(_:))),
-            c("save", "Save", "Page", "s", cmd, .melon, #selector(W.saveCommand(_:))),
-            c("openFile", "Open File…", "Page", "o", cmd, .website, #selector(W.openFileCommand(_:))),
-            c("zoomReset", "Actual Size", "Page", "0", cmd, .website, #selector(W.zoomResetCommand(_:))),
-            c("zoomIn", "Zoom In", "Page", "=", cmd, .website, #selector(W.zoomInCommand(_:))),
-            c("zoomOut", "Zoom Out", "Page", "-", cmd, .website, #selector(W.zoomOutCommand(_:))),
-            c("readerMode", "Reader Mode", "Page", "r", co, .melon, #selector(W.readerModeCommand(_:))),
-            c("translatePage", "Translate Page", "Page", "t", co, .melon, #selector(W.translatePageCommand(_:))),
-            c("toggleSidebar", "Toggle Sidebar", "View", "/", cmd, .both, #selector(W.toggleSidebarCommand(_:))),
-            c("toggleSplit", "Toggle Split View", "View", "\\", cmd, .website, #selector(W.toggleSplitCommand(_:))),
-            c("addSplit", "Add Split View", "View", "=", [.control, .shift]),
-            c("screenshot", "Take Screenshot", "View", "s", cs, .melon, #selector(W.screenshotCommand(_:))),
-            c("settings", "Settings…", "Melon", ",", cmd, .melon, #selector(W.showSettingsCommand(_:))),
-            c("quit", "Quit Melon", "Melon", "q", cmd, .melon, #selector(AppDelegate.quitCommand(_:))),
-            c("home", "Home", "History", "h", cs, .melon, #selector(W.homeCommand(_:))),
-            c("history", "Show All History", "History", "y", cmd, .melon, #selector(W.showAllHistoryCommand(_:))),
-            c("devTools", "Toggle Developer Tools", "Developer", "i", co, .melon, #selector(W.toggleDevToolsCommand(_:))),
-            c("viewSource", "View Source", "Developer", "u", co, .melon, #selector(W.viewSourceCommand(_:))),
+            c("newTab", t("New Tab"), t("Tabs"), "t", cmd, .melon, #selector(W.newTabCommand(_:))),
+            c("reopenTab", t("Reopen Closed Tab"), t("Tabs"), "t", cs, .melon, #selector(W.reopenClosedTabCommand(_:))),
+            c("closeTab", t("Close Tab"), t("Tabs"), "w", cmd, .melon, #selector(W.closeTabCommand(_:))),
+            c("pinTab", t("Pin or Unpin Tab"), t("Tabs"), "d", cmd, .website, #selector(W.togglePinCommand(_:))),
+            c("nextTab", t("Next Tab"), t("Tabs"), "↓", co, .melon, #selector(W.selectNextTabCommand(_:))),
+            c("previousTab", t("Previous Tab"), t("Tabs"), "↑", co, .melon, #selector(W.selectPrevTabCommand(_:))),
+            c("nextTabAlt", t("Next Tab (Alternate)"), t("Tabs"), "]", cs),
+            c("previousTabAlt", t("Previous Tab (Alternate)"), t("Tabs"), "[", cs),
+            c("moveTabUp", t("Move Tab Up"), t("Tabs"), "↑", cc),
+            c("moveTabDown", t("Move Tab Down"), t("Tabs"), "↓", cc),
+            c("openLocation", t("Open Location"), t("Tabs"), "l", cmd, .melon, #selector(W.focusAddressCommand(_:))),
+            c("openClipboard", t("Open Clipboard URL or Search"), t("Tabs"), "v", co),
+            c("copyURL", t("Copy URL"), t("Tabs"), "c", cs, .melon, #selector(W.copyURLCommand(_:))),
+            c("newWindow", t("New Window"), t("Windows"), "n", cmd, .melon, #selector(W.newWindowCommand(_:))),
+            c("newPrivateWindow", t("New Private Window"), t("Windows"), "n", cs, .melon, #selector(W.newPrivateWindowCommand(_:))),
+            c("blankWindow", t("New Blank Window"), t("Windows"), "n", cc),
+            c("taskManager", t("Task Manager"), t("Windows"), nil, cmd, .melon, #selector(W.taskManagerCommand(_:))),
+            c("closeWindow", t("Close Window"), t("Windows"), "w", cs, .melon, #selector(NSWindow.performClose(_:))),
+            c("minimize", t("Minimize"), t("Windows"), "m", cmd, .melon, #selector(NSWindow.performMiniaturize(_:))),
+            c("fullScreen", t("Enter Full Screen"), t("Windows"), "f", cc, .melon, #selector(NSWindow.toggleFullScreen(_:))),
+            c("newSpace", t("New Space"), t("Spaces"), "n", [.control, .shift], .melon, #selector(W.newSpaceCommand(_:))),
+            c("nextSpace", t("Next Space"), t("Spaces"), "→", co, .melon, #selector(W.nextSpaceCommand(_:))),
+            c("previousSpace", t("Previous Space"), t("Spaces"), "←", co, .melon, #selector(W.previousSpaceCommand(_:))),
+            c("back", t("Back"), t("Page"), "[", cmd, .website, #selector(W.goBackCommand(_:))),
+            c("forward", t("Forward"), t("Page"), "]", cmd, .website, #selector(W.goForwardCommand(_:))),
+            c("backAlt", t("Back (Alternate)"), t("Page"), "←", cmd, .website),
+            c("forwardAlt", t("Forward (Alternate)"), t("Page"), "→", cmd, .website),
+            c("reload", t("Reload Page"), t("Page"), "r", cmd, .melon, #selector(W.reloadCommand(_:))),
+            c("forceReload", t("Force Reload"), t("Page"), "r", cs, .melon, #selector(W.forceReloadCommand(_:))),
+            c("stop", t("Stop"), t("Page"), ".", cmd, .website, #selector(W.stopLoadingCommand(_:))),
+            c("find", t("Find…"), t("Page"), "f", cmd, .website, #selector(W.findCommand(_:))),
+            c("findNext", t("Find Next"), t("Page"), "g", cmd, .website, #selector(W.findNextCommand(_:))),
+            c("findPrevious", t("Find Previous"), t("Page"), "g", cs, .website, #selector(W.findPrevCommand(_:))),
+            c("print", t("Print…"), t("Page"), "p", cmd, .website, #selector(W.printCommand(_:))),
+            c("save", t("Save"), t("Page"), "s", cmd, .melon, #selector(W.saveCommand(_:))),
+            c("openFile", t("Open File…"), t("Page"), "o", cmd, .website, #selector(W.openFileCommand(_:))),
+            c("zoomReset", t("Actual Size"), t("Page"), "0", cmd, .website, #selector(W.zoomResetCommand(_:))),
+            c("zoomIn", t("Zoom In"), t("Page"), "=", cmd, .website, #selector(W.zoomInCommand(_:))),
+            c("zoomOut", t("Zoom Out"), t("Page"), "-", cmd, .website, #selector(W.zoomOutCommand(_:))),
+            c("readerMode", t("Reader Mode"), t("Page"), "r", co, .melon, #selector(W.readerModeCommand(_:))),
+            c("translatePage", t("Translate Page"), t("Page"), "t", co, .melon, #selector(W.translatePageCommand(_:))),
+            c("toggleSidebar", t("Toggle Sidebar"), t("View"), "/", cmd, .both, #selector(W.toggleSidebarCommand(_:))),
+            c("toggleSplit", t("Toggle Split View"), t("View"), "\\", cmd, .website, #selector(W.toggleSplitCommand(_:))),
+            c("addSplit", t("Add Split View"), t("View"), "=", [.control, .shift]),
+            c("screenshot", t("Take Screenshot"), t("View"), "s", cs, .melon, #selector(W.screenshotCommand(_:))),
+            c("settings", t("Settings…"), "Melon", ",", cmd, .melon, #selector(W.showSettingsCommand(_:))),
+            c("quit", t("Quit Melon"), "Melon", "q", cmd, .melon, #selector(AppDelegate.quitCommand(_:))),
+            c("home", t("Home"), t("History"), "h", cs, .melon, #selector(W.homeCommand(_:))),
+            c("history", t("Show All History"), t("History"), "y", cmd, .melon, #selector(W.showAllHistoryCommand(_:))),
+            c("devTools", t("Toggle Developer Tools"), t("Developer"), "i", co, .melon, #selector(W.toggleDevToolsCommand(_:))),
+            c("viewSource", t("View Source"), t("Developer"), "u", co, .melon, #selector(W.viewSourceCommand(_:))),
         ]
         for n in 1...9 {
-            list.append(c("tab\(n)", n == 9 ? "Go to Last Tab" : "Go to Tab \(n)", "Tabs", "\(n)"))
+            list.append(c("tab\(n)", n == 9 ? t("Go to Last Tab") : t("Go to Tab {n}", ["n": n]), t("Tabs"), "\(n)"))
         }
         for n in 1...9 {
-            list.append(c("space\(n)", n == 9 ? "Go to Last Space" : "Go to Space \(n)", "Spaces", "\(n)", [.control]))
+            list.append(c("space\(n)", n == 9 ? t("Go to Last Space") : t("Go to Space {n}", ["n": n]), t("Spaces"), "\(n)", [.control]))
         }
         commands = list
         if let data = UserDefaults.standard.data(forKey: Self.defaultsKey),

@@ -64,7 +64,7 @@ final class DayOneCheckIn: NSObject, NSWindowDelegate {
         let size = CheckInView.size(showsDefault: !model.wasDefault)
         let win = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                            styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        win.title = "A day with Melon"
+        win.title = t("A day with Melon")
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
@@ -166,9 +166,9 @@ private struct CheckInView: View {
         HStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
-                Text("A day with Melon").font(.system(size: 18, weight: .semibold))
-                Text(model.wasDefault ? "Thanks for making it your browser. One quick question, if you have a moment."
-                                      : "Thanks for trying it. Two quick things, both optional.")
+                Text(t("A day with Melon")).font(.system(size: 18, weight: .semibold))
+                Text(model.wasDefault ? t("Thanks for making it your browser. One quick question, if you have a moment.")
+                                      : t("Thanks for trying it. Two quick things, both optional."))
                     .font(.system(size: 12.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -184,15 +184,15 @@ private struct CheckInView: View {
             }
             .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.isDefault ? "Melon is your default browser" : "Make Melon your default browser")
+                Text(model.isDefault ? t("Melon is your default browser") : t("Make Melon your default browser"))
                     .font(.system(size: 13, weight: .semibold))
-                Text(model.isDefault ? "Links from Mail, Messages and other apps open in Melon."
-                     : "Links from Mail, Messages and other apps open in \(model.otherBrowser ?? "another browser") now. macOS asks you to confirm.")
+                Text(model.isDefault ? t("Links from Mail, Messages and other apps open in Melon.")
+                     : t("Links from Mail, Messages and other apps open in {otherBrowser} now. macOS asks you to confirm.", ["otherBrowser": model.otherBrowser ?? t("another browser")]))
                     .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if !model.isDefault {
-                Button(model.asking ? "Waiting…" : "Make Default") { model.makeDefault() }
+                Button(model.asking ? t("Waiting…") : t("Make Default")) { model.makeDefault() }
                     .buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent)).disabled(model.asking)
             }
         }
@@ -203,11 +203,11 @@ private struct CheckInView: View {
 
     private var feedback: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("WHAT WOULD MAKE MELON BETTER?").font(.system(size: 10.5, weight: .bold)).tracking(0.7)
+            Text(t("WHAT WOULD MAKE MELON BETTER?")).font(.system(size: 10.5, weight: .bold)).tracking(0.7)
                 .foregroundStyle(DialogTheme.label).padding(.leading, 2)
             ZStack(alignment: .topLeading) {
                 if model.comment.isEmpty {
-                    Text("What you like, what gets in your way, what you miss from your old browser…")
+                    Text(t("What you like, what gets in your way, what you miss from your old browser…"))
                         .font(.system(size: 13)).foregroundStyle(DialogTheme.label)
                         .padding(.horizontal, 12).padding(.vertical, 10).allowsHitTesting(false)
                 }
@@ -219,13 +219,13 @@ private struct CheckInView: View {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DialogTheme.card))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(focus ? DialogTheme.accent.opacity(0.5) : DialogTheme.stroke))
             HStack(spacing: 8) {
-                TextField("", text: $model.email, prompt: Text("Email (optional, so we can write back)").foregroundColor(DialogTheme.label))
+                TextField("", text: $model.email, prompt: Text(t("Email (optional, so we can write back)")).foregroundColor(DialogTheme.label))
                     .textFieldStyle(.plain).font(.system(size: 12.5))
                     .padding(.horizontal, 12).frame(height: 32)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DialogTheme.card))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(DialogTheme.stroke))
             }
-            Text("It goes straight to the people who make Melon.").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+            Text(t("It goes straight to the people who make Melon.")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                 .padding(.leading, 2)
         }
         .disabled(model.sending)
@@ -239,10 +239,10 @@ private struct CheckInView: View {
             }
             HStack(spacing: 10) {
                 Spacer()
-                Button(model.hasComment || !model.isDefault ? "Not Now" : "Close", action: close)
+                Button(model.hasComment || !model.isDefault ? t("Not Now") : t("Close"), action: close)
                     .buttonStyle(SoftButton(prominent: false)).keyboardShortcut(.cancelAction)
                 Button { model.send() } label: {
-                    Text(model.sending ? "Sending…" : model.error != nil ? "Try Again" : "Send").frame(minWidth: 64)
+                    Text(model.sending ? t("Sending…") : model.error != nil ? t("Try Again") : t("Send")).frame(minWidth: 64)
                 }
                 .buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                 .keyboardShortcut(.defaultAction).disabled(!model.hasComment || model.sending)
@@ -258,11 +258,11 @@ private struct CheckInView: View {
                 Circle().fill(DialogTheme.accent.opacity(0.22)).frame(width: 60, height: 60)
                 Image(systemName: "checkmark").font(.system(size: 26, weight: .bold)).foregroundStyle(DialogTheme.accent)
             }
-            Text("Thank you").font(.system(size: 19, weight: .semibold)).padding(.top, 4)
-            Text("We read every one. If you left an email, we'll write back.")
+            Text(t("Thank you")).font(.system(size: 19, weight: .semibold)).padding(.top, 4)
+            Text(t("We read every one. If you left an email, we'll write back."))
                 .font(.system(size: 12.5)).foregroundStyle(DialogTheme.secondary).multilineTextAlignment(.center)
             Spacer()
-            Button("Done", action: close).buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
+            Button(t("Done"), action: close).buttonStyle(SoftButton(prominent: true, tint: DialogTheme.accent))
                 .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 40).padding(.bottom, 26)

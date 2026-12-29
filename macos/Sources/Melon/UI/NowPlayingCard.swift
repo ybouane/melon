@@ -24,12 +24,12 @@ struct NowPlayingCard: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Go to the tab")
-                        .accessibilityLabel("Now playing: \(s.title). Go to tab")
+                        .help(t("Go to the tab"))
+                        .accessibilityLabel(t("Now playing: {title}. Go to tab", ["title": s.title]))
                         if s.hasVideo {
-                            control("pip", "Picture in Picture") { media.togglePictureInPicture() }
+                            control("pip", t("Picture in Picture")) { media.togglePictureInPicture() }
                         }
-                        control("xmark", "Close player") { media.dismiss() }
+                        control("xmark", t("Close player")) { media.dismiss() }
                     }
                     .padding(.leading, 6)
                     .transition(.opacity)
@@ -37,16 +37,16 @@ struct NowPlayingCard: View {
                 HStack(spacing: 0) {
                     Button { media.goToTab() } label: { siteIcon(s, light: light) }
                         .buttonStyle(.plain)
-                        .help("Go to the tab")
-                        .accessibilityLabel("Go to \(s.host.isEmpty ? "the tab" : s.host)")
+                        .help(t("Go to the tab"))
+                        .accessibilityLabel(s.host.isEmpty ? t("Go to the tab") : t("Go to {host}", ["host": s.host]))
                     Spacer(minLength: 4)
-                    control("backward.end.fill", "Previous", enabled: s.hasPrevious) { media.previousTrack() }
+                    control("backward.end.fill", t("Previous"), enabled: s.hasPrevious) { media.previousTrack() }
                     Spacer(minLength: 4)
-                    control(s.playing ? "pause.fill" : "play.fill", s.playing ? "Pause" : "Play", prominent: true) { media.togglePlay() }
+                    control(s.playing ? "pause.fill" : "play.fill", s.playing ? t("Pause") : t("Play"), prominent: true) { media.togglePlay() }
                     Spacer(minLength: 4)
-                    control("forward.end.fill", "Next", enabled: s.hasNext) { media.nextTrack() }
+                    control("forward.end.fill", t("Next"), enabled: s.hasNext) { media.nextTrack() }
                     Spacer(minLength: 4)
-                    control(s.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", s.muted ? "Unmute tab" : "Mute tab") { media.toggleMute() }
+                    control(s.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", s.muted ? t("Unmute tab") : t("Mute tab")) { media.toggleMute() }
                 }
             }
             .padding(.horizontal, 6).padding(.vertical, 5)
@@ -59,7 +59,7 @@ struct NowPlayingCard: View {
             .onHover { h in withAnimation(Motion.anim(.easeOut(duration: 0.16))) { hovered = h } }
             .padding(.horizontal, 8).padding(.bottom, 4)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Media player")
+            .accessibilityLabel(t("Media player"))
         }
     }
 

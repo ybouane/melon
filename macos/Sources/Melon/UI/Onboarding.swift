@@ -71,7 +71,7 @@ final class OnboardingWindow: NSWindow {
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
         appearance = NSAppearance(named: .aqua)   // melon.surf is light
-        title = "Welcome to Melon"
+        title = L10n.t("Welcome to Melon")
     }
 
     override var canBecomeKey: Bool { true }
@@ -258,7 +258,7 @@ private struct OnboardingView: View {
         HStack(spacing: 12) {
             if model.index > 0 && model.step != .ready {
                 Button { model.back() } label: {
-                    Label("Back", systemImage: "chevron.left").font(Brand.sans(13.5, .medium))
+                    Label(L10n.t("Back"), systemImage: "chevron.left").font(Brand.sans(13.5, .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(Brand.muted)
                 .disabled(model.importer.phase == .running)
@@ -281,29 +281,29 @@ private struct FooterActions: View {
         HStack(spacing: 10) {
             switch model.step {
             case .welcome:
-                primary("Get Started", icon: "arrow.right") { model.next() }
+                primary(L10n.t("Get Started"), icon: "arrow.right") { model.next() }
             case .tour, .privacy:
-                primary("Continue") { model.next() }
+                primary(L10n.t("Continue")) { model.next() }
             case .terms:
-                primary("Agree and Continue") { model.next() }.disabled(!model.agreed)
+                primary(L10n.t("Agree and Continue")) { model.next() }.disabled(!model.agreed)
             case .importing:
                 switch importer.phase {
-                case .done: primary("Continue") { model.next() }
-                case .running: primary("Importing…") {}.disabled(true)
+                case .done: primary(L10n.t("Continue")) { model.next() }
+                case .running: primary(L10n.t("Importing…")) {}.disabled(true)
                 default:
-                    secondary("Skip") { Telemetry.shared.track("onboarding_import_skipped"); model.next() }
+                    secondary(L10n.t("Skip")) { Telemetry.shared.track("onboarding_import_skipped"); model.next() }
                     if !importer.browsers.isEmpty {
-                        primary("Import") { importer.run() }.disabled(!importer.canImport)
+                        primary(L10n.t("Import")) { importer.run() }.disabled(!importer.canImport)
                     }
                 }
             case .account:
                 if account.phase == .signedIn {
-                    primary("Continue") { model.next() }
+                    primary(L10n.t("Continue")) { model.next() }
                 } else {
-                    secondary("Continue without syncing") { model.next() }
+                    secondary(L10n.t("Continue without syncing")) { model.next() }
                 }
             case .ready:
-                primary("Start Browsing", icon: "arrow.right") { model.finish() }
+                primary(L10n.t("Start Browsing"), icon: "arrow.right") { model.finish() }
             }
         }
         .animation(Motion.anim(.easeOut(duration: 0.2)), value: importer.phase)
@@ -349,7 +349,7 @@ private struct StepDots: View {
             }
         }
         .animation(Motion.anim(.spring(response: 0.45, dampingFraction: 0.8)), value: index)
-        .accessibilityElement().accessibilityLabel("Step \(index + 1) of \(count)")
+        .accessibilityElement().accessibilityLabel(L10n.t("Step {index} of {count}", ["index": index + 1, "count": count]))
     }
 }
 
@@ -427,22 +427,22 @@ private struct WelcomeStep: View {
             }
             .animation(Motion.anim(.spring(response: 0.9, dampingFraction: 0.65)), value: shown)
             VStack(spacing: 14) {
-                (Text("Welcome to ").display(76) + Text("Melon").display(76, italic: true).foregroundColor(Brand.flesh))
+                (Text(L10n.t("Welcome to ")).display(76) + Text("Melon").display(76, italic: true).foregroundColor(Brand.flesh))
                     .foregroundStyle(Brand.fg)
                     .rise(0.15, shown: shown)
-                Text("The browser built around your projects, on real Chromium.")
+                Text(L10n.t("The browser built around your projects, on real Chromium."))
                     .font(Brand.sans(17)).foregroundStyle(Brand.fgSoft)
                     .rise(0.25, shown: shown)
             }
             HStack(spacing: 10) {
-                chip("square.stack.3d.up.fill", "Spaces")
-                chip("terminal.fill", "Tools")
-                chip("sparkles", "Agents")
-                chip("rectangle.split.2x1.fill", "Split view")
+                chip("square.stack.3d.up.fill", L10n.t("Spaces"))
+                chip("terminal.fill", L10n.t("Tools"))
+                chip("sparkles", L10n.t("Agents"))
+                chip("rectangle.split.2x1.fill", L10n.t("Split view"))
             }
             .rise(0.35, shown: shown)
             Spacer()
-            Text("Setup takes about a minute.").font(Brand.sans(12)).foregroundStyle(Brand.dim)
+            Text(L10n.t("Setup takes about a minute.")).font(Brand.sans(12)).foregroundStyle(Brand.dim)
                 .rise(0.45, shown: shown)
         }
         .padding(.bottom, 8)
@@ -481,19 +481,19 @@ private struct TourStep: View {
     @State private var shown = false
 
     private let features: [(String, Color, String, String)] = [
-        ("square.stack.3d.up.fill", Brand.flesh, "Spaces",
-         "Every project gets its own Space: tabs, color, background and profile, a swipe apart."),
-        ("terminal.fill", Brand.rind, "Tools beside your tabs",
-         "Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH."),
-        ("sparkles", Brand.cream, "Agents that know your project",
-         "Claude and Codex work in the Space's folder, with every change shown as it happens."),
-        ("rectangle.split.2x1.fill", Brand.rindLight, "Split view, your way",
-         "Put pages and tools side by side in any grid. Melon remembers each layout."),
+        ("square.stack.3d.up.fill", Brand.flesh, L10n.t("Spaces"),
+         L10n.t("Every project gets its own Space: tabs, color, background and profile, a swipe apart.")),
+        ("terminal.fill", Brand.rind, L10n.t("Tools beside your tabs"),
+         L10n.t("Terminal, editor, git and files open as tabs, right in the project's folder, local or over SSH.")),
+        ("sparkles", Brand.cream, L10n.t("Agents that know your project"),
+         L10n.t("Claude and Codex work in the Space's folder, with every change shown as it happens.")),
+        ("rectangle.split.2x1.fill", Brand.rindLight, L10n.t("Split view, your way"),
+         L10n.t("Put pages and tools side by side in any grid. Melon remembers each layout.")),
     ]
 
     var body: some View {
         VStack(spacing: 28) {
-            StepTitle(title: "Everything in its place", subtitle: "Melon keeps each project's pages and tools together, so switching work is one click.", shown: shown)
+            StepTitle(title: L10n.t("Everything in its place"), subtitle: L10n.t("Melon keeps each project's pages and tools together, so switching work is one click."), shown: shown)
                 .padding(.top, 18)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 16) {
                 ForEach(Array(features.enumerated()), id: \.offset) { i, f in
@@ -557,15 +557,15 @@ private struct TermsStep: View {
 
     var body: some View {
         VStack(spacing: 26) {
-            StepTitle(title: "Before we begin", subtitle: "Melon is free and open source. A few things to know about your data.", shown: shown)
+            StepTitle(title: L10n.t("Before we begin"), subtitle: L10n.t("Melon is free and open source. A few things to know about your data."), shown: shown)
                 .padding(.top, 18)
             VStack(alignment: .leading, spacing: 16) {
-                point("internaldrive.fill", "Your browsing stays here",
-                      "History, tabs, passwords and cookies are kept on this device, encrypted with your keychain.")
-                point("arrow.triangle.2.circlepath", "Sync only if you sign in",
-                      "Signing in keeps Spaces and tabs in sync across your devices. You can use Melon without an account.")
-                point("hand.raised.fill", "You choose what's shared",
-                      "Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on.")
+                point("internaldrive.fill", L10n.t("Your browsing stays here"),
+                      L10n.t("History, tabs, passwords and cookies are kept on this device, encrypted with your keychain."))
+                point("arrow.triangle.2.circlepath", L10n.t("Sync only if you sign in"),
+                      L10n.t("Signing in keeps Spaces and tabs in sync across your devices. You can use Melon without an account."))
+                point("hand.raised.fill", L10n.t("You choose what's shared"),
+                      L10n.t("Melon checks melon.surf for updates and announcements. Statistics and crash reports are off unless you turn them on."))
             }
             .padding(22)
             .frame(maxWidth: 600)
@@ -573,13 +573,13 @@ private struct TermsStep: View {
             .rise(0.12, shown: shown)
             VStack(spacing: 12) {
                 Toggle(isOn: $agreed.animation(Motion.anim(.easeOut(duration: 0.15)))) {
-                    Text("I agree to the Terms of Service and the Privacy Policy").font(Brand.sans(13.5, .medium))
+                    Text(L10n.t("I agree to the Terms of Service and the Privacy Policy")).font(Brand.sans(13.5, .medium))
                         .foregroundStyle(Brand.fg)
                 }
                 .toggleStyle(.checkbox)
                 HStack(spacing: 18) {
-                    link("Terms of Service", "https://melon.surf/terms")
-                    link("Privacy Policy", "https://melon.surf/privacy")
+                    link(L10n.t("Terms of Service"), "https://melon.surf/terms")
+                    link(L10n.t("Privacy Policy"), "https://melon.surf/privacy")
                 }
             }
             .rise(0.2, shown: shown)
@@ -618,19 +618,19 @@ private struct PrivacyStep: View {
 
     var body: some View {
         VStack(spacing: 26) {
-            StepTitle(title: "Help make Melon better", subtitle: "Both are off unless you turn them on, and you can change them anytime in Settings ▸ Privacy.", shown: shown)
+            StepTitle(title: L10n.t("Help make Melon better"), subtitle: L10n.t("Both are off unless you turn them on, and you can change them anytime in Settings ▸ Privacy."), shown: shown)
                 .padding(.top, 18)
             VStack(spacing: 14) {
                 if telemetry.available {
-                    choice(icon: "chart.bar.xaxis", tint: Brand.rindLight, title: "Share anonymous usage statistics",
-                           text: "Which features are used, which settings change, how many things were imported, and the app and system versions. Tied to a random id, not your account.",
-                           never: "Never the pages you visit, what you search, your tabs, files or passwords.",
+                    choice(icon: "chart.bar.xaxis", tint: Brand.rindLight, title: L10n.t("Share anonymous usage statistics"),
+                           text: L10n.t("Which features are used, which settings change, how many things were imported, and the app and system versions. Tied to a random id, not your account."),
+                           never: L10n.t("Never the pages you visit, what you search, your tabs, files or passwords."),
                            isOn: $telemetry.enabled)
                         .rise(0.12, shown: shown)
                 }
                 if diagnostics.canSend {
-                    choice(icon: "ladybug.fill", tint: Brand.cream, title: "Send crash reports automatically",
-                           text: "When Melon crashes, a report says what crashed, in which part of Melon, and your Melon and system versions.",
+                    choice(icon: "ladybug.fill", tint: Brand.cream, title: L10n.t("Send crash reports automatically"),
+                           text: L10n.t("When Melon crashes, a report says what crashed, in which part of Melon, and your Melon and system versions."),
                            never: nil, isOn: $diagnostics.autoSend)
                         .rise(0.2, shown: shown)
                 }
@@ -669,9 +669,9 @@ private struct ImportStep: View {
 
     var body: some View {
         VStack(spacing: 22) {
-            StepTitle(title: vm.phase == .done ? "Welcome home" : "Bring your things over",
-                      subtitle: vm.phase == .done ? "Your tabs, history and the rest are in Melon now."
-                        : "Melon found these browsers. Choose one and what to bring; it all stays on this device.",
+            StepTitle(title: vm.phase == .done ? L10n.t("Welcome home") : L10n.t("Bring your things over"),
+                      subtitle: vm.phase == .done ? L10n.t("Your tabs, history and the rest are in Melon now.")
+                        : L10n.t("Melon found these browsers. Choose one and what to bring; it all stays on this device."),
                       shown: shown)
                 .padding(.top, 10)
             ScrollView {
@@ -710,9 +710,9 @@ private struct AccountStep: View {
             }
             .frame(height: 90)
             .padding(.top, 8)
-            StepTitle(title: account.phase == .signedIn ? "You're signed in" : "Your Spaces, everywhere",
-                      subtitle: account.phase == .signedIn ? "Spaces and tabs now sync with your other devices."
-                        : "Sign in to keep Spaces, folders, pinned and open tabs in sync across your devices. No password: we email you a code.",
+            StepTitle(title: account.phase == .signedIn ? L10n.t("You're signed in") : L10n.t("Your Spaces, everywhere"),
+                      subtitle: account.phase == .signedIn ? L10n.t("Spaces and tabs now sync with your other devices.")
+                        : L10n.t("Sign in to keep Spaces, folders, pinned and open tabs in sync across your devices. No password: we email you a code."),
                       shown: shown)
             Group {
                 if account.phase == .signedIn {
@@ -767,17 +767,17 @@ private struct ReadyStep: View {
                     .scaleEffect(shown ? 1 : 0.5)
                     .animation(Motion.anim(.spring(response: 0.6, dampingFraction: 0.55)), value: shown)
             }
-            StepTitle(title: "You're all set", subtitle: summary, shown: shown)
+            StepTitle(title: L10n.t("You're all set"), subtitle: summary, shown: shown)
             HStack(spacing: 10) {
                 if model.defaultBrowserSet {
-                    Label("Melon is your default browser", systemImage: "checkmark.circle.fill")
+                    Label(L10n.t("Melon is your default browser"), systemImage: "checkmark.circle.fill")
                         .font(.system(size: 13, weight: .medium)).foregroundStyle(Brand.rindLight)
                         .padding(.horizontal, 16).padding(.vertical, 10).glassCard(20)
                 } else {
                     Button {
                         DefaultBrowser.makeMelon { ok in model.defaultBrowserSet = ok || DefaultBrowser.isMelon }
                     } label: {
-                        Label("Make Melon my default browser", systemImage: "link")
+                        Label(L10n.t("Make Melon my default browser"), systemImage: "link")
                             .font(.system(size: 13, weight: .medium)).foregroundStyle(Brand.fg)
                             .padding(.horizontal, 16).padding(.vertical, 10).glassCard(20)
                     }
@@ -797,10 +797,10 @@ private struct ReadyStep: View {
     private var summary: String {
         var parts: [String] = []
         if importer.phase == .done, let s = importer.source {
-            parts.append("Your things from \(s.title) are here.")
+            parts.append(L10n.t("Your things from {title} are here.", ["title": s.title]))
         }
-        if CloudAccount.shared.phase == .signedIn { parts.append("Sync is on.") }
-        parts.append("Right-click a Space in the sidebar to give it a name, color and folder.")
+        if CloudAccount.shared.phase == .signedIn { parts.append(L10n.t("Sync is on.")) }
+        parts.append(L10n.t("Right-click a Space in the sidebar to give it a name, color and folder."))
         return parts.joined(separator: " ")
     }
 }

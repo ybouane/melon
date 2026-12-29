@@ -33,7 +33,7 @@ struct VaultEnvelope: Equatable {
 
 /// A device asking for the account key (`KeyRequest`, §3).
 struct VaultKeyRequest: Equatable, Identifiable {
-    static let unnamed = "A new device"
+    static let unnamed = L10n.t("A new device")
 
     var deviceId: String
     /// From its sealed `profile` once opened (§3a), else the plaintext name an older build sent, else `unnamed`.
@@ -540,7 +540,7 @@ final class CloudVault: ObservableObject {
             notice = nil
         } catch {
             Log.warn("rotate the sync key", error)
-            notice = "Couldn't change the sync key after signing the device out (Melon will try again): \(error.localizedDescription)"
+            notice = L10n.t("Couldn't change the sync key after signing the device out (Melon will try again): {error}", ["error": error.localizedDescription])
         }
     }
 
@@ -569,7 +569,7 @@ final class CloudVault: ObservableObject {
         guard let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let kj = res["keyring"].flatMap({ $0 is NSNull ? nil : VaultLogic.json($0) }), let k = Keyring(json: kj),
               k.accountId == account, k.epoch == env.epoch else {
-            throw VaultFailure.message("The sync key sent to this Mac couldn't be opened.")
+            throw VaultFailure.message(L10n.t("The sync key sent to this Mac couldn't be opened."))
         }
         // The issuer must be a device of the account, and its signature must verify with its registered key (for this
         // Mac's own envelope, with the key the Core holds rather than what the cloud lists).
@@ -581,7 +581,7 @@ final class CloudVault: ObservableObject {
             issuerKey = (acct["devices"] as? [[String: Any]])?.first { $0["id"] as? String == env.issuer }?["publicKey"] as? String
         }
         guard let issuerKey, VaultLogic.verify(env, accountId: account, deviceId: me, issuerPublicKey: issuerKey) else {
-            throw VaultFailure.message("The sync key sent to this Mac isn't signed by one of your devices. It wasn't used.")
+            throw VaultFailure.message(L10n.t("The sync key sent to this Mac isn't signed by one of your devices. It wasn't used."))
         }
         try await adopt(k, envelopeHash: env.hash, issuer: env.issuer)
     }
@@ -600,7 +600,7 @@ final class CloudVault: ObservableObject {
         if !rotation, !continues, !checked, try await !opensExistingData(k) {
             throw Self.opensNothing
         }
-        guard VaultKeyStore.save(k) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        guard VaultKeyStore.save(k) else { throw VaultFailure.message(L10n.t("Melon couldn't save the sync key in the Keychain.")) }
         saveAnchor(k)
         acceptedKey = nil
         changedKey = nil
@@ -781,16 +781,16 @@ final class CloudVault: ObservableObject {
 
     /// Opens the account keyring with the 24 recovery words, then stores this Mac's own envelope.
     func recover(words: String) async throws {
-        guard let account = accountId, let me = deviceId else { throw VaultFailure.message("Sign in first.") }
+        guard let account = accountId, let me = deviceId else { throw VaultFailure.message(L10n.t("Sign in first.")) }
         let r = try Vault.parseRecoveryWords(words)
         let res: [String: Any]
         do { res = try await CloudClient.shared.json("GET", "/v1/vault/recovery", auth: true) }
-        catch let e as CloudError where e.status == 404 { throw VaultFailure.message("Your account has no recovery key.") }
+        catch let e as CloudError where e.status == 404 { throw VaultFailure.message(L10n.t("Your account has no recovery key.")) }
         guard let bj = res["recovery"].flatMap(VaultLogic.json), let box = RecoveryBox(json: bj) else {
-            throw VaultFailure.message("Melon Cloud sent an unexpected answer.")
+            throw VaultFailure.message(L10n.t("Melon Cloud sent an unexpected answer."))
         }
         guard let k = Vault.openRecovery(box, recoveryKey: r, accountId: account) else {
-            throw VaultFailure.message("These words aren't the recovery key of this account.")
+            throw VaultFailure.message(L10n.t("These words aren't the recovery key of this account."))
         }
         guard try await opensExistingData(k) else { throw Self.opensNothing }
         // This Mac's own envelope first, so the next round finds it (without it, it would ask the other devices again).
@@ -800,7 +800,7 @@ final class CloudVault: ObservableObject {
     }
 
     private static let opensNothing = VaultFailure.message(
-        "The sync key this Mac received doesn't open your synced data, so it wasn't used. Try again, or use your recovery key.")
+        L10n.t("The sync key this Mac received doesn't open your synced data, so it wasn't used. Try again, or use your recovery key."))
 
     /// `PUT /v1/vault/self`: the keyring sealed to this Mac, signed by it. Returns the stored envelope's hash.
     @discardableResult
@@ -829,7 +829,7 @@ final class CloudVault: ObservableObject {
         do {
             _ = try await CloudClient.shared.call("DELETE", "/v1/vault", body: ["confirm": email], auth: true)
         } catch let e as CloudError where e.code == "confirm_mismatch" {
-            throw VaultFailure.message("That isn't your account's email.")
+            throw VaultFailure.message(L10n.t("That isn't your account's email."))
         }
         // This person reset it: the next key is expected to be a new one.
         if let a = accountId { try? FileManager.default.removeItem(at: anchorFile(a)) }
@@ -891,7 +891,7 @@ final class CloudVault: ObservableObject {
             CloudSync.shared.syncSoon()
             return
         }
-        guard VaultKeyStore.save(k) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        guard VaultKeyStore.save(k) else { throw VaultFailure.message(L10n.t("Melon couldn't save the sync key in the Keychain.")) }
         saveAnchor(k)
         keyring = k
         setupKey = nil
@@ -1009,9 +1009,9 @@ final class CloudVault: ObservableObject {
         } catch let e as CloudError where e.code == "stale_epoch" {
             dirty = true
             CloudSync.shared.syncSoon()
-            throw VaultFailure.message("Your sync key changed on another device meanwhile. Try again in a moment.")
+            throw VaultFailure.message(L10n.t("Your sync key changed on another device meanwhile. Try again in a moment."))
         }
-        guard VaultKeyStore.save(next) else { throw VaultFailure.message("Melon couldn't save the sync key in the Keychain.") }
+        guard VaultKeyStore.save(next) else { throw VaultFailure.message(L10n.t("Melon couldn't save the sync key in the Keychain.")) }
         saveAnchor(next)
         keyring = next
         updateMeta { m in
@@ -1033,22 +1033,22 @@ final class CloudVault: ObservableObject {
     /// The keyring sealed to a device (this one when `encPublicKey` is nil) and signed by this Mac (through the Core).
     private func sealedEnvelope(_ k: Keyring, to target: String, encPublicKey: String?) async throws
         -> (sealed: String, sig: String, body: [String: Any]) {
-        guard let me = deviceId else { throw VaultFailure.message("Sign in first.") }
+        guard let me = deviceId else { throw VaultFailure.message(L10n.t("Sign in first.")) }
         let enc: String
         if let encPublicKey { enc = encPublicKey }
         else {
-            guard let id = await identity() else { throw VaultFailure.message("Melon's background service isn't ready yet. Try again in a moment.") }
+            guard let id = await identity() else { throw VaultFailure.message(L10n.t("Melon's background service isn't ready yet. Try again in a moment.")) }
             enc = id.encPublicKey
         }
         guard let raw = B64U.decode(enc), let pub = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: raw) else {
-            throw VaultFailure.message("That device has no valid encryption key.")
+            throw VaultFailure.message(L10n.t("That device has no valid encryption key."))
         }
         let sealed = try Vault.sealEnvelope(k, deviceId: target, encPublicKey: pub)
         let data = try await MelonClient().callRaw("vault.signEnvelope", params: [
             "accountId": k.accountId, "deviceId": target, "epoch": k.epoch, "sealed": sealed, "issuer": me,
         ], timeout: 30)
         guard let res = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let sig = res["sig"] as? String else {
-            throw VaultFailure.message("This Mac couldn't sign the sync key.")
+            throw VaultFailure.message(L10n.t("This Mac couldn't sign the sync key."))
         }
         return (sealed, sig, ["epoch": k.epoch, "sealed": sealed, "issuer": me, "sig": sig])
     }
@@ -1111,7 +1111,7 @@ final class CloudVault: ObservableObject {
         }
         // Melon in the background, full screen on another desktop, or the Mac locked: a notification too.
         if !NSApp.isActive {
-            Notifier.post(title: "Approve \(r.name)?", body: "It wants to sync with your Melon account. Open Melon to compare the codes: \(words)")
+            Notifier.post(title: L10n.t("Approve {name}?", ["name": r.name]), body: L10n.t("It wants to sync with your Melon account. Open Melon to compare the codes: {words}", ["words": words]))
         }
     }
 
@@ -1127,11 +1127,11 @@ final class CloudVault: ObservableObject {
             _ = try await CloudClient.shared.json("PUT", "/v1/vault/envelopes/\(r.deviceId)", body: env.body, auth: true)
         } catch let e as CloudError where e.status == 404 {
             closePrompt(r.deviceId)
-            throw VaultFailure.message("That request expired or was answered on another device.")
+            throw VaultFailure.message(L10n.t("That request expired or was answered on another device."))
         } catch let e as CloudError where e.code == "stale_epoch" {
             dirty = true
             CloudSync.shared.syncSoon()
-            throw VaultFailure.message("Your sync key just changed. Try again in a moment.")
+            throw VaultFailure.message(L10n.t("Your sync key just changed. Try again in a moment."))
         }
         updateMeta { m in
             if !m.holders.contains(r.deviceId) { m.holders.append(r.deviceId) }

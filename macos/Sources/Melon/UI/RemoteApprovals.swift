@@ -94,7 +94,7 @@ struct ApprovalCard<Content: View>: View {
     let close: () -> Void
     /// Return approves. Off where approving needs a deliberate click (handing out the account's sync key).
     var approveOnReturn = true
-    var declineTitle = "Decline"
+    var declineTitle = t("Decline")
     var declineDestructive = true
     @ViewBuilder var content: Content
     @State private var busy = false
@@ -117,7 +117,7 @@ struct ApprovalCard<Content: View>: View {
                     Image(systemName: "xmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(DialogTheme.label)
                         .frame(width: 20, height: 20).background(Circle().fill(Color.white.opacity(0.06)))
                 }
-                .buttonStyle(.plain).help("Decide later")
+                .buttonStyle(.plain).help(t("Decide later"))
             }
             content
             if let error {
@@ -218,22 +218,22 @@ struct PairingApprovalView: View {
 
     var body: some View {
         ApprovalCard(icon: DeviceIcon.symbol(request.platform),
-                     title: "\(request.name) wants to use this Mac",
-                     subtitle: "\(DeviceIcon.platformName(request.platform)) · a new device pairing with Melon Server here",
-                     approveTitle: "Approve",
+                     title: t("{name} wants to use this Mac", ["name": request.name]),
+                     subtitle: t("{platformName} · a new device pairing with Melon Server here", ["platformName": DeviceIcon.platformName(request.platform)]),
+                     approveTitle: t("Approve"),
                      approve: { try await approve(PairingScopes.narrow(request.scopes, terminal: terminal, agents: agents)) },
                      decline: decline, close: close) {
             VStack(alignment: .leading, spacing: 10) {
-                WordsBox(words: request.words, caption: "Approve only if \(request.name) shows these same words. If you didn't just try to pair a device, decline.")
+                WordsBox(words: request.words, caption: t("Approve only if {name} shows these same words. If you didn't just try to pair a device, decline.", ["name": request.name]))
                 if request.scopes.contains("pty") || request.scopes.contains("agents") {
                     HStack(spacing: 14) {
-                        Text("Allow").font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
-                        if request.scopes.contains("pty") { Toggle("Terminal", isOn: $terminal).toggleStyle(.checkbox) }
-                        if request.scopes.contains("agents") { Toggle("Agents", isOn: $agents).toggleStyle(.checkbox) }
+                        Text(t("Allow")).font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
+                        if request.scopes.contains("pty") { Toggle(t("Terminal"), isOn: $terminal).toggleStyle(.checkbox) }
+                        if request.scopes.contains("agents") { Toggle(t("Agents"), isOn: $agents).toggleStyle(.checkbox) }
                     }.font(.system(size: 11.5))
                 }
                 if let s = request.spaces, !s.isEmpty {
-                    Text(s.count == 1 ? "Limited to 1 Space." : "Limited to \(s.count) Spaces.").font(.system(size: 11)).foregroundStyle(DialogTheme.label)
+                    Text(tn(s.count, "Limited to {count} Space.", "Limited to {count} Spaces.")).font(.system(size: 11)).foregroundStyle(DialogTheme.label)
                 }
             }
         }
@@ -260,11 +260,11 @@ struct SpaceGrantApprovalView: View {
 
     var body: some View {
         ApprovalCard(icon: DeviceIcon.symbol(request.platform),
-                     title: "Let \(request.deviceName) open “\(request.spaceName)”?",
-                     subtitle: "\(DeviceIcon.platformName(request.platform)) · signed in to your Melon account",
-                     approveTitle: "Allow",
+                     title: t("Let {deviceName} open “{spaceName}”?", ["deviceName": request.deviceName, "spaceName": request.spaceName]),
+                     subtitle: t("{platformName} · signed in to your Melon account", ["platformName": DeviceIcon.platformName(request.platform)]),
+                     approveTitle: t("Allow"),
                      approve: approve, decline: decline, close: close) {
-            Text("It can use this Space’s files, terminals and agents on the computer that runs it, and nothing else. You can revoke it any time by turning off the Space’s sync with “Remove from all devices”.")
+            Text(t("It can use this Space’s files, terminals and agents on the computer that runs it, and nothing else. You can revoke it any time by turning off the Space’s sync with “Remove from all devices”."))
                 .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

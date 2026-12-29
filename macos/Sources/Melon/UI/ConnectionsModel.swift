@@ -193,8 +193,8 @@ enum RouteKindLabel {
         switch via {
         case "tailnet": return "Tailscale"
         case "ipv6": return "IPv6"
-        case "mapped": return "Router port mapping"
-        default: return "Local network"
+        case "mapped": return t("Router port mapping")
+        default: return t("Local network")
         }
     }
 
@@ -202,38 +202,38 @@ enum RouteKindLabel {
     static func describe(_ a: ActiveRouteInfo) -> String {
         let how: String
         switch a.kind {
-        case "tunnel": how = "Through the Cloudflare tunnel"
-        case "ssh": how = "Through an SSH connection"
-        case "local": how = "On this computer"
+        case "tunnel": how = t("Through the Cloudflare tunnel")
+        case "ssh": how = t("Through an SSH connection")
+        case "local": how = t("On this computer")
         default:
             switch a.via {
-            case "tailnet": how = "Directly, over Tailscale"
-            case "ipv6": how = "Directly, over IPv6"
-            case "mapped": how = "Directly, through your router's port mapping"
-            default: how = a.source == "bonjour" ? "Directly, on the local network (found nearby)" : "Directly, on the local network"
+            case "tailnet": how = t("Directly, over Tailscale")
+            case "ipv6": how = t("Directly, over IPv6")
+            case "mapped": how = t("Directly, through your router's port mapping")
+            default: how = a.source == "bonjour" ? t("Directly, on the local network (found nearby)") : t("Directly, on the local network")
             }
         }
-        return a.latencyMs.map { "\(how) · \($0) ms" } ?? how
+        return a.latencyMs.map { t("{how} · {value} ms", ["how": how, "value": $0]) } ?? how
     }
 
     static func name(_ kind: String?) -> String {
         switch kind {
-        case "direct", "lan", "vpn": return "Local network"
-        case "tunnel": return "Cloudflare tunnel"
+        case "direct", "lan", "vpn": return t("Local network")
+        case "tunnel": return t("Cloudflare tunnel")
         case "ssh": return "SSH"
-        case "relay": return "Relay (retired)"
-        case "local": return "This computer"
+        case "relay": return t("Relay (retired)")
+        case "local": return t("This computer")
         case nil: return "—"
         default: return kind!
         }
     }
     static func source(_ s: String?) -> String? {
         switch s {
-        case "lease": return "signed address lease"
-        case "pairing": return "pairing link"
-        case "manual": return "entered by hand"
+        case "lease": return t("signed address lease")
+        case "pairing": return t("pairing link")
+        case "manual": return t("entered by hand")
         case "ssh": return "SSH"
-        case "bonjour": return "found on the local network"
+        case "bonjour": return t("found on the local network")
         default: return nil
         }
     }
@@ -244,7 +244,7 @@ enum DeviceScopeToggle: String, CaseIterable, Identifiable {
     case terminal = "pty", agents = "agents", files = "fs"
     var id: String { rawValue }
     var label: String {
-        switch self { case .terminal: return "Terminal"; case .agents: return "Agents"; case .files: return "Files" }
+        switch self { case .terminal: return t("Terminal"); case .agents: return t("Agents"); case .files: return t("Files") }
     }
 }
 
@@ -352,11 +352,11 @@ final class ConnectionsModel: ObservableObject {
     /// take a while: the call waits up to ~10 minutes.
     func pair(link: String) async {
         let trimmed = link.trimmingCharacters(in: .whitespacesAndNewlines)
-        waitingForApproval = Self.serverName(inPairLink: trimmed) ?? "the server"
+        waitingForApproval = Self.serverName(inPairLink: trimmed) ?? t("the server")
         if let me = await quiet("remote.deviceIdentity", as: DeviceIdentityInfo.self) { myWords = PairWords.of(publicKey: me.publicKey) }
         await run("pair") {
             if let env = await rpc("remote.pair", ["url": trimmed], timeout: 11 * 60, as: EnvironmentInfo.self) {
-                notice = "Paired with \(env.name)."
+                notice = t("Paired with {name}.", ["name": env.name])
             }
         }
         waitingForApproval = nil

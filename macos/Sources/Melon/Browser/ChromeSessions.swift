@@ -42,7 +42,7 @@ enum ChromeSessions {
     static func parse(_ data: Data) throws -> [ImportedTab] {
         let bytes = [UInt8](data)
         guard bytes.count >= 8, bytes[0..<4] == [0x53, 0x4E, 0x53, 0x53] else {   // "SNSS"
-            throw ImportError.unreadable("The session file has an unexpected format.")
+            throw ImportError.unreadable(L10n.t("The session file has an unexpected format."))
         }
         struct Tab {
             var window: Int32?

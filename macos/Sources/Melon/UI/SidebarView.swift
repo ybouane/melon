@@ -230,7 +230,7 @@ struct SidebarView: View {
                     .frame(width: ChromeMetrics.sidebarButton, height: ChromeMetrics.sidebarButton).contentShape(Rectangle())
             }
             .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
-            .help("Hide Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Hide Sidebar")
+            .help(L10n.t("Hide Sidebar") + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel(L10n.t("Hide Sidebar"))
             // Downloads, right beside the toggle (Windows / Linux put it on the toggle's left).
             SidebarDownloadsButton(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
             if chrome.fullScreen && !addressInSidebar { Spacer() }
@@ -303,7 +303,7 @@ struct SidebarView: View {
     private var privateHeader: some View {
         HStack(spacing: TabDensity.iconGap) {
             Image(systemName: "eyeglasses").font(.system(size: 13, weight: .medium)).frame(width: 16)
-            Text("Private window").font(.system(size: 12, weight: .semibold))
+            Text(L10n.t("Private window")).font(.system(size: 12, weight: .semibold))
             Spacer()
         }
         .foregroundStyle(Theme.frameTextMuted(spaceAccent))
@@ -313,7 +313,7 @@ struct SidebarView: View {
     }
 
     private var privateFootnote: some View {
-        Text("History, cookies and site data are deleted when you close all private windows.")
+        Text(L10n.t("History, cookies and site data are deleted when you close all private windows."))
             .font(.system(size: 11)).foregroundStyle(Theme.frameTextFaint(spaceAccent))
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -412,7 +412,7 @@ struct SidebarView: View {
             } else {
                 // No Favorites yet: a thin strip at the top still takes a dragged tab, and opens into a target with a
                 // hint while one is over it (the zone would otherwise have no height to drop on).
-                Text(pinDropTargeted ? "Drop to add to Favorites" : "")
+                Text(pinDropTargeted ? L10n.t("Drop to add to Favorites") : "")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .frame(maxWidth: .infinity)
@@ -496,7 +496,7 @@ struct SidebarView: View {
         HStack(spacing: TabDensity.iconGap) {
             SpaceIconView(icon: activeSpace.flatMap(model.shownIcon), size: 16).frame(width: Theme.look.density.iconSize)
             if renamingSpace {
-                TextField("Space name", text: $spaceDraft)
+                TextField(L10n.t("Space name"), text: $spaceDraft)
                     .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.frameText(spaceAccent))
                     .focused($spaceNameFocused)
@@ -509,7 +509,7 @@ struct SidebarView: View {
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .lineLimit(1)
                     .onTapGesture(count: 2) { startSpaceRename() }
-                    .help("Double-click to rename")
+                    .help(L10n.t("Double-click to rename"))
             }
             Spacer(minLength: 4)
             if let sp = activeSpace, sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
@@ -525,36 +525,36 @@ struct SidebarView: View {
         .contextMenu { sidebarMenu }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-        .accessibilityLabel("Space: \(activeSpace?.name ?? "Melon")")
-        .accessibilityAction(named: "Rename Space") { startSpaceRename() }
+        .accessibilityLabel(L10n.t("Space: {name}", ["name": activeSpace?.name ?? "Melon"]))
+        .accessibilityAction(named: L10n.t("Rename Space")) { startSpaceRename() }
     }
 
     /// Right-click on the sidebar's empty space (Arc): make things in this Space, or change the Space itself.
     @ViewBuilder private var sidebarMenu: some View {
-        Button("New Tab") { openCommandBar(.newTab) }
+        Button(L10n.t("New Tab")) { openCommandBar(.newTab) }
         if !browser.isPrivateWindow {
-            Button("New Folder") { browser.newFolder() }
-            Button("New Split View") { browser.toggleSplit() }
+            Button(L10n.t("New Folder")) { browser.newFolder() }
+            Button(L10n.t("New Split View")) { browser.toggleSplit() }
             Divider()
             if let sp = activeSpace {
-                Button("Edit Space…") { editSpace(sp) }
-                Button("Rename Space") { startSpaceRename() }
+                Button(L10n.t("Edit Space…")) { editSpace(sp) }
+                Button(L10n.t("Rename Space")) { startSpaceRename() }
                 if sp.folder?.ssh != nil || sp.folder?.environmentId != nil {
                     Divider()
                     let st = model.remoteConn[sp.id]?.state
                     if st == .connected || st == .connecting || st == .reconnecting {
-                        Button(st == .connected ? "Disconnect from Server" : "Stop Connecting") { model.disconnectSpace(sp.id) }
+                        Button(st == .connected ? L10n.t("Disconnect from Server") : L10n.t("Stop Connecting")) { model.disconnectSpace(sp.id) }
                     } else {
-                        Button("Connect to Server") { model.connectSpace(sp.id) }
+                        Button(L10n.t("Connect to Server")) { model.connectSpace(sp.id) }
                     }
                 }
             }
-            Button("New Space…", action: onNewSpace)
+            Button(L10n.t("New Space…"), action: onNewSpace)
             Divider()
-            Button("Archived Tabs…") { NotificationCenter.default.post(name: .melonShowArchive, object: browser) }
+            Button(L10n.t("Archived Tabs…")) { NotificationCenter.default.post(name: .melonShowArchive, object: browser) }
         }
         Divider()
-        Button("Hide Sidebar", action: onToggleSidebar)
+        Button(L10n.t("Hide Sidebar"), action: onToggleSidebar)
     }
 
     // MARK: - Tab list
@@ -763,13 +763,13 @@ struct SidebarView: View {
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "arrow.down").font(.system(size: 9, weight: .semibold))
-                        Text("Clear").font(.system(size: 11, weight: .medium))
+                        Text(L10n.t("Clear")).font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(Theme.frameTextMuted(spaceAccent))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Archive the tabs under this line")
+                .help(L10n.t("Archive the tabs under this line"))
                 .transition(.opacity)
             }
         }
@@ -787,8 +787,8 @@ struct SidebarView: View {
         }
         .onHover { h in withAnimation(Motion.anim(.easeOut(duration: 0.12))) { dividerHover = h } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Today")
-        .accessibilityAction(named: "Clear Today") { for t in ungrouped { browser.archiveTab(t.id) } }
+        .accessibilityLabel(L10n.t("Today"))
+        .accessibilityAction(named: L10n.t("Clear Today")) { for t in ungrouped { browser.archiveTab(t.id) } }
     }
 
     /// A drop on the line: last in the Pinned section's top level (a split stays a split).
@@ -961,7 +961,7 @@ struct SidebarView: View {
                 HStack(spacing: TabDensity.iconGap) {
                     if let icon { Text(icon).font(.system(size: 12)).frame(width: 16) }
                     else { Image(systemName: "rectangle.split.2x1").font(.system(size: 11)).frame(width: 16) }
-                    Text(name ?? "Split View").font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    Text(name ?? L10n.t("Split View")).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(Theme.frameTextMuted(spaceAccent))
@@ -1006,7 +1006,7 @@ struct SidebarView: View {
         .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(size: RowSize(height: 0), targetId: gid, drop: drop))
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(name.map { "Split view \($0) with \(members.count) tabs" } ?? "Split view with \(members.count) tabs")
+        .accessibilityLabel(name.map { L10n.t("Split view {value} with {count} tabs", ["value": $0, "count": members.count]) } ?? L10n.t("Split view with {count} tabs", ["count": members.count]))
         .contextMenu {
             if selected { selectionMenu() } else { splitMenu(gid: gid, tree: tree, members: members, inPinned: inPinned) }
         }
@@ -1017,17 +1017,17 @@ struct SidebarView: View {
         let order = (tree?.readingOrder ?? members.map(\.id)).compactMap { browser.info($0) }
         // Melon's "horizontal" axis puts panes side by side: Arc calls that a vertical split view.
         let sideBySide = (tree.map { !$0.isLeaf && $0.axis == .horizontal }) ?? true
-        Button { browser.separateSplitGroup(gid) } label: { Label("Separate All Tabs", systemImage: "rectangle.split.2x1.slash") }
+        Button { browser.separateSplitGroup(gid) } label: { Label(L10n.t("Separate All Tabs"), systemImage: "rectangle.split.2x1.slash") }
         Button {
             if browser.addTabToSplitGroup(gid) != nil { openCommandBar(.editURL) }
-        } label: { Label("Add Tab…", systemImage: "plus.rectangle.on.rectangle") }
+        } label: { Label(L10n.t("Add Tab…"), systemImage: "plus.rectangle.on.rectangle") }
         .disabled(!browser.canAddTabToSplitGroup(gid))
         Button { browser.transposeSplitGroup(gid) } label: {
-            Label(sideBySide ? "Convert to Horizontal Split View" : "Convert to Vertical Split View",
+            Label(sideBySide ? L10n.t("Convert to Horizontal Split View") : L10n.t("Convert to Vertical Split View"),
                   systemImage: sideBySide ? "rectangle.split.1x2" : "rectangle.split.2x1")
         }
         Divider()
-        Button("Tab Options") {}.disabled(true)
+        Button(L10n.t("Tab Options")) {}.disabled(true)
         ForEach(order, id: \.id) { t in
             Menu {
                 splitTabMenu(t)
@@ -1036,35 +1036,35 @@ struct SidebarView: View {
             }
         }
         Divider()
-        Button { promptSplitIcon(gid) } label: { Label("Change Icon…", systemImage: "face.smiling") }
-        Button { promptRenameSplit(gid, members: order) } label: { Label("Rename…", systemImage: "pencil") }
+        Button { promptSplitIcon(gid) } label: { Label(L10n.t("Change Icon…"), systemImage: "face.smiling") }
+        Button { promptRenameSplit(gid, members: order) } label: { Label(L10n.t("Rename…"), systemImage: "pencil") }
         Divider()
-        Button { browser.duplicateSplitGroup(gid) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+        Button { browser.duplicateSplitGroup(gid) } label: { Label(L10n.t("Duplicate"), systemImage: "plus.square.on.square") }
         // Only the Spaces every tab of the split can go to (a tool stays with the computer it runs on).
         let others = model.spaces.filter { sp in sp.id != members.first?.spaceId && members.allSatisfy { browser.canMove($0.id, toSpace: sp.id) } }
         if others.isEmpty {
-            Button {} label: { Label("Move to", systemImage: "arrow.right.square") }.disabled(true)
+            Button {} label: { Label(L10n.t("Move to"), systemImage: "arrow.right.square") }.disabled(true)
         } else {
             Menu {
                 ForEach(others, id: \.id) { sp in
                     Button { browser.moveSplitGroup(gid, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
                 }
-            } label: { Label("Move to", systemImage: "arrow.right.square") }
+            } label: { Label(L10n.t("Move to"), systemImage: "arrow.right.square") }
         }
         Divider()
-        Button { browser.archiveSplitGroup(gid) } label: { Label("Archive Item", systemImage: "archivebox") }
-        Button { browser.archiveTabs(belowSplit: gid) } label: { Label("Archive Tabs Below", systemImage: "arrow.down.to.line") }
+        Button { browser.archiveSplitGroup(gid) } label: { Label(L10n.t("Archive Item"), systemImage: "archivebox") }
+        Button { browser.archiveTabs(belowSplit: gid) } label: { Label(L10n.t("Archive Tabs Below"), systemImage: "arrow.down.to.line") }
             .disabled(inPinned || browser.todayTabs(belowSplit: gid).isEmpty)
         Divider()
         // Every tab of the split closes (pages are asked first); Separate All Tabs keeps them.
-        Button(role: .destructive) { browser.closeTabsFromSidebar(order.map(\.id)) } label: { Label("Close Split", systemImage: "xmark") }
+        Button(role: .destructive) { browser.closeTabsFromSidebar(order.map(\.id)) } label: { Label(L10n.t("Close Split"), systemImage: "xmark") }
     }
 
     /// One tab of a split, in its submenu of the split's menu.
     @ViewBuilder private func splitTabMenu(_ t: TabInfo) -> some View {
         let url = t.url.hasPrefix("http") ? URL(string: t.url) : nil
         Button { browser.separateTabFromSplitView(t.id) } label: {
-            Label("Separate from Split View", systemImage: "rectangle.badge.minus")
+            Label(L10n.t("Separate from Split View"), systemImage: "rectangle.badge.minus")
         }
         Divider()
         // Share ▸ lists the Mac's sharing services for the page, as in Arc.
@@ -1074,23 +1074,23 @@ struct SidebarView: View {
                 ForEach(services, id: \.title) { svc in
                     Button { svc.perform(withItems: [url]) } label: { Label { Text(svc.menuItemTitle) } icon: { Image(nsImage: svc.image) } }
                 }
-            } label: { Label("Share", systemImage: "square.and.arrow.up") }
+            } label: { Label(L10n.t("Share"), systemImage: "square.and.arrow.up") }
         } else {
-            Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }.disabled(true)
+            Button {} label: { Label(L10n.t("Share"), systemImage: "square.and.arrow.up") }.disabled(true)
         }
         Button { browser.toggleMute(t.id) } label: {
-            Label(t.muted ? "Unmute" : "Mute", systemImage: t.muted ? "speaker.wave.2" : "speaker.slash")
+            Label(t.muted ? L10n.t("Unmute") : L10n.t("Mute"), systemImage: t.muted ? "speaker.wave.2" : "speaker.slash")
         }
         .disabled(!t.audible && !t.muted)
         if browser.hasShareableLink(t.id) {   // a Melon tool has no link to copy
-            Button { browser.copyLink(t.id) } label: { Label("Copy Link", systemImage: "link") }
-            Button { browser.copyLinkAsMarkdown(t.id) } label: { Label("Copy Link as Markdown", systemImage: "text.badge.plus") }
+            Button { browser.copyLink(t.id) } label: { Label(L10n.t("Copy Link"), systemImage: "link") }
+            Button { browser.copyLinkAsMarkdown(t.id) } label: { Label(L10n.t("Copy Link as Markdown"), systemImage: "text.badge.plus") }
         }
         Button { browser.toggleHeader(t.id) } label: {
-            Label(t.hideHeader ? "Show Address Bar" : "Hide Address Bar", systemImage: t.hideHeader ? "eye" : "eye.slash")
+            Label(t.hideHeader ? L10n.t("Show Address Bar") : L10n.t("Hide Address Bar"), systemImage: t.hideHeader ? "eye" : "eye.slash")
         }
         Divider()
-        Button { browser.archiveTab(t.id) } label: { Label("Archive Item", systemImage: "archivebox") }
+        Button { browser.archiveTab(t.id) } label: { Label(L10n.t("Archive Item"), systemImage: "archivebox") }
             .disabled(!(t.kind == .web && t.url.hasPrefix("http") && !t.incognito))
     }
 
@@ -1109,26 +1109,26 @@ struct SidebarView: View {
 
     private func promptRenameSplit(_ gid: UUID, members: [TabInfo]) {
         let start = browser.splitGroupName(gid) ?? ""
-        let alert = NSAlert(); alert.messageText = "Rename Split View"
-        alert.informativeText = "Leave it empty to show the tabs' titles."
+        let alert = NSAlert(); alert.messageText = L10n.t("Rename Split View")
+        alert.informativeText = L10n.t("Leave it empty to show the tabs' titles.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22)); field.stringValue = start
         field.placeholderString = members.map(\.displayTitle).joined(separator: " | ")
         alert.accessoryView = field
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.t("OK")); alert.addButton(withTitle: L10n.t("Cancel"))
         alert.window.initialFirstResponder = field
         if alert.runModal() == .alertFirstButtonReturn { browser.renameSplitGroup(gid, to: field.stringValue) }
     }
 
     /// Change Icon…: an emoji for the split. The field opens with the Character Palette; Remove Icon clears it.
     private func promptSplitIcon(_ gid: UUID) {
-        let alert = NSAlert(); alert.messageText = "Change Icon"
-        alert.informativeText = "Type or pick an emoji for this split view."
+        let alert = NSAlert(); alert.messageText = L10n.t("Change Icon")
+        alert.informativeText = L10n.t("Type or pick an emoji for this split view.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 28))
         field.stringValue = browser.splitGroupIcon(gid) ?? ""
         field.font = .systemFont(ofSize: 18); field.alignment = .center
         alert.accessoryView = field
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
-        if browser.splitGroupIcon(gid) != nil { alert.addButton(withTitle: "Remove Icon") }
+        alert.addButton(withTitle: L10n.t("OK")); alert.addButton(withTitle: L10n.t("Cancel"))
+        if browser.splitGroupIcon(gid) != nil { alert.addButton(withTitle: L10n.t("Remove Icon")) }
         alert.window.initialFirstResponder = field
         DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(field) }
         switch alert.runModal() {
@@ -1233,16 +1233,16 @@ struct SidebarView: View {
         let tabs = ids.compactMap { browser.info($0) }
         let allPinned = !tabs.isEmpty && tabs.allSatisfy { $0.listPinned || $0.folderId != nil }
         let archivable = tabs.filter { $0.kind == .web && $0.url.hasPrefix("http") && !$0.incognito && !$0.listPinned && $0.folderId == nil }
-        let noun = n == 1 ? "Tab" : "\(n) Tabs"
-        Button(allPinned ? "Unpin \(noun)" : "Pin \(noun)") {
+        let noun = n
+        Button(allPinned ? L10n.tn(noun, "Unpin Tab", "Unpin {count} Tabs") : L10n.tn(noun, "Pin Tab", "Pin {count} Tabs")) {
             Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) {
                 if allPinned { browser.moveTabs(ids, to: .today(before: todayLine.first)) }
                 else { browser.moveTabs(ids, to: .pinned(parent: nil, before: nil)) }
             }
         }
-        Button("Add \(noun) to Favorites") { browser.moveTabs(ids, to: .favorites) }
-        Menu("Move to Folder") {
-            Button("New Folder…") {
+        Button(L10n.t("Add {noun} to Favorites", ["noun": noun])) { browser.moveTabs(ids, to: .favorites) }
+        Menu(L10n.t("Move to Folder")) {
+            Button(L10n.t("New Folder…")) {
                 let f = browser.newFolder()
                 browser.moveTabs(ids, to: .pinned(parent: f, before: nil))
             }
@@ -1253,35 +1253,35 @@ struct SidebarView: View {
             }
             if tabs.contains(where: { $0.folderId != nil }) {
                 Divider()
-                Button("Remove from Folder") {
+                Button(L10n.t("Remove from Folder")) {
                     browser.moveTabs(tabs.filter { $0.folderId != nil }.map(\.id), to: .pinned(parent: nil, before: nil))
                 }
             }
         }
         let others = model.spaces.filter { sp in sp.id != browser.currentSpaceId && ids.contains { browser.canMove($0, toSpace: sp.id) } }
         if !others.isEmpty {
-            Menu("Move to Space") {
+            Menu(L10n.t("Move to Space")) {
                 ForEach(others, id: \.id) { sp in
                     Button { browser.moveTabs(ids, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
                 }
             }
         }
-        Button("Duplicate \(noun)") { browser.performBatch { for id in ids { browser.duplicate(id) } } }
+        Button(L10n.t("Duplicate {noun}", ["noun": noun])) { browser.performBatch { for id in ids { browser.duplicate(id) } } }
         // Every selected page's link, one per line (tools have none).
         let links = tabs.filter { $0.kind == .web && !$0.url.isEmpty && !$0.url.hasPrefix("melon:") }.map(\.url)
         if !links.isEmpty {
-            Button(links.count == 1 ? "Copy Link" : "Copy \(links.count) Links") { NSPasteboard.general.copyURLs(links) }
+            Button(L10n.tn(links.count, "Copy Link", "Copy {count} Links")) { NSPasteboard.general.copyURLs(links) }
         }
         Divider()
         if !archivable.isEmpty {
-            Button(archivable.count == 1 ? "Archive Tab" : "Archive \(archivable.count) Tabs") {
+            Button(L10n.tn(archivable.count, "Archive Tab", "Archive {count} Tabs")) {
                 browser.performBatch { for t in archivable { browser.archiveTab(t.id) } }
                 browser.clearSidebarSelection()
             }
         }
-        Button("Close \(noun)") { browser.closeTabsFromSidebar(ids) }
+        Button(L10n.t("Close {noun}", ["noun": noun])) { browser.closeTabsFromSidebar(ids) }
         Divider()
-        Button("Deselect All") { browser.clearSidebarSelection() }
+        Button(L10n.t("Deselect All")) { browser.clearSidebarSelection() }
     }
 
     /// A Favorite's right-click menu: what a tab row offers, minus what only makes sense in a list (moving up and down,
@@ -1291,46 +1291,46 @@ struct SidebarView: View {
         if tab.pinnedURL != nil {
             let away = tab.splitId == nil && tab.isAwayFromPinned
             if away {
-                Button("Back to Pinned URL") { browser.backToPinnedURL(tab.id) }
-                Button("Separate From Pinned Tab") {
+                Button(L10n.t("Back to Pinned URL")) { browser.backToPinnedURL(tab.id) }
+                Button(L10n.t("Separate From Pinned Tab")) {
                     Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.separateFromPinned(tab.id) }
                 }
             }
             if tab.kind == .web {
-                Menu("Edit Pinned Page") {
-                    Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }.disabled(!away)
-                    Button("Edit…") { editPinnedPage(tab.id) }
+                Menu(L10n.t("Edit Pinned Page")) {
+                    Button(L10n.t("Replace Pinned URL with Current")) { browser.replacePinnedURLWithCurrent(tab.id) }.disabled(!away)
+                    Button(L10n.t("Edit…")) { editPinnedPage(tab.id) }
                 }
             } else if away {
                 // A tool's address isn't shown or typed: only what it shows now can become its pinned page.
-                Button("Replace Pinned URL with Current") { browser.replacePinnedURLWithCurrent(tab.id) }
+                Button(L10n.t("Replace Pinned URL with Current")) { browser.replacePinnedURLWithCurrent(tab.id) }
             }
             Divider()
         }
-        Button("Reload") { browser.reload(tab.id) }.disabled(!browser.awakeTabs.contains(tab.id))
+        Button(L10n.t("Reload")) { browser.reload(tab.id) }.disabled(!browser.awakeTabs.contains(tab.id))
         Divider()
-        Button("Rename…") { promptRenameTab(tab) }
+        Button(L10n.t("Rename…")) { promptRenameTab(tab) }
         if tab.kind == .web && !browser.isPrivateWindow {
-            Toggle("Show in All Spaces", isOn: Binding(get: { tab.everywhere }, set: { browser.setEverywhere(tab.id, $0) }))
+            Toggle(L10n.t("Show in All Spaces"), isOn: Binding(get: { tab.everywhere }, set: { browser.setEverywhere(tab.id, $0) }))
         }
-        Button("Remove from Favorites") { browser.setPinned(tab.id, false) }
-        Button("Move to Pinned") { browser.placeInPinned(tab.id, in: nil, before: nil) }
-        Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab.id) }
-        Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
-        Button("Duplicate") { browser.duplicate(tab.id) }
-        if browser.hasShareableLink(tab.id) { Button("Copy Link") { browser.copyLink(tab.id) } }
+        Button(L10n.t("Remove from Favorites")) { browser.setPinned(tab.id, false) }
+        Button(L10n.t("Move to Pinned")) { browser.placeInPinned(tab.id, in: nil, before: nil) }
+        Button(tab.muted ? L10n.t("Unmute Tab") : L10n.t("Mute Tab")) { browser.toggleMute(tab.id) }
+        Button(tab.hideHeader ? L10n.t("Show Address Bar") : L10n.t("Hide Address Bar")) { browser.toggleHeader(tab.id) }
+        Button(L10n.t("Duplicate")) { browser.duplicate(tab.id) }
+        if browser.hasShareableLink(tab.id) { Button(L10n.t("Copy Link")) { browser.copyLink(tab.id) } }
         let others = tab.everywhere ? [] : model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
         if !others.isEmpty {
-            Menu("Move to Space") {
+            Menu(L10n.t("Move to Space")) {
                 ForEach(others, id: \.id) { sp in
                     Button { browser.moveTab(tab.id, toSpace: sp.id, follow: true) } label: { SpaceMenuLabel(name: sp.name, icon: model.shownIcon(sp)) }
                 }
             }
         }
         Divider()
-        Button("Close Tab") { browser.requestCloseTab(tab.id) }
-        Button("Remove from Sidebar", role: .destructive) { browser.requestCloseTab(tab.id, force: true) }
-        Button("Close Other Tabs") { browser.closeOthers(tab.id) }
+        Button(L10n.t("Close Tab")) { browser.requestCloseTab(tab.id) }
+        Button(L10n.t("Remove from Sidebar"), role: .destructive) { browser.requestCloseTab(tab.id, force: true) }
+        Button(L10n.t("Close Other Tabs")) { browser.closeOthers(tab.id) }
         if tab.kind == .web {
             Divider()
             TabSleepMenu(browser: browser, id: tab.id)
@@ -1340,7 +1340,7 @@ struct SidebarView: View {
     private func promptRenameTab(_ tab: TabInfo) {
         let start = tab.customTitle ?? tab.displayTitle
         // OK on the unchanged name sets nothing, so the tab keeps following the page's title.
-        if let name = textPrompt("Rename Tab", "Leave it empty to use the page's title.", start),
+        if let name = textPrompt(L10n.t("Rename Tab"), L10n.t("Leave it empty to use the page's title."), start),
            name.trimmingCharacters(in: .whitespacesAndNewlines) != start.trimmingCharacters(in: .whitespacesAndNewlines) {
             browser.renameTab(tab.id, to: name)
         }
@@ -1350,25 +1350,25 @@ struct SidebarView: View {
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = info
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 22)); field.stringValue = initial
         alert.accessoryView = field
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.t("OK")); alert.addButton(withTitle: L10n.t("Cancel"))
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
     /// Edit Pinned Page ▸ Edit…: the pinned tab's name and its pinned URL, in a small sheet on the window.
     private func editPinnedPage(_ id: UUID) {
         guard let t = browser.info(id) else { return }
         let alert = NSAlert()
-        alert.messageText = "Edit Pinned Page"
-        alert.informativeText = "The page this pinned tab goes back to. Leave the name empty to use the page's title."
+        alert.messageText = L10n.t("Edit Pinned Page")
+        alert.informativeText = L10n.t("The page this pinned tab goes back to. Leave the name empty to use the page's title.")
         let name = NSTextField(frame: NSRect(x: 0, y: 30, width: 300, height: 22))
         name.stringValue = t.customTitle ?? ""
         name.placeholderString = t.pinnedTitle ?? t.title
         let url = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 22))
         url.stringValue = t.pinnedURL ?? t.url
-        url.placeholderString = "URL"
+        url.placeholderString = L10n.t("URL")
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 52))
         box.addSubview(name); box.addSubview(url)
         alert.accessoryView = box
-        alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.t("Save")); alert.addButton(withTitle: L10n.t("Cancel"))
         alert.window.initialFirstResponder = url
         let save = { [browser] (r: NSApplication.ModalResponse) in
             guard r == .alertFirstButtonReturn else { return }
@@ -1378,7 +1378,7 @@ struct SidebarView: View {
     }
 
     private func promptRenameSpace(_ space: Space) {
-        if let n = textPrompt("Rename Space", "", space.name) { model.renameSpace(space.id, to: n) }
+        if let n = textPrompt(L10n.t("Rename Space"), "", space.name) { model.renameSpace(space.id, to: n) }
     }
     private func editSpace(_ space: Space) {
         guard let w = NSApp.keyWindow ?? NSApp.mainWindow else { return }
@@ -1393,7 +1393,7 @@ struct SidebarView: View {
         Button { openCommandBar(.newTab) } label: {
             HStack(spacing: TabDensity.iconGap) {
                 Image(systemName: "plus").font(.system(size: 12, weight: .semibold)).frame(width: Theme.look.density.iconSize)
-                Text("New Tab").font(.system(size: Theme.look.density.titleSize))
+                Text(L10n.t("New Tab")).font(.system(size: Theme.look.density.titleSize))
                 Spacer()
             }
             .foregroundStyle(Theme.frameTextMuted(spaceAccent))
@@ -1414,8 +1414,8 @@ struct SidebarView: View {
             case nil: return TabRow.loadDraggedID(providers) { browser.placeInToday($0, before: first) }
             }
         }
-        .accessibilityLabel("New Tab")
-        .accessibilityHint("Opens the address bar to start a new tab")
+        .accessibilityLabel(L10n.t("New Tab"))
+        .accessibilityHint(L10n.t("Opens the address bar to start a new tab"))
     }
 
     // MARK: - Bottom spaces bar
@@ -1453,7 +1453,7 @@ private struct UpdateReadyRow: View {
         if updater.phase == .ready, updater.release != nil {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 12))
-                Text("New Melon Version Available").font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(L10n.t("New Melon Version Available")).font(.system(size: 12, weight: .medium)).lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
             .foregroundStyle(Theme.frameText(accentHex))
@@ -1462,8 +1462,8 @@ private struct UpdateReadyRow: View {
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: accentHex, radius: 9))
             .onTapGesture { updater.restartToUpdate() }
-            .help("Restart Melon to install the update")
-            .a11yButton("New Melon version available. Restart to update", activate: { updater.restartToUpdate() })
+            .help(L10n.t("Restart Melon to install the update"))
+            .a11yButton(L10n.t("New Melon version available. Restart to update"), activate: { updater.restartToUpdate() })
         }
     }
 }
@@ -1478,23 +1478,23 @@ private struct CrashNoticeRow: View {
         if diagnostics.pendingCrash != nil {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.bubble").font(.system(size: 11.5))
-                Text("Melon quit unexpectedly").font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                Text(L10n.t("Melon quit unexpectedly")).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
                 Spacer(minLength: 2)
-                Button(diagnostics.sendingCrash ? "Sending…" : "Send Report") { diagnostics.sendPendingCrash() }
+                Button(diagnostics.sendingCrash ? L10n.t("Sending…") : L10n.t("Send Report")) { diagnostics.sendPendingCrash() }
                     .buttonStyle(.plain).font(.system(size: 11.5, weight: .semibold))
                     .disabled(diagnostics.sendingCrash)
-                    .help("Send the crash report to Melon, without your pages, tabs or files")
+                    .help(L10n.t("Send the crash report to Melon, without your pages, tabs or files"))
                 Button { diagnostics.dismissPendingCrash() } label: {
                     Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)).frame(width: 16, height: 16)
                 }
-                .buttonStyle(.plain).help("Don't send").accessibilityLabel("Don't send")
+                .buttonStyle(.plain).help(L10n.t("Don't send")).accessibilityLabel(L10n.t("Don't send"))
             }
             .foregroundStyle(Theme.frameText(accentHex))
             .padding(.leading, 10).padding(.trailing, 7)
             .frame(maxWidth: .infinity).frame(height: 30)
             .sidebarGlass(RoundedRectangle(cornerRadius: 9, style: .continuous), light: Theme.frameIsLight(accentHex), shadow: false)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Melon quit unexpectedly")
+            .accessibilityLabel(L10n.t("Melon quit unexpectedly"))
         }
     }
 }
@@ -1556,7 +1556,7 @@ private struct SpaceSwitcher: View {
 
     private func spaceA11yLabel(_ space: Space) -> String {
         var l = space.name
-        if space.folder?.ssh != nil { l += ", remote, " + RemoteStatusPill.label(model.remoteConn[space.id]) }
+        if space.folder?.ssh != nil { l += L10n.t(", remote, ") + RemoteStatusPill.label(model.remoteConn[space.id]) }
         let b = badges.badge(space: space.id)
         if !b.isEmpty { l += ", " + b.label }
         return l
@@ -1760,25 +1760,25 @@ private struct SpaceSwitcher: View {
                     .anchorPreference(key: SpaceTileAnchors.self, value: .bounds) { [space.id: $0] }
                     .contentShape(Rectangle())
                     .onTapGesture { hideTip(); select(space.id) }
-                    .a11yButton(spaceA11yLabel(space), value: isActive ? "Current space" : nil,
-                                hint: "Switch to this space", selected: isActive, activate: { select(space.id) },
-                                actions: [A11yAction("Edit Space") { edit(space) }, A11yAction("Rename Space") { rename(space) }])
+                    .a11yButton(spaceA11yLabel(space), value: isActive ? L10n.t("Current space") : nil,
+                                hint: L10n.t("Switch to this space"), selected: isActive, activate: { select(space.id) },
+                                actions: [A11yAction(L10n.t("Edit Space")) { edit(space) }, A11yAction(L10n.t("Rename Space")) { rename(space) }])
                     .a11yKeyboard(cornerRadius: 9, activate: { select(space.id) })
                     .contextMenu {
-                        Button("Edit Space…") { edit(space) }
-                        Button("Rename…") { rename(space) }
+                        Button(L10n.t("Edit Space…")) { edit(space) }
+                        Button(L10n.t("Rename…")) { rename(space) }
                         if space.folder?.ssh != nil {
                             Divider()
                             if model.isDisconnected(space.id) {
-                                Button("Connect") { model.connectSpace(space.id) }
+                                Button(L10n.t("Connect")) { model.connectSpace(space.id) }
                             } else {
-                                Button("Disconnect") { model.disconnectSpace(space.id) }
+                                Button(L10n.t("Disconnect")) { model.disconnectSpace(space.id) }
                             }
                         }
                         Divider()
-                        Button("Archived Tabs…") { showArchive() }
+                        Button(L10n.t("Archived Tabs…")) { showArchive() }
                         Divider()
-                        Button("Delete Space", role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
+                        Button(L10n.t("Delete Space"), role: .destructive) { delete(space) }.disabled(model.spaces.count <= 1)
                     }
                     // No drag image: the tile itself moves through the switcher as you drag (a copy under the pointer
                     // showed the Space twice). A clear 1-point preview, since an empty one makes AppKit draw a default.
@@ -1811,10 +1811,10 @@ private struct SpaceSwitcher: View {
             .contentShape(Rectangle())
             .modifier(ChromeHover(accentHex: accentHex, radius: 9))
             .onTapGesture { onNew() }
-            .help("New Space")
-            .a11yButton("New Space", activate: onNew)
+            .help(L10n.t("New Space"))
+            .a11yButton(L10n.t("New Space"), activate: onNew)
             .a11yKeyboard(cornerRadius: 9, activate: onNew)
-            .contextMenu { Button("Archived Tabs…") { showArchive() } }
+            .contextMenu { Button(L10n.t("Archived Tabs…")) { showArchive() } }
     }
 
     /// A mask that fades the row out over `fadeW` at a cut edge instead of clipping it hard.
@@ -2078,7 +2078,7 @@ struct ConnectionBadgeView: View {
         .background(Circle().fill(Color.white).padding(-1.5))
         .shadow(color: .black.opacity(0.28), radius: 1.5, y: 0.5)
         .allowsHitTesting(false)
-        .help(offline ? "Its computer is offline: Melon keeps trying" : "Reconnecting to its computer")
+        .help(offline ? L10n.t("Its computer is offline: Melon keeps trying") : L10n.t("Reconnecting to its computer"))
         .accessibilityHidden(true)
     }
 }
@@ -2556,22 +2556,22 @@ private struct TabRow: View {
 
     @Environment(\.tabPillNamespace) private var pillNamespace
     private var onSolidPill: Bool { active && Theme.look.pill == .solid }
-    private var tabA11yLabel: String { tab.displayTitle.isEmpty ? "New Tab" : tab.displayTitle }
+    private var tabA11yLabel: String { tab.displayTitle.isEmpty ? L10n.t("New Tab") : tab.displayTitle }
     private var tabA11yValue: String? {
         var parts: [String] = []
         if tab.pinned { parts.append("pinned") }
         if tab.incognito { parts.append("private") }
         if tab.isLoading { parts.append("loading") }
-        if tab.audible { parts.append(tab.muted ? "muted" : "playing audio") } else if tab.muted { parts.append("muted") }
-        if tab.isCapturing { parts.append("using camera, microphone or screen") }
+        if tab.audible { parts.append(tab.muted ? L10n.t("muted") : L10n.t("playing audio")) } else if tab.muted { parts.append(L10n.t("muted")) }
+        if tab.isCapturing { parts.append(L10n.t("using camera, microphone or screen")) }
         if selected { parts.append("selected") }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
     private var tabA11yActions: [A11yAction] {
-        [A11yAction(closeAction.title, close), A11yAction(inPinnedSection ? "Unpin Tab" : "Pin Tab", pin),
-         A11yAction(tab.pinned ? "Remove from Favorites" : "Add to Favorites", favorite),
-         A11yAction(tab.muted ? "Unmute Tab" : "Mute Tab", mute), A11yAction("Duplicate Tab", duplicate),
-         A11yAction("Rename Tab") { startRename() }]
+        [A11yAction(closeAction.title, close), A11yAction(inPinnedSection ? L10n.t("Unpin Tab") : L10n.t("Pin Tab"), pin),
+         A11yAction(tab.pinned ? L10n.t("Remove from Favorites") : L10n.t("Add to Favorites"), favorite),
+         A11yAction(tab.muted ? L10n.t("Unmute Tab") : L10n.t("Mute Tab"), mute), A11yAction(L10n.t("Duplicate Tab"), duplicate),
+         A11yAction(L10n.t("Rename Tab")) { startRename() }]
     }
 
     /// A Pinned-section tab that browsed away from its pinned URL (not one in a split, which shows as the split's pill).
@@ -2620,8 +2620,8 @@ private struct TabRow: View {
         }
         .buttonStyle(.plain)
         .onHover { h in if h && !awayOpen { Motion.with(.easeOut(duration: 0.15)) { awayOpen = true } } }
-        .help("Back to Pinned URL")
-        .accessibilityLabel("Back to pinned URL")
+        .help(L10n.t("Back to Pinned URL"))
+        .accessibilityLabel(L10n.t("Back to pinned URL"))
     }
 
     /// The open row of a pinned tab that browsed away: the page's title, and Arc's "Separate From Pinned Tab".
@@ -2629,7 +2629,7 @@ private struct TabRow: View {
         VStack(alignment: .leading, spacing: 1) {
             titleText(tab.title.isEmpty ? tab.displayTitle : tab.title)
             Button(action: separateFromPinned) {
-                Text("Separate From Pinned Tab")
+                Text(L10n.t("Separate From Pinned Tab"))
                     .font(.system(size: Theme.look.density.titleSize - 1.5))
                     .foregroundStyle(onSolidPill ? Color.black.opacity(0.5) : Theme.frameTextFaint(accentHex))
                     .lineLimit(1)
@@ -2637,7 +2637,7 @@ private struct TabRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Move this page into its own tab in Today and put the pinned tab back on its pinned URL")
+            .help(L10n.t("Move this page into its own tab in Today and put the pinned tab back on its pinned URL"))
         }
         .padding(.vertical, 4)
     }
@@ -2690,7 +2690,7 @@ private struct TabRow: View {
         HStack(spacing: TabDensity.iconGap) {
             if tab.incognito {
                 Image(systemName: "eyeglasses").font(.system(size: 12))
-                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize).help("Private tab")
+                    .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize).help(L10n.t("Private tab"))
             } else if away {
                 awayIcon
             } else {
@@ -2723,8 +2723,8 @@ private struct TabRow: View {
                 Image(systemName: tab.capturingScreen ? "record.circle.fill" : (tab.capturingCamera ? "video.fill" : "mic.fill"))
                     .font(.system(size: 9)).foregroundStyle(Color.red)
                     .frame(width: 16, height: 16)
-                    .help([tab.capturingCamera ? "camera" : nil, tab.capturingMic ? "microphone" : nil,
-                           tab.capturingScreen ? "screen" : nil].compactMap { $0 }.joined(separator: ", ") + " in use")
+                    .help([tab.capturingCamera ? L10n.t("camera") : nil, tab.capturingMic ? L10n.t("microphone") : nil,
+                           tab.capturingScreen ? L10n.t("screen") : nil].compactMap { $0 }.joined(separator: ", ") + L10n.t(" in use"))
             }
             // Audio indicator / mute toggle — shows when the tab is playing audio or is muted (Arc/Chrome).
             if (tab.audible || tab.muted) && !hover {
@@ -2732,8 +2732,8 @@ private struct TabRow: View {
                     Image(systemName: tab.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(size: 9)).foregroundStyle(Theme.frameTextMuted(accentHex))
                         .frame(width: 16, height: 16).contentShape(Rectangle())
-                }.buttonStyle(.plain).help(tab.muted ? "Unmute" : "Mute")
-                .accessibilityLabel(tab.muted ? "Unmute tab" : "Mute tab")
+                }.buttonStyle(.plain).help(tab.muted ? L10n.t("Unmute") : L10n.t("Mute"))
+                .accessibilityLabel(tab.muted ? L10n.t("Unmute tab") : L10n.t("Mute tab"))
             }
             if tab.isLoading && !hover {
                 ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: 20, height: 20)
@@ -2780,7 +2780,7 @@ private struct TabRow: View {
         }
         .contentShape(Rectangle())
         .onReceive(TabDropIndicator.shared.changes(for: tab.id)) { dropShown = $0 }
-        .a11yButton(tabA11yLabel, value: tabA11yValue, hint: "Switch to this tab", selected: active, activate: select,
+        .a11yButton(tabA11yLabel, value: tabA11yValue, hint: L10n.t("Switch to this tab"), selected: active, activate: select,
                     actions: tabA11yActions, enabled: !editing)
         .a11yKeyboard(cornerRadius: 8, activate: select, arrow: { d in selectNeighbor?(d) },
                       grabFocus: active && TabKeyNav.pending == tab.id)
@@ -2828,46 +2828,46 @@ private struct TabRow: View {
     @ViewBuilder func menuItems(onRename: @escaping () -> Void) -> some View {
             if inPinnedSection && tab.pinnedURL != nil {
                 if away {
-                    Button("Back to Pinned URL", action: backToPinned)
-                    if tab.splitId == nil { Button("Separate From Pinned Tab", action: separateFromPinned) }
+                    Button(L10n.t("Back to Pinned URL"), action: backToPinned)
+                    if tab.splitId == nil { Button(L10n.t("Separate From Pinned Tab"), action: separateFromPinned) }
                 }
                 if tab.kind == .web {
-                    Menu("Edit Pinned Page") {
-                        Button("Replace Pinned URL with Current", action: replacePinnedURL).disabled(!away)
-                        Button("Edit…", action: editPinnedPage)
+                    Menu(L10n.t("Edit Pinned Page")) {
+                        Button(L10n.t("Replace Pinned URL with Current"), action: replacePinnedURL).disabled(!away)
+                        Button(L10n.t("Edit…"), action: editPinnedPage)
                     }
                 } else if away {
                     // A tool's address isn't shown or typed: only what it shows now can become its pinned page.
-                    Button("Replace Pinned URL with Current", action: replacePinnedURL)
+                    Button(L10n.t("Replace Pinned URL with Current"), action: replacePinnedURL)
                 }
                 Divider()
             }
-            Button("Reload") { reload?() }.disabled(reload == nil)
+            Button(L10n.t("Reload")) { reload?() }.disabled(reload == nil)
             Divider()
-            Button("Rename…", action: onRename)
-            Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
-            Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
-            if let everywhere, !tab.everywhere { Button("Add to Favorites in All Spaces", action: everywhere) }
-            Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
-            Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", action: toggleHeader)
-            Button("Duplicate", action: duplicate)
-            if let copyLink { Button("Copy Link", action: copyLink) }
+            Button(L10n.t("Rename…"), action: onRename)
+            Button(inPinnedSection ? L10n.t("Unpin") : L10n.t("Pin"), action: pin)
+            Button(tab.pinned ? L10n.t("Remove from Favorites") : L10n.t("Add to Favorites"), action: favorite)
+            if let everywhere, !tab.everywhere { Button(L10n.t("Add to Favorites in All Spaces"), action: everywhere) }
+            Button(tab.muted ? L10n.t("Unmute Tab") : L10n.t("Mute Tab"), action: mute)
+            Button(tab.hideHeader ? L10n.t("Show Address Bar") : L10n.t("Hide Address Bar"), action: toggleHeader)
+            Button(L10n.t("Duplicate"), action: duplicate)
+            if let copyLink { Button(L10n.t("Copy Link"), action: copyLink) }
             Divider()
-            Button("Move Up", action: moveUp).disabled(!canMoveUp)
-            Button("Move Down", action: moveDown).disabled(!canMoveDown)
-            Menu("Move to Folder") {
-                Button("New Folder…", action: addToNewFolder)
+            Button(L10n.t("Move Up"), action: moveUp).disabled(!canMoveUp)
+            Button(L10n.t("Move Down"), action: moveDown).disabled(!canMoveDown)
+            Menu(L10n.t("Move to Folder")) {
+                Button(L10n.t("New Folder…"), action: addToNewFolder)
                 if !folders.isEmpty { Divider() }
                 ForEach(folders) { f in
                     Button(f.name) { moveToFolder(f.id) }.disabled(f.id == tab.folderId)
                 }
                 if tab.folderId != nil {
                     Divider()
-                    Button("Remove from Folder") { moveToFolder(nil) }
+                    Button(L10n.t("Remove from Folder")) { moveToFolder(nil) }
                 }
             }
             if !otherSpaces.isEmpty {
-                Menu("Move to Space") {
+                Menu(L10n.t("Move to Space")) {
                     ForEach(otherSpaces, id: \.id) { sp in
                         Button { moveToSpace(sp.id) } label: { SpaceMenuLabel(name: sp.name, icon: sp.icon) }
                     }
@@ -2875,13 +2875,13 @@ private struct TabRow: View {
             }
             Divider()
             if inPinnedSection {
-                if closeAction == .unload { Button("Unload Tab", action: close) }
-                Button("Remove from Sidebar", role: .destructive, action: remove)
+                if closeAction == .unload { Button(L10n.t("Unload Tab"), action: close) }
+                Button(L10n.t("Remove from Sidebar"), role: .destructive, action: remove)
             } else {
-                Button("Archive Tab", action: archive)
-                Button("Close Tab", action: close)
+                Button(L10n.t("Archive Tab"), action: archive)
+                Button(L10n.t("Close Tab"), action: close)
             }
-            Button("Close Other Tabs", action: closeOthers)
+            Button(L10n.t("Close Other Tabs"), action: closeOthers)
             if let sleepMenu {
                 Divider()
                 sleepMenu
@@ -2961,7 +2961,7 @@ private struct FolderRow: View {
             Image(systemName: folder.collapsed ? "folder" : "folder.fill").font(.system(size: Theme.look.density.iconSize - 4))
                 .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: Theme.look.density.iconSize)
             if editing {
-                TextField("Folder name", text: $draft)
+                TextField(L10n.t("Folder name"), text: $draft)
                     .textFieldStyle(.plain).font(.system(size: Theme.look.density.titleSize))
                     .foregroundStyle(Theme.frameText(accentHex))
                     .focused($nameFocused)
@@ -2987,16 +2987,16 @@ private struct FolderRow: View {
             guard !editing else { return }
             if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { toggle(); startRename() } else { toggle() }
         }
-        .a11yButton("Folder \(folder.name), \(count) \(count == 1 ? "tab" : "tabs")",
-                    value: folder.collapsed ? "collapsed" : "expanded", hint: "Expands or collapses the folder",
+        .a11yButton(L10n.tn(count, "Folder {name}, {count} tab", "Folder {name}, {count} tabs", ["name": folder.name]),
+                    value: folder.collapsed ? L10n.t("collapsed") : L10n.t("expanded"), hint: L10n.t("Expands or collapses the folder"),
                     activate: toggle,
-                    actions: [A11yAction("New Tab in Folder", newTabInside), A11yAction("New Folder Inside", newFolderInside),
-                              A11yAction("Rename Folder", startRename),
-                              A11yAction("Delete Folder", delete)],
+                    actions: [A11yAction(L10n.t("New Tab in Folder"), newTabInside), A11yAction(L10n.t("New Folder Inside"), newFolderInside),
+                              A11yAction(L10n.t("Rename Folder"), startRename),
+                              A11yAction(L10n.t("Delete Folder"), delete)],
                     enabled: !editing)
         .a11yKeyboard(cornerRadius: 8, activate: toggle)
         .onHover { hover = $0 }
-        .help(editing ? "" : "Double-click to rename")
+        .help(editing ? "" : L10n.t("Double-click to rename"))
         .background(GeometryReader { g in Color.clear.onAppear { rowSize.height = g.size.height } })
         .overlay(alignment: .top) {
             if dropShown.mode == .reorder { DropBar(depth: depth).offset(y: -2) }
@@ -3025,11 +3025,11 @@ private struct FolderRow: View {
         }
         .onDrop(of: TabDropDelegate.types, delegate: TabDropDelegate(size: rowSize, targetId: folder.id, drop: drop))
         .contextMenu {
-            Button("New Tab in Folder", action: newTabInside)
-            Button("New Folder Inside", action: newFolderInside)
-            Button("Rename…", action: startRename)
+            Button(L10n.t("New Tab in Folder"), action: newTabInside)
+            Button(L10n.t("New Folder Inside"), action: newFolderInside)
+            Button(L10n.t("Rename…"), action: startRename)
             Divider()
-            Button("Delete Folder", action: delete)
+            Button(L10n.t("Delete Folder"), action: delete)
         }
     }
 }
@@ -3266,7 +3266,7 @@ private struct PinnedTile: View {
     /// Browsed away from its pinned page (not shown for one in a split).
     private var away: Bool { tab.splitId == nil && tab.isAwayFromPinned }
     private var a11yValue: String? {
-        let parts = [live ? nil : "not loaded", away ? "away from its pinned page" : nil].compactMap { $0 }
+        let parts = [live ? nil : L10n.t("not loaded"), away ? L10n.t("away from its pinned page") : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
@@ -3292,9 +3292,9 @@ private struct PinnedTile: View {
                     radius: active ? 6 : 2, y: active ? 2 : 1)
             .contentShape(Rectangle())
             .onTapGesture(perform: select)
-            .a11yButton("Pinned tab: " + tab.displayTitle,
-                        value: a11yValue, hint: "Switch to this pinned tab", selected: active,
-                        activate: select, actions: [A11yAction("Unpin Tab", unpin), A11yAction("Remove Pinned Tab", remove)])
+            .a11yButton(L10n.t("Pinned tab: ") + tab.displayTitle,
+                        value: a11yValue, hint: L10n.t("Switch to this pinned tab"), selected: active,
+                        activate: select, actions: [A11yAction(L10n.t("Unpin Tab"), unpin), A11yAction(L10n.t("Remove Pinned Tab"), remove)])
             .a11yKeyboard(cornerRadius: 12, activate: select)
             .onHover { hover = $0 }
             .onDrag {
@@ -3303,8 +3303,8 @@ private struct PinnedTile: View {
             } preview: {
                 TabEntryDragView(tab: tab, accentHex: accentHex)
             }
-            .help((tab.shownTitle.isEmpty ? "Pinned" : tab.shownTitle)
-                  + (away ? " — away from its pinned page (closing it goes back)" : ""))
+            .help((tab.shownTitle.isEmpty ? L10n.t("Pinned") : tab.shownTitle)
+                  + (away ? L10n.t(" — away from its pinned page (closing it goes back)") : ""))
             .contextMenu { menu() }
     }
 }
@@ -3400,8 +3400,8 @@ private struct SplitPaneChip: View {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 16, height: 16)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Remove from split")
-            .accessibilityLabel("Remove \(tab.shownTitle.isEmpty ? "tab" : tab.shownTitle) from split")
+            }.buttonStyle(.plain).help(L10n.t("Remove from split"))
+            .accessibilityLabel(L10n.t("Remove {shownTitle} from split", ["shownTitle": tab.shownTitle.isEmpty ? L10n.t("tab") : tab.shownTitle]))
             Group {
                 if showTitle {
                     HStack(spacing: 6) {
@@ -3432,7 +3432,7 @@ private struct SplitPaneChip: View {
             .onHover { hover = $0 }
             .help(paneTitle(tab))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Split pane: " + paneTitle(tab))
+            .accessibilityLabel(L10n.t("Split pane: ") + paneTitle(tab))
             .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(.default, focus)
         }
@@ -3453,7 +3453,7 @@ private struct SplitRowsView: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 7) {
                 SplitGlyph(tree: tree, ink: Theme.frameTextMuted(accentHex)).frame(width: 16, height: 12)
-                Text("Split · \(order.count) panes").font(.system(size: 11.5)).foregroundStyle(Theme.frameTextFaint(accentHex))
+                Text(L10n.t("Split · {count} panes", ["count": order.count])).font(.system(size: 11.5)).foregroundStyle(Theme.frameTextFaint(accentHex))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).frame(height: 24)
@@ -3490,8 +3490,8 @@ private struct SplitPaneRow: View {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.frameTextMuted(accentHex)).frame(width: 18, height: 18)
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Remove from split")
-                .accessibilityLabel("Remove \(paneTitle(tab)) from split")
+                }.buttonStyle(.plain).help(L10n.t("Remove from split"))
+                .accessibilityLabel(L10n.t("Remove {paneTitle} from split", ["paneTitle": paneTitle(tab)]))
             }
         }
         .padding(.leading, 9).padding(.trailing, 4).frame(height: 28)
@@ -3502,7 +3502,7 @@ private struct SplitPaneRow: View {
         .onHover { hover = $0 }
         .help(paneTitle(tab))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Split pane: " + paneTitle(tab))
+        .accessibilityLabel(L10n.t("Split pane: ") + paneTitle(tab))
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, focus)
     }
@@ -3540,9 +3540,9 @@ private struct SplitCardView: View {
             }
             .frame(width: 46, height: 34, alignment: .topLeading)
             VStack(alignment: .leading, spacing: 1) {
-                Text(browser.info(focused).map(paneTitle) ?? "Split").font(.system(size: 12.5))
+                Text(browser.info(focused).map(paneTitle) ?? L10n.t("Split")).font(.system(size: 12.5))
                     .foregroundStyle(Theme.frameText(accentHex)).lineLimit(1).truncationMode(.tail)
-                Text("with " + others.joined(separator: ", ")).font(.system(size: 11))
+                Text(L10n.t("with ") + others.joined(separator: ", ")).font(.system(size: 11))
                     .foregroundStyle(Theme.frameTextFaint(accentHex)).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
@@ -3581,7 +3581,7 @@ private struct SplitCardCell: View {
             .onHover { hover = $0 }
             .help(paneTitle(tab))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Split pane: " + paneTitle(tab))
+            .accessibilityLabel(L10n.t("Split pane: ") + paneTitle(tab))
             .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction(.default, focus)
     }
@@ -3680,7 +3680,7 @@ struct TabEntryDragView: View {
                     .foregroundStyle(Theme.frameIsLight(accentHex) ? Color.white : Color.black.opacity(0.85))
                     .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 18)
                     .background(Capsule().fill(Theme.frameIsLight(accentHex) ? Color.black.opacity(0.78) : Color.white.opacity(0.92)))
-                    .accessibilityLabel("\(count) tabs")
+                    .accessibilityLabel(L10n.t("{count} tabs", ["count": count]))
             } else if extra > 0 {
                 Spacer(minLength: 0)
                 Text("+\(extra)").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.frameTextMuted(accentHex))
@@ -3769,8 +3769,8 @@ private struct SidebarDownloadsButton: View {
             .background(PanelAnchorReader(anchor: anchor))
             .onAppear { DownloadsPopover.currentAnchor = anchor }
             .onChange(of: downloads.finishes) { _ in finish() }
-            .help("Downloads").accessibilityLabel("Downloads")
-            .accessibilityValue(downloads.hasActive ? (downloads.combinedProgress.map { "\(Int($0 * 100)) percent" } ?? "In progress") : "")
+            .help(L10n.t("Downloads")).accessibilityLabel(L10n.t("Downloads"))
+            .accessibilityValue(downloads.hasActive ? (downloads.combinedProgress.map { "\(Int($0 * 100)) percent" } ?? L10n.t("In progress")) : "")
         }
     }
 
@@ -3829,18 +3829,18 @@ private struct SidebarNavCluster: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) {
+            button("chevron.backward", L10n.t("Back"), !isTool && (info?.canGoBack ?? false)) {
                 if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: -1) } else { browser.back(id) } }
             }
             .onMiddleClick { if let id, !isTool, info?.canGoBack == true { browser.openHistoryInNewTab(id, offset: -1) } }
             .nativeContextMenu { navHistoryMenu(forward: false) }
-            button("chevron.forward", "Forward", !isTool && (info?.canGoForward ?? false)) {
+            button("chevron.forward", L10n.t("Forward"), !isTool && (info?.canGoForward ?? false)) {
                 if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: 1) } else { browser.forward(id) } }
             }
             .onMiddleClick { if let id, !isTool, info?.canGoForward == true { browser.openHistoryInNewTab(id, offset: 1) } }
             .nativeContextMenu { navHistoryMenu(forward: true) }
             let loading = info?.isLoading == true && !isTool
-            button(loading ? "xmark" : "arrow.clockwise", loading ? "Stop Loading" : "Reload", info != nil) {
+            button(loading ? "xmark" : "arrow.clockwise", loading ? L10n.t("Stop Loading") : L10n.t("Reload"), info != nil) {
                 if let id {
                     if loading { browser.stop(id) } else if NavClick.wantsNewTab, !isTool { browser.openHistoryInNewTab(id, offset: 0) } else { browser.reload(id) }
                 }
@@ -3851,10 +3851,10 @@ private struct SidebarNavCluster: View {
 
     /// Back / Forward's history (right-click), as on the page's own top bar.
     private func navHistoryMenu(forward: Bool) -> NSMenu {
-        guard let id, !isTool else { return HistoryMenu.make(entries: [], emptyText: forward ? "No forward history" : "No back history", go: { _ in }, openInNewTab: { _ in }) }
+        guard let id, !isTool else { return HistoryMenu.make(entries: [], emptyText: forward ? L10n.t("No forward history") : L10n.t("No back history"), go: { _ in }, openInNewTab: { _ in }) }
         let entries = browser.historyEntries(id).filter { forward ? $0.offset > 0 : $0.offset < 0 }.sorted { abs($0.offset) < abs($1.offset) }
         let browser = browser
-        return HistoryMenu.make(entries: entries, emptyText: forward ? "No forward history" : "No back history",
+        return HistoryMenu.make(entries: entries, emptyText: forward ? L10n.t("No forward history") : L10n.t("No back history"),
                                 go: { off in browser.focusPane(id); browser.goToHistoryOffset(id, off) },
                                 openInNewTab: { off in browser.openHistoryInNewTab(id, offset: off) })
     }
@@ -3959,12 +3959,12 @@ private struct SidebarAddressField: View {
         .animation(Motion.anim(.easeOut(duration: 0.12)), value: hover)
         .onTapGesture(perform: activate)
         .contextMenu {
-            if let id { Button("Reload") { browser.reload(id) } }
-            if !isTool, hasURL, let id, let u = info?.url { Button("Copy Link") { CopyLinkFeedback.shared.copy(u, tab: id) } }
-            if let id, browser.isSplit { Button("Separate Tab") { browser.separateFromSplit(id) } }
+            if let id { Button(L10n.t("Reload")) { browser.reload(id) } }
+            if !isTool, hasURL, let id, let u = info?.url { Button(L10n.t("Copy Link")) { CopyLinkFeedback.shared.copy(u, tab: id) } }
+            if let id, browser.isSplit { Button(L10n.t("Separate Tab")) { browser.separateFromSplit(id) } }
         }
-        .a11yButton(isTool ? "Current tool: \(label.main)" : "Address bar", value: isTool ? nil : (hasURL ? (info?.url ?? "") : "Empty"),
-                    hint: isTool ? "Opens a new search" : "Opens the address bar to search or enter a web address", activate: activate)
+        .a11yButton(isTool ? L10n.t("Current tool: {main}", ["main": label.main]) : L10n.t("Address bar"), value: isTool ? nil : (hasURL ? (info?.url ?? "") : L10n.t("Empty")),
+                    hint: isTool ? L10n.t("Opens a new search") : L10n.t("Opens the address bar to search or enter a web address"), activate: activate)
     }
 
     private func activate() { open(isTool ? .newTab : .editURL) }
@@ -3972,7 +3972,7 @@ private struct SidebarAddressField: View {
     @ViewBuilder private func leading(hasURL: Bool) -> some View {
         if let tree = splitTree {
             SplitFocusGlyph(node: tree, focused: id, ink: Theme.frameText(accentHex)).frame(width: 14, height: 11)
-                .accessibilityLabel("Split view, showing the focused pane")
+                .accessibilityLabel(L10n.t("Split view, showing the focused pane"))
         } else {
             Group {
                 if isTool {
@@ -3980,10 +3980,10 @@ private struct SidebarAddressField: View {
                 } else if !hasURL {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.frameTextMuted(accentHex))
                 } else if info?.incognito == true {
-                    Image(systemName: "eyeglasses").foregroundStyle(Theme.frameText(accentHex)).help("Private window")
+                    Image(systemName: "eyeglasses").foregroundStyle(Theme.frameText(accentHex)).help(L10n.t("Private window"))
                 } else if PaneHeader.isInsecure(info?.url) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(hex: Theme.frameIsLight(accentHex) ? 0xB4690E : 0xFFC069)).help("Not secure")
+                        .foregroundStyle(Color(hex: Theme.frameIsLight(accentHex) ? 0xB4690E : 0xFFC069)).help(L10n.t("Not secure"))
                 } else if info?.url.hasPrefix("https://") == true {
                     Image(systemName: "lock.fill").foregroundStyle(Theme.frameTextFaint(accentHex))
                 } else {
@@ -4052,14 +4052,14 @@ struct CoreStatusBanner: View {
         case .starting:
             if !model.connected {
                 // A zero-height stand-in until then, so the wait has something on screen to run from.
-                ZStack { Color.clear.frame(height: 0); if slowStart { row("Starting Core…", failed: false) } }
+                ZStack { Color.clear.frame(height: 0); if slowStart { row(L10n.t("Starting Core…"), failed: false) } }
                     .task {
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
                         slowStart = true
                     }
             } else { EmptyView() }
         case .restarting(let attempt, let delay):
-            row("Core stopped — restarting (try \(attempt), \(String(format: "%.1f", delay))s)…", failed: false)
+            row(L10n.t("Core stopped — restarting (try {attempt}, {delay}s)…", ["attempt": attempt, "delay": String(format: "%.1f", delay)]), failed: false)
         case .failed(let msg):
             row(msg, failed: true)
         }
@@ -4070,7 +4070,7 @@ struct CoreStatusBanner: View {
                 .foregroundStyle(failed ? Color.red : Color.orange)
             Text(text).font(.system(size: 11)).lineLimit(2).foregroundStyle(.primary.opacity(0.85))
             Spacer(minLength: 0)
-            if failed { Button("Retry") { model.retryCore?() }.buttonStyle(.link).font(.system(size: 11)) }
+            if failed { Button(L10n.t("Retry")) { model.retryCore?() }.buttonStyle(.link).font(.system(size: 11)) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .accessibilityElement(children: .combine)
@@ -4138,8 +4138,8 @@ struct RemoteStatusPill: View {
 
     private func showMenu() {
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.failure == "not-shared" ? "Check Again" : conn?.stopped == true ? "Try Again" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
-        if conn?.state != .disconnected { menu.addItem(ClosureMenuItem(busyState ? "Stop Connecting" : "Disconnect", disconnect)) }
+        menu.addItem(ClosureMenuItem(conn?.state == .connected ? L10n.t("Reconnect Now") : conn?.failure == "not-shared" ? L10n.t("Check Again") : conn?.stopped == true ? L10n.t("Try Again") : conn?.state == .connecting || conn?.state == .reconnecting ? L10n.t("Retry Now") : L10n.t("Connect"), connect))
+        if conn?.state != .disconnected { menu.addItem(ClosureMenuItem(busyState ? L10n.t("Stop Connecting") : L10n.t("Disconnect"), disconnect)) }
         if let d = conn?.detail, conn?.state != .connected, !d.isEmpty {
             menu.addItem(.separator())
             let info = NSMenuItem(title: d, action: nil, keyEquivalent: ""); info.isEnabled = false
@@ -4158,21 +4158,21 @@ struct RemoteStatusPill: View {
     }
 
     static func label(_ c: RemoteConn?, now: Date = Date()) -> String {
-        guard let c else { return "Checking…" }
+        guard let c else { return L10n.t("Checking…") }
         switch c.state {
-        case .connected: return c.host ?? "Connected"
-        case .connecting: return step(c) ?? "Connecting…"
-        case .reconnecting: return step(c) ?? "Reconnecting…"
-        case .disconnected: return "Disconnected"
+        case .connected: return c.host ?? L10n.t("Connected")
+        case .connecting: return step(c) ?? L10n.t("Connecting…")
+        case .reconnecting: return step(c) ?? L10n.t("Reconnecting…")
+        case .disconnected: return L10n.t("Disconnected")
         case .offline:
             // Nothing failed: its computer hasn't made it available here.
-            if c.failure == "not-shared" { return "Not shared" }
-            if c.stopped == true { return "Couldn't connect" }
+            if c.failure == "not-shared" { return L10n.t("Not shared") }
+            if c.stopped == true { return L10n.t("Couldn't connect") }
             if let at = c.retryAt {
                 let s = Int((at / 1000 - now.timeIntervalSince1970).rounded(.up))
-                if s > 0 { return "Offline · retry in \(s)s" }
+                if s > 0 { return L10n.t("Offline · retry in {s}s", ["s": s]) }
             }
-            return "Offline"
+            return L10n.t("Offline")
         }
     }
 
@@ -4232,15 +4232,15 @@ struct RemoteStatusPill: View {
         }
         // Right-click: the connection's own menu, not the sidebar's.
         .contextMenu {
-            Button(conn?.state == .connected ? "Reconnect Now" : busyState ? "Retry Now" : "Connect", action: connect)
-            if conn?.state != .disconnected { Button(busyState ? "Stop Connecting" : "Disconnect", action: disconnect) }
+            Button(conn?.state == .connected ? L10n.t("Reconnect Now") : busyState ? L10n.t("Retry Now") : L10n.t("Connect"), action: connect)
+            if conn?.state != .disconnected { Button(busyState ? L10n.t("Stop Connecting") : L10n.t("Disconnect"), action: disconnect) }
             if let d = conn?.detail, conn?.state == .offline, !d.isEmpty {
                 Divider()
                 Text(d)
             }
         }
         .onReceive(tick) { if conn?.state == .offline { now = $0 } }
-        .accessibilityLabel("Connection: \(conn?.state == .connected ? "Connected to \(fullHost ?? "the server")\(conn?.route.map { ", " + RouteKindLabel.describe($0) } ?? "")" : Self.label(conn, now: now))")
+        .accessibilityLabel(L10n.t("Connection: {label}", ["label": conn?.state == .connected ? L10n.t("Connected to {host}", ["host": fullHost ?? L10n.t("the server")]) + (conn?.route.map { ", " + RouteKindLabel.describe($0) } ?? "") : Self.label(conn, now: now)]))
     }
 }
 
@@ -4265,16 +4265,16 @@ struct ConnectionTipCard: View {
 
     private var stateColor: Color { RemoteStatusPill.color(conn?.state) ?? .secondary }
     private var stateText: String {
-        guard let c = conn else { return "Checking…" }
+        guard let c = conn else { return L10n.t("Checking…") }
         switch c.state {
-        case .connected: return "Connected"
-        case .connecting: return "Connecting…"
-        case .reconnecting: return "Reconnecting…"
-        case .offline: return c.failure == "not-shared" ? "Not shared" : c.stopped == true ? "Couldn't connect" : "Offline"
-        case .disconnected: return "Disconnected"
+        case .connected: return L10n.t("Connected")
+        case .connecting: return L10n.t("Connecting…")
+        case .reconnecting: return L10n.t("Reconnecting…")
+        case .offline: return c.failure == "not-shared" ? L10n.t("Not shared") : c.stopped == true ? L10n.t("Couldn't connect") : L10n.t("Offline")
+        case .disconnected: return L10n.t("Disconnected")
         }
     }
-    private var serverKind: String { conn?.via == "environment" ? "Melon Server" : "SSH host" }
+    private var serverKind: String { conn?.via == "environment" ? L10n.t("Melon Server") : L10n.t("SSH host") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -4286,7 +4286,7 @@ struct ConnectionTipCard: View {
                 }
                 .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(host ?? "Server").font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    Text(host ?? L10n.t("Server")).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 5) {
                         Circle().fill(stateColor).frame(width: 6, height: 6).shadow(color: stateColor.opacity(0.7), radius: 2.5)
                         Text(stateText).font(.system(size: 11, weight: .medium)).foregroundStyle(stateColor)
@@ -4298,18 +4298,18 @@ struct ConnectionTipCard: View {
             if let c = conn {
                 if c.state == .connected {
                     if let r = c.route { routeBlock(r) }
-                    else if c.via != "environment" { row("terminal", "Each command runs over SSH") }
+                    else if c.via != "environment" { row("terminal", L10n.t("Each command runs over SSH")) }
                 } else {
                     if let d = c.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty {
                         Text(d).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
                     }
                     if c.stopped == true {
-                        if c.failure != "not-shared" { row("exclamationmark.triangle", "Melon stopped retrying. Fix the problem, then choose Connect.") }
+                        if c.failure != "not-shared" { row("exclamationmark.triangle", L10n.t("Melon stopped retrying. Fix the problem, then choose Connect.")) }
                     } else if c.state == .reconnecting || c.state == .offline || c.state == .connecting {
                         row("arrow.triangle.2.circlepath", c.retryAt.map { at in
                             let s = Int((at / 1000 - Date().timeIntervalSince1970).rounded(.up))
-                            return s > 0 ? "Trying again in \(s)s, by itself" : "Trying again, by itself"
-                        } ?? "Melon keeps trying by itself")
+                            return s > 0 ? L10n.t("Trying again in {s}s, by itself", ["s": s]) : L10n.t("Trying again, by itself")
+                        } ?? L10n.t("Melon keeps trying by itself"))
                     }
                 }
             }
@@ -4317,10 +4317,10 @@ struct ConnectionTipCard: View {
             HStack(spacing: 6) {
                 if conn?.state == .connected {
                     Image(systemName: "lock.fill").font(.system(size: 9, weight: .semibold))
-                    Text("End-to-end encrypted")
+                    Text(L10n.t("End-to-end encrypted"))
                     Spacer(minLength: 8)
                 } else { Spacer(minLength: 0) }
-                Text("Click for options")
+                Text(L10n.t("Click for options"))
             }
             .font(.system(size: 10.5)).foregroundStyle(.tertiary)
         }
@@ -4372,18 +4372,18 @@ struct ConnectionTipCard: View {
     }
     static func routeName(_ r: ActiveRouteInfo) -> String {
         switch r.kind {
-        case "tunnel": return "Cloudflare tunnel"
+        case "tunnel": return L10n.t("Cloudflare tunnel")
         case "ssh": return "SSH"
-        case "local": return "This computer"
+        case "local": return L10n.t("This computer")
         default: return RouteKindLabel.name(r.kind, via: r.via)
         }
     }
     static func routeHow(_ r: ActiveRouteInfo) -> String {
         switch r.kind {
-        case "tunnel": return "Through Cloudflare"
-        case "ssh": return "Through an SSH connection"
-        case "local": return "On this Mac"
-        default: return r.source == "bonjour" ? "Direct · found nearby" : "Direct connection"
+        case "tunnel": return L10n.t("Through Cloudflare")
+        case "ssh": return L10n.t("Through an SSH connection")
+        case "local": return L10n.t("On this Mac")
+        default: return r.source == "bonjour" ? L10n.t("Direct · found nearby") : L10n.t("Direct connection")
         }
     }
 }
@@ -4395,7 +4395,7 @@ private struct LatencyChip: View {
         let c: Color = ms < 40 ? Color(red: 0.30, green: 0.80, blue: 0.45) : ms < 150 ? Color(red: 0.96, green: 0.70, blue: 0.25) : Color(red: 0.95, green: 0.38, blue: 0.35)
         HStack(spacing: 4) {
             Image(systemName: "bolt.fill").font(.system(size: 8, weight: .bold))
-            Text("\(ms) ms").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+            Text(L10n.t("{ms} ms", ["ms": ms])).font(.system(size: 10.5, weight: .semibold).monospacedDigit())
         }
         .foregroundStyle(c)
         .padding(.horizontal, 7).padding(.vertical, 3)
@@ -4493,8 +4493,8 @@ private struct ActiveRowArrow: View {
             if edge == .bottom { Spacer(minLength: 0) }
             if let edge, let row {
                 ScrollToTabButton(up: edge == .top, light: light) { reveal(row) }
-                    .help("Show Current Tab")
-                    .accessibilityLabel("Scroll to current tab")
+                    .help(L10n.t("Show Current Tab"))
+                    .accessibilityLabel(L10n.t("Scroll to current tab"))
                     .padding(.vertical, 8)
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
@@ -4648,16 +4648,16 @@ enum SidebarDevRender {
         func row(_ leading: Bool?) -> some View {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.8)).frame(width: 16, height: 16)
-                Text("Example Domain").font(.system(size: 13)).foregroundStyle(.white)
+                Text(L10n.t("Example Domain")).font(.system(size: 13)).foregroundStyle(.white)
                 Spacer()
             }
             .padding(.horizontal, 10).frame(width: 240, height: 34)
             .overlay { if let leading { SplitDropHint(leading: leading) } }
         }
         let v = VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}) }
-            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}, hover: true) }
-            HStack(spacing: 10) { Text("Test").foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.offline, "refused"), accentHex: accentHex, connect: {}, disconnect: {}) }
+            HStack(spacing: 10) { Text(L10n.t("Test")).foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}) }
+            HStack(spacing: 10) { Text(L10n.t("Test")).foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.connected), accentHex: accentHex, connect: {}, disconnect: {}, hover: true) }
+            HStack(spacing: 10) { Text(L10n.t("Test")).foregroundStyle(.white); Spacer(); RemoteStatusPill(conn: conn(.offline, "refused"), accentHex: accentHex, connect: {}, disconnect: {}) }
             row(nil); row(true); row(false)
         }
         .padding(16).frame(width: 272)
@@ -4783,9 +4783,9 @@ struct TabSleepMenu: View {
     let browser: BrowserModel
     let id: UUID
     var body: some View {
-        Button("Hibernate Tab") { browser.hibernatePage(id) }.disabled(!browser.awakeTabs.contains(id))
-        Button("Hibernate Other Tabs") { browser.hibernateOtherPages(id) }
-        Button("Why Is This Tab Awake?") { browser.explainAwake(id) }.disabled(!browser.awakeTabs.contains(id))
+        Button(L10n.t("Hibernate Tab")) { browser.hibernatePage(id) }.disabled(!browser.awakeTabs.contains(id))
+        Button(L10n.t("Hibernate Other Tabs")) { browser.hibernateOtherPages(id) }
+        Button(L10n.t("Why Is This Tab Awake?")) { browser.explainAwake(id) }.disabled(!browser.awakeTabs.contains(id))
     }
 }
 

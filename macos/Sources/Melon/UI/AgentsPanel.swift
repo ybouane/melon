@@ -37,7 +37,7 @@ struct AgentsPanel: View {
 
     private var runSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("AGENT RUNS").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            Text(t("AGENT RUNS")).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.textFaint)
                 .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 6)
             ScrollView {
                 VStack(spacing: 2) {
@@ -54,7 +54,7 @@ struct AgentsPanel: View {
                         }.buttonStyle(.plain)
                     }
                     if runsForSpace.isEmpty {
-                        Text("No runs yet").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        Text(t("No runs yet")).font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                             .padding(.horizontal, 12).padding(.top, 8)
                     }
                 }.padding(8)
@@ -131,7 +131,7 @@ struct AgentsPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(Theme.needsYou)
-                Text("Permission · \(e.tool ?? "tool")").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(t("Permission · {tool}", ["tool": e.tool ?? t("tool")])).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
             }
             if !e.text.isEmpty {
                 Text(e.text).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.textMuted)
@@ -139,11 +139,11 @@ struct AgentsPanel: View {
             }
             if !e.resolved {
                 HStack(spacing: 8) {
-                    Button("Allow") { respond(e, allow: true) }.buttonStyle(.borderedProminent).controlSize(.small)
-                    Button("Deny") { respond(e, allow: false) }.buttonStyle(.bordered).controlSize(.small)
+                    Button(t("Allow")) { respond(e, allow: true) }.buttonStyle(.borderedProminent).controlSize(.small)
+                    Button(t("Deny")) { respond(e, allow: false) }.buttonStyle(.bordered).controlSize(.small)
                 }
             } else {
-                Text("Answered").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                Text(t("Answered")).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
             }
         }
         .padding(11).frame(maxWidth: .infinity, alignment: .leading)
@@ -163,18 +163,18 @@ struct AgentsPanel: View {
             HStack(spacing: 8) {
                 Picker("", selection: $selectedModel) {
                     ForEach(model.agentModels) { m in
-                        Text(m.available ? m.label : "\(m.label) (not installed)").tag(m.id)
+                        Text(m.available ? m.label : t("{label} (not installed)", ["label": m.label])).tag(m.id)
                     }
                 }.labelsHidden().frame(maxWidth: 220)
                 Spacer()
                 if let s = activeState, s == "running" || s == "thinking" || s == "waiting" {
                     Button(role: .destructive) {
                         if let id = model.activeRunId { model.interruptAgent(runId: id) }
-                    } label: { Label("Stop", systemImage: "stop.fill") }.controlSize(.small)
+                    } label: { Label(t("Stop"), systemImage: "stop.fill") }.controlSize(.small)
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Describe a task for the agent…", text: $prompt, axis: .vertical)
+                TextField(t("Describe a task for the agent…"), text: $prompt, axis: .vertical)
                     .textFieldStyle(.plain).font(.system(size: 13)).lineLimit(1...5)
                     .padding(.horizontal, 10).padding(.vertical, 8)
                     .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
@@ -216,7 +216,7 @@ final class AgentsWindow: NSObject, NSWindowDelegate {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable],
                            backing: .buffered, defer: false)
-        win.title = "Agents"
+        win.title = t("Agents")
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.contentView = host

@@ -321,7 +321,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         backdrop?.restore()
         backdrop = nil
         let ok = await sink?.finish() ?? false
-        lastError = ok ? nil : (sink?.failure ?? "the video file couldn't be finished")
+        lastError = ok ? nil : (sink?.failure ?? t("the video file couldn't be finished"))
         screenStart = sink?.firstTime
         if let sink {
             NSLog("%@", "[Melon] recorder: \(sink.frames) frames, \(sink.dropped) dropped (\(sink.incomplete) incomplete)")
@@ -545,13 +545,13 @@ final class RecordingSink: @unchecked Sendable {
         guard sessionStarted else {
             // Not one frame arrived: there's nothing to write (an empty session can't be finished).
             writer.cancelWriting()
-            failure = "no frames were captured"
+            failure = t("no frames were captured")
             return false
         }
         input.markAsFinished()
         audioLock.lock(); audioInput?.markAsFinished(); audioLock.unlock()
         await writer.finishWriting()
-        if writer.status != .completed { failure = writer.error?.localizedDescription ?? "the encoder stopped" }
+        if writer.status != .completed { failure = writer.error?.localizedDescription ?? t("the encoder stopped") }
         return writer.status == .completed
     }
 

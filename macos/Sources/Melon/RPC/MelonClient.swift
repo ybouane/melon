@@ -82,7 +82,7 @@ final class MelonClient: NSObject {
     /// Invoke an RPC method, returning the raw `result` JSON bytes. Throws a typed `RPCError`.
     func callRaw(_ method: String, params: [String: Any] = [:], timeout: TimeInterval? = nil) async throws -> Data {
         guard let reqBody = SafeJSON.data(["method": method, "params": params] as [String: Any]) else {
-            throw NSError(domain: "Melon.RPC", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(method): parameters aren't JSON"])
+            throw NSError(domain: "Melon.RPC", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.t("{method}: parameters aren't JSON", ["method": method])])
         }
         let t = timeout ?? Self.defaultTimeout(for: method)
         let resp: CoreSocket.Response
@@ -93,14 +93,14 @@ final class MelonClient: NSObject {
         case .failure(.io): throw RPCError.disconnected
         }
         guard let obj = try? JSONSerialization.jsonObject(with: resp.body) as? [String: Any] else {
-            throw RPCError.badResponse("\(method): HTTP \(resp.status), unparseable body")
+            throw RPCError.badResponse(L10n.t("{method}: HTTP {status}, unparseable body", ["method": method, "status": resp.status]))
         }
         if (obj["ok"] as? Bool) == true {
             let result = obj["result"] ?? NSNull()
             return SafeJSON.data(result, options: [.fragmentsAllowed]) ?? Data("null".utf8)
         }
         let err = obj["error"] as? [String: Any]
-        throw RPCError.server(code: err?["code"].map { "\($0)" } ?? "error", message: err?["message"] as? String ?? "rpc error")
+        throw RPCError.server(code: err?["code"].map { "\($0)" } ?? "error", message: err?["message"] as? String ?? L10n.t("rpc error"))
     }
 }
 
@@ -113,10 +113,10 @@ enum RPCError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .timeout(let m, let s): return "Core did not answer \(m) within \(Int(s))s"
-        case .disconnected: return "Core is unreachable"
+        case .timeout(let m, let s): return L10n.t("Core did not answer {m} within {Int}s", ["m": m, "Int": Int(s)])
+        case .disconnected: return L10n.t("Core is unreachable")
         case .server(_, let msg): return msg
-        case .badResponse(let d): return "Bad response from Core (\(d))"
+        case .badResponse(let d): return L10n.t("Bad response from Core ({d})", ["d": d])
         }
     }
 }

@@ -86,12 +86,12 @@ private struct EngineActionButton: View {
         .help(item.name)
         .contextMenu {
             if item.hasSidePanel {
-                Button(SidePanelWindow.shared.currentExtId == item.id ? "Close Side Panel" : "Open Side Panel") {
+                Button(SidePanelWindow.shared.currentExtId == item.id ? t("Close Side Panel") : t("Open Side Panel")) {
                     openSidePanel()
                 }
             }
-            if item.hasOptions { Button("Options") { WebExtensionsManager.shared.openOptions(item) } }
-            Button("Remove", role: .destructive) { WebExtensionsManager.shared.remove(item) }
+            if item.hasOptions { Button(t("Options")) { WebExtensionsManager.shared.openOptions(item) } }
+            Button(t("Remove"), role: .destructive) { WebExtensionsManager.shared.remove(item) }
         }
     }
 
@@ -175,13 +175,13 @@ struct ManagePopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Extensions").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(t("Extensions")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 Button(action: installFromStore) {
-                    Label("Web Store", systemImage: "bag").font(.system(size: 11))
+                    Label(t("Web Store"), systemImage: "bag").font(.system(size: 11))
                 }.buttonStyle(.plain).foregroundStyle(Theme.accent(nil))
                 Button(action: loadFolder) {
-                    Label("Load", systemImage: "plus").font(.system(size: 11))
+                    Label(t("Load"), systemImage: "plus").font(.system(size: 11))
                 }.buttonStyle(.plain).foregroundStyle(Theme.accent(nil))
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
@@ -190,8 +190,8 @@ struct ManagePopover: View {
             if manager.items.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "puzzlepiece.extension").font(.system(size: 26)).foregroundStyle(Theme.textFaint)
-                    Text("No extensions loaded").font(.system(size: 12)).foregroundStyle(Theme.textMuted)
-                    Text("“Load” an unpacked extension folder (with manifest.json).")
+                    Text(t("No extensions loaded")).font(.system(size: 12)).foregroundStyle(Theme.textMuted)
+                    Text(t("“Load” an unpacked extension folder (with manifest.json)."))
                         .font(.system(size: 11)).foregroundStyle(Theme.textFaint).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.horizontal, 16).padding(.vertical, 24)
@@ -210,15 +210,15 @@ struct ManagePopover: View {
             else { Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 14)).foregroundStyle(Theme.textFaint).frame(width: 20) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(ext.name).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
-                Text(ext.needsPermissions ? "Needs new permissions. Turn on to review." : ext.version)
+                Text(ext.needsPermissions ? t("Needs new permissions. Turn on to review.") : ext.version)
                     .font(.system(size: 10)).foregroundStyle(ext.needsPermissions ? Theme.needsYou : Theme.textFaint)
             }
             Spacer()
             Toggle("", isOn: Binding(get: { ext.enabled }, set: { manager.setEnabled(ext, $0) }))
                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
             Menu {
-                if ext.hasOptions { Button("Options") { manager.openOptions(ext) } }
-                Button("Remove", role: .destructive) { manager.remove(ext) }
+                if ext.hasOptions { Button(t("Options")) { manager.openOptions(ext) } }
+                Button(t("Remove"), role: .destructive) { manager.remove(ext) }
             } label: { Image(systemName: "ellipsis").font(.system(size: 12)).foregroundStyle(Theme.textMuted) }
                 .menuStyle(.borderlessButton).frame(width: 22)
         }
@@ -229,19 +229,19 @@ struct ManagePopover: View {
     private func loadFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
-        panel.prompt = "Load Extension"
-        panel.message = "Choose an unpacked extension folder (contains manifest.json)."
+        panel.prompt = t("Load Extension")
+        panel.message = t("Choose an unpacked extension folder (contains manifest.json).")
         if panel.runModal() == .OK, let url = panel.url { manager.installFromFolder(url) }
     }
 
     private func installFromStore() {
         let a = NSAlert()
-        a.messageText = "Install from Chrome Web Store"
-        a.informativeText = "Paste a Web Store URL or extension ID. Melon downloads the extension and installs it (the store's own Add button is Chrome-only)."
+        a.messageText = t("Install from Chrome Web Store")
+        a.informativeText = t("Paste a Web Store URL or extension ID. Melon downloads the extension and installs it (the store's own Add button is Chrome-only).")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 22))
-        field.placeholderString = "https://chromewebstore.google.com/detail/…  or  id"
+        field.placeholderString = t("https://chromewebstore.google.com/detail/…  or  id")
         a.accessoryView = field
-        a.addButton(withTitle: "Install"); a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: t("Install")); a.addButton(withTitle: t("Cancel"))
         if a.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty {
             manager.installFromWebStore(field.stringValue)
         }

@@ -264,18 +264,18 @@ private struct QuickAskHeader: View {
             Image(systemName: "sparkles").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.textMuted)
             Text(model.question).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
                 .lineLimit(1).truncationMode(.tail)
-                .help(model.loading ? "Asking \(model.provider)…" : model.provider)
+                .help(model.loading ? t("Asking {provider}…", ["provider": model.provider]) : model.provider)
             if model.loading { ProgressView().controlSize(.mini).scaleEffect(0.8) }
             Spacer(minLength: 6)
-            QuickAskButton(icon: "macwindow.on.rectangle", label: "Move to Little Melon", action: peek)
-            QuickAskButton(icon: "rectangle.split.2x1", label: "Open in Split View", action: split)
-            QuickAskButton(icon: "arrow.up.left.and.arrow.down.right", label: "Expand to Tab", action: expand)
-            QuickAskButton(icon: "xmark", label: "Close (Esc)", action: close)
+            QuickAskButton(icon: "macwindow.on.rectangle", label: t("Move to Little Melon"), action: peek)
+            QuickAskButton(icon: "rectangle.split.2x1", label: t("Open in Split View"), action: split)
+            QuickAskButton(icon: "arrow.up.left.and.arrow.down.right", label: t("Expand to Tab"), action: expand)
+            QuickAskButton(icon: "xmark", label: t("Close (Esc)"), action: close)
         }
         .padding(.leading, 12).padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Quick Ask: \(model.question)")
+        .accessibilityLabel(t("Quick Ask: {question}", ["question": model.question]))
     }
 }
 

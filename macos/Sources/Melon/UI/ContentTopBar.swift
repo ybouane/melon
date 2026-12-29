@@ -121,7 +121,7 @@ struct PaneHeader: View {
             .filter { forward ? $0.offset > 0 : $0.offset < 0 }
             .sorted { abs($0.offset) < abs($1.offset) }
         let browser = browser, tabId = tabId
-        return HistoryMenu.make(entries: entries, emptyText: forward ? "No forward history" : "No back history",
+        return HistoryMenu.make(entries: entries, emptyText: forward ? L10n.t("No forward history") : L10n.t("No back history"),
                                 go: { off in browser.focusPane(tabId); browser.goToHistoryOffset(tabId, off) },
                                 openInNewTab: { off in browser.openHistoryInNewTab(tabId, offset: off) })
     }
@@ -137,11 +137,11 @@ struct PaneHeader: View {
                     Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundStyle(Theme.frameTextMuted(accent))
                 } else if info?.incognito == true {
                     Image(systemName: "eyeglasses").font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.frameText(accent)).help("Private tab")
+                        .foregroundStyle(Theme.frameText(accent)).help(L10n.t("Private tab"))
                 } else if insecure {
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10))
-                        .foregroundStyle(Color(hex: Theme.frameIsLight(accent) ? 0xB4690E : 0xFFC069)).help("Not secure")
-                        .accessibilityLabel("Not secure")
+                        .foregroundStyle(Color(hex: Theme.frameIsLight(accent) ? 0xB4690E : 0xFFC069)).help(L10n.t("Not secure"))
+                        .accessibilityLabel(L10n.t("Not secure"))
                 }
             }.frame(width: 18)
             // The address, with Copy Link right before it (revealed on hover, and while it confirms a copy). An empty
@@ -184,10 +184,10 @@ struct PaneHeader: View {
         .onTapGesture {
             if labelOnly && !focused { browser.focusPane(tabId) } else { browser.focusPane(tabId); openCommandBar() }
         }
-        .a11yButton("Address bar", value: !hasURL ? "Empty" : info?.kind == .tool ? (info?.displayTitle ?? "") : (info?.url ?? ""),
-                    hint: "Opens the address bar to search or enter a web address",
+        .a11yButton(L10n.t("Address bar"), value: !hasURL ? L10n.t("Empty") : info?.kind == .tool ? (info?.displayTitle ?? "") : (info?.url ?? ""),
+                    hint: L10n.t("Opens the address bar to search or enter a web address"),
                     activate: { browser.focusPane(tabId); openCommandBar() },
-                    actions: hasURL && info?.kind != .tool ? [A11yAction("Copy Link") { copyURL() }] : [])
+                    actions: hasURL && info?.kind != .tool ? [A11yAction(L10n.t("Copy Link")) { copyURL() }] : [])
         .a11yKeyboard(cornerRadius: 16, activate: { browser.focusPane(tabId); openCommandBar() })
     }
 
@@ -210,7 +210,7 @@ struct PaneHeader: View {
     }
     private var addressText: String { Self.addressText(for: info) }
     static func addressText(for info: TabInfo?) -> String {
-        guard let raw = info?.url, !raw.isEmpty else { return "Search or enter address" }
+        guard let raw = info?.url, !raw.isEmpty else { return L10n.t("Search or enter address") }
         if raw.hasPrefix("melon://") { return raw }
         // A workspace tool tab (terminal/agent/editor/… served by the Core) reads as its tool name, not
         // the loopback host. Prefer the page title (e.g. an editor's file name) when one is set.
@@ -253,9 +253,9 @@ struct PaneHeader: View {
     /// `melon://app/?tool=…` / dev `http://127.0.0.1/?tool=…` forms), or nil.
     static func toolName(for raw: String) -> String? {
         guard let tool = BrowserModel.toolKind(for: raw) else { return nil }
-        let names = ["terminal": "Terminal", "agents": "Agent", "editor": "Editor", "files": "Files",
-                     "git": "Git", "notes": "Notes", "tasks": "Tasks", "search": "Search",
-                     "activity": "Activity", "screenshot": "Screenshot"]
+        let names = ["terminal": L10n.t("Terminal"), "agents": L10n.t("Agent"), "editor": L10n.t("Editor"), "files": L10n.t("Files"),
+                     "git": "Git", "notes": L10n.t("Notes"), "tasks": L10n.t("Tasks"), "search": L10n.t("Search"),
+                     "activity": L10n.t("Activity"), "screenshot": L10n.t("Screenshot")]
         return names[tool] ?? tool.capitalized
     }
 
@@ -275,10 +275,10 @@ struct PaneHeader: View {
 
     private static func navLabel(_ icon: String) -> String {
         switch icon {
-        case "chevron.backward": return "Back"
-        case "chevron.forward": return "Forward"
-        case "arrow.clockwise": return "Reload"
-        case "xmark": return "Stop Loading"
+        case "chevron.backward": return L10n.t("Back")
+        case "chevron.forward": return L10n.t("Forward")
+        case "arrow.clockwise": return L10n.t("Reload")
+        case "xmark": return L10n.t("Stop Loading")
         default: return icon
         }
     }
@@ -291,14 +291,14 @@ struct PaneHeader: View {
             // or the layout is already 3 levels deep). Drag the address bar to MOVE a pane instead.
             directionalSplits(for: tabId, browser: browser)
             Divider()
-            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
+            Button { browser.separateFromSplit(tabId) } label: { Label(L10n.t("Separate Tab"), systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label(L10n.t("Close Pane"), systemImage: "xmark") }
         } label: {
             ChromeMenuLabel(icon: "square.split.2x2", size: ChromeMetrics.splitIcon, accentHex: accent)
         }
         .chromeMenu(accentHex: accent)
-        .help("Split options")
-        .accessibilityLabel("Split options")
+        .help(L10n.t("Split options"))
+        .accessibilityLabel(L10n.t("Split options"))
     }
 }
 
@@ -337,8 +337,8 @@ struct SplitMenuButton: View {
             ChromeMenuLabel(icon: "rectangle.split.2x1", size: ChromeMetrics.splitIcon, accentHex: accentHex)
         }
         .chromeMenu(accentHex: accentHex)
-        .help("Split View")
-        .accessibilityLabel("Split View")
+        .help(L10n.t("Split View"))
+        .accessibilityLabel(L10n.t("Split View"))
     }
 }
 
@@ -346,13 +346,13 @@ struct SplitMenuButton: View {
 /// Each adds a blank pane on that side of `id` via the edge-split path, and disables itself when that side
 /// would push the grid past 4 panes on an axis or 3 levels deep — so the menu always reflects what's legal.
 @MainActor @ViewBuilder func directionalSplits(for id: UUID, browser: BrowserModel) -> some View {
-    Button { browser.addPaneOnEdge(id, edge: .left) } label: { Label("Split Left", systemImage: "rectangle.lefthalf.inset.filled") }
+    Button { browser.addPaneOnEdge(id, edge: .left) } label: { Label(L10n.t("Split Left"), systemImage: "rectangle.lefthalf.inset.filled") }
         .disabled(!browser.canSplitPane(id, on: .left))
-    Button { browser.addPaneOnEdge(id, edge: .right) } label: { Label("Split Right", systemImage: "rectangle.righthalf.inset.filled") }
+    Button { browser.addPaneOnEdge(id, edge: .right) } label: { Label(L10n.t("Split Right"), systemImage: "rectangle.righthalf.inset.filled") }
         .disabled(!browser.canSplitPane(id, on: .right))
-    Button { browser.addPaneOnEdge(id, edge: .top) } label: { Label("Split Up", systemImage: "rectangle.tophalf.inset.filled") }
+    Button { browser.addPaneOnEdge(id, edge: .top) } label: { Label(L10n.t("Split Up"), systemImage: "rectangle.tophalf.inset.filled") }
         .disabled(!browser.canSplitPane(id, on: .top))
-    Button { browser.addPaneOnEdge(id, edge: .bottom) } label: { Label("Split Down", systemImage: "rectangle.bottomhalf.inset.filled") }
+    Button { browser.addPaneOnEdge(id, edge: .bottom) } label: { Label(L10n.t("Split Down"), systemImage: "rectangle.bottomhalf.inset.filled") }
         .disabled(!browser.canSplitPane(id, on: .bottom))
 }
 
@@ -426,14 +426,14 @@ struct ToolHeader: View {
         Menu {
             directionalSplits(for: tabId, browser: browser)
             Divider()
-            Button { browser.separateFromSplit(tabId) } label: { Label("Separate Tab", systemImage: "rectangle.badge.minus") }
-            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label("Close Pane", systemImage: "xmark") }
+            Button { browser.separateFromSplit(tabId) } label: { Label(L10n.t("Separate Tab"), systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { browser.closePaneTab(tabId) } label: { Label(L10n.t("Close Pane"), systemImage: "xmark") }
         } label: {
             ChromeMenuLabel(icon: "square.split.2x2", size: ChromeMetrics.splitIcon, accentHex: accent)
         }
         .chromeMenu(accentHex: accent)
-        .help("Split options")
-        .accessibilityLabel("Split options")
+        .help(L10n.t("Split options"))
+        .accessibilityLabel(L10n.t("Split options"))
     }
 
     /// SF Symbol per tool kind (mirrors the sidebar favicon mapping).
@@ -468,7 +468,7 @@ struct EditorSaveButton: View {
                 .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
                 .foregroundStyle(dirty ? Theme.frameText(accentHex) : Theme.frameText(accentHex).opacity(0.82)).contentShape(Rectangle())
         }
-        .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).help("Save (⌘S)").accessibilityLabel(dirty ? "Save, unsaved changes" : "Save")
+        .buttonStyle(ChromeButtonStyle(accentHex: accentHex)).help(L10n.t("Save (⌘S)")).accessibilityLabel(dirty ? L10n.t("Save, unsaved changes") : L10n.t("Save"))
     }
 }
 
@@ -496,7 +496,7 @@ struct ToolControlsButton: View {
         }
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
         .background(PanelAnchorReader(anchor: anchor))
-        .help("View controls").accessibilityLabel("View controls")
+        .help(L10n.t("View controls")).accessibilityLabel(L10n.t("View controls"))
     }
 }
 
@@ -514,20 +514,20 @@ private struct ToolControlsPopover: View {
             // Native web-app tools (terminal/editor/files/…) deliberately omit Developer Tools — they're
             // Melon's own UI, not arbitrary web pages, so DevTools is reserved for regular web tabs.
             HStack(spacing: 8) {
-                action("camera", "Screenshot") { browser.focusPane(tabId); screenshot() }
+                action("camera", L10n.t("Screenshot")) { browser.focusPane(tabId); screenshot() }
                 if #available(macOS 13.0, *) { ToolRecordAction(browser: browser, tabId: tabId) }
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 10)
 
             Divider().overlay(Theme.separator)
-            sectionLabel("Page").padding(.top, 4)
-            settingRow("textformat.size", "Zoom") {
+            sectionLabel(L10n.t("Page")).padding(.top, 4)
+            settingRow("textformat.size", L10n.t("Zoom")) {
                 HStack(spacing: 8) {
                     miniBtn("minus") { browser.focusPane(tabId); browser.zoomOut() }
                     Text("\(browser.activeZoomPercent)%").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.textMuted).frame(width: 40)
                         .contentShape(Rectangle()).onTapGesture { browser.focusPane(tabId); browser.zoomReset() }
-                        .a11yButton("Zoom", value: "\(browser.activeZoomPercent) percent", hint: "Resets zoom to 100 percent",
+                        .a11yButton(L10n.t("Zoom"), value: "\(browser.activeZoomPercent) percent", hint: L10n.t("Resets zoom to 100 percent"),
                                     activate: { browser.focusPane(tabId); browser.zoomReset() })
                     miniBtn("plus") { browser.focusPane(tabId); browser.zoomIn() }
                 }
@@ -564,7 +564,7 @@ private struct ToolControlsPopover: View {
                 .foregroundStyle(Theme.text).background(Theme.elevated, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-        .accessibilityLabel(icon == "minus" ? "Zoom out" : icon == "plus" ? "Zoom in" : icon)
+        .accessibilityLabel(icon == "minus" ? L10n.t("Zoom out") : icon == "plus" ? L10n.t("Zoom in") : icon)
     }
 }
 
@@ -588,8 +588,8 @@ private struct ToolRecordAction: View {
                 .frame(maxWidth: .infinity).frame(height: 38)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(recorder.isRecording ? "Stop Recording" : "Record View")
-        .accessibilityLabel(recorder.isRecording ? "Stop Recording" : "Record View")
+        }.buttonStyle(.plain).help(recorder.isRecording ? L10n.t("Stop Recording") : L10n.t("Record View"))
+        .accessibilityLabel(recorder.isRecording ? L10n.t("Stop Recording") : L10n.t("Record View"))
     }
 }
 

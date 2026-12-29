@@ -19,20 +19,20 @@ enum StartPage {
             """
         }.joined()
         let notes = priv ? "" : CloudMessages.shared.startMessages.prefix(2).map { messageHTML($0) }.joined()
-        let heading = priv ? "Private window" : greeting()
+        let heading = priv ? L10n.t("Private window") : greeting()
         // The hints show the keys as currently set in Settings ▸ Shortcuts (spaced out, "⌘ T").
         func keys(_ id: String) -> String { Shortcuts.shared.combo(for: id).map { $0.display.map(String.init).joined(separator: " ") } ?? "" }
-        let hints = [("newTab", "Command bar"), ("openLocation", ""), ("newPrivateWindow", "Private window")]
+        let hints = [("newTab", L10n.t("Command bar")), ("openLocation", ""), ("newPrivateWindow", L10n.t("Private window"))]
             .filter { !$0.1.isEmpty && !keys($0.0).isEmpty }
             .map { "<span><kbd>\(esc(keys($0.0)))</kbd> \($0.1)</span>" }.joined()
         let locationKeys = keys("openLocation")
         let sub = priv
-            ? "History, cookies and site data are deleted when you close all private windows. Downloads are kept."
+            ? L10n.t("History, cookies and site data are deleted when you close all private windows. Downloads are kept.")
             : dateLine()
         return """
-    <!doctype html><html><head><meta charset="utf-8">
+    <!doctype html><html lang="\(L10n.language)" dir="\(L10n.isRightToLeft ? "rtl" : "ltr")"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>New Tab</title>
+    <title>\(esc(L10n.t("New Tab")))</title>
     <style>
       :root { color-scheme: \(light ? "light" : "dark"); --ink: \(ink); }
       * { margin:0; box-sizing:border-box; }
@@ -119,6 +119,7 @@ enum StartPage {
       .hints span { display:inline-flex; gap:7px; align-items:center; white-space:nowrap; }
       @media (max-height: 520px) { .tiles, .hints { display:none; } }
       @media (max-width: 380px) { h1 { font-size:24px; } form kbd { display:none; } input { padding-right:16px; } }
+    kbd { direction: ltr; unicode-bidi: isolate; }
     </style></head>
     <body>
     <div class="bg"></div>
@@ -128,10 +129,10 @@ enum StartPage {
       \(sub.count >= 60 ? "<p class=\"note\">\(esc(sub))</p>" : "")
       <form id="f" autocomplete="off">
         <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>
-        <input id="q" name="q" type="text" spellcheck="false" placeholder="Search or enter address" aria-label="Search or enter address">
+        <input id="q" name="q" type="text" spellcheck="false" dir="auto" placeholder="\(esc(L10n.t("Search or enter address")))" aria-label="\(esc(L10n.t("Search or enter address")))">
         \(locationKeys.isEmpty ? "" : "<kbd>\(esc(locationKeys))</kbd>")
       </form>
-      \(tiles.isEmpty ? "" : "<nav class=\"tiles\" aria-label=\"Recently visited\">\(tiles)</nav>")
+      \(tiles.isEmpty ? "" : "<nav class=\"tiles\" aria-label=\"\(esc(L10n.t("Recently visited")))\">\(tiles)</nav>")
       \(notes.isEmpty ? "" : "<div class=\"msgs\">\(notes)</div>")
     </main>
     <div class="hints">\(hints)</div>
@@ -157,7 +158,7 @@ enum StartPage {
     static func messageHTML(_ m: CloudMessage) -> String {
         CloudMessages.shared.markShown(m.id)
         let close = (m.dismissible ?? true)
-            ? "<a class=\"x\" href=\"melon://start?dismiss=\(esc(m.id))\" title=\"Dismiss\" aria-label=\"Dismiss\">&times;</a>" : ""
+            ? "<a class=\"x\" href=\"melon://start?dismiss=\(esc(m.id))\" title=\"\(esc(L10n.t("Dismiss")))\" aria-label=\"\(esc(L10n.t("Dismiss")))\">&times;</a>" : ""
         if m.kind == "embed", let e = m.embed, let u = URL(string: e.url), allowedEmbed(u) {
             let h = min(480, max(120, e.height))
             return "<section class=\"msg embed\"><iframe src=\"\(esc(u.absoluteString))\" height=\"\(h)\" sandbox=\"allow-scripts allow-forms allow-popups\" referrerpolicy=\"no-referrer\" loading=\"lazy\" title=\"\(esc(m.title ?? "Melon"))\"></iframe>\(close)</section>"
@@ -251,10 +252,10 @@ enum StartPage {
 
     static func greeting(_ now: Date = Date()) -> String {
         switch Calendar.current.component(.hour, from: now) {
-        case 5..<12: return "Good morning"
-        case 12..<18: return "Good afternoon"
-        case 18..<23: return "Good evening"
-        default: return "Working late"
+        case 5..<12: return L10n.t("Good morning")
+        case 12..<18: return L10n.t("Good afternoon")
+        case 18..<23: return L10n.t("Good evening")
+        default: return L10n.t("Working late")
         }
     }
 

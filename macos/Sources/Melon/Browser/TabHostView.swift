@@ -557,9 +557,9 @@ private struct EmptyContentView: View {
                 Text(StartPage.dateLine()).font(.system(size: 13)).foregroundStyle(ink.opacity(0.62))
                 Text(StartPage.greeting()).font(.system(size: 34, weight: .semibold)).tracking(-1)
                     .foregroundStyle(ink.opacity(0.94))
-                Text("This Space has no tabs yet.").font(.system(size: 13)).foregroundStyle(ink.opacity(0.62)).padding(.top, 4)
+                Text(L10n.t("This Space has no tabs yet.")).font(.system(size: 13)).foregroundStyle(ink.opacity(0.62)).padding(.top, 4)
                 HStack(spacing: 18) {
-                    hint("⌘ T", "Command bar", ink); hint("⌘ L", "Open a URL", ink)
+                    hint("⌘ T", L10n.t("Command bar"), ink); hint("⌘ L", L10n.t("Open a URL"), ink)
                 }
                 .padding(.top, 18)
             }
@@ -618,10 +618,10 @@ final class DividerView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func isAccessibilityElement() -> Bool { !isHidden }
     override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
-    override func accessibilityLabel() -> String? { label ?? (axis == .horizontal ? "Resize panes side by side" : "Resize panes top and bottom") }
-    override func accessibilityHelp() -> String? { label == nil ? "Use the arrow keys to resize the neighbouring panes" : "Use the arrow keys to resize" }
+    override func accessibilityLabel() -> String? { label ?? (axis == .horizontal ? L10n.t("Resize panes side by side") : L10n.t("Resize panes top and bottom")) }
+    override func accessibilityHelp() -> String? { label == nil ? L10n.t("Use the arrow keys to resize the neighbouring panes") : L10n.t("Use the arrow keys to resize") }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        let (grow, shrink) = axis == .horizontal ? ("Move divider right", "Move divider left") : ("Move divider down", "Move divider up")
+        let (grow, shrink) = axis == .horizontal ? (L10n.t("Move divider right"), L10n.t("Move divider left")) : (L10n.t("Move divider down"), L10n.t("Move divider up"))
         return [NSAccessibilityCustomAction(name: grow) { [weak self] in self?.nudge(24); return true },
                 NSAccessibilityCustomAction(name: shrink) { [weak self] in self?.nudge(-24); return true }]
     }
@@ -952,7 +952,10 @@ final class PaneView: NSView {
         let hidden = sidebarHidden
         var leading: CGFloat = 0
         if hidden, atWindowTop, let end = browser?.chromeInset.toggleEnd, end > 0, window != nil {
-            let x = convert(NSPoint(x: headerX, y: 0), to: nil).x
+            // How far the header starts from the sidebar's side of the window (the right one right to left).
+            let x = L10n.isRightToLeft
+                ? (window?.contentView?.bounds.width ?? 0) - convert(NSPoint(x: bounds.width - headerX, y: 0), to: nil).x
+                : convert(NSPoint(x: headerX, y: 0), to: nil).x
             leading = max(0, end + ChromeMetrics.spacing - x - ChromeMetrics.edge)
         }
         if headerHost.rootView.sidebarHidden != hidden || headerHost.rootView.leadingInset != leading {
@@ -972,9 +975,9 @@ final class PaneView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? {
-        guard let t = browser?.info(tabId) else { return "Pane" }
-        let name = t.displayTitle.isEmpty ? "New Tab" : t.displayTitle
-        return split ? "Pane: \(name)" : name
+        guard let t = browser?.info(tabId) else { return L10n.t("Pane") }
+        let name = t.displayTitle.isEmpty ? L10n.t("New Tab") : t.displayTitle
+        return split ? L10n.t("Pane: {name}", ["name": name]) : name
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1201,7 +1204,7 @@ final class DevToolsWindowHost: NSObject, NSWindowDelegate {
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
                            styleMask: [.titled, .closable, .resizable, .miniaturizable],
                            backing: .buffered, defer: false)
-        win.title = "Developer Tools"
+        win.title = L10n.t("Developer Tools")
         win.isReleasedWhenClosed = false
         win.delegate = self
         view.frame = win.contentView?.bounds ?? view.frame

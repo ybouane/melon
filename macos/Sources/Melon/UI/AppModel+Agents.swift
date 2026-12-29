@@ -13,7 +13,7 @@ extension AppModel {
                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
             agentModels = arr.map {
                 AgentModelOption(id: ($0["id"] as? String) ?? "",
-                                 label: ($0["label"] as? String) ?? ($0["id"] as? String) ?? "Model",
+                                 label: ($0["label"] as? String) ?? ($0["id"] as? String) ?? L10n.t("Model"),
                                  harness: ($0["harness"] as? String) ?? "",
                                  available: ($0["available"] as? Bool) ?? false)
             }.filter { !$0.id.isEmpty }
@@ -91,7 +91,7 @@ extension AppModel {
         case "usage":
             let inp = (event["inputTokens"] as? Int) ?? 0
             let out = (event["outputTokens"] as? Int) ?? 0
-            var s = "\(inp) in · \(out) out"
+            var s = L10n.t("{inp} in · {out} out", ["inp": inp, "out": out])
             if let cost = event["costUsd"] as? Double { s += String(format: " · $%.4f", cost) }
             log.append(AgentLogEntry(kind: .usage, text: s))
         case "file_changed":

@@ -18,10 +18,10 @@ struct SpacesSettingsPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            DialogSection(title: "Your Spaces",
-                          footer: "Click a Space to edit its name, icon, colours and location. Drag one up or down to reorder; the order is the Space switcher's, left to right.") {
+            DialogSection(title: t("Your Spaces"),
+                          footer: t("Click a Space to edit its name, icon, colours and location. Drag one up or down to reorder; the order is the Space switcher's, left to right.")) {
                 if model.spaces.isEmpty {
-                    DialogCard { Text("No Spaces yet.").font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).padding(14) }
+                    DialogCard { Text(t("No Spaces yet.")).font(.system(size: 12)).foregroundStyle(DialogTheme.secondary).padding(14) }
                 } else {
                     DialogCard {
                         ForEach(model.spaces) { space in
@@ -36,7 +36,7 @@ struct SpacesSettingsPane: View {
                 }
             }
             HStack {
-                Button { newSpace() } label: { Label("New Space…", systemImage: "plus") }
+                Button { newSpace() } label: { Label(t("New Space…"), systemImage: "plus") }
                     .buttonStyle(SoftButton(prominent: false))
                 Spacer()
             }
@@ -78,7 +78,7 @@ struct SpacesSettingsPane: View {
         return HStack(spacing: 12) {
             Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(DialogTheme.label).frame(width: 14)
-                .help("Drag up or down to reorder")
+                .help(t("Drag up or down to reorder"))
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.accent(space.accent).opacity(0.22))
                 RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.accent(space.accent).opacity(0.55))
@@ -89,7 +89,7 @@ struct SpacesSettingsPane: View {
                 HStack(spacing: 6) {
                     Text(space.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(DialogTheme.text).lineLimit(1)
                     if active {
-                        Text("Current").font(.system(size: 9.5, weight: .bold)).tracking(0.4)
+                        Text(t("Current")).font(.system(size: 9.5, weight: .bold)).tracking(0.4)
                             .foregroundStyle(Theme.accent(space.accent))
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(Capsule().fill(Theme.accent(space.accent).opacity(0.16)))
@@ -99,11 +99,11 @@ struct SpacesSettingsPane: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 2) {
-                iconButton("chevron.up", help: "Move up", disabled: index == 0) { move(space.id, by: -1) }
-                iconButton("chevron.down", help: "Move down", disabled: index == model.spaces.count - 1) { move(space.id, by: 1) }
-                if !active { iconButton("arrow.right.circle", help: "Switch to this Space") { switchTo(space.id) } }
-                iconButton("pencil", help: "Edit name, icon, colours and location") { edit(space) }
-                iconButton("trash", help: "Delete this Space", destructive: true, disabled: model.spaces.count <= 1) { delete(space) }
+                iconButton("chevron.up", help: t("Move up"), disabled: index == 0) { move(space.id, by: -1) }
+                iconButton("chevron.down", help: t("Move down"), disabled: index == model.spaces.count - 1) { move(space.id, by: 1) }
+                if !active { iconButton("arrow.right.circle", help: t("Switch to this Space")) { switchTo(space.id) } }
+                iconButton("pencil", help: t("Edit name, icon, colours and location")) { edit(space) }
+                iconButton("trash", help: t("Delete this Space"), destructive: true, disabled: model.spaces.count <= 1) { delete(space) }
             }
             .opacity(isHovered ? 1 : 0.45)
         }
@@ -137,15 +137,15 @@ struct SpacesSettingsPane: View {
         if let ssh = space.folder?.ssh {
             parts.append(path.map { "\(ssh): \($0)" } ?? ssh)
         } else if space.folder?.environmentId != nil {
-            parts.append(path.map { "Melon Server: \($0)" } ?? "On a Melon Server")
+            parts.append(path.map { t("Melon Server: {value}", ["value": $0]) } ?? t("On a Melon Server"))
         } else if let path, !path.isEmpty {
             parts.append(path)
         } else {
-            parts.append("No folder")
+            parts.append(t("No folder"))
         }
         if let browser {
             let n = browser.tabs.filter { $0.spaceId == space.id }.count
-            parts.append(n == 1 ? "1 tab" : "\(n) tabs")
+            parts.append(tn(n, "{count} tab", "{count} tabs"))
         }
         return parts.joined(separator: " · ")
     }

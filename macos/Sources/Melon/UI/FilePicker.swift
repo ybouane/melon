@@ -116,20 +116,20 @@ private struct FilePickerView: View {
                 if !filter.isEmpty {
                     Button { filter = "" } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help("Clear search").accessibilityLabel("Clear search")
+                    }.buttonStyle(.plain).help(t("Clear search")).accessibilityLabel(t("Clear search"))
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
             Rectangle().fill(Theme.separator).frame(height: 0.5)
             HStack(spacing: 3) {
-                crumb("Project", path: ".", current: crumbs.isEmpty)
+                crumb(t("Project"), path: ".", current: crumbs.isEmpty)
                 ForEach(Array(crumbs.enumerated()), id: \.offset) { i, c in
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.textFaint)
                     crumb(c, path: crumbs.prefix(i + 1).joined(separator: "/"), current: i == crumbs.count - 1)
                 }
                 Spacer(minLength: 8)
-                iconButton("folder.badge.plus", "New Folder") { promptNewFolder() }
-                iconButton("arrow.up.left.and.arrow.down.right", "Open in a Files tab") {
+                iconButton("folder.badge.plus", t("New Folder")) { promptNewFolder() }
+                iconButton("arrow.up.left.and.arrow.down.right", t("Open in a Files tab")) {
                     browser.newToolTab("files", params: dir == "." ? [:] : ["dir": dir]); onClose()
                 }
             }
@@ -149,7 +149,7 @@ private struct FilePickerView: View {
     }
 
     private var filterField: some View {
-        let tf = TextField("Find a file", text: $filter)
+        let tf = TextField(t("Find a file"), text: $filter)
             .textFieldStyle(.plain).font(.system(size: 16)).foregroundStyle(Theme.text)
             .focused($searchFocused)
             .onChange(of: filter) { _ in sel = 0; searchProject() }
@@ -187,7 +187,7 @@ private struct FilePickerView: View {
                     } else if shown.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: filter.isEmpty ? "folder" : "magnifyingglass").font(.system(size: 20)).foregroundStyle(Theme.textFaint)
-                            Text(filter.isEmpty ? "This folder is empty" : "No files match “\(filter)”")
+                            Text(filter.isEmpty ? t("This folder is empty") : t("No files match “{filter}”", ["filter": filter]))
                                 .font(.system(size: 13)).foregroundStyle(Theme.textMuted)
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 56)
@@ -233,11 +233,11 @@ private struct FilePickerView: View {
         .onHover { hovered = $0 ? e.id : (hovered == e.id ? nil : hovered) }
         .onTapGesture { sel = idx; activate(e) }
         .contextMenu {
-            Button(e.isDir ? "Open Folder" : "Open File") { activate(e) }
-            Button("Rename…") { startRename(e) }
-            Button("Move…") { promptMove(e) }
+            Button(e.isDir ? t("Open Folder") : t("Open File")) { activate(e) }
+            Button(t("Rename…")) { startRename(e) }
+            Button(t("Move…")) { promptMove(e) }
             Divider()
-            Button("Delete", role: .destructive) { delete(e) }
+            Button(t("Delete"), role: .destructive) { delete(e) }
         }
     }
 
@@ -245,8 +245,8 @@ private struct FilePickerView: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            hint("arrow.up.arrow.down", "Navigate"); hint("return", "Open")
-            if !crumbs.isEmpty && filter.isEmpty { hint("delete.left", "Up a folder") }
+            hint("arrow.up.arrow.down", t("Navigate")); hint("return", t("Open"))
+            if !crumbs.isEmpty && filter.isEmpty { hint("delete.left", t("Up a folder")) }
             Spacer()
             if !remoteBadge.isEmpty {
                 HStack(spacing: 4) { Image(systemName: "network"); Text(remoteBadge) }
@@ -320,19 +320,19 @@ private struct FilePickerView: View {
     }
     private func delete(_ e: FsEntry) {
         let a = NSAlert()
-        a.messageText = "Delete “\(e.name)”?"
-        a.informativeText = e.isDir ? "This folder and its contents will be deleted." : "This file will be deleted."
+        a.messageText = t("Delete “{name}”?", ["name": e.name])
+        a.informativeText = e.isDir ? t("This folder and its contents will be deleted.") : t("This file will be deleted.")
         a.alertStyle = .warning
-        a.addButton(withTitle: "Delete"); a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: t("Delete")); a.addButton(withTitle: t("Cancel"))
         if a.runModal() == .alertFirstButtonReturn { mutate("fs.delete", ["spaceId": spaceId, "path": e.path]) }
     }
     private func promptMove(_ e: FsEntry) {
-        if let to = prompt("Move “\(e.name)”", "New path (relative to the project root)", e.path) {
+        if let to = prompt(t("Move “{name}”", ["name": e.name]), t("New path (relative to the project root)"), e.path) {
             mutate("fs.rename", ["spaceId": spaceId, "from": e.path, "to": to])
         }
     }
     private func promptNewFolder() {
-        if let nm = prompt("New Folder", "Folder name", "") {
+        if let nm = prompt(t("New Folder"), t("Folder name"), "") {
             let to = dir == "." ? nm : "\(dir)/\(nm)"
             mutate("fs.mkdir", ["spaceId": spaceId, "path": to])
         }
@@ -347,7 +347,7 @@ private struct FilePickerView: View {
 
     private func prompt(_ title: String, _ info: String, _ initial: String) -> String? {
         let a = NSAlert(); a.messageText = title; a.informativeText = info
-        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: t("OK")); a.addButton(withTitle: t("Cancel"))
         let tf = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24)); tf.stringValue = initial
         a.accessoryView = tf
         guard a.runModal() == .alertFirstButtonReturn else { return nil }
